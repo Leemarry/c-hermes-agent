@@ -90,6 +90,8 @@ export type StewardScope = "kb:search" | "file:read" | "file:upload_personal" | 
 export type StewardMode = "group_mode" | "dm_mode" | "personal_hosted_mode";
 export type StewardTool = "drawer_list_accessible" | "kb_federated_search" | "wiki_read_and_cite" | "file_upload_text_or_base64" | "access_request_decide" | "governance_decide_content" | "drawer_recent_digest" | "pending_approvals_list";
 
+export type AgentPersonaStatus = "active" | "disabled";
+
 export interface AgentPersonaCreate {
   name: string;
   owner_scope: "org_shared" | "user_personal";
@@ -103,8 +105,21 @@ export interface AgentPersonaCreate {
   allowed_extension_slots_json?: string[];
 }
 
+export interface AgentPersonaUpdate {
+  name: string;
+  avatar?: string;
+  role_preset?: AgentPersonaCreate["role_preset"];
+  system_prompt?: string;
+  bound_skill_ids_json?: string[];
+  preferred_model_id?: string | null;
+  default_drawer_ids_json?: string[];
+  allowed_extension_slots_json?: string[];
+  status: AgentPersonaStatus;
+}
+
 export interface AgentPersona extends Required<AgentPersonaCreate> {
   id: string;
+  status: AgentPersonaStatus;
 }
 
 export interface StewardMountWrite {

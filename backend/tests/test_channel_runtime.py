@@ -7,7 +7,7 @@ import httpx
 from sqlalchemy import select, update
 
 from app.core.config import get_settings
-from app.models import AuditLog, ChannelBinding, ExternalIdentityAuthSession, StewardMount
+from app.models import AgentPersona, AuditLog, ChannelBinding, ExternalIdentityAuthSession, StewardMount
 from test_phase1_invariants import auth_headers, login_user
 from test_steward_security import call, delegate
 
@@ -103,6 +103,52 @@ async def test_delivery_permissions_and_idempotency(
     assert (await claim(kind="interaction")).status_code == 403
     await delegate(client, s, {"scope_key": "file:read", "is_enabled": False})
     assert (await claim()).status_code == 403
+
+
+async def test_persona_disable_and_delete_fail_closed_for_channel_runtime(
+    client, setup_mount, db_session_factory, monkeypatch
+):
+    s = await setup_mount()
+    monkeypatch.setattr(get_settings(), "enable_channel_runtime", True)
+    async with db_session_factory() as db:
+        await db.execute(
+            update(StewardMount)
+            .where(StewardMount.id == s.mount.id)
+            .values(runtime_type="self_runtime")
+        )
+        await db.execute(
+            update(ChannelBinding)
+            .where(ChannelBinding.id == s.binding.id)
+            .values(owner_mode="self_runtime", realtime_broadcast_enabled=True)
+        )
+        await db.commit()
+    payload = dict(binding_id=str(s.binding.id), kind="broadcast", dedupe_key="broadcast:persona")
+    agent = auth_headers(s.token)
+    assert (
+        await client.post(API + "/claim", headers=agent, json=payload)
+    ).status_code == 200
+    async with db_session_factory() as db:
+        await db.execute(
+            update(AgentPersona)
+            .where(AgentPersona.id == s.persona.id)
+            .values(status="disabled")
+        )
+        await db.commit()
+    denied_disabled = await client.post(
+        API + "/claim", headers=agent, json=payload | {"dedupe_key": "broadcast:persona2"}
+    )
+    assert denied_disabled.status_code == 403, denied_disabled.text
+    async with db_session_factory() as db:
+        await db.execute(
+            update(AgentPersona)
+            .where(AgentPersona.id == s.persona.id)
+            .values(status="active", deleted_at=datetime.now(timezone.utc))
+        )
+        await db.commit()
+    denied_deleted = await client.post(
+        API + "/claim", headers=agent, json=payload | {"dedupe_key": "broadcast:persona3"}
+    )
+    assert denied_deleted.status_code == 403, denied_deleted.text
 
 
 async def test_identity_session(client, db_session_factory, monkeypatch):

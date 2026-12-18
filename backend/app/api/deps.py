@@ -65,6 +65,7 @@ async def get_current_principal(
                 "stream_user_events",
                 "claim_delivery",
                 "report_delivery",
+                "list_authorized_personas",
             }
         ):
             await record_audit(

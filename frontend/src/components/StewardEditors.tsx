@@ -24,6 +24,7 @@ import {
   RUNTIME_OPTIONS,
   STEWARD_SCOPES,
   drawerTypeLabel,
+  isPersonaDisabled,
   matchesOwner,
   parseSlotList,
   rolePresetLabel,
@@ -66,6 +67,8 @@ export function MountEditorModal({
     Boolean(editingId) &&
     Boolean(draft.service_agent_token_id) &&
     !tokens.some((token) => token.id === draft.service_agent_token_id);
+  const selectedPersona = personas.find((persona) => persona.id === draft.persona_id);
+  const selectedPersonaDisabled = Boolean(selectedPersona && isPersonaDisabled(selectedPersona));
   return (
     <Modal
       label={editingId ? "编辑管家挂载" : "登记管家挂载"}
@@ -120,12 +123,21 @@ export function MountEditorModal({
               disabled={busy || personas.length === 0}
             >
               <option value="">{personas.length === 0 ? "暂无组织角色，请先登记" : "请选择组织角色"}</option>
-              {personas.map((persona) => (
-                <option key={persona.id} value={persona.id}>
-                  {persona.name}（{rolePresetLabel(persona.role_preset)}）
-                </option>
-              ))}
+              {personas.map((persona) => {
+                const disabled = isPersonaDisabled(persona);
+                return (
+                  <option key={persona.id} value={persona.id} disabled={disabled}>
+                    {persona.name}（{rolePresetLabel(persona.role_preset)}）
+                    {disabled ? " · 已停用，不可绑定" : ""}
+                  </option>
+                );
+              })}
             </Select>
+            {selectedPersonaDisabled && (
+              <p className="m1 tx text-red-600" role="alert">
+                当前绑定角色已停用，挂载将 Fail-Closed 且无法保存；请改选启用中的组织共享角色。
+              </p>
+            )}
           </Field>
           <Field label="本人专用 Agent Token">
             <Select

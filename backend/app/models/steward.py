@@ -31,6 +31,7 @@ class AgentPersona(Base):
             "role_preset IN ('default','pm','developer','designer','analyst','research','custom')",
             name="ck_persona_preset",
         ),
+        CheckConstraint("status IN ('active','disabled')", name="ck_persona_status"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -46,6 +47,8 @@ class AgentPersona(Base):
     )
     default_drawer_ids_json: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
     allowed_extension_slots_json: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
+    status: Mapped[str] = mapped_column(String(16), default="active", server_default="active")
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class StewardMount(Base):

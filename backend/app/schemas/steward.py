@@ -28,6 +28,7 @@ StewardScope = Literal[
     "governance:approve_content",
 ]
 StewardMode = Literal["group_mode", "dm_mode", "personal_hosted_mode"]
+AgentPersonaStatus = Literal["active", "disabled"]
 StewardTool = Literal[
     "drawer_list_accessible",
     "kb_federated_search",
@@ -56,10 +57,8 @@ class Contract(BaseModel):
     model_config = ConfigDict(extra="forbid", from_attributes=True)
 
 
-class AgentPersonaCreate(Contract):
+class _PersonaContent(Contract):
     name: Name
-    owner_scope: Literal["org_shared", "user_personal"]
-    owner_user_id: UUID | None = None
     avatar: str = Field(default="", max_length=512)
     role_preset: Literal[
         "default", "pm", "developer", "designer", "analyst", "research", "custom"
@@ -70,6 +69,11 @@ class AgentPersonaCreate(Contract):
     default_drawer_ids_json: Ids = Field(default_factory=list)
     allowed_extension_slots_json: Names = Field(default_factory=list)
 
+
+class AgentPersonaCreate(_PersonaContent):
+    owner_scope: Literal["org_shared", "user_personal"]
+    owner_user_id: UUID | None = None
+
     @model_validator(mode="after")
     def check_owner(self) -> Self:
         if (self.owner_scope == "user_personal") != (self.owner_user_id is not None):
@@ -77,8 +81,21 @@ class AgentPersonaCreate(Contract):
         return self
 
 
+class AgentPersonaUpdate(_PersonaContent):
+    status: AgentPersonaStatus
+
+
+class PersonalPersonaCreate(_PersonaContent):
+    pass
+
+
+class PersonalPersonaUpdate(AgentPersonaUpdate):
+    pass
+
+
 class AgentPersonaOut(AgentPersonaCreate):
     id: UUID
+    status: AgentPersonaStatus = "active"
 
 
 class StewardMountWrite(Contract):

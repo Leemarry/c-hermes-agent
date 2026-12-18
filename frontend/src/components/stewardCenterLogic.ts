@@ -1,6 +1,8 @@
 import type {
   AgentPersona,
   AgentPersonaCreate,
+  AgentPersonaStatus,
+  AgentPersonaUpdate,
   AgentScope,
   AgentTokenInfo,
   ChannelBinding,
@@ -107,6 +109,8 @@ export interface StewardApi {
   listAgentScopes(token: string): Promise<{ scopes: AgentScope[] }>;
   listAgentPersonas(token: string): Promise<AgentPersona[]>;
   createAgentPersona(token: string, body: AgentPersonaCreate): Promise<AgentPersona>;
+  updateAgentPersona(token: string, id: string, body: AgentPersonaUpdate): Promise<AgentPersona>;
+  deleteAgentPersona(token: string, id: string): Promise<void>;
   listStewardMounts(token: string): Promise<StewardMount[]>;
   createStewardMount(token: string, body: StewardMountWrite): Promise<StewardMount>;
   updateStewardMount(token: string, id: string, body: StewardMountWrite): Promise<StewardMount>;
@@ -288,6 +292,32 @@ export function selectOrgPersonas(personas: AgentPersona[]): AgentPersona[] {
   return personas.filter((persona) => persona.owner_scope === "org_shared");
 }
 
+export function isPersonaDisabled(persona: Pick<AgentPersona, "status"> | { status?: string }): boolean {
+  return persona.status === "disabled";
+}
+
+export function personaStatusLabel(status: string | undefined): string {
+  return status === "disabled" ? "已停用" : "启用中";
+}
+
+export function nextPersonaStatus(persona: Pick<AgentPersona, "status"> | { status?: string }): AgentPersonaStatus {
+  return persona.status === "disabled" ? "active" : "disabled";
+}
+
+export function selectActiveOrgPersonas(personas: AgentPersona[]): AgentPersona[] {
+  return selectOrgPersonas(personas).filter((persona) => !isPersonaDisabled(persona));
+}
+
+export function mountPersonaWarning(
+  personas: AgentPersona[],
+  personaId: string
+): "unknown" | "disabled" | null {
+  const persona = personas.find((item) => item.id === personaId);
+  if (!persona) return "unknown";
+  if (isPersonaDisabled(persona)) return "disabled";
+  return null;
+}
+
 export function selectUsableTokens(tokens: AgentTokenInfo[], now = Date.now()): AgentTokenInfo[] {
   return tokens.filter((token) => {
     if (!token.is_active) return false;
@@ -394,6 +424,24 @@ export function buildPersonaCreate(draft: PersonaDraft): AgentPersonaCreate {
   return body;
 }
 
+export function buildPersonaUpdate(
+  draft: PersonaDraft,
+  persona: AgentPersona,
+  statusOverride?: AgentPersonaStatus
+): AgentPersonaUpdate {
+  return {
+    name: draft.name.trim(),
+    avatar: persona.avatar ?? "",
+    role_preset: draft.role_preset,
+    system_prompt: draft.system_prompt.trim(),
+    bound_skill_ids_json: [...(persona.bound_skill_ids_json ?? [])],
+    preferred_model_id: persona.preferred_model_id ?? null,
+    default_drawer_ids_json: [...(persona.default_drawer_ids_json ?? [])],
+    allowed_extension_slots_json: [...(persona.allowed_extension_slots_json ?? [])],
+    status: statusOverride ?? (isPersonaDisabled(persona) ? "disabled" : "active"),
+  };
+}
+
 export function mountTokenOptions(tokens: AgentTokenInfo[], mounts: StewardMount[], editingId: string | null) {
   const reserved = new Map(mounts.map((m) => [m.service_agent_token_id, m.id]));
   return tokens.filter((t) => editingId ? reserved.get(t.id) === editingId : !reserved.has(t.id));
@@ -416,8 +464,12 @@ export function validateMountDraft(draft: MountDraft, context: MountValidationCo
   if (name.length > 120) return "挂载名称不能超过 120 个字符";
   if (draft.mount_scope !== "org_group") return "Phase 1 仅支持 org_group 组织群挂载";
   if (!draft.persona_id) return "请选择绑定的组织角色";
-  if (context.personas && !context.personas.some((p) => p.id === draft.persona_id && p.owner_scope === "org_shared")) {
-    return "只能绑定本页列出的组织共享角色";
+  if (context.personas) {
+    const selected = context.personas.find(
+      (p) => p.id === draft.persona_id && p.owner_scope === "org_shared"
+    );
+    if (!selected) return "只能绑定本页列出的组织共享角色";
+    if (isPersonaDisabled(selected)) return "角色已停用，禁止绑定或启用挂载";
   }
   if (!draft.service_agent_token_id) return "请选择本人专用 Agent Token";
   if (
@@ -536,12 +588,62 @@ export async function createPersonaAndReload(
   draft: PersonaDraft,
   currentUserId: string
 ): Promise<MutationOutcome> {
+  return savePersonaAndReload(apiClient, token, draft, null, currentUserId);
+}
+
+export async function savePersonaAndReload(
+  apiClient: StewardApi,
+  token: string,
+  draft: PersonaDraft,
+  editingPersona: AgentPersona | null,
+  currentUserId: string
+): Promise<MutationOutcome> {
   const validationError = validatePersonaDraft(draft);
   if (validationError) return { ok: false, error: validationError, forbidden: false };
   try {
-    await apiClient.createAgentPersona(token, buildPersonaCreate(draft));
+    if (editingPersona) {
+      await apiClient.updateAgentPersona(
+        token,
+        editingPersona.id,
+        buildPersonaUpdate(draft, editingPersona)
+      );
+    } else {
+      await apiClient.createAgentPersona(token, buildPersonaCreate(draft));
+    }
   } catch (err) {
-    const message = errorText(err, "登记组织角色失败");
+    const message = errorText(err, editingPersona ? "保存组织角色失败" : "登记组织角色失败");
+    return { ok: false, error: message, forbidden: isAuthFailure(err) };
+  }
+  return mutationFromLoad(await loadStewardData(apiClient, token, currentUserId));
+}
+
+export async function togglePersonaAndReload(
+  apiClient: StewardApi,
+  token: string,
+  persona: AgentPersona,
+  currentUserId: string
+): Promise<MutationOutcome> {
+  const draft = draftFromPersona(persona);
+  const body = buildPersonaUpdate(draft, persona, nextPersonaStatus(persona));
+  try {
+    await apiClient.updateAgentPersona(token, persona.id, body);
+  } catch (err) {
+    const message = errorText(err, "切换组织角色状态失败");
+    return { ok: false, error: message, forbidden: isAuthFailure(err) };
+  }
+  return mutationFromLoad(await loadStewardData(apiClient, token, currentUserId));
+}
+
+export async function deletePersonaAndReload(
+  apiClient: StewardApi,
+  token: string,
+  personaId: string,
+  currentUserId: string
+): Promise<MutationOutcome> {
+  try {
+    await apiClient.deleteAgentPersona(token, personaId);
+  } catch (err) {
+    const message = errorText(err, "删除组织角色失败");
     return { ok: false, error: message, forbidden: isAuthFailure(err) };
   }
   return mutationFromLoad(await loadStewardData(apiClient, token, currentUserId));

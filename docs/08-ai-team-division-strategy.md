@@ -262,3 +262,68 @@ node --test frontend/src/components/__tests__/StewardCenter.test.mjs
 - 运行时：`ENABLE_CHANNEL_RUNTIME=false` 不启动；路由/去重/hop 熔断/Cron 防重入离线单测通过。
 - 前端：`node --test frontend/src/components/__tests__/*.test.mjs`、`npx tsc --noEmit`、`npm run build`。
 - 编排：`docker compose config --quiet`。真实外部通道（飞书群/OAuth/邮箱/微信）验收须管理员显式配置凭据并授权测试目标；未授权前不得发送任何真实消息。
+
+## 10. Phase 3 开工包：Agent 角色工坊最小纵切（契约冻结，2026-12-19）
+
+> 范围：预设/自定义角色 CRUD、启停与软删除、挂载 `persona_id` 校验、Web 会话写与 Agent 只读已授权角色、停用或删除后的挂载 Fail-Closed（MCP / SSE / 投递 claim / 导出）、追加式审计与跨主体隔离测试。不接真实外部通道、不改 TDengine、不新增运行时依赖。
+
+### 10.1 迁移 `0007_persona_lifecycle`（接 `0006_channel_runtime`）
+
+- `agent_personas` 新增：
+  - `status VARCHAR(16) NOT NULL DEFAULT 'active'`，检查约束 `ck_persona_status`：`status IN ('active','disabled')`。
+  - `deleted_at TIMESTAMPTZ NULL`（软删除时间；有值即视为已删除）。
+- `downgrade()` 只移除 `ck_persona_status`、`deleted_at`、`status` 三处变更，不动其他表与审计触发器。
+- 既有 `role_preset` 枚举不变：`default|pm|developer|designer|analyst|research|custom`。预设角色即上述预设值；自定义角色使用 `role_preset='custom'`（或任意预设配合自定义人设/名称），不新增预设内容表。
+
+### 10.2 契约模型（`app.schemas.steward`）
+
+- `AgentPersonaStatus = Literal["active", "disabled"]`。
+- `AgentPersonaOut`：在既有 `AgentPersonaCreate` 字段与 `id` 基础上新增 `status: AgentPersonaStatus`；只返回未软删除行。
+- `AgentPersonaCreate` 不变（`extra=forbid`）；`POST` 创建时服务端固定 `status='active'`，不接受客户端传入 `status`。
+- `AgentPersonaUpdate`（PUT 全量替换写模型，`extra=forbid`，不含 `owner_scope`/`owner_user_id`/`id`/`deleted_at`）：
+  `{name, avatar?, role_preset?, system_prompt?, bound_skill_ids_json?, preferred_model_id?, default_drawer_ids_json?, allowed_extension_slots_json?, status}`；其中 `status` 必填，`name` 规则同 `AgentPersonaCreate`，可选内容字段默认值与创建模型一致。
+- `PersonalPersonaCreate`：同 `AgentPersonaCreate` 但移除 `owner_scope`/`owner_user_id`（`extra=forbid`，禁止伪造属主）；`PersonalPersonaUpdate` 与 `AgentPersonaUpdate` 相同。
+- 引用校验沿用 `_validate_persona_refs`：`preferred_model_id` 必须存在（404）；`default_drawer_ids_json` 逐项按既有可绑定抽屉规则校验（个人/仅可发现/他人协同/无权抽屉 403/404）。
+
+### 10.3 角色管理接口（前缀 `/api/v1/stewards`）
+
+**组织共享角色（Web 会话 + `super_admin`；其他角色 403，Agent Token 403）**
+
+- `GET /personas` → `AgentPersonaOut[]`：`owner_scope='org_shared'` 且 `deleted_at IS NULL`，按 `name, id` 排序；**包含已停用但未删除角色**。既有返回行为保持兼容，仅新增 `status`。
+- `POST /personas` → 201 `AgentPersonaOut`：既有限制不变，仅允许 `owner_scope='org_shared'` 且 `owner_user_id=null`（否则 403）；创建 `status='active'`；校验引用后写审计 `steward.persona_create`（`target_type='agent_persona'`，detail 含 `owner_scope='org_shared'`, `owner_user_id=null`, `name`, `role_preset`, `default_drawer_ids`, `status='active'`）。
+- `PUT /personas/{persona_id}` → 200 `AgentPersonaOut`：仅可更新 `owner_scope='org_shared'` 且未软删除角色；不存在/个人角色/已删除一律 404（不泄露个人角色存在性）。全量替换内容与 `status` 并校验引用；写审计 `steward.persona_update`（detail 含 `owner_scope`, `name`, `role_preset`, `default_drawer_ids`, `status`）。
+- `DELETE /personas/{persona_id}` → 204：仅组织共享且未删除角色，否则 404；软删除（`status='disabled'`, `deleted_at=now`），保留行使既有挂载 Fail-Closed；写审计 `steward.persona_delete`（detail 含 `owner_scope`, `name`, `status='disabled'`, `deleted=true`）。再次 GET 不再返回，再次 PUT/DELETE 返回 404。
+
+**员工个人角色（任意有效 Web 会话；Agent Token 403；仅属主本人）**
+
+- `GET /personas/mine` → 200 `AgentPersonaOut[]`：仅当前用户 `owner_scope='user_personal'` 且未软删除，按 `name, id` 排序（含已停用）。
+- `POST /personas/mine` → 201 `AgentPersonaOut`：请求体 `PersonalPersonaCreate`；服务端固定 `owner_scope='user_personal'`, `owner_user_id=当前用户.id`, `status='active'`；校验引用；写审计 `steward.persona_create`（detail 含 `owner_scope='user_personal'`, `owner_user_id`, `name`, `role_preset`, `default_drawer_ids`, `status='active'`）。
+- `PUT /personas/mine/{persona_id}` → 200 `AgentPersonaOut`：仅属主本人未删除个人角色；他人个人角色/组织角色/不存在/已删除一律 404（跨主体隔离）；全量替换内容与 `status` 并校验引用；写审计 `steward.persona_update`。
+- `DELETE /personas/mine/{persona_id}` → 204：仅属主本人未删除个人角色，否则 404；软删除（`status='disabled'`, `deleted_at=now`）；写审计 `steward.persona_delete`。`super_admin` 的 `/personas` 管理接口不得列出或修改任何个人角色。
+
+**Agent 只读已授权角色（Web 会话或 Agent Token；挂载 Token 仅额外放行本只读端点）**
+
+- `GET /personas/authorized` → 200 `AgentPersonaOut[]`：
+  - Web 会话 / 未挂载 Agent Token：返回所有 `status='active'` 且 `deleted_at IS NULL` 的 `org_shared` 角色 + 当前用户自己的 `user_personal` 活跃角色；按 `name, id` 排序；不返回停用/删除角色，不返回任何其他用户的个人角色。
+  - 已挂载专用 Agent Token：只返回其自身挂载绑定的那一个角色 `[AgentPersonaOut]`，且必须同时满足：`StewardMount.id == token 的 mount_id`、`StewardMount.status='active'`、`StewardMount.service_agent_token_id == 当前 Token.id`、`AgentPersona.status='active'`、`AgentPersona.deleted_at IS NULL`，且角色属主范围与挂载匹配（`org_group` → `org_shared` 且 `owner_user_id IS NULL`；`user_personal_hosted` / `user_personal_byo` → `user_personal` 且 `owner_user_id == Token 所属用户.id`）。任一条件不满足（含角色停用、软删除、挂载停用、跨挂载）返回 403，Fail-Closed。
+- `deps.py` 挂载 Token 端点白名单仅新增 `list_authorized_personas`；其余角色写接口仍由 `require_web_session` 拒绝 Agent Token（403）。挂载 Token 访问任何角色写接口仍先被挂载白名单拦截并审计 `steward.restricted_route`（403）。
+
+### 10.4 挂载 `persona_id` 校验与停用/删除即时失效
+
+- `POST /mounts`、`PUT /mounts/{mount_id}` 的 `_ensure_org_persona` 必须校验：不存在或已软删除 → 404 `角色不存在`；非组织共享（个人角色等）→ 403 `只能使用组织共享角色`；`status != 'active'` → 403 `角色已停用，禁止绑定挂载`。停用角色不能新建或被更新挂载引用。
+- `resolve_steward_context`（MCP `steward_resolve_context` 与全部工具调用、SSE `steward_event`、`channel-runtime` claim/report）联表查询必须追加 `AgentPersona.status='active'` 且 `AgentPersona.deleted_at IS NULL`；停用或软删除后下一次请求立即 403（不缓存、不延迟），已生效挂载即时 Fail-Closed。
+- `POST /mounts/{mount_id}/export`：绑定角色已停用或已软删除时返回 403 `绑定角色已停用或已删除，无法导出配置包`，不得生成包含该角色信息的配置包。
+- 审计仍为只增不删：所有角色写操作在 Web 会话下以 `actor_user_id` + `auth_mode='web_session'` 记录 `steward.persona_create` / `steward.persona_update` / `steward.persona_delete`，`target_type='agent_persona'`，不记录任何凭证/密钥。
+
+### 10.5 前端白盒界面（Qoder CN）
+
+1. `frontend/src/lib/types.ts`：新增 `AgentPersonaStatus = "active" | "disabled"`、`AgentPersonaUpdate`、`AgentPersona.status`；`frontend/src/lib/api.ts` 新增 `updateAgentPersona(t, id, body)`（PUT `/stewards/personas/{id}`）与 `deleteAgentPersona(t, id)`（DELETE `/stewards/personas/{id}`）。
+2. `StewardCenter` 的「Agent 角色工坊 · 组织角色库」：展示角色 `status`（启用中/已停用）、预设/自定义徽标；支持登记（创建）与编辑（PUT 全量替换，保留未在表单展示的既有字段）、启停切换（PUT `status`）、删除（确认框 + DELETE 软删除）；失败保留表单输入，403/401 走无权限态。
+3. 管家挂载编辑器与校验：仅允许选择 `status='active'` 的组织共享角色；下拉中已停用角色明确标注且不可选；`validateMountDraft` 在给出 personas 上下文时拦截停用角色；挂载卡片显示绑定角色若已停用/缺失时提示「角色已停用/未知角色 · 挂载 Fail-Closed」。
+4. 新增/补充 `node --test` 测试覆盖：角色编辑全量写字段、启停/删除调用与刷新、停用角色挂载校验与界面状态。
+
+### 10.6 验收门禁
+
+- 后端：`ruff check app tests` + 全量 `pytest`（独立临时 PostgreSQL/Redis，不触碰 TDengine 与其他租户容器）：验证预设/自定义角色 CRUD 与启停/软删除、非超管 403、Agent Token 写 403、跨用户个人角色 404 隔离、`GET /personas/authorized` 仅返回活跃已授权角色、挂载 Token 仅见自身角色且停用/删除后 403、停用或删除后 MCP 上下文/导出/投递立即 403、审计动作与 `web_session` 署名、审计 append-only。
+- 前端：`node --test frontend/src/components/__tests__/*.test.mjs`、`npx tsc --noEmit`、`npm run build`。
+- 不接真实外部通道、不发任何真实消息、不改 TDengine。

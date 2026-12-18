@@ -6,11 +6,11 @@ from datetime import datetime, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_web_session
+from app.api.deps import get_current_principal, require_web_session
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.models import (
@@ -25,10 +25,13 @@ from app.schemas.steward import (
     GROUP_PLATFORMS,
     AgentPersonaCreate,
     AgentPersonaOut,
+    AgentPersonaUpdate,
     ChannelBindingOut,
     ChannelBindingWrite,
     FeishuCommand,
     FeishuResult,
+    PersonalPersonaCreate,
+    PersonalPersonaUpdate,
     StewardExport,
     StewardMountOut,
     StewardMountWrite,
@@ -73,10 +76,40 @@ async def _ensure_drawer_bindable(db: AsyncSession, principal: AuthPrincipal, dr
 
 async def _ensure_org_persona(db: AsyncSession, persona_id: uuid.UUID) -> AgentPersona:
     persona = await db.get(AgentPersona, persona_id)
-    if persona is None:
+    if persona is None or persona.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="角色不存在")
     if persona.owner_scope != "org_shared" or persona.owner_user_id is not None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="只能使用组织共享角色")
+    if persona.status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="角色已停用，禁止绑定挂载"
+        )
+    return persona
+
+
+async def _get_org_persona_for_update(db: AsyncSession, persona_id: uuid.UUID) -> AgentPersona:
+    persona = await db.get(AgentPersona, persona_id)
+    if (
+        persona is None
+        or persona.deleted_at is not None
+        or persona.owner_scope != "org_shared"
+        or persona.owner_user_id is not None
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="角色不存在")
+    return persona
+
+
+async def _get_own_persona(
+    db: AsyncSession, principal: AuthPrincipal, persona_id: uuid.UUID
+) -> AgentPersona:
+    persona = await db.get(AgentPersona, persona_id)
+    if (
+        persona is None
+        or persona.deleted_at is not None
+        or persona.owner_scope != "user_personal"
+        or persona.owner_user_id != principal.user.id
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="个人角色不存在")
     return persona
 
 
@@ -152,7 +185,9 @@ async def _flush_or_conflict(db: AsyncSession, detail: str) -> None:
 
 
 async def _validate_persona_refs(
-    db: AsyncSession, principal: AuthPrincipal, body: AgentPersonaCreate
+    db: AsyncSession,
+    principal: AuthPrincipal,
+    body: AgentPersonaCreate | AgentPersonaUpdate | PersonalPersonaCreate | PersonalPersonaUpdate,
 ) -> None:
     if body.preferred_model_id is not None:
         model = await db.get(AiModelProvider, body.preferred_model_id)
@@ -160,6 +195,32 @@ async def _validate_persona_refs(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="模型槽位不存在")
     for drawer_id in body.default_drawer_ids_json:
         await _ensure_drawer_bindable(db, principal, drawer_id)
+
+
+def _apply_persona_content(
+    persona: AgentPersona,
+    body: AgentPersonaCreate | AgentPersonaUpdate | PersonalPersonaCreate | PersonalPersonaUpdate,
+) -> None:
+    persona.name = body.name
+    persona.avatar = body.avatar
+    persona.role_preset = body.role_preset
+    persona.system_prompt = body.system_prompt
+    persona.bound_skill_ids_json = list(body.bound_skill_ids_json)
+    persona.preferred_model_id = body.preferred_model_id
+    persona.default_drawer_ids_json = [str(d) for d in body.default_drawer_ids_json]
+    persona.allowed_extension_slots_json = list(body.allowed_extension_slots_json)
+
+
+def _persona_audit_detail(persona: AgentPersona, **extra) -> dict:
+    return {
+        "owner_scope": persona.owner_scope,
+        "owner_user_id": str(persona.owner_user_id) if persona.owner_user_id else None,
+        "name": persona.name,
+        "role_preset": persona.role_preset,
+        "default_drawer_ids": list(persona.default_drawer_ids_json or []),
+        "status": persona.status,
+        **extra,
+    }
 
 
 async def _validate_binding_write(
@@ -220,7 +281,11 @@ async def list_personas(
     rows = (
         await db.scalars(
             select(AgentPersona)
-            .where(AgentPersona.owner_scope == "org_shared", AgentPersona.owner_user_id.is_(None))
+            .where(
+                AgentPersona.owner_scope == "org_shared",
+                AgentPersona.owner_user_id.is_(None),
+                AgentPersona.deleted_at.is_(None),
+            )
             .order_by(AgentPersona.name, AgentPersona.id)
         )
     ).all()
@@ -250,6 +315,7 @@ async def create_persona(
         preferred_model_id=body.preferred_model_id,
         default_drawer_ids_json=[str(d) for d in body.default_drawer_ids_json],
         allowed_extension_slots_json=list(body.allowed_extension_slots_json),
+        status="active",
     )
     db.add(persona)
     await db.flush()
@@ -259,15 +325,219 @@ async def create_persona(
         target_type="agent_persona",
         actor_user_id=principal.user.id,
         target_id=persona.id,
-        detail_json={
-            "name": persona.name,
-            "role_preset": persona.role_preset,
-            "default_drawer_ids": list(persona.default_drawer_ids_json or []),
-        },
+        detail_json=_persona_audit_detail(persona),
         ip_address=principal.ip_address,
     )
     await db.commit()
     return AgentPersonaOut.model_validate(persona)
+
+
+@router.put("/personas/{persona_id}", response_model=AgentPersonaOut)
+async def update_persona(
+    persona_id: uuid.UUID,
+    body: AgentPersonaUpdate,
+    principal: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_super_admin(principal)
+    persona = await _get_org_persona_for_update(db, persona_id)
+    await _validate_persona_refs(db, principal, body)
+    _apply_persona_content(persona, body)
+    persona.status = body.status
+    await record_audit(
+        db,
+        action="steward.persona_update",
+        target_type="agent_persona",
+        actor_user_id=principal.user.id,
+        target_id=persona.id,
+        detail_json=_persona_audit_detail(persona),
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return AgentPersonaOut.model_validate(persona)
+
+
+@router.delete("/personas/{persona_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_persona(
+    persona_id: uuid.UUID,
+    principal: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_super_admin(principal)
+    persona = await _get_org_persona_for_update(db, persona_id)
+    persona.status = "disabled"
+    persona.deleted_at = _now()
+    await record_audit(
+        db,
+        action="steward.persona_delete",
+        target_type="agent_persona",
+        actor_user_id=principal.user.id,
+        target_id=persona.id,
+        detail_json=_persona_audit_detail(persona, deleted=True),
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+
+
+@router.get("/personas/mine", response_model=list[AgentPersonaOut])
+async def list_my_personas(
+    principal: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.scalars(
+            select(AgentPersona)
+            .where(
+                AgentPersona.owner_scope == "user_personal",
+                AgentPersona.owner_user_id == principal.user.id,
+                AgentPersona.deleted_at.is_(None),
+            )
+            .order_by(AgentPersona.name, AgentPersona.id)
+        )
+    ).all()
+    return [AgentPersonaOut.model_validate(row) for row in rows]
+
+
+@router.post(
+    "/personas/mine", response_model=AgentPersonaOut, status_code=status.HTTP_201_CREATED
+)
+async def create_my_persona(
+    body: PersonalPersonaCreate,
+    principal: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    await _validate_persona_refs(db, principal, body)
+    persona = AgentPersona(
+        owner_scope="user_personal",
+        owner_user_id=principal.user.id,
+        status="active",
+    )
+    _apply_persona_content(persona, body)
+    db.add(persona)
+    await db.flush()
+    await record_audit(
+        db,
+        action="steward.persona_create",
+        target_type="agent_persona",
+        actor_user_id=principal.user.id,
+        target_id=persona.id,
+        detail_json=_persona_audit_detail(persona),
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return AgentPersonaOut.model_validate(persona)
+
+
+@router.put("/personas/mine/{persona_id}", response_model=AgentPersonaOut)
+async def update_my_persona(
+    persona_id: uuid.UUID,
+    body: PersonalPersonaUpdate,
+    principal: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    persona = await _get_own_persona(db, principal, persona_id)
+    await _validate_persona_refs(db, principal, body)
+    _apply_persona_content(persona, body)
+    persona.status = body.status
+    await record_audit(
+        db,
+        action="steward.persona_update",
+        target_type="agent_persona",
+        actor_user_id=principal.user.id,
+        target_id=persona.id,
+        detail_json=_persona_audit_detail(persona),
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return AgentPersonaOut.model_validate(persona)
+
+
+@router.delete("/personas/mine/{persona_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_my_persona(
+    persona_id: uuid.UUID,
+    principal: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    persona = await _get_own_persona(db, principal, persona_id)
+    persona.status = "disabled"
+    persona.deleted_at = _now()
+    await record_audit(
+        db,
+        action="steward.persona_delete",
+        target_type="agent_persona",
+        actor_user_id=principal.user.id,
+        target_id=persona.id,
+        detail_json=_persona_audit_detail(persona, deleted=True),
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+
+
+@router.get("/personas/authorized", response_model=list[AgentPersonaOut])
+async def list_authorized_personas(
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    if principal.mount_id is not None:
+        if principal.agent_token is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="挂载角色授权不可用"
+            )
+        now = _now()
+        persona = await db.scalar(
+            select(AgentPersona)
+            .join(StewardMount, StewardMount.persona_id == AgentPersona.id)
+            .where(
+                StewardMount.id == principal.mount_id,
+                StewardMount.status == "active",
+                StewardMount.service_agent_token_id == principal.agent_token.id,
+                AgentPersona.status == "active",
+                AgentPersona.deleted_at.is_(None),
+                or_(
+                    and_(
+                        StewardMount.mount_scope == "org_group",
+                        AgentPersona.owner_scope == "org_shared",
+                        AgentPersona.owner_user_id.is_(None),
+                    ),
+                    and_(
+                        StewardMount.mount_scope.in_(
+                            ("user_personal_hosted", "user_personal_byo")
+                        ),
+                        AgentPersona.owner_scope == "user_personal",
+                        AgentPersona.owner_user_id == principal.user.id,
+                    ),
+                ),
+            )
+            .execution_options(populate_existing=True)
+        )
+        if persona is None or (
+            principal.agent_token.expires_at is not None and principal.agent_token.expires_at <= now
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="挂载角色不可用或未授权"
+            )
+        return [AgentPersonaOut.model_validate(persona)]
+    rows = (
+        await db.scalars(
+            select(AgentPersona)
+            .where(
+                AgentPersona.status == "active",
+                AgentPersona.deleted_at.is_(None),
+                or_(
+                    and_(
+                        AgentPersona.owner_scope == "org_shared",
+                        AgentPersona.owner_user_id.is_(None),
+                    ),
+                    and_(
+                        AgentPersona.owner_scope == "user_personal",
+                        AgentPersona.owner_user_id == principal.user.id,
+                    ),
+                ),
+            )
+            .order_by(AgentPersona.name, AgentPersona.id)
+        )
+    ).all()
+    return [AgentPersonaOut.model_validate(row) for row in rows]
 
 
 @router.get("/mounts", response_model=list[StewardMountOut])
@@ -493,6 +763,11 @@ async def export_mount(
             status_code=status.HTTP_400_BAD_REQUEST, detail="仅 Hermes 或 Muse 挂载支持导出配置包"
         )
     persona = await db.get(AgentPersona, mount.persona_id)
+    if persona is None or persona.status != "active" or persona.deleted_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="绑定角色已停用或已删除，无法导出配置包",
+        )
     all_group_bindings = (
         await db.scalars(
             select(ChannelBinding)

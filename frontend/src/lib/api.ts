@@ -2,7 +2,7 @@ import type {
 AccessRequest, AgentScope, AgentTokenInfo, AiModelProvider, Asset, AuditEntry, Collection, Department, Drawer, DrawerGrant,
 EventDeliveryItem, LineageInfo, NotificationEndpoint, NotificationSubscriptionItem, NotificationSummary,
 PendingGovernanceData, PromoteCheckResult, SearchHit, User, UserGroup, WikiPageDetail, WikiPageSummary,
-AgentPersona, AgentPersonaCreate, ChannelBinding, ChannelBindingWrite, ChannelDeliveryLog, ChannelRuntimeStatus,
+AgentPersona, AgentPersonaCreate, AgentPersonaUpdate, ChannelBinding, ChannelBindingWrite, ChannelDeliveryLog, ChannelRuntimeStatus,
 ExternalIdentityLink, FeishuCommand, FeishuOAuthComplete, FeishuOAuthStart, FeishuResult, StewardExport,
 StewardMount, StewardMountWrite,
 } from "./types";
@@ -124,6 +124,8 @@ revokeAgentToken: (t: string, tokenId: string) => del<void>(t, `/agents/tokens/$
 listAgentActivity: (t: string) => get<AuditEntry[]>(t, "/agents/activity"),
 listAgentPersonas: (t: string) => get<AgentPersona[]>(t, "/stewards/personas"),
 createAgentPersona: (t: string, body: AgentPersonaCreate) => post<AgentPersona>(t, "/stewards/personas", body),
+updateAgentPersona: (t: string, id: string, body: AgentPersonaUpdate) => put<AgentPersona>(t, `/stewards/personas/${enc(id)}`, body),
+deleteAgentPersona: (t: string, id: string) => del<void>(t, `/stewards/personas/${enc(id)}`),
 listStewardMounts: (t: string) => get<StewardMount[]>(t, "/stewards/mounts"),
 manageFeishu: (t: string, id: string, body: FeishuCommand) =>
 post<FeishuResult>(t, `/stewards/mounts/${enc(id)}/feishu`, body),

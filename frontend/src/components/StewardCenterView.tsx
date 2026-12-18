@@ -29,6 +29,7 @@ import {
   cn,
 } from "@/components/ui";
 import type {
+  AgentPersona,
   ChannelBinding,
   Drawer,
   StewardMount,
@@ -40,10 +41,13 @@ import {
   drawerTypeLabel,
   formatHeartbeat,
   isExportableRuntime,
+  isPersonaDisabled,
   mountDisplayName,
+  mountPersonaWarning,
   mountScopeLabel,
   nextTabForKey,
   personaName,
+  personaStatusLabel,
   platformLabel,
   responderNames,
   rolePresetLabel,
@@ -259,6 +263,11 @@ export interface StewardCenterViewProps {
   personaDraft: PersonaDraft;
   onPersonaDraftChange: (draft: PersonaDraft) => void;
   onCreatePersona: (e: React.FormEvent) => void;
+  personaEditingId?: string | null;
+  onEditPersona?: (persona: AgentPersona) => void;
+  onCancelPersonaEdit?: () => void;
+  onTogglePersona?: (persona: AgentPersona) => void;
+  onRequestDeletePersona?: (persona: AgentPersona) => void;
   onOpenCreateMount: () => void;
   onOpenEditMount: (mount: StewardMount) => void;
   onFeishu: (mount: StewardMount) => void;
@@ -282,6 +291,11 @@ export function StewardCenterView({
   personaDraft,
   onPersonaDraftChange,
   onCreatePersona,
+  personaEditingId,
+  onEditPersona,
+  onCancelPersonaEdit,
+  onTogglePersona,
+  onRequestDeletePersona,
   onOpenCreateMount,
   onOpenEditMount,
   onFeishu,
@@ -294,6 +308,10 @@ export function StewardCenterView({
   runtimePanel,
 }: StewardCenterViewProps) {
   const { personas, tokens, scopes, mounts, bindings, drawers } = data;
+  const editingPersona = personaEditingId
+    ? personas.find((persona) => persona.id === personaEditingId) || null
+    : null;
+  const personaSaving = busy === "persona" || Boolean(editingPersona && busy === `persona-${editingPersona.id}`);
   return (
     <>
       <Card className="p-5">
@@ -344,9 +362,9 @@ export function StewardCenterView({
             <div className="f ic jb g2">
               <div>
                 <h3 className="f ic g2 f7 c9">
-                  <Users className="hx wx cb" /> 组织角色库
+                  <Users className="hx wx cb" /> Agent 角色工坊 · 组织角色库
                 </h3>
-                <p className="tx c5">仅展示 owner_scope=org_shared 的组织共享角色；个人角色不在本页管理。</p>
+                <p className="tx c5">仅展示 owner_scope=org_shared 的组织共享角色；支持预设/自定义角色登记、编辑、启停与软删除，停用或删除后绑定挂载立即 Fail-Closed。个人角色不在本页管理。</p>
               </div>
             </div>
             {personas.length === 0 ? (
@@ -355,22 +373,85 @@ export function StewardCenterView({
               </EmptyState>
             ) : (
               <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
-                {personas.map((persona) => (
-                  <div key={persona.id} className="r2 b b2 p-3">
-                    <div className="f fw ic g2">
-                      <span className="fm c9">{persona.name}</span>
-                      <Badge tone="indigo">{rolePresetLabel(persona.role_preset)}</Badge>
-                      <Badge tone="gray">org_shared</Badge>
+                {personas.map((persona) => {
+                  const disabled = isPersonaDisabled(persona);
+                  const toggleBusy = busy === `persona-toggle-${persona.id}`;
+                  return (
+                    <div key={persona.id} className={cn("r2 b b2 p-3", disabled && "opacity-70")}>
+                      <div className="f fw ic jb g2">
+                        <div className="f fw ic g2">
+                          <span className="fm c9">{persona.name}</span>
+                          <Badge tone={disabled ? "gray" : "green"}>
+                            {personaStatusLabel(persona.status)}
+                          </Badge>
+                          <Badge tone="indigo">{rolePresetLabel(persona.role_preset)}</Badge>
+                          <Badge tone="gray">org_shared</Badge>
+                        </div>
+                        <div className="f fw ic g1">
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            onClick={() => onEditPersona?.(persona)}
+                            disabled={busy !== null}
+                            title="编辑该组织角色"
+                          >
+                            编辑
+                          </Button>
+                          <Button
+                            variant={disabled ? "primary-soft" : "outline"}
+                            size="xs"
+                            loading={toggleBusy}
+                            onClick={() => onTogglePersona?.(persona)}
+                            disabled={busy !== null && !toggleBusy}
+                          >
+                            {disabled ? "启用" : "停用"}
+                          </Button>
+                          <Button
+                            variant="danger-outline"
+                            size="xs"
+                            icon={<Trash2 className="hy wy" />}
+                            onClick={() => onRequestDeletePersona?.(persona)}
+                            disabled={busy !== null}
+                          >
+                            删除
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="m1 tx c5">
+                        {persona.system_prompt ? persona.system_prompt : "未填写人设 Prompt"}
+                      </div>
+                      {disabled && (
+                        <p className="m1 tx text-amber-700">
+                          已停用：绑定该角色的挂载已 Fail-Closed；启用后恢复。可先启用再编辑。
+                        </p>
+                      )}
                     </div>
-                    <div className="m1 tx c5">
-                      {persona.system_prompt ? persona.system_prompt : "未填写人设 Prompt"}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
             <form onSubmit={onCreatePersona} className="mt-4 border-t b1 pt-4 space-y-3">
-              <h4 className="f6 c9">登记组织角色</h4>
+              <div className="f fw ic jb g2">
+                <div>
+                  <h4 className="f6 c9">{editingPersona ? "编辑组织角色" : "登记组织角色"}</h4>
+                  {editingPersona && (
+                    <p className="tx c5">
+                      正在编辑【{editingPersona.name}】：PUT 全量替换会保留未在本表单展示的模型、技能与抽屉等既有字段。
+                    </p>
+                  )}
+                </div>
+                {editingPersona && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={onCancelPersonaEdit}
+                    disabled={busy !== null}
+                  >
+                    取消编辑
+                  </Button>
+                )}
+              </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <Field label="角色名称">
                   <Input
@@ -379,7 +460,7 @@ export function StewardCenterView({
                     onChange={(e) => onPersonaDraftChange({ ...personaDraft, name: e.target.value })}
                     placeholder="例如：产品经理"
                     maxLength={120}
-                    disabled={busy === "persona"}
+                    disabled={busy !== null}
                   />
                 </Field>
                 <Field label="角色预设 role_preset">
@@ -389,7 +470,7 @@ export function StewardCenterView({
                     onChange={(e) =>
                       onPersonaDraftChange({ ...personaDraft, role_preset: e.target.value as PersonaDraft["role_preset"] })
                     }
-                    disabled={busy === "persona"}
+                    disabled={busy !== null}
                   >
                     {ROLE_PRESET_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
@@ -405,12 +486,17 @@ export function StewardCenterView({
                     value={personaDraft.system_prompt}
                     onChange={(e) => onPersonaDraftChange({ ...personaDraft, system_prompt: e.target.value })}
                     placeholder="描述该角色的职责与人设"
-                    disabled={busy === "persona"}
+                    disabled={busy !== null}
                   />
                 </Field>
               </div>
-              <Button type="submit" variant="dark" loading={busy === "persona"}>
-                登记组织角色
+              <Button
+                type="submit"
+                variant="dark"
+                loading={personaSaving}
+                disabled={busy !== null && !personaSaving}
+              >
+                {editingPersona ? "保存角色修改" : "登记组织角色"}
               </Button>
             </form>
           </Card>
@@ -438,6 +524,7 @@ export function StewardCenterView({
                 {mounts.map((mount) => {
                   const exportable = isExportableRuntime(mount.runtime_type);
                   const exportBusy = busy === `export-${mount.id}`;
+                  const personaWarning = mountPersonaWarning(personas, mount.persona_id);
                   return (
                     <div key={mount.id} className="r3 b b2 p-4">
                       <div className="f fw ic jb g2">
@@ -490,6 +577,12 @@ export function StewardCenterView({
                       </div>
                       <div className="m2 f fw ic gap-x-2 gap-y-1 tx c6">
                         <span>绑定角色：{personaName(personas, mount.persona_id)}</span>
+                        {personaWarning === "disabled" && (
+                          <Badge tone="red">角色已停用 · 挂载 Fail-Closed</Badge>
+                        )}
+                        {personaWarning === "unknown" && (
+                          <Badge tone="red">未知角色 · 挂载 Fail-Closed</Badge>
+                        )}
                         <span>·</span>
                         <span>专用 Token：{tokenName(tokens, mount.service_agent_token_id)}（不展示密钥）</span>
                         <span>·</span>

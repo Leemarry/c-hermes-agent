@@ -63,6 +63,137 @@ async def delegate(client, setup, *grants):
     assert response.status_code == 200, response.text
 
 
+def _persona_update_body(persona, **overrides):
+    body = {
+        "name": persona.name,
+        "avatar": persona.avatar,
+        "role_preset": persona.role_preset,
+        "system_prompt": persona.system_prompt,
+        "bound_skill_ids_json": list(persona.bound_skill_ids_json or []),
+        "preferred_model_id": (
+            str(persona.preferred_model_id) if persona.preferred_model_id else None
+        ),
+        "default_drawer_ids_json": list(persona.default_drawer_ids_json or []),
+        "allowed_extension_slots_json": list(persona.allowed_extension_slots_json or []),
+        "status": persona.status,
+    }
+    body.update(overrides)
+    return body
+
+
+async def test_mounted_persona_authorized_read_and_immediate_fail_closed(
+    client, setup_mount, db_session_factory
+):
+    s = await setup_mount()
+    admin_web = auth_headers(s.web)
+    agent = auth_headers(s.token)
+    authorized = await client.get("/api/v1/stewards/personas/authorized", headers=agent)
+    assert authorized.status_code == 200, authorized.text
+    assert [(p["id"], p["status"]) for p in authorized.json()] == [
+        (str(s.persona.id), "active")
+    ]
+    denied_write = await client.post(
+        "/api/v1/stewards/personas",
+        headers=agent,
+        json={"name": "越权", "owner_scope": "org_shared"},
+    )
+    assert denied_write.status_code == 403
+    assert "受限" in denied_write.json()["detail"]
+    assert (
+        await client.put(
+            f"/api/v1/stewards/personas/{s.persona.id}",
+            headers=agent,
+            json=_persona_update_body(s.persona),
+        )
+    ).status_code == 403
+    assert (
+        await client.delete(f"/api/v1/stewards/personas/{s.persona.id}", headers=agent)
+    ).status_code == 403
+
+    baseline = await call(client, s.token, "steward_resolve_context", s.ctx)
+    assert baseline["mode"] == "group_mode"
+    export_before = await client.post(
+        f"/api/v1/stewards/mounts/{s.mount.id}/export", headers=admin_web
+    )
+    assert export_before.status_code == 200, export_before.text
+
+    # Web disables the bound org persona -> every mounted path fails on the next call.
+    disabled = await client.put(
+        f"/api/v1/stewards/personas/{s.persona.id}",
+        headers=admin_web,
+        json=_persona_update_body(s.persona, status="disabled"),
+    )
+    assert disabled.status_code == 200, disabled.text
+    await call(client, s.token, "steward_resolve_context", s.ctx, denied=True)
+    assert (
+        await client.get("/api/v1/stewards/personas/authorized", headers=agent)
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/api/v1/stewards/mounts/{s.mount.id}/export", headers=admin_web
+        )
+    ).status_code == 403
+
+    # Re-enabling restores access immediately.
+    active = await client.put(
+        f"/api/v1/stewards/personas/{s.persona.id}",
+        headers=admin_web,
+        json=_persona_update_body(s.persona, status="active"),
+    )
+    assert active.status_code == 200
+    assert (await call(client, s.token, "steward_resolve_context", s.ctx))["mode"] == "group_mode"
+    assert (
+        await client.get("/api/v1/stewards/personas/authorized", headers=agent)
+    ).json()[0]["id"] == str(s.persona.id)
+
+    # Soft delete is also immediate Fail-Closed; the mount row itself stays for audit.
+    deleted = await client.delete(
+        f"/api/v1/stewards/personas/{s.persona.id}", headers=admin_web
+    )
+    assert deleted.status_code == 204
+    await call(client, s.token, "steward_resolve_context", s.ctx, denied=True)
+    assert (
+        await client.get("/api/v1/stewards/personas/authorized", headers=agent)
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/api/v1/stewards/mounts/{s.mount.id}/export", headers=admin_web
+        )
+    ).status_code == 403
+    async with db_session_factory() as db:
+        mount = await db.get(StewardMount, s.mount.id)
+        persona = await db.get(AgentPersona, s.persona.id)
+        assert mount is not None and mount.status == "active"
+        assert persona is not None and persona.deleted_at is not None
+
+    # Personal hosted mount: owner's own Web session disables it; mounted agent fails closed.
+    personal = await setup_mount("user_personal_hosted", username="zhangsan")
+    zhang_web = auth_headers(personal.web)
+    assert (await call(client, personal.token, "steward_resolve_context", personal.ctx))[
+        "mode"
+    ] == "personal_hosted_mode"
+    personal_agent = auth_headers(personal.token)
+    assert (
+        await client.get("/api/v1/stewards/personas/authorized", headers=personal_agent)
+    ).json()[0]["id"] == str(personal.persona.id)
+    disabled_personal = await client.put(
+        f"/api/v1/stewards/personas/mine/{personal.persona.id}",
+        headers=zhang_web,
+        json=_persona_update_body(personal.persona, status="disabled"),
+    )
+    assert disabled_personal.status_code == 200, disabled_personal.text
+    await call(client, personal.token, "steward_resolve_context", personal.ctx, denied=True)
+    assert (
+        await client.get("/api/v1/stewards/personas/authorized", headers=personal_agent)
+    ).status_code == 403
+    other_agent = await setup_mount()
+    assert (
+        await client.get(
+            "/api/v1/stewards/personas/authorized", headers=auth_headers(other_agent.token)
+        )
+    ).json()[0]["id"] == str(other_agent.persona.id)
+
+
 @pytest.fixture
 async def setup_mount(client, db_session_factory):
     async def create(scope="org_group", *, username="admin", consent=True):

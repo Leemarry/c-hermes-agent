@@ -17,6 +17,7 @@ import {
   api,
 } from "@/lib/api";
 import type {
+  AgentPersona,
   ChannelBinding,
   StewardMount,
 } from "@/lib/types";
@@ -25,11 +26,12 @@ import {
   createDefaultBindingDraft,
   createDefaultMountDraft,
   createDefaultPersonaDraft,
-  createPersonaAndReload,
+  deletePersonaAndReload,
   disableBindingAndReload,
   disableMountAndReload,
   draftFromBinding,
   draftFromMount,
+  draftFromPersona,
   emptyStewardData,
   feishuBindingEditor,
   exportMountPackage,
@@ -37,6 +39,8 @@ import {
   mountTokenOptions,
   saveBindingAndReload,
   saveMountAndReload,
+  savePersonaAndReload,
+  togglePersonaAndReload,
   triggerBrowserDownload,
   type BindingDraft,
   type CenterTab,
@@ -72,10 +76,11 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
   const [tab, setTab] = useState<CenterTab>("roles_mounts");
   const [busy, setBusy] = useState<string | null>(null);
   const [personaDraft, setPersonaDraft] = useState<PersonaDraft>(() => createDefaultPersonaDraft());
+  const [editingPersona, setEditingPersona] = useState<AgentPersona | null>(null);
   const [mountEditor, setMountEditor] = useState<{ editingId: string | null; draft: MountDraft } | null>(null);
   const [bindingEditor, setBindingEditor] = useState<{ editingId: string | null; draft: BindingDraft } | null>(null);
   const [confirmDisable, setConfirmDisable] = useState<{
-    kind: "mount" | "binding";
+    kind: "mount" | "binding" | "persona";
     id: string;
     name: string;
   } | null>(null);
@@ -205,14 +210,50 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
 
   const handleCreatePersona = (e: React.FormEvent) => {
     e.preventDefault();
+    const editing = editingPersona;
+    const key = editing ? `persona-${editing.id}` : "persona";
     void runMutation(
-      "persona",
-      () => createPersonaAndReload(api, token, personaDraft, currentUserId),
+      key,
+      () => savePersonaAndReload(api, token, personaDraft, editing, currentUserId),
       () => {
+        setEditingPersona(null);
         setPersonaDraft(createDefaultPersonaDraft());
-        toast.success("已登记组织共享角色");
+        toast.success(editing ? "已保存组织角色修改" : "已登记组织共享角色");
       }
     );
+  };
+
+  const handleEditPersona = (persona: AgentPersona) => {
+    if (busy) return;
+    setEditingPersona(persona);
+    setPersonaDraft(draftFromPersona(persona));
+  };
+
+  const handleCancelPersonaEdit = () => {
+    if (busy) return;
+    setEditingPersona(null);
+    setPersonaDraft(createDefaultPersonaDraft());
+  };
+
+  const handleTogglePersona = (persona: AgentPersona) => {
+    if (busy) return;
+    const wasDisabled = persona.status === "disabled";
+    void runMutation(
+      `persona-toggle-${persona.id}`,
+      () => togglePersonaAndReload(api, token, persona, currentUserId),
+      () => {
+        if (editingPersona?.id === persona.id) {
+          setEditingPersona(null);
+          setPersonaDraft(createDefaultPersonaDraft());
+        }
+        toast.success(wasDisabled ? `已启用组织角色【${persona.name}】` : `已停用组织角色【${persona.name}】`);
+      }
+    );
+  };
+
+  const handleRequestDeletePersona = (persona: AgentPersona) => {
+    if (busy) return;
+    setConfirmDisable({ kind: "persona", id: persona.id, name: persona.name });
   };
 
   const openCreateMount = () => {
@@ -321,11 +362,21 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
       () =>
         target.kind === "mount"
           ? disableMountAndReload(api, token, target.id, currentUserId)
-          : disableBindingAndReload(api, token, target.id, currentUserId),
+          : target.kind === "binding"
+            ? disableBindingAndReload(api, token, target.id, currentUserId)
+            : deletePersonaAndReload(api, token, target.id, currentUserId),
       () => {
         setConfirmDisable(null);
+        if (target.kind === "persona" && editingPersona?.id === target.id) {
+          setEditingPersona(null);
+          setPersonaDraft(createDefaultPersonaDraft());
+        }
         toast.success(
-          target.kind === "mount" ? `已停用管家挂载【${target.name}】` : `已停用群绑定【${target.name}】`
+          target.kind === "mount"
+            ? `已停用管家挂载【${target.name}】`
+            : target.kind === "binding"
+              ? `已停用群绑定【${target.name}】`
+              : `已删除组织角色【${target.name}】`
         );
       }
     );
@@ -352,6 +403,11 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
         personaDraft={personaDraft}
         onPersonaDraftChange={setPersonaDraft}
         onCreatePersona={handleCreatePersona}
+        personaEditingId={editingPersona?.id ?? null}
+        onEditPersona={handleEditPersona}
+        onCancelPersonaEdit={handleCancelPersonaEdit}
+        onTogglePersona={handleTogglePersona}
+        onRequestDeletePersona={handleRequestDeletePersona}
         onOpenCreateMount={openCreateMount}
         onOpenEditMount={openEditMount}
         onFeishu={setFeishuMount}
@@ -419,7 +475,7 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
       )}
       {confirmDisable && (
         <Modal
-          label="确认停用"
+          label={confirmDisable.kind === "persona" ? "确认删除角色" : "确认停用"}
           className="max-w-sm r4 bw p-6"
           onClose={() => {
             if (!busy) setConfirmDisable(null);
@@ -430,11 +486,17 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
               <Trash2 className="h-5 w-5" />
             </div>
             <div>
-              <h4 className="f7 c9">停用【{confirmDisable.name}】？</h4>
+              <h4 className="f7 c9">
+                {confirmDisable.kind === "persona"
+                  ? `删除角色【${confirmDisable.name}】？`
+                  : `停用【${confirmDisable.name}】？`}
+              </h4>
               <p className="m1 tx lr c5">
                 {confirmDisable.kind === "mount"
                   ? "停用后该管家挂载立即失效，其专用 Token 的挂载调用会被拒绝；群绑定关系保留。"
-                  : "停用后该群通道立即停止响应与播报；白名单与角色配置保留，可稍后编辑重新启用。"}
+                  : confirmDisable.kind === "binding"
+                    ? "停用后该群通道立即停止响应与播报；白名单与角色配置保留，可稍后编辑重新启用。"
+                    : "删除后该角色立即软删除并从角色库移除，已绑定挂载立即 Fail-Closed（MCP、事件流、投递与导出全部拒绝）；历史审计记录保留。"}
               </p>
             </div>
           </div>
@@ -447,7 +509,7 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
               loading={busy === `disable-${confirmDisable.kind}-${confirmDisable.id}`}
               onClick={() => void confirmDisableAction()}
             >
-              确认停用
+              {confirmDisable.kind === "persona" ? "确认删除" : "确认停用"}
             </Button>
           </div>
         </Modal>

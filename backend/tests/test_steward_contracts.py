@@ -15,9 +15,13 @@ from app.db.base import Base
 from app.schemas import DelegationUpdateBatch
 from app.schemas.steward import (
     AgentPersonaCreate,
+    AgentPersonaOut,
+    AgentPersonaUpdate,
     ChannelBindingWrite,
     DrawerRecentDigestIn,
     ExternalIdentityLinkCreate,
+    PersonalPersonaCreate,
+    PersonalPersonaUpdate,
     StewardMountWrite,
     StewardResolveContextIn,
 )
@@ -73,6 +77,37 @@ def test_contract_defaults_and_invalid_combinations():
         with pytest.raises(ValidationError):
             model.model_validate(body)
 
+    update = AgentPersonaUpdate(name=" 角色A ", status="disabled")
+    assert update.name == "角色A" and update.status == "disabled"
+    personal = PersonalPersonaCreate(name="我的角色", role_preset="custom")
+    assert personal.name == "我的角色" and personal.role_preset == "custom"
+    assert PersonalPersonaUpdate(name="我的角色", status="active").status == "active"
+    for model, body in [
+        (AgentPersonaUpdate, {"name": "缺状态"}),
+        (AgentPersonaUpdate, {"name": "非法状态", "status": "deleted"}),
+        (AgentPersonaUpdate, {"name": "伪造属主", "status": "active", "owner_user_id": str(uuid4())}),
+        (AgentPersonaUpdate, {"name": "伪造范围", "status": "active", "owner_scope": "org_shared"}),
+        (AgentPersonaUpdate, {"name": "伪造ID", "status": "active", "id": str(uuid4())}),
+        (PersonalPersonaCreate, {"name": "伪造属主", "owner_user_id": str(uuid4())}),
+        (PersonalPersonaCreate, {"name": "写入状态", "status": "disabled"}),
+        (PersonalPersonaUpdate, {"name": "缺状态"}),
+        (PersonalPersonaUpdate, {"name": "非法", "status": "active", "owner_scope": "user_personal"}),
+    ]:
+        with pytest.raises(ValidationError):
+            model.model_validate(body)
+    out = AgentPersonaOut.model_validate(
+        {"id": str(uuid4()), "name": "默认活跃", "owner_scope": "org_shared"}
+    )
+    assert out.status == "active"
+    disabled_out = AgentPersonaOut.model_validate(
+        {"id": str(uuid4()), "name": "停用", "owner_scope": "org_shared", "status": "disabled"}
+    )
+    assert disabled_out.status == "disabled"
+    with pytest.raises(ValidationError):
+        AgentPersonaOut.model_validate(
+            {"id": str(uuid4()), "name": "坏状态", "owner_scope": "org_shared", "status": "x"}
+        )
+
 
 async def test_steward_migration_round_trip_and_append_only(db_session_factory):
     # Exercise actual migration DDL in a transaction-local schema, independent of create_all.
@@ -80,16 +115,43 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
         cfg = Config()
         cfg.set_main_option("script_location", str(Path(__file__).parents[1] / "alembic"))
         scripts = ScriptDirectory.from_config(cfg)
-        revision = scripts.get_revision("0005_steward_mounts")
+        revision = scripts.get_revision("0007_persona_lifecycle")
+        steps = list(reversed(list(scripts.walk_revisions(head=revision.revision))))
         conn.execute(text("CREATE SCHEMA test_steward_ddl"))
         conn.execute(text("SET LOCAL search_path TO test_steward_ddl, public"))
-        tables = {"agent_personas", "steward_mounts", "external_identity_links", "channel_bindings"}
+        tables = {
+            "agent_personas",
+            "steward_mounts",
+            "external_identity_links",
+            "channel_bindings",
+            "channel_delivery_logs",
+            "external_identity_auth_sessions",
+        }
+
+        def persona_columns():
+            return {
+                c["name"]: c
+                for c in inspect(conn).get_columns("agent_personas", schema="test_steward_ddl")
+            }
+
+        def persona_constraints():
+            return {
+                c["name"]
+                for c in inspect(conn).get_check_constraints(
+                    "agent_personas", schema="test_steward_ddl"
+                )
+            }
+
         with Operations.context(MigrationContext.configure(conn)):
-            for step in reversed(list(scripts.walk_revisions(head=revision.revision))):
+            for step in steps:
                 step.module.upgrade()
             for table in tables:
                 cols = inspect(conn).get_columns(table, schema="test_steward_ddl")
                 assert {c["name"] for c in cols} == set(Base.metadata.tables[table].columns.keys())
+            cols = persona_columns()
+            assert cols["status"]["nullable"] is False
+            assert cols["deleted_at"]["nullable"] is True
+            assert "ck_persona_status" in persona_constraints()
             for sql in [
                 "DELETE FROM audit_logs",
                 "UPDATE audit_logs SET result='x'",
@@ -115,10 +177,24 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
                 SELECT gen_random_uuid(),'test','org_group','hermes',p.id,t.id
                 FROM agent_personas p, agent_tokens t""")
             )
+            assert conn.execute(
+                text("SELECT status, deleted_at FROM agent_personas")
+            ).one() == ("active", None)
             revision.module.downgrade()
+            cols = persona_columns()
+            assert "status" not in cols and "deleted_at" not in cols
+            assert "ck_persona_status" not in persona_constraints()
+            revision.module.upgrade()
+            cols = persona_columns()
+            assert "status" in cols and "deleted_at" in cols
+            assert "ck_persona_status" in persona_constraints()
+            assert conn.scalar(text("SELECT status FROM agent_personas")) == "active"
+            for step in reversed(steps):
+                step.module.downgrade()
             assert not tables.intersection(inspect(conn).get_table_names(schema="test_steward_ddl"))
             assert conn.scalar(text("SELECT is_active FROM agent_tokens")) is False
-            revision.module.upgrade()
+            for step in steps:
+                step.module.upgrade()
 
     async with db_session_factory() as db:
         await (await db.connection()).run_sync(check)

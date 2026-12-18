@@ -146,6 +146,8 @@ async def resolve_steward_context(
             .where(
                 StewardMount.id == request.target_mount_id,
                 StewardMount.status == "active",
+                AgentPersona.status == "active",
+                AgentPersona.deleted_at.is_(None),
                 AgentToken.id == principal.agent_token.id,
                 AgentToken.is_active.is_(True),
                 or_(AgentToken.expires_at.is_(None), AgentToken.expires_at > now),
