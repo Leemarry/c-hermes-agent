@@ -61,6 +61,9 @@ def test_plugin_package_files_and_metadata(bridge_module):
     cron = (PLUGIN_DIR / "cron-presets.yaml").read_text(encoding="utf-8")
     assert "drawer_recent_digest" in cron and "pending_approvals_list" in cron
     assert "primary_broadcaster" in cron
+    pending_block = cron.split("pending-approvals-reminder", 1)[1]
+    assert "dm_mode" in pending_block and "personal_hosted_mode" in pending_block
+    assert "org_group" in pending_block and "不可用" in pending_block
     skill = (PLUGIN_DIR / "SKILL.md").read_text(encoding="utf-8")
     assert "_meta.steward" in skill and "steward_resolve_context" in skill
     assert "DRAWER_AGENT_TOKEN" in skill
@@ -79,8 +82,11 @@ def test_compose_has_default_disabled_hermes_bot_profile():
     assert "DRAWER_AGENT_TOKEN" in compose
     assert "event_bridge.py" in compose
     assert "dh_ag_" not in compose
-    assert "${DRAWER_AGENT_TOKEN:?" in compose
-    assert "${STEWARD_CONTEXT_JSON:?" in compose
+    assert "${DRAWER_AGENT_TOKEN:-}" in compose
+    assert "${STEWARD_CONTEXT_JSON:-}" in compose
+    assert "${DRAWER_AGENT_TOKEN:?" not in compose
+    assert "${STEWARD_CONTEXT_JSON:?" not in compose
+    assert 'restart: "on-failure:3"' in compose
 
 
 def test_extract_context_only_accepts_four_trusted_fields(bridge_module):

@@ -25,9 +25,12 @@ presets:
     audience: primary_broadcaster
     instructions: "汇总当日新增与升版变更，突出高风险或待确认事项。"
   - id: pending-approvals-reminder
-    title: "待审批催办"
+    title: "待审批催办（仅 dm_mode / personal_hosted_mode）"
+    # 仅限 dm_mode / personal_hosted_mode 使用；org_group 群聊不可用（群聊禁止审批）。
+    allowed_modes: [dm_mode, personal_hosted_mode]
+    unavailable_modes: [org_group]
     schedule: "30 10 * * 1-5"
     tool: pending_approvals_list
     arguments: {}
     audience: primary_broadcaster
-    instructions: "汇总当前有权限处理的加入申请、公共库内容审核与 Wiki 候选修订，提醒负责人到 Web 或授权私聊处理。"
+    instructions: "仅限 dm_mode / personal_hosted_mode 使用（org_group 群聊不可用）：汇总当前有权限处理的加入申请、公共库内容审核与 Wiki 候选修订，提醒负责人到 Web 或授权私聊处理。"
