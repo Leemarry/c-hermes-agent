@@ -1,0 +1,33 @@
+# 管家定时简报与待办催办预设（hermes-drawer-hub）
+# 使用约束：
+#   1. 仅通道唯一主播报者（primary broadcaster）可执行实时播报与定时简报。
+#   2. 每个任务先调用 steward_resolve_context，后续 tools/call 在 params._meta.steward 原样带回四字段上下文。
+#   3. 审批类待办只汇总催办，未经本人明确确认不得自动审批。
+#   4. 凭证只从环境变量 DRAWER_AGENT_TOKEN 读取，禁止写入本文件、日志或 URL。
+timezone: "Asia/Shanghai"
+presets:
+  - id: morning-digest
+    title: "每日早报"
+    schedule: "0 9 * * 1-5"
+    tool: drawer_recent_digest
+    arguments:
+      since_hours: 24
+      include_diff: true
+    audience: primary_broadcaster
+    instructions: "汇总近 24 小时绑定抽屉内的新增/升版文件、识图/OCR 摘要与 Wiki 更新，用人话播报到绑定群。"
+  - id: evening-digest
+    title: "每日晚报"
+    schedule: "0 18 * * 1-5"
+    tool: drawer_recent_digest
+    arguments:
+      since_hours: 8
+      include_diff: true
+    audience: primary_broadcaster
+    instructions: "汇总当日新增与升版变更，突出高风险或待确认事项。"
+  - id: pending-approvals-reminder
+    title: "待审批催办"
+    schedule: "30 10 * * 1-5"
+    tool: pending_approvals_list
+    arguments: {}
+    audience: primary_broadcaster
+    instructions: "汇总当前有权限处理的加入申请、公共库内容审核与 Wiki 候选修订，提醒负责人到 Web 或授权私聊处理。"
