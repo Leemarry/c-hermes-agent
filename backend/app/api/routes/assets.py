@@ -1,0 +1,1132 @@
+import difflib
+import json
+import mimetypes
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import PurePosixPath
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import Response
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_principal
+from app.db.session import get_db
+from app.models.asset import AssetNode, AssetShare, AssetVersion, Collection, OriginRecord, PromotionRequest
+from app.models.drawer import Drawer
+from app.models.org import User
+from app.models.wiki_and_ai import DocumentChunk, WikiCitation, WikiPage
+from app.schemas import AssetOut, AssetPromoteRequest, AssetShareCreate, AssetUpdateRequest, AssetVersionOut, LineageOut
+from app.services.audit_service import record_audit
+from app.services.event_service import publish_event, resolve_related_recipients
+from app.services.permission_service import (
+    AuthPrincipal,
+    require_agent_delegation,
+    resolve_asset_access,
+    resolve_collection_access,
+    resolve_drawer_access,
+)
+from app.services.pipeline_service import enqueue_ingest_job
+from app.services.quota_service import consume_quota
+from app.services.storage_service import read_object_bytes, store_asset_blob
+
+router = APIRouter(tags=["Assets"])
+
+
+def _compute_text_diff(old_bytes: bytes | None, new_bytes: bytes, mime_type: str) -> tuple[str, str]:
+    if old_bytes is None:
+        return "初始上传版本", ""
+    is_text = mime_type.startswith("text/") or mime_type in ("application/json", "application/xml")
+    if not is_text or len(new_bytes) > 512_000 or len(old_bytes) > 512_000:
+        delta = len(new_bytes) - len(old_bytes)
+        sign = "+" if delta >= 0 else ""
+        return f"二进制/富文档更新（体积变化 {sign}{delta} 字节）", ""
+    try:
+        old_lines = old_bytes.decode("utf-8").splitlines()
+        new_lines = new_bytes.decode("utf-8").splitlines()
+        diff = "\n".join(difflib.unified_diff(old_lines, new_lines, fromfile="prev", tofile="curr", lineterm=""))
+        added = sum(1 for ln in diff.splitlines() if ln.startswith("+") and not ln.startswith("+++"))
+        removed = sum(1 for ln in diff.splitlines() if ln.startswith("-") and not ln.startswith("---"))
+        return f"文本变更：+{added} 行 / -{removed} 行", diff[:16_000]
+    except Exception:
+        return "内容已更新", ""
+
+
+async def _serialize_asset(
+    db: AsyncSession,
+    node: AssetNode,
+    version: AssetVersion,
+    can_download: bool,
+    creator_name: str | None = None,
+    related_wiki_refs: list[dict] | None = None,
+) -> AssetOut:
+    if creator_name is None:
+        creator = (await db.execute(select(User).where(User.id == node.created_by))).scalar_one_or_none()
+        creator_name = creator.display_name if creator else "Unknown"
+    return AssetOut(
+        id=node.id,
+        drawer_id=node.drawer_id,
+        collection_id=node.collection_id,
+        origin_id=node.origin_id,
+        parent_asset_id=node.parent_asset_id,
+        derivation_type=node.derivation_type,
+        title=node.title,
+        mime_type=node.mime_type,
+        current_version_num=node.current_version_num,
+        size_bytes=version.size_bytes,
+        tags_json=list(node.tags_json or []),
+        extracted_metadata_json=dict(node.extracted_metadata_json or {}),
+        related_wiki_refs=related_wiki_refs if related_wiki_refs is not None else [],
+        publish_status=node.publish_status,
+        has_thumbnail=bool(version.thumbnail_object_key),
+        can_download=can_download,
+        created_by=node.created_by,
+        creator_name=creator_name,
+        created_at=node.created_at,
+        updated_at=node.updated_at,
+    )
+
+
+async def _fetch_related_wiki_refs(
+    db: AsyncSession,
+    *,
+    user: User,
+    current_drawer_id: uuid.UUID,
+    origin_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, list[dict]]:
+    """Batch-resolve ACL-verified Wiki pages across drawers that cite the given origin_ids."""
+    if not origin_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(WikiCitation.origin_id, WikiPage, Drawer)
+            .join(WikiPage, WikiPage.id == WikiCitation.wiki_page_id)
+            .join(Drawer, Drawer.id == WikiPage.drawer_id)
+            .where(
+                WikiCitation.origin_id.in_(origin_ids),
+                WikiPage.page_type.notin_(["index", "log"]),
+                Drawer.status == "active",
+            )
+        )
+    ).all()
+    if not rows:
+        return {}
+
+    acl_cache: dict[tuple[uuid.UUID, uuid.UUID | None], bool] = {}
+    seen_pairs: set[tuple[uuid.UUID, uuid.UUID]] = set()
+    refs_map: dict[uuid.UUID, list[dict]] = {}
+
+    for orig_id, w_page, w_drawer in rows:
+        pair = (orig_id, w_page.id)
+        if pair in seen_pairs:
+            continue
+        cache_key = (w_drawer.id, w_page.collection_id)
+        if cache_key not in acl_cache:
+            acc = await resolve_collection_access(db, user, w_drawer, w_page.collection_id)
+            acl_cache[cache_key] = acc.allows("view_meta")
+        if not acl_cache[cache_key]:
+            continue
+        seen_pairs.add(pair)
+        refs_map.setdefault(orig_id, []).append(
+            {
+                "wiki_page_id": str(w_page.id),
+                "title": w_page.title,
+                "slug": w_page.slug,
+                "drawer_id": str(w_drawer.id),
+                "drawer_name": w_drawer.name,
+                "is_same_drawer": w_drawer.id == current_drawer_id,
+            }
+        )
+
+    for items in refs_map.values():
+        items.sort(key=lambda x: (0 if x["is_same_drawer"] else 1, x["drawer_name"]))
+    return refs_map
+
+
+@router.get("/drawers/{drawer_id}/assets", response_model=list[AssetOut])
+async def list_drawer_assets(
+    drawer_id: uuid.UUID,
+    collection_id: uuid.UUID | None = Query(default=None),
+    q: str | None = Query(default=None),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == drawer_id, Drawer.status == "active"))).scalar_one_or_none()
+    if drawer is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="抽屉不存在")
+
+    await require_agent_delegation(
+        db, principal, scope_key="file:read", action="asset.list", target_type="drawer", drawer_id=drawer_id
+    )
+    drawer_acc = await resolve_drawer_access(db, principal.user, drawer)
+    if not drawer_acc.allows("view_meta"):
+        cols = (await db.execute(select(Collection).where(Collection.drawer_id == drawer_id))).scalars().all()
+        has_any_col = False
+        for c in cols:
+            if (await resolve_collection_access(db, principal.user, drawer, c.id)).allows("view_meta"):
+                has_any_col = True
+                break
+        if not has_any_col:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权访问此抽屉资产")
+
+    stmt = select(AssetNode).where(AssetNode.drawer_id == drawer_id, AssetNode.is_deleted.is_(False))
+    if collection_id is not None:
+        stmt = stmt.where(AssetNode.collection_id == collection_id)
+    if q:
+        stmt = stmt.where(AssetNode.title.ilike(f"%{q}%"))
+    nodes = (await db.execute(stmt.order_by(AssetNode.updated_at.desc()))).scalars().all()
+
+    visible_nodes: list[tuple[AssetNode, bool]] = []
+    for node in nodes:
+        acc = await resolve_asset_access(db, principal.user, drawer, node)
+        if acc.allows("view_meta"):
+            visible_nodes.append((node, acc.allows("download")))
+
+    ver_ids = [n.current_version_id for n, _ in visible_nodes if n.current_version_id is not None]
+    creator_ids = list({n.created_by for n, _ in visible_nodes})
+    origin_ids = list({n.origin_id for n, _ in visible_nodes})
+    ver_map: dict[uuid.UUID, AssetVersion] = {}
+    creator_map: dict[uuid.UUID, str] = {}
+    if ver_ids:
+        vers = (await db.execute(select(AssetVersion).where(AssetVersion.id.in_(ver_ids)))).scalars().all()
+        ver_map = {v.id: v for v in vers}
+    if creator_ids:
+        creators = (await db.execute(select(User).where(User.id.in_(creator_ids)))).scalars().all()
+        creator_map = {u.id: u.display_name for u in creators}
+    wiki_refs_map = await _fetch_related_wiki_refs(
+        db, user=principal.user, current_drawer_id=drawer_id, origin_ids=origin_ids
+    )
+
+    out: list[AssetOut] = []
+    for node, can_dl in visible_nodes:
+        if node.current_version_id is None:
+            continue
+        version = ver_map.get(node.current_version_id)
+        if version is None:
+            continue
+        out.append(
+            await _serialize_asset(
+                db,
+                node,
+                version,
+                can_dl,
+                creator_name=creator_map.get(node.created_by, "Unknown"),
+                related_wiki_refs=wiki_refs_map.get(node.origin_id, []),
+            )
+        )
+    return out
+
+
+@router.post("/drawers/{drawer_id}/assets", response_model=AssetOut, status_code=status.HTTP_201_CREATED)
+async def upload_asset(
+    drawer_id: uuid.UUID,
+    file: UploadFile = File(...),
+    collection_id: uuid.UUID | None = Form(default=None),
+    tags_json: str = Form(default="[]"),
+    commit_message: str = Form(default="上传新文件"),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == drawer_id, Drawer.status == "active"))).scalar_one_or_none()
+    if drawer is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="抽屉不存在")
+
+    acc = await resolve_collection_access(db, principal.user, drawer, collection_id)
+    if not acc.allows("upload"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权向该抽屉或分类上传文件")
+
+    scope_key = "file:submit_public" if drawer.drawer_type in ("company_public", "department") else "file:upload_personal"
+    ag_grant = await require_agent_delegation(
+        db, principal, scope_key=scope_key, action="asset.upload", target_type="drawer", drawer_id=drawer_id
+    )
+
+    if collection_id:
+        col = (
+            await db.execute(select(Collection).where(Collection.id == collection_id, Collection.drawer_id == drawer_id))
+        ).scalar_one_or_none()
+        if col is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标子分类不存在")
+
+    raw_bytes = await file.read()
+    size_bytes = len(raw_bytes)
+    filename = file.filename or "untitled.bin"
+    mime_type = file.content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+
+    try:
+        tags = json.loads(tags_json) if tags_json else []
+        if not isinstance(tags, list):
+            tags = []
+    except Exception:
+        tags = []
+
+    await consume_quota(db, quota_pool_id=drawer.quota_pool_id, size_bytes=size_bytes)
+    sha256, object_key, thumb_key = await store_asset_blob(raw_bytes, mime_type)
+
+    origin = OriginRecord(
+        origin_uploader_id=principal.user.id,
+        origin_drawer_id=drawer.id,
+        origin_filename=filename,
+        origin_sha256=sha256,
+        origin_channel=principal.auth_mode,
+        origin_agent_id=principal.agent_token.id if principal.agent_token else None,
+    )
+    db.add(origin)
+    await db.flush()
+
+    pub_status = "pending_stage1" if drawer.publish_policy == "pre_audit" else "published"
+    node = AssetNode(
+        drawer_id=drawer.id,
+        collection_id=collection_id,
+        origin_id=origin.id,
+        parent_asset_id=None,
+        derivation_type="original",
+        title=filename,
+        mime_type=mime_type,
+        current_version_num=1,
+        tags_json=[str(t) for t in tags],
+        publish_status=pub_status,
+        created_by=principal.user.id,
+    )
+    db.add(node)
+    await db.flush()
+
+    version = AssetVersion(
+        asset_id=node.id,
+        version_num=1,
+        blob_sha256=sha256,
+        minio_object_key=object_key,
+        thumbnail_object_key=thumb_key,
+        size_bytes=size_bytes,
+        editor_user_id=principal.user.id,
+        via_agent_id=principal.agent_token.id if principal.agent_token else None,
+        commit_message=commit_message,
+        diff_summary="初始上传版本",
+    )
+    db.add(version)
+    await db.flush()
+    node.current_version_id = version.id
+
+    await record_audit(
+        db,
+        action="asset.upload",
+        target_type="asset",
+        actor_user_id=principal.user.id,
+        auth_mode=principal.auth_mode,
+        agent_token_id=principal.agent_token.id if principal.agent_token else None,
+        delegation_grant_id=ag_grant.id if ag_grant else None,
+        target_id=node.id,
+        drawer_id=drawer.id,
+        origin_id=origin.id,
+        detail_json={"filename": filename, "size_bytes": size_bytes, "publish_status": pub_status},
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    await enqueue_ingest_job(node.id, version.id)
+    return await _serialize_asset(db, node, version, acc.allows("download"))
+
+
+@router.post("/assets/{asset_id}/versions", response_model=AssetOut)
+async def upload_new_version(
+    asset_id: uuid.UUID,
+    file: UploadFile = File(...),
+    commit_message: str = Form(default="更新文件版本"),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    node = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)))).scalar_one_or_none()
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文件不存在")
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == node.drawer_id))).scalar_one()
+    acc = await resolve_asset_access(db, principal.user, drawer, node)
+    can_edit = acc.allows("edit_any") or (acc.allows("edit_own") and node.created_by == principal.user.id)
+    if not can_edit:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权更新此文件版本")
+
+    ag_grant = await require_agent_delegation(
+        db, principal, scope_key="file:upload_personal", action="asset.new_version", target_type="asset", drawer_id=drawer.id, target_id=node.id
+    )
+    raw_bytes = await file.read()
+    size_bytes = len(raw_bytes)
+    mime_type = file.content_type or node.mime_type
+
+    await consume_quota(db, quota_pool_id=drawer.quota_pool_id, size_bytes=size_bytes)
+    sha256, object_key, thumb_key = await store_asset_blob(raw_bytes, mime_type)
+
+    prev_ver = (
+        await db.execute(select(AssetVersion).where(AssetVersion.id == node.current_version_id))
+    ).scalar_one_or_none()
+    prev_bytes = await read_object_bytes(prev_ver.minio_object_key) if prev_ver else None
+    diff_summary, diff_patch = _compute_text_diff(prev_bytes, raw_bytes, mime_type)
+
+    new_ver_num = node.current_version_num + 1
+    new_ver = AssetVersion(
+        asset_id=node.id,
+        version_num=new_ver_num,
+        parent_version_id=prev_ver.id if prev_ver else None,
+        blob_sha256=sha256,
+        minio_object_key=object_key,
+        thumbnail_object_key=thumb_key,
+        size_bytes=size_bytes,
+        editor_user_id=principal.user.id,
+        via_agent_id=principal.agent_token.id if principal.agent_token else None,
+        commit_message=commit_message,
+        diff_summary=diff_summary,
+        diff_patch=diff_patch,
+    )
+    db.add(new_ver)
+    await db.flush()
+    node.current_version_id = new_ver.id
+    node.current_version_num = new_ver_num
+    node.mime_type = mime_type
+
+    await record_audit(
+        db,
+        action="asset.new_version",
+        target_type="asset",
+        actor_user_id=principal.user.id,
+        auth_mode=principal.auth_mode,
+        agent_token_id=principal.agent_token.id if principal.agent_token else None,
+        delegation_grant_id=ag_grant.id if ag_grant else None,
+        target_id=node.id,
+        drawer_id=drawer.id,
+        origin_id=node.origin_id,
+        detail_json={"version_num": new_ver_num, "commit_message": commit_message, "diff_summary": diff_summary},
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    await enqueue_ingest_job(node.id, new_ver.id)
+    return await _serialize_asset(db, node, new_ver, acc.allows("download"))
+
+
+@router.patch("/assets/{asset_id}", response_model=AssetOut)
+async def update_asset_metadata(
+    asset_id: uuid.UUID,
+    body: AssetUpdateRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    """Manually adjust an asset's sub-collection classification, tags, or title while keeping DocumentChunk ACL synced."""
+    node = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)))).scalar_one_or_none()
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文件不存在")
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == node.drawer_id))).scalar_one()
+    acc = await resolve_asset_access(db, principal.user, drawer, node)
+    can_edit = acc.allows("edit_any") or (acc.allows("edit_own") and node.created_by == principal.user.id)
+    if not can_edit:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权调整该文件分类或标签")
+
+    fields_set = body.model_fields_set
+    if "collection_id" in fields_set:
+        new_col_name = None
+        if body.collection_id is not None:
+            col = (
+                await db.execute(
+                    select(Collection).where(Collection.id == body.collection_id, Collection.drawer_id == drawer.id)
+                )
+            ).scalar_one_or_none()
+            if col is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标子分类不存在")
+            col_acc = await resolve_collection_access(db, principal.user, drawer, col.id)
+            if not col_acc.allows("upload"):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权将文件归入该子分类")
+            new_col_name = col.name
+        node.collection_id = body.collection_id
+        chunks = (await db.execute(select(DocumentChunk).where(DocumentChunk.asset_id == node.id))).scalars().all()
+        for ch in chunks:
+            ch.collection_id = body.collection_id
+        meta = dict(node.extracted_metadata_json or {})
+        meta["classification"] = {
+            "mode": "manual",
+            "collection_id": str(body.collection_id) if body.collection_id else None,
+            "collection_name": new_col_name,
+            "reason": f"人工调整分类至【{new_col_name}】" if new_col_name else "人工取消子分类归属",
+        }
+        node.extracted_metadata_json = meta
+
+    if "tags_json" in fields_set and body.tags_json is not None:
+        node.tags_json = list(dict.fromkeys([t.strip() for t in body.tags_json if t.strip()]))[:12]
+
+    if "title" in fields_set and body.title and body.title.strip():
+        node.title = body.title.strip()[:255]
+
+    await record_audit(
+        db,
+        action="asset.reclassify",
+        target_type="asset",
+        actor_user_id=principal.user.id,
+        auth_mode=principal.auth_mode,
+        agent_token_id=principal.agent_token.id if principal.agent_token else None,
+        target_id=node.id,
+        drawer_id=drawer.id,
+        origin_id=node.origin_id,
+        detail_json=body.model_dump(exclude_unset=True, mode="json"),
+        ip_address=principal.ip_address,
+    )
+    related_users = await resolve_related_recipients(
+        db,
+        drawer=drawer,
+        actor_user_id=principal.user.id,
+        asset=node,
+        exclude_actor=True,
+    )
+    if related_users:
+        await publish_event(
+            db,
+            event_type="asset.updated",
+            summary=f"【{principal.user.display_name}】更新了抽屉【{drawer.name}】中《{node.title}》的分类/标签信息。",
+            recipient_user_ids=related_users,
+            drawer_id=drawer.id,
+            context={"asset_id": str(node.id), "origin_id": str(node.origin_id)},
+        )
+    await db.commit()
+    ver = (await db.execute(select(AssetVersion).where(AssetVersion.id == node.current_version_id))).scalar_one()
+    return await _serialize_asset(db, node, ver, acc.allows("download"))
+
+
+@router.get("/assets/{asset_id}/content")
+async def get_asset_content(
+    asset_id: uuid.UUID,
+    download: bool = Query(default=False),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    node = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)))).scalar_one_or_none()
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文件不存在")
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == node.drawer_id))).scalar_one()
+    acc = await resolve_asset_access(db, principal.user, drawer, node)
+    if not acc.allows("preview"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权访问此文件")
+    if download and not acc.allows("download"):
+        await record_audit(
+            db,
+            action="asset.download",
+            target_type="asset",
+            actor_user_id=principal.user.id,
+            target_id=node.id,
+            drawer_id=drawer.id,
+            origin_id=node.origin_id,
+            result="denied_rbac",
+            ip_address=principal.ip_address,
+        )
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="您的角色仅支持在线预览，禁止下载原文件")
+
+    if download:
+        await require_agent_delegation(
+            db, principal, scope_key="file:download_url", action="asset.download", target_type="asset", drawer_id=drawer.id, target_id=node.id
+        )
+
+    version = (await db.execute(select(AssetVersion).where(AssetVersion.id == node.current_version_id))).scalar_one()
+    content = await read_object_bytes(version.minio_object_key)
+    await record_audit(
+        db,
+        action="asset.download" if download else "asset.preview",
+        target_type="asset",
+        actor_user_id=principal.user.id,
+        auth_mode=principal.auth_mode,
+        agent_token_id=principal.agent_token.id if principal.agent_token else None,
+        target_id=node.id,
+        drawer_id=drawer.id,
+        origin_id=node.origin_id,
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+
+    disposition = "attachment" if download else "inline"
+    encoded_name = quote(node.title)
+    return Response(
+        content=content,
+        media_type=node.mime_type,
+        headers={"Content-Disposition": f"{disposition}; filename*=UTF-8''{encoded_name}"},
+    )
+
+
+@router.get("/assets/{asset_id}/thumbnail")
+async def get_asset_thumbnail(
+    asset_id: uuid.UUID,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    node = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)))).scalar_one_or_none()
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文件不存在")
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == node.drawer_id))).scalar_one()
+    acc = await resolve_asset_access(db, principal.user, drawer, node)
+    if not acc.allows("preview"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权查看缩略图")
+    version = (await db.execute(select(AssetVersion).where(AssetVersion.id == node.current_version_id))).scalar_one()
+    if not version.thumbnail_object_key:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="无可用缩略图")
+    thumb = await read_object_bytes(version.thumbnail_object_key)
+    return Response(content=thumb, media_type="image/webp")
+
+
+@router.post("/assets/{asset_id}/shares", status_code=status.HTTP_201_CREATED)
+async def share_single_asset(
+    asset_id: uuid.UUID,
+    body: AssetShareCreate,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    node = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)))).scalar_one_or_none()
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文件不存在")
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == node.drawer_id))).scalar_one()
+    acc = await resolve_asset_access(db, principal.user, drawer, node)
+    if not acc.allows("invite_member") and node.created_by != principal.user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权对外分享该文件")
+
+    expires_at = datetime.now(timezone.utc) + timedelta(days=body.expires_days) if body.expires_days else None
+    existing = (
+        await db.execute(
+            select(AssetShare).where(
+                AssetShare.asset_id == asset_id, AssetShare.target_user_id == body.target_user_id
+            )
+        )
+    ).scalar_one_or_none()
+    if existing:
+        existing.allow_download = body.allow_download
+        existing.expires_at = expires_at
+    else:
+        db.add(
+            AssetShare(
+                asset_id=asset_id,
+                target_user_id=body.target_user_id,
+                allow_download=body.allow_download,
+                expires_at=expires_at,
+                shared_by=principal.user.id,
+            )
+        )
+    await record_audit(
+        db,
+        action="asset.share_single",
+        target_type="asset",
+        actor_user_id=principal.user.id,
+        target_id=node.id,
+        drawer_id=drawer.id,
+        origin_id=node.origin_id,
+        detail_json={"target_user_id": str(body.target_user_id), "allow_download": body.allow_download},
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return {"status": "shared"}
+
+
+@router.get("/assets/shared-with-me", response_model=list[AssetOut])
+async def list_shared_with_me(
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    shares = (
+        await db.execute(
+            select(AssetShare).where(
+                AssetShare.target_user_id == principal.user.id,
+                (AssetShare.expires_at.is_(None)) | (AssetShare.expires_at > now),
+            )
+        )
+    ).scalars().all()
+    out: list[AssetOut] = []
+    for sh in shares:
+        node = (
+            await db.execute(select(AssetNode).where(AssetNode.id == sh.asset_id, AssetNode.is_deleted.is_(False)))
+        ).scalar_one_or_none()
+        if node is None:
+            continue
+        ver = (await db.execute(select(AssetVersion).where(AssetVersion.id == node.current_version_id))).scalar_one_or_none()
+        if ver is None:
+            continue
+        out.append(await _serialize_asset(db, node, ver, sh.allow_download))
+    return out
+
+
+def _build_inherited_metadata(
+    src_meta: dict | None,
+    *,
+    target_collection_id: uuid.UUID | None,
+    target_col_name: str | None,
+    source_drawer_name: str,
+) -> dict:
+    """Inherit AI vision/OCR/compression metadata without re-running VLM on identical content."""
+    inherited: dict = {}
+    for key in ("vision_description", "ocr_text", "dimensions", "image_format", "vision_compression"):
+        if src_meta and key in src_meta:
+            inherited[key] = src_meta[key]
+    if inherited:
+        inherited["inherited_ai_cache"] = True
+    inherited["classification"] = {
+        "mode": "inherited",
+        "collection_id": str(target_collection_id) if target_collection_id else None,
+        "collection_name": target_col_name,
+        "reason": f"流转自【{source_drawer_name}】并零成本复用已有提取缓存",
+    }
+    return inherited
+
+
+async def _find_promote_target_match(
+    db: AsyncSession,
+    *,
+    src_node: AssetNode,
+    src_ver: AssetVersion,
+    target_drawer_id: uuid.UUID,
+) -> dict:
+    """Detect existing same-origin or same-title asset in target drawer to prevent duplicate cards."""
+    same_origin = (
+        await db.execute(
+            select(AssetNode)
+            .where(
+                AssetNode.drawer_id == target_drawer_id,
+                AssetNode.origin_id == src_node.origin_id,
+                AssetNode.is_deleted.is_(False),
+            )
+            .order_by(AssetNode.updated_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if same_origin is not None:
+        tgt_ver = (
+            await db.execute(select(AssetVersion).where(AssetVersion.id == same_origin.current_version_id))
+        ).scalar_one_or_none()
+        col_name = None
+        if same_origin.collection_id:
+            col = (await db.execute(select(Collection).where(Collection.id == same_origin.collection_id))).scalar_one_or_none()
+            col_name = col.name if col else None
+        same_content = bool(tgt_ver and tgt_ver.blob_sha256 == src_ver.blob_sha256)
+        return {
+            "status": "identical_exists" if same_content else "origin_upgradeable",
+            "node": same_origin,
+            "version": tgt_ver,
+            "collection_name": col_name,
+            "same_content": same_content,
+        }
+
+    same_title = (
+        await db.execute(
+            select(AssetNode)
+            .where(
+                AssetNode.drawer_id == target_drawer_id,
+                AssetNode.title == src_node.title,
+                AssetNode.is_deleted.is_(False),
+            )
+            .order_by(AssetNode.updated_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if same_title is not None:
+        tgt_ver = (
+            await db.execute(select(AssetVersion).where(AssetVersion.id == same_title.current_version_id))
+        ).scalar_one_or_none()
+        col_name = None
+        if same_title.collection_id:
+            col = (await db.execute(select(Collection).where(Collection.id == same_title.collection_id))).scalar_one_or_none()
+            col_name = col.name if col else None
+        return {
+            "status": "title_conflict",
+            "node": same_title,
+            "version": tgt_ver,
+            "collection_name": col_name,
+            "same_content": bool(tgt_ver and tgt_ver.blob_sha256 == src_ver.blob_sha256),
+        }
+
+    return {"status": "clear", "node": None, "version": None, "collection_name": None, "same_content": False}
+
+
+@router.get("/assets/{asset_id}/promote-check")
+async def check_promote_conflict(
+    asset_id: uuid.UUID,
+    target_drawer_id: uuid.UUID = Query(...),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    """Pre-flight check before cross-drawer promotion so UI can warn duplicates or offer same-origin upgrade."""
+    src_node = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)))).scalar_one_or_none()
+    if src_node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="源文件不存在")
+    src_drawer = (await db.execute(select(Drawer).where(Drawer.id == src_node.drawer_id))).scalar_one()
+    src_acc = await resolve_asset_access(db, principal.user, src_drawer, src_node)
+    if not src_acc.allows("download"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权流转此文件")
+
+    tgt_drawer = (
+        await db.execute(select(Drawer).where(Drawer.id == target_drawer_id, Drawer.status == "active"))
+    ).scalar_one_or_none()
+    if tgt_drawer is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标抽屉不存在")
+
+    src_ver = (await db.execute(select(AssetVersion).where(AssetVersion.id == src_node.current_version_id))).scalar_one()
+    match = await _find_promote_target_match(db, src_node=src_node, src_ver=src_ver, target_drawer_id=target_drawer_id)
+    existing: AssetNode | None = match["node"]
+    return {
+        "status": match["status"],
+        "same_content": match["same_content"],
+        "existing_asset_id": str(existing.id) if existing else None,
+        "existing_title": existing.title if existing else None,
+        "existing_collection_id": str(existing.collection_id) if existing and existing.collection_id else None,
+        "existing_collection_name": match["collection_name"],
+        "existing_version_num": existing.current_version_num if existing else None,
+    }
+
+
+@router.post("/assets/{asset_id}/promote", response_model=AssetOut, status_code=status.HTTP_201_CREATED)
+async def promote_asset_branch(
+    asset_id: uuid.UUID,
+    body: AssetPromoteRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    """Git PR-style duplicate-safe branch promotion: blocks identical duplicates, upgrades same-origin changes, inherits AI cache."""
+    src_node = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)))).scalar_one_or_none()
+    if src_node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="源文件不存在")
+    src_drawer = (await db.execute(select(Drawer).where(Drawer.id == src_node.drawer_id))).scalar_one()
+    src_acc = await resolve_asset_access(db, principal.user, src_drawer, src_node)
+    if not src_acc.allows("download"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权将此文件流转复制至其他抽屉")
+
+    tgt_drawer = (
+        await db.execute(select(Drawer).where(Drawer.id == body.target_drawer_id, Drawer.status == "active"))
+    ).scalar_one_or_none()
+    if tgt_drawer is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标抽屉不存在")
+    tgt_acc = await resolve_collection_access(db, principal.user, tgt_drawer, body.target_collection_id)
+    if not tgt_acc.allows("upload"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权向目标抽屉投递文件")
+
+    scope_key = "file:submit_public" if tgt_drawer.drawer_type in ("company_public", "department") else "file:upload_personal"
+    ag_grant = await require_agent_delegation(
+        db, principal, scope_key=scope_key, action="asset.promote", target_type="asset", drawer_id=tgt_drawer.id, target_id=src_node.id
+    )
+
+    tgt_col_name: str | None = None
+    if body.target_collection_id:
+        tgt_col = (
+            await db.execute(
+                select(Collection).where(Collection.id == body.target_collection_id, Collection.drawer_id == tgt_drawer.id)
+            )
+        ).scalar_one_or_none()
+        if tgt_col is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标子分类不存在")
+        tgt_col_name = tgt_col.name
+
+    src_ver = (await db.execute(select(AssetVersion).where(AssetVersion.id == src_node.current_version_id))).scalar_one()
+    match = await _find_promote_target_match(db, src_node=src_node, src_ver=src_ver, target_drawer_id=tgt_drawer.id)
+    pub_status = "pending_stage1" if tgt_drawer.publish_policy == "pre_audit" else "published"
+    inherited_meta = _build_inherited_metadata(
+        src_node.extracted_metadata_json,
+        target_collection_id=body.target_collection_id,
+        target_col_name=tgt_col_name,
+        source_drawer_name=src_drawer.name,
+    )
+
+    # 1. Identical same-origin content already exists -> block duplicate (or reclassify existing asset if requested)
+    if match["status"] == "identical_exists":
+        existing_node: AssetNode = match["node"]
+        if body.conflict_strategy == "reclassify_if_identical" and body.target_collection_id != existing_node.collection_id:
+            existing_node.collection_id = body.target_collection_id
+            chunks = (await db.execute(select(DocumentChunk).where(DocumentChunk.asset_id == existing_node.id))).scalars().all()
+            for ch in chunks:
+                ch.collection_id = body.target_collection_id
+            meta = dict(existing_node.extracted_metadata_json or {})
+            meta["classification"] = {
+                "mode": "manual",
+                "collection_id": str(body.target_collection_id) if body.target_collection_id else None,
+                "collection_name": tgt_col_name,
+                "reason": f"同内容重复投递已自动转为调整分类至【{tgt_col_name or '未分类'}】",
+            }
+            existing_node.extracted_metadata_json = meta
+            await record_audit(
+                db,
+                action="asset.reclassify_on_promote",
+                target_type="asset",
+                actor_user_id=principal.user.id,
+                target_id=existing_node.id,
+                drawer_id=tgt_drawer.id,
+                origin_id=existing_node.origin_id,
+                detail_json={"target_collection_id": str(body.target_collection_id) if body.target_collection_id else None},
+                ip_address=principal.ip_address,
+            )
+            await db.commit()
+            return await _serialize_asset(db, existing_node, match["version"], tgt_acc.allows("download"))
+
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"目标抽屉【{tgt_drawer.name}】已存在相同内容的文件《{existing_node.title}》"
+                f"v{existing_node.current_version_num}（位于【{match['collection_name'] or '未分类'}】），已拦截重复投递。"
+            ),
+        )
+
+    # 2. Same-origin updated content OR explicit merge_version on title conflict -> upgrade existing AssetNode to v(N+1)
+    if match["status"] == "title_conflict" and body.conflict_strategy == "smart":
+        existing_node = match["node"]
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"目标抽屉【{tgt_drawer.name}】已存在同名文件《{existing_node.title}》"
+                f"v{existing_node.current_version_num}，请选择“合并为新版”或“保留独立副本”。"
+            ),
+        )
+
+    if match["status"] == "origin_upgradeable" or (match["status"] == "title_conflict" and body.conflict_strategy == "merge_version"):
+        target_node: AssetNode = match["node"]
+        prev_ver: AssetVersion | None = match["version"]
+        await consume_quota(db, quota_pool_id=tgt_drawer.quota_pool_id, size_bytes=src_ver.size_bytes)
+
+        prev_bytes = await read_object_bytes(prev_ver.minio_object_key) if prev_ver else None
+        src_bytes = await read_object_bytes(src_ver.minio_object_key)
+        diff_summary, diff_patch = _compute_text_diff(prev_bytes, src_bytes, src_node.mime_type)
+
+        new_ver_num = target_node.current_version_num + 1
+        upgraded_ver = AssetVersion(
+            asset_id=target_node.id,
+            version_num=new_ver_num,
+            parent_version_id=prev_ver.id if prev_ver else None,
+            blob_sha256=src_ver.blob_sha256,
+            minio_object_key=src_ver.minio_object_key,
+            thumbnail_object_key=src_ver.thumbnail_object_key,
+            size_bytes=src_ver.size_bytes,
+            editor_user_id=principal.user.id,
+            via_agent_id=principal.agent_token.id if principal.agent_token else None,
+            commit_message=body.commit_message,
+            diff_summary=f"同源推送升版（来自【{src_drawer.name}】v{src_ver.version_num}）：{diff_summary}",
+            diff_patch=diff_patch,
+        )
+        db.add(upgraded_ver)
+        await db.flush()
+
+        target_node.current_version_id = upgraded_ver.id
+        target_node.current_version_num = new_ver_num
+        if body.target_collection_id is not None:
+            target_node.collection_id = body.target_collection_id
+        target_node.tags_json = list(dict.fromkeys([*(target_node.tags_json or []), *(src_node.tags_json or [])]))[:12]
+        target_node.extracted_metadata_json = inherited_meta
+        target_node.publish_status = pub_status
+
+        db.add(
+            PromotionRequest(
+                source_asset_id=src_node.id,
+                source_version_num=src_ver.version_num,
+                target_drawer_id=tgt_drawer.id,
+                target_collection_id=target_node.collection_id,
+                target_existing_asset_id=target_node.id,
+                submitted_by=principal.user.id,
+                via_agent_id=principal.agent_token.id if principal.agent_token else None,
+                status="approved" if pub_status == "published" else "pending_stage1",
+                review_note=body.commit_message,
+            )
+        )
+        await record_audit(
+            db,
+            action="asset.promote_upgrade",
+            target_type="asset",
+            actor_user_id=principal.user.id,
+            auth_mode=principal.auth_mode,
+            agent_token_id=principal.agent_token.id if principal.agent_token else None,
+            delegation_grant_id=ag_grant.id if ag_grant else None,
+            target_id=target_node.id,
+            drawer_id=tgt_drawer.id,
+            origin_id=target_node.origin_id,
+            detail_json={"new_version_num": new_ver_num, "source_asset_id": str(src_node.id)},
+            ip_address=principal.ip_address,
+        )
+        related_users = await resolve_related_recipients(
+            db,
+            drawer=tgt_drawer,
+            actor_user_id=principal.user.id,
+            asset=target_node,
+            extra_user_ids=[src_node.created_by],
+            exclude_actor=True,
+        )
+        if related_users:
+            await publish_event(
+                db,
+                event_type="asset.promoted",
+                summary=f"【{principal.user.display_name}】将《{target_node.title}》合并升版至 v{new_ver_num}（抽屉【{tgt_drawer.name}】）。",
+                recipient_user_ids=related_users,
+                drawer_id=tgt_drawer.id,
+                context={"asset_id": str(target_node.id), "version_num": new_ver_num, "publish_status": pub_status},
+                urgency="high" if pub_status != "published" else "normal",
+            )
+        await db.commit()
+        await enqueue_ingest_job(target_node.id, upgraded_ver.id)
+        return await _serialize_asset(db, target_node, upgraded_ver, tgt_acc.allows("download"))
+
+    # 3. Clean fork (or explicit keep_both on title conflict with disambiguated title)
+    await consume_quota(db, quota_pool_id=tgt_drawer.quota_pool_id, size_bytes=src_ver.size_bytes)
+    derivation = "promoted_to_public" if tgt_drawer.drawer_type in ("company_public", "department") else "shared_copy"
+    final_title = src_node.title
+    if match["status"] == "title_conflict" and body.conflict_strategy == "keep_both":
+        p = PurePosixPath(src_node.title)
+        final_title = f"{p.stem}_来自{src_drawer.name}{p.suffix}"[:255]
+
+    forked_node = AssetNode(
+        drawer_id=tgt_drawer.id,
+        collection_id=body.target_collection_id,
+        origin_id=src_node.origin_id,  # Immutable origin provenance inherited!
+        parent_asset_id=src_node.id,
+        derivation_type=derivation,
+        title=final_title,
+        mime_type=src_node.mime_type,
+        current_version_num=1,
+        tags_json=list(src_node.tags_json or []),
+        extracted_metadata_json=inherited_meta,
+        publish_status=pub_status,
+        created_by=principal.user.id,
+    )
+    db.add(forked_node)
+    await db.flush()
+
+    forked_ver = AssetVersion(
+        asset_id=forked_node.id,
+        version_num=1,
+        parent_version_id=src_ver.id,
+        blob_sha256=src_ver.blob_sha256,
+        minio_object_key=src_ver.minio_object_key,
+        thumbnail_object_key=src_ver.thumbnail_object_key,
+        size_bytes=src_ver.size_bytes,
+        editor_user_id=principal.user.id,
+        via_agent_id=principal.agent_token.id if principal.agent_token else None,
+        commit_message=body.commit_message,
+        diff_summary=f"分支流转自抽屉【{src_drawer.name}】v{src_ver.version_num}",
+    )
+    db.add(forked_ver)
+    await db.flush()
+    forked_node.current_version_id = forked_ver.id
+
+    db.add(
+        PromotionRequest(
+            source_asset_id=src_node.id,
+            source_version_num=src_ver.version_num,
+            target_drawer_id=tgt_drawer.id,
+            target_collection_id=body.target_collection_id,
+            target_existing_asset_id=forked_node.id,
+            submitted_by=principal.user.id,
+            via_agent_id=principal.agent_token.id if principal.agent_token else None,
+            status="approved" if pub_status == "published" else "pending_stage1",
+            review_note=body.commit_message,
+        )
+    )
+
+    await record_audit(
+        db,
+        action="asset.promote_branch",
+        target_type="asset",
+        actor_user_id=principal.user.id,
+        auth_mode=principal.auth_mode,
+        agent_token_id=principal.agent_token.id if principal.agent_token else None,
+        delegation_grant_id=ag_grant.id if ag_grant else None,
+        target_id=forked_node.id,
+        drawer_id=tgt_drawer.id,
+        origin_id=src_node.origin_id,
+        detail_json={"source_asset_id": str(src_node.id), "source_drawer_id": str(src_drawer.id), "publish_status": pub_status},
+        ip_address=principal.ip_address,
+    )
+    related_users = await resolve_related_recipients(
+        db,
+        drawer=tgt_drawer,
+        actor_user_id=principal.user.id,
+        asset=forked_node,
+        extra_user_ids=[src_node.created_by],
+        exclude_actor=True,
+    )
+    if related_users:
+        await publish_event(
+            db,
+            event_type="asset.promoted",
+            summary=f"【{principal.user.display_name}】将文件《{forked_node.title}》跨抽屉投递至【{tgt_drawer.name}】（{pub_status}）。",
+            recipient_user_ids=related_users,
+            drawer_id=tgt_drawer.id,
+            context={"asset_id": str(forked_node.id), "source_asset_id": str(src_node.id), "publish_status": pub_status},
+            urgency="high" if pub_status != "published" else "normal",
+        )
+    await db.commit()
+    await enqueue_ingest_job(forked_node.id, forked_ver.id)
+    return await _serialize_asset(db, forked_node, forked_ver, tgt_acc.allows("download"))
+
+
+@router.get("/assets/{asset_id}/lineage", response_model=LineageOut)
+async def trace_asset_lineage(
+    asset_id: uuid.UUID,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    node = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id))).scalar_one_or_none()
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文件不存在")
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == node.drawer_id))).scalar_one()
+    acc = await resolve_asset_access(db, principal.user, drawer, node)
+    if not acc.allows("view_meta"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权查看该文件血缘")
+
+    origin = (await db.execute(select(OriginRecord).where(OriginRecord.id == node.origin_id))).scalar_one()
+    origin_user = (await db.execute(select(User).where(User.id == origin.origin_uploader_id))).scalar_one_or_none()
+    origin_drawer = (await db.execute(select(Drawer).where(Drawer.id == origin.origin_drawer_id))).scalar_one()
+    origin_drawer_acc = await resolve_drawer_access(db, principal.user, origin_drawer)
+    origin_drawer_label = origin_drawer.name if origin_drawer_acc.allows("view_meta") else "[私有空间-受隐私保护]"
+
+    # Walk parent_asset_id chain up to origin
+    chain: list[dict] = []
+    cursor: AssetNode | None = node
+    visited: set[uuid.UUID] = set()
+    while cursor is not None and cursor.id not in visited:
+        visited.add(cursor.id)
+        d = (await db.execute(select(Drawer).where(Drawer.id == cursor.drawer_id))).scalar_one()
+        d_acc = await resolve_drawer_access(db, principal.user, d)
+        creator = (await db.execute(select(User).where(User.id == cursor.created_by))).scalar_one_or_none()
+        chain.append(
+            {
+                "asset_id": str(cursor.id),
+                "title": cursor.title if d_acc.allows("view_meta") else "[受隐私保护文件]",
+                "drawer_id": str(d.id),
+                "drawer_name": d.name if d_acc.allows("view_meta") else "[受隐私保护抽屉]",
+                "derivation_type": cursor.derivation_type,
+                "version_num": cursor.current_version_num,
+                "actor_name": creator.display_name if creator else "Unknown",
+                "created_at": cursor.created_at.isoformat(),
+            }
+        )
+        if cursor.parent_asset_id:
+            cursor = (await db.execute(select(AssetNode).where(AssetNode.id == cursor.parent_asset_id))).scalar_one_or_none()
+        else:
+            cursor = None
+    chain.reverse()
+
+    versions_rows = (
+        await db.execute(
+            select(AssetVersion).where(AssetVersion.asset_id == node.id).order_by(AssetVersion.version_num.desc())
+        )
+    ).scalars().all()
+    versions: list[AssetVersionOut] = []
+    for v in versions_rows:
+        ed = (await db.execute(select(User).where(User.id == v.editor_user_id))).scalar_one_or_none()
+        versions.append(
+            AssetVersionOut(
+                id=v.id,
+                version_num=v.version_num,
+                blob_sha256=v.blob_sha256,
+                size_bytes=v.size_bytes,
+                editor_user_id=v.editor_user_id,
+                editor_name=ed.display_name if ed else "Unknown",
+                via_agent_id=v.via_agent_id,
+                commit_message=v.commit_message,
+                diff_summary=v.diff_summary,
+                diff_patch=v.diff_patch,
+                created_at=v.created_at,
+            )
+        )
+
+    return LineageOut(
+        origin_id=origin.id,
+        origin_filename=origin.origin_filename,
+        origin_uploader_id=origin.origin_uploader_id,
+        origin_uploader_name=origin_user.display_name if origin_user else "Unknown",
+        origin_drawer_id=origin.origin_drawer_id,
+        origin_drawer_name=origin_drawer_label,
+        origin_channel=origin.origin_channel,
+        origin_sha256=origin.origin_sha256,
+        origin_created_at=origin.created_at,
+        ancestry_chain=chain,
+        versions=versions,
+    )

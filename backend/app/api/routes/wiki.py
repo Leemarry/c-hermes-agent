@@ -1,0 +1,289 @@
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_principal
+from app.db.session import get_db
+from app.models.asset import AssetNode, Collection, OriginRecord
+from app.models.drawer import Drawer
+from app.models.org import User
+from app.models.wiki_and_ai import WikiCitation, WikiPage, WikiRevision
+from app.services.event_service import publish_event, resolve_related_recipients
+from app.services.permission_service import (
+    AuthPrincipal,
+    require_agent_delegation,
+    resolve_collection_access,
+    resolve_drawer_access,
+)
+from app.services.pipeline_service import compile_drawer_pending_wiki, process_asset_ingest
+from app.services.wiki_service import human_edit_wiki_page
+
+router = APIRouter(tags=["LLM Wiki"])
+
+
+class WikiEditRequest(BaseModel):
+    content_md: str
+    locked_by_human: bool | None = None
+    change_summary: str = "人工编辑更新知识页"
+
+
+class WikiRollbackRequest(BaseModel):
+    revision_id: uuid.UUID
+
+
+@router.get("/drawers/{drawer_id}/wiki")
+async def list_drawer_wiki_pages(
+    drawer_id: uuid.UUID,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == drawer_id, Drawer.status == "active"))).scalar_one_or_none()
+    if drawer is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="抽屉不存在")
+
+    await require_agent_delegation(
+        db, principal, scope_key="file:read", action="wiki.list", target_type="drawer", drawer_id=drawer_id
+    )
+    pages = (await db.execute(select(WikiPage).where(WikiPage.drawer_id == drawer_id).order_by(WikiPage.updated_at.desc()))).scalars().all()
+    cols = (await db.execute(select(Collection).where(Collection.drawer_id == drawer_id))).scalars().all()
+    col_name_map = {c.id: c.name for c in cols}
+    d_acc = await resolve_drawer_access(db, principal.user, drawer)
+
+    visible = []
+    for p in pages:
+        if p.collection_id:
+            acc = await resolve_collection_access(db, principal.user, drawer, p.collection_id)
+            if not acc.allows("view_meta"):
+                continue
+        elif not d_acc.allows("view_meta"):
+            continue
+        pending_count = (
+            await db.execute(
+                select(WikiRevision.id).where(
+                    WikiRevision.wiki_page_id == p.id, WikiRevision.status == "candidate_pending"
+                )
+            )
+        ).scalars().all()
+        visible.append(
+            {
+                "id": str(p.id),
+                "drawer_id": str(p.drawer_id),
+                "collection_id": str(p.collection_id) if p.collection_id else None,
+                "collection_name": col_name_map.get(p.collection_id) if p.collection_id else None,
+                "slug": p.slug,
+                "title": p.title,
+                "page_type": p.page_type,
+                "locked_by_human": p.locked_by_human,
+                "pending_candidates": len(pending_count),
+                "excerpt": p.content_md[:240],
+                "updated_at": p.updated_at,
+            }
+        )
+    return visible
+
+
+@router.get("/wiki/pages/{page_id}")
+async def get_wiki_page_detail(
+    page_id: uuid.UUID,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    page = (await db.execute(select(WikiPage).where(WikiPage.id == page_id))).scalar_one_or_none()
+    if page is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="知识页不存在")
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == page.drawer_id))).scalar_one()
+
+    await require_agent_delegation(
+        db, principal, scope_key="file:read", action="wiki.read", target_type="wiki_page", drawer_id=drawer.id, target_id=page.id
+    )
+    acc = await resolve_collection_access(db, principal.user, drawer, page.collection_id)
+    if not acc.allows("view_meta"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权查看该知识页")
+
+    revs = (
+        await db.execute(
+            select(WikiRevision).where(WikiRevision.wiki_page_id == page.id).order_by(WikiRevision.revision_num.desc())
+        )
+    ).scalars().all()
+    citations_rows = (
+        await db.execute(select(WikiCitation).where(WikiCitation.wiki_page_id == page.id))
+    ).scalars().all()
+
+    citations = []
+    for c in citations_rows:
+        asset = (await db.execute(select(AssetNode).where(AssetNode.id == c.asset_id))).scalar_one_or_none()
+        origin = (await db.execute(select(OriginRecord).where(OriginRecord.id == c.origin_id))).scalar_one_or_none()
+        uploader = (
+            await db.execute(select(User).where(User.id == origin.origin_uploader_id))
+        ).scalar_one_or_none() if origin else None
+        citations.append(
+            {
+                "id": str(c.id),
+                "asset_id": str(c.asset_id),
+                "asset_title": asset.title if asset else "已删除文件",
+                "origin_id": str(c.origin_id),
+                "origin_uploader_name": uploader.display_name if uploader else "Unknown",
+                "excerpt": c.excerpt,
+            }
+        )
+
+    return {
+        "id": str(page.id),
+        "drawer_id": str(page.drawer_id),
+        "collection_id": str(page.collection_id) if page.collection_id else None,
+        "slug": page.slug,
+        "title": page.title,
+        "page_type": page.page_type,
+        "content_md": page.content_md,
+        "locked_by_human": page.locked_by_human,
+        "can_edit": acc.allows("upload") or acc.allows("edit_any"),
+        "updated_at": page.updated_at,
+        "citations": citations,
+        "revisions": [
+            {
+                "id": str(r.id),
+                "revision_num": r.revision_num,
+                "is_ai_generated": r.is_ai_generated,
+                "status": r.status,
+                "change_summary": r.change_summary,
+                "diff_patch": r.diff_patch,
+                "content_md": r.content_md,
+                "created_at": r.created_at,
+            }
+            for r in revs
+        ],
+    }
+
+
+@router.put("/wiki/pages/{page_id}")
+async def edit_wiki_page(
+    page_id: uuid.UUID,
+    body: WikiEditRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    page = (await db.execute(select(WikiPage).where(WikiPage.id == page_id))).scalar_one_or_none()
+    if page is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="知识页不存在")
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == page.drawer_id))).scalar_one()
+    acc = await resolve_collection_access(db, principal.user, drawer, page.collection_id)
+    if not acc.allows("upload") and not acc.allows("edit_any"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权编辑该抽屉知识页")
+
+    rev = await human_edit_wiki_page(
+        db,
+        page=page,
+        drawer=drawer,
+        user_id=principal.user.id,
+        content_md=body.content_md,
+        locked_by_human=body.locked_by_human,
+        change_summary=body.change_summary,
+    )
+    related_users = await resolve_related_recipients(
+        db,
+        drawer=drawer,
+        actor_user_id=principal.user.id,
+        collection_id=page.collection_id,
+        exclude_actor=True,
+    )
+    if related_users:
+        await publish_event(
+            db,
+            event_type="wiki.updated",
+            summary=f"【{principal.user.display_name}】更新了抽屉【{drawer.name}】的知识页《{page.title}》（v{rev.revision_num}）。",
+            recipient_user_ids=related_users,
+            drawer_id=drawer.id,
+            context={"wiki_page_id": str(page.id), "revision_num": rev.revision_num},
+        )
+    await db.commit()
+    return {"status": "committed", "revision_num": rev.revision_num, "locked_by_human": page.locked_by_human}
+
+
+@router.post("/wiki/pages/{page_id}/rollback")
+async def rollback_wiki_page(
+    page_id: uuid.UUID,
+    body: WikiRollbackRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    page = (await db.execute(select(WikiPage).where(WikiPage.id == page_id))).scalar_one_or_none()
+    if page is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="知识页不存在")
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == page.drawer_id))).scalar_one()
+    acc = await resolve_collection_access(db, principal.user, drawer, page.collection_id)
+    if not acc.allows("edit_any") and drawer.owner_user_id != principal.user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权回滚该知识页")
+
+    target_rev = (
+        await db.execute(
+            select(WikiRevision).where(WikiRevision.id == body.revision_id, WikiRevision.wiki_page_id == page.id)
+        )
+    ).scalar_one_or_none()
+    if target_rev is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标历史版本不存在")
+
+    new_rev = await human_edit_wiki_page(
+        db,
+        page=page,
+        drawer=drawer,
+        user_id=principal.user.id,
+        content_md=target_rev.content_md,
+        change_summary=f"回滚至修订版本 v{target_rev.revision_num}",
+    )
+    related_users = await resolve_related_recipients(
+        db,
+        drawer=drawer,
+        actor_user_id=principal.user.id,
+        collection_id=page.collection_id,
+        exclude_actor=True,
+    )
+    if related_users:
+        await publish_event(
+            db,
+            event_type="wiki.updated",
+            summary=f"【{principal.user.display_name}】将抽屉【{drawer.name}】知识页《{page.title}》回滚至 v{target_rev.revision_num}。",
+            recipient_user_ids=related_users,
+            drawer_id=drawer.id,
+            context={"wiki_page_id": str(page.id), "revision_num": new_rev.revision_num},
+        )
+    await db.commit()
+    return {"status": "rolled_back", "new_revision_num": new_rev.revision_num}
+
+
+@router.post("/assets/{asset_id}/ingest")
+async def trigger_asset_ingest(
+    asset_id: uuid.UUID,
+    compile_wiki: bool | None = Query(default=None),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    asset = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)))).scalar_one_or_none()
+    if asset is None or asset.current_version_id is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="文件不存在")
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == asset.drawer_id))).scalar_one()
+    acc = await resolve_collection_access(db, principal.user, drawer, asset.collection_id)
+    if not acc.allows("upload"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权触发该文件的知识编译")
+
+    return await process_asset_ingest(db, asset_id=asset.id, version_id=asset.current_version_id, compile_wiki=compile_wiki)
+
+
+@router.post("/drawers/{drawer_id}/wiki/compile")
+async def compile_drawer_wiki_on_demand(
+    drawer_id: uuid.UUID,
+    force_all: bool = Query(default=False),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    """On-demand batch compilation of drawer assets into categorized LLM Wiki pages."""
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == drawer_id, Drawer.status == "active"))).scalar_one_or_none()
+    if drawer is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="抽屉不存在")
+    d_acc = await resolve_drawer_access(db, principal.user, drawer)
+    if not d_acc.allows("upload"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权触发该抽屉的知识库编译")
+
+    return await compile_drawer_pending_wiki(db, drawer=drawer, user=principal.user, force_all=force_all)

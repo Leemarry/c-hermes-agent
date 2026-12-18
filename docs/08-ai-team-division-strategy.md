@@ -1,0 +1,138 @@
+# 08. 三 AI 协同开发分工策略（1 强 + 2 基础）
+
+> 落地对象：[07-active-hub-and-pluggable-agent-architecture.md](07-active-hub-and-pluggable-agent-architecture.md) 的 Phase 1 → Phase 3。
+> 核心原则：**强 AI 管“定契约 + 守红线 + 做难点 + 审合并”，基础 AI 管“按契约照做 + 量大但边界清晰的活”。**
+
+---
+
+## 1. 角色定位
+
+| 角色 | 代号 | 定位 | 一句话职责 |
+| :--- | :--- | :--- | :--- |
+| **强 AI** | `Lead` | 架构师 + 安全负责人 + 总审核 | 写契约、写红线测试、做安全/路由/Agent 核心、审核并合并另外两位的产出 |
+| **基础 AI 1** | `Backend-B` | 后端与集成执行者 | 按 `Lead` 定好的契约实现非安全核心的后端接口、插件包模板、通道适配器 |
+| **基础 AI 2** | `Frontend-B` | Web 白盒界面执行者 | 按 `Lead` 定好的 API 类型实现 Web 页面、表单、列表、向导与可视化 |
+
+### 为什么这样分
+- 项目 6 条红线（Fail-Closed、AI 委托三重校验、Immutable Origin、Append-Only 审计、版本不可变、UI Parity）里，**前 4 条一旦写错就是数据泄露或审计失效**，只能交给 `Lead`。
+- 基础 AI 擅长**有明确输入输出、可照模板复制**的工作：CRUD、页面、配置模板、协议适配。
+- 前端与后端物理分目录，`Backend-B` 与 `Frontend-B` 可完全并行，互不改对方文件。
+
+---
+
+## 2. 硬性规则（三方都必须遵守）
+
+1. **契约先行**：任何新表、新接口、新 MCP 工具、新事件格式，必须先由 `Lead` 写进契约文件，基础 AI 才能开工。
+   - 后端契约：`backend/app/schemas` 中的 Pydantic 模型 + 模型/迁移草案
+   - 前端契约：`frontend/src/lib/types.ts` 与 `frontend/src/lib/api.ts` 中的类型与函数签名
+2. **文件所有权**：每个文件只有一个“主人”（见第 4 节）。要改别人的文件，提需求给主人，不直接改。
+3. **红线代码只归 `Lead`**：`permission_service.py`、`require_agent_delegation`、群/私聊/个人托管三场景鉴权、审计写入、`steward_resolve_context`、播报/交互路由——基础 AI 只能调用，不能修改。
+4. **测试门槛**：基础 AI 的每份产出都要带最小测试；`Lead` 负责 5 项红线集成测试（见 [AGENTS.md](../AGENTS.md) 第 6 节）以及本期新增的多角色隔离测试。
+5. **合并门禁**：基础 AI 提交 → `Lead` 审核（看权限、看审计、看是否越界改文件）→ 跑 `ruff` + `pytest` + `next build` → 通过才合并。
+6. **工作区准备**：当前工作区不是 Git 仓库。三方并行前先执行 `git init` 并做一次初始提交，每个 AI 在自己的分支上工作，避免互相覆盖。
+
+---
+
+## 3. 分阶段任务分配
+
+### Phase 1：中枢插件化 + 外部 Hermes / Muse 多管家挂载
+
+| 任务 | 负责 | 说明 |
+| :--- | :--- | :--- |
+| 设计 `AgentPersona` / `StewardMount` / `ChannelBinding` / `ExternalIdentityLink` 模型与 Alembic 迁移 | **Lead** | 含 `primary_broadcaster_mount_id`、`responder_mount_ids_json`、`max_agent_hops`、`mount_scope` 预留字段 |
+| 写 Pydantic 契约 + 前端 `types.ts` 契约 | **Lead** | 契约冻结后才放基础 AI 开工 |
+| `steward_resolve_context` MCP 工具 + 三场景鉴权（`group_mode` / `dm_mode` / `personal_hosted_mode`） | **Lead** | 红线核心 |
+| 红线集成测试：群聊不能查私有抽屉、跨群不串话、私聊受 Web 委托开关约束、个人托管租户隔离 | **Lead** | 必须先于基础 AI 的功能合并 |
+| `drawer_recent_digest` MCP 工具 | **Backend-B** | 复用现有资产/版本/Wiki 查询，抽屉范围由 `Lead` 提供的鉴权函数给出 |
+| `pending_approvals_list` MCP 工具 | **Backend-B** | 汇总加入申请 + 内容审核 + Wiki 候选修订，同样走 `Lead` 的鉴权函数 |
+| 挂载/绑定的 CRUD 接口（登记管家、绑定群与抽屉、导出配置包） | **Backend-B** | 写操作要调 `record_audit`，由 `Lead` 审核 |
+| `plugins/hermes-drawer-hub/` 插件包：`plugin.json`、`SKILL.md`、MCP 模板、`cron-presets.yaml`、`event_bridge.py` | **Backend-B** | 以现有 [agent-kit](../agent-kit/) 为蓝本改造 |
+| `compose.yaml` 可选 `hermes-bot` 侧车模板 | **Backend-B** | 默认不启用（profile 方式） |
+| Web「管家挂载与通道中心」：管家列表、群↔抽屉白名单矩阵、导出配置包按钮 | **Frontend-B** | 仅调用 `api.ts` 中已有签名 |
+| 审核合并 + 端到端联调（真实 Hermes 连上 MCP 跑通飞书群问答与 Cron 简报） | **Lead** | Phase 1 验收 |
+
+### Phase 2：独立通道模块 `services/channel-agent-runtime/` + 三通道开关
+
+| 任务 | 负责 | 说明 |
+| :--- | :--- | :--- |
+| 运行时骨架、`ENABLE_CHANNEL_RUNTIME` 总开关、与中枢的 MCP/SSE 客户端 | **Lead** | 定义通道适配器统一接口（入站消息、出站消息、媒体、卡片回调） |
+| 播报/交互分离路由：唯一主播报防重复 + 多 Bot 精准 `@` 路由 + `max_agent_hops` 熔断 | **Lead** | 最容易出“刷屏/死循环”事故，强 AI 负责 |
+| 邮箱适配器（SMTP 发信 + IMAP 收件入库） | **Backend-B** | 实现 `Lead` 定义的适配器接口 |
+| 飞书适配器（WebSocket 长连接、多 Bot 凭证池、卡片、媒体收发） | **Backend-B** | 凭证存储与加密方式由 `Lead` 审核 |
+| 企业微信适配器 + 个人微信 iLink 私聊适配器 | **Backend-B** | 个人微信只做私聊，不做公司大群主力 |
+| Cron 定时引擎（防重入锁、会话隔离） | **Backend-B** | 锁实现由 `Lead` 审核 |
+| 员工飞书一键 OAuth 绑定流程（后端回调） | **Lead** | 涉及身份映射，属于安全面 |
+| Web：通道开关、唯一主播报者切换、同群多角色响应列表、投递日志、“一键连接我的飞书”入口 | **Frontend-B** | |
+| 灰度切换演练（外部 Hermes ↔ 自研运行时，确认零重复推送） | **Lead** | Phase 2 验收 |
+
+### Phase 3：多角色工坊 + 员工个人托管平替 + 高阶能力槽位
+
+| 任务 | 负责 | 说明 |
+| :--- | :--- | :--- |
+| 自研多轮 Tool-Calling Agent Loop、按 `(scope_type, scope_id, persona_id)` 隔离记忆 | **Lead** | 核心难点 |
+| `personal_host/` 多租户宿主（按 `user_id` 物理隔离记忆、工作区、个人通道凭证） | **Lead** | 租户隔离红线 |
+| 五重安全护栏框架（挂载中心开关、双白名单、高危审批挂起、中枢鉴权、全链路审计） | **Lead** | 所有高阶槽位必须先挂到这个框架上 |
+| 容器 Shell 沙箱、自主写代码/跑脚本 槽位 | **Lead** | 高危，强 AI 独占 |
+| 浏览器操控槽位、Skill 自动改写（走 `candidate_pending` 审批） | **Lead** 设计护栏 → **Backend-B** 实现 | 护栏未就绪前不得开工 |
+| `personas/` 预设角色库：默认助手 / 产品经理 / 程序员 / 设计师 / 行业分析师 / 投研助理的人设 Prompt 与专属 `SKILL.md` | **Backend-B** | 内容型工作量大、风险低 |
+| 原生 MCP 客户端与 `SKILL.md` 加载器 | **Backend-B** | 按 `Lead` 接口实现 |
+| Web「Agent 角色工坊」：角色卡片选择 → 命名 → “配置人设 + 安装 Skills”进度 → 开启对话 | **Frontend-B** | 对齐参考截图体验 |
+| Web「站内 Agent 群聊」与「我的个人托管助手」页面 | **Frontend-B** | |
+| Web 高阶槽位开关与审批卡片界面 | **Frontend-B** | 开关背后的权限判断由 `Lead` 后端保证 |
+| 全量安全回归 + 最终验收 | **Lead** | |
+
+---
+
+## 4. 文件所有权速查
+
+| 路径 | 主人 | 备注 |
+| :--- | :--- | :--- |
+| `backend/app/services/permission_service.py`、`audit_service.py`、`event_service.py` | Lead | 红线 |
+| `backend/app/models/*`、`backend/alembic/versions/*` | Lead | 表结构统一由强 AI 定 |
+| `backend/app/schemas*` | Lead | 契约 |
+| `backend/app/api/routes/mcp.py` | Lead 定工具清单与鉴权；Backend-B 写具体工具函数 | 新工具函数放独立文件，减少冲突 |
+| `backend/app/api/routes/` 中新增的挂载/绑定 CRUD 路由 | Backend-B | |
+| `backend/tests/` 红线与隔离测试 | Lead | |
+| `backend/tests/` 功能测试 | 写功能的人 | |
+| `plugins/hermes-drawer-hub/**` | Backend-B | |
+| `services/channel-agent-runtime/` 骨架、`agent_core/`、`personal_host/`、`extensions/` 护栏、路由 | Lead | |
+| `services/channel-agent-runtime/gateway/*` 各适配器、`proactive/` Cron、`personas/` 内容 | Backend-B | |
+| `frontend/src/lib/types.ts`、`frontend/src/lib/api.ts` | Lead | 契约 |
+| `frontend/src/components/**`、`frontend/src/app/**` 页面 | Frontend-B | |
+| `docs/**`、`AGENTS.md` | Lead | 设计变更先改文档 |
+
+---
+
+## 5. 协作节奏（每个 Phase 循环一次）
+
+```mermaid
+flowchart LR
+    A["Lead：写契约与迁移草案"] --> B["Lead：写红线测试（先红）"]
+    B --> C["契约冻结"]
+    C --> D["Backend-B：实现后端与集成"]
+    C --> E["Frontend-B：实现 Web 页面"]
+    C --> F["Lead：实现安全核心与路由"]
+    D --> G["Lead：审核 + ruff + pytest + next build"]
+    E --> G
+    F --> G
+    G --> H["端到端联调与阶段验收"]
+```
+
+1. **开工包**：`Lead` 给每个基础 AI 发一份任务单，写清：要改的文件、可调用的函数、输入输出示例、验收标准、禁止改动的文件。
+2. **卡住就上报**：基础 AI 遇到契约不够用、需要改红线文件、或需求有歧义时，停下来问 `Lead`，不自行发挥。
+3. **审核清单**（`Lead` 每次合并前检查）：
+   - 查询是否在数据库层带了有权限的 `drawer_id` 集合；
+   - Agent 发起的写操作是否带 `agent_token_id` + `delegation_grant_id` 写审计；
+   - 是否改了不属于自己的文件；
+   - 是否有最小测试，测试是否真跑过。
+
+---
+
+## 6. 模型选择建议
+
+| 角色 | 建议 | 理由 |
+| :--- | :--- | :--- |
+| Lead | 当前可用的最强推理模型 | 需要跨文件理解权限模型、设计契约、发现隐蔽越权 |
+| Backend-B / Frontend-B | 速度快、成本低的基础模型 | 任务边界清楚、照契约实现，量大但难度低 |
+
+> 预算紧张时可让 `Lead` 只做“契约 + 红线 + 审核”，把 Phase 3 的 Agent Loop 实现也下放给 `Backend-B`，但**护栏框架、租户隔离、Shell/代码执行槽位不可下放**。

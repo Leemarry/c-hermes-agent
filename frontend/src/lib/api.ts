@@ -1,0 +1,121 @@
+import type {
+AccessRequest, AgentScope, AgentTokenInfo, AiModelProvider, Asset, AuditEntry, Collection, Department, Drawer, DrawerGrant,
+EventDeliveryItem, LineageInfo, NotificationEndpoint, NotificationSubscriptionItem, NotificationSummary,
+PendingGovernanceData, PromoteCheckResult, SearchHit, User, UserGroup, WikiPageDetail, WikiPageSummary,
+} from "./types";
+const API_BASE = "/api/v1";
+export function formatBytes(bytes: number): string {
+if (!bytes || bytes <= 0) return "0 B";
+const units = ["B", "KB", "MB", "GB", "TB"];
+const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 2)} ${units[i]}`;
+}
+async function req<T>(path: string, token: string | null, init: RequestInit = {}): Promise<T> {
+const headers = new Headers(init.headers || {});
+if (token) headers.set("Authorization", `Bearer ${token}`);
+if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+const resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
+if (!resp.ok) {
+let msg = `请求失败 (${resp.status})`;
+try {
+const err = await resp.json();
+if (err?.detail) msg = typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail);
+} catch { /* non-json error body */ }
+throw new Error(msg);
+}
+return (resp.status === 204 ? undefined : await resp.json()) as T;
+}
+const get = <T,>(t: string | null, path: string) => req<T>(path, t);
+const send = <T,>(method: string, t: string | null, path: string, body?: unknown) =>
+req<T>(path, t, { method, body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body) });
+const post = <T,>(t: string | null, path: string, body?: unknown) => send<T>("POST", t, path, body);
+const put = <T,>(t: string | null, path: string, body?: unknown) => send<T>("PUT", t, path, body);
+const patch = <T,>(t: string | null, path: string, body?: unknown) => send<T>("PATCH", t, path, body);
+const del = <T,>(t: string | null, path: string) => send<T>("DELETE", t, path);
+const enc = encodeURIComponent;
+function qs(params: Record<string, string | boolean | undefined>): string {
+const sp = new URLSearchParams();
+for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "" && v !== false) sp.set(k, String(v));
+const s = sp.toString();
+return s ? `?${s}` : "";
+}
+export interface IngestResult {
+status: string; chunks_created: number; collection_id: string | null; collection_name: string | null;
+classification_mode?: string; auto_created_collection?: boolean; tags?: string[]; wiki_compiled?: boolean; wiki_page_id: string | null;
+}
+export const api = {
+login: (username: string, password: string) => post<{ access_token: string; user: User }>(null, "/auth/login", { username, password }),
+me: (t: string) => get<User>(t, "/auth/me"),
+listDepartments: (t: string) => get<Department[]>(t, "/org/departments"),
+listUsers: (t: string) => get<User[]>(t, "/org/users"),
+createUser: (t: string, payload: Record<string, unknown>) => post<User>(t, "/org/users", payload),
+listGroups: (t: string) => get<UserGroup[]>(t, "/org/groups"),
+listDrawers: (t: string) => get<{ accessible: Drawer[]; discoverable: Drawer[] }>(t, "/drawers"),
+createDrawer: (t: string, payload: Record<string, unknown>) => post<Drawer>(t, "/drawers", payload),
+updateDrawer: (t: string, id: string, payload: Record<string, unknown>) => patch<Drawer>(t, `/drawers/${id}`, payload),
+dissolveDrawer: (t: string, id: string) => del<{ status: string; reclaimed_bytes: number }>(t, `/drawers/${id}`),
+listDrawerGrants: (t: string, drawerId: string) => get<DrawerGrant[]>(t, `/drawers/${drawerId}/grants`),
+upsertDrawerGrant: (t: string, drawerId: string, payload: Record<string, unknown>) => post<DrawerGrant>(t, `/drawers/${drawerId}/grants`, payload),
+kickMember: (t: string, drawerId: string, grantId: string) => del<void>(t, `/drawers/${drawerId}/grants/${grantId}`),
+listCollections: (t: string, drawerId: string) => get<Collection[]>(t, `/drawers/${drawerId}/collections`),
+createCollection: (t: string, drawerId: string, payload: Record<string, unknown>) => post<Collection>(t, `/drawers/${drawerId}/collections`, payload),
+requestDrawerAccess: (t: string, drawerId: string, payload: Record<string, unknown>) => post<AccessRequest>(t, `/drawers/${drawerId}/access-requests`, payload),
+listPendingRequests: (t: string) => get<AccessRequest[]>(t, "/drawers/access-requests/pending"),
+decideAccessRequest: (t: string, requestId: string, payload: Record<string, unknown>) => post<AccessRequest>(t, `/drawers/access-requests/${requestId}/decide`, payload),
+listAssets: (t: string, drawerId: string, collectionId?: string | null, q?: string) => get<Asset[]>(t, `/drawers/${drawerId}/assets${qs({ collection_id: collectionId || undefined, q })}`),
+uploadAsset: (t: string, drawerId: string, file: File, collectionId?: string | null, commitMessage?: string) => {
+const form = new FormData();
+form.append("file", file);
+if (collectionId) form.append("collection_id", collectionId);
+if (commitMessage) form.append("commit_message", commitMessage);
+return post<Asset>(t, `/drawers/${drawerId}/assets`, form);
+},
+uploadAssetVersion: (t: string, assetId: string, file: File, commitMessage: string) => {
+const form = new FormData();
+form.append("file", file);
+form.append("commit_message", commitMessage);
+return post<Asset>(t, `/assets/${assetId}/versions`, form);
+},
+triggerIngest: (t: string, assetId: string, compileWiki?: boolean) => post<IngestResult>(t, `/assets/${assetId}/ingest${compileWiki === undefined ? "" : `?compile_wiki=${compileWiki}`}`),
+updateAsset: (t: string, assetId: string, payload: { collection_id?: string | null; tags_json?: string[]; title?: string }) => patch<Asset>(t, `/assets/${assetId}`, payload),
+compileDrawerWiki: (t: string, drawerId: string, forceAll = false) =>
+post<{ status: string; compiled_count: number; skipped_count: number; pages_touched: Array<{ id: string; title: string }> }>(t, `/drawers/${drawerId}/wiki/compile?force_all=${forceAll}`),
+checkPromoteConflict: (t: string, assetId: string, targetDrawerId: string) =>
+  get<PromoteCheckResult>(t, `/assets/${assetId}/promote-check?target_drawer_id=${encodeURIComponent(targetDrawerId)}`),
+promoteAsset: (t: string, assetId: string, payload: Record<string, unknown>) => post<Asset>(t, `/assets/${assetId}/promote`, payload),
+traceLineage: (t: string, assetId: string) => get<LineageInfo>(t, `/assets/${assetId}/lineage`),
+assetContentUrl: (t: string, assetId: string, download = false) => `${API_BASE}/assets/${assetId}/content?download=${download}&token=${enc(t)}`,
+assetThumbUrl: (t: string, assetId: string) => `${API_BASE}/assets/${assetId}/thumbnail?token=${enc(t)}`,
+listDrawerWiki: (t: string, drawerId: string) => get<WikiPageSummary[]>(t, `/drawers/${drawerId}/wiki`),
+getWikiPage: (t: string, pageId: string) => get<WikiPageDetail>(t, `/wiki/pages/${pageId}`),
+editWikiPage: (t: string, pageId: string, payload: { content_md: string; locked_by_human?: boolean; change_summary?: string }) => put<unknown>(t, `/wiki/pages/${pageId}`, payload),
+rollbackWikiPage: (t: string, pageId: string, revisionId: string) => post<unknown>(t, `/wiki/pages/${pageId}/rollback`, { revision_id: revisionId }),
+federatedSearch: (t: string, query: string, drawerId?: string | null) => post<{ query: string; expanded_terms: string[]; total: number; hits: SearchHit[] }>(t, "/search", { query, drawer_id: drawerId || null, limit: 30 }),
+listPendingGovernance: (t: string) => get<PendingGovernanceData>(t, "/governance/pending"),
+decideGovernanceAsset: (t: string, assetId: string, decision: string, note = "") => post<unknown>(t, `/governance/assets/${assetId}/decide`, { decision, note }),
+decideWikiCandidate: (t: string, revisionId: string, decision: string, note = "") => post<unknown>(t, `/governance/wiki-revisions/${revisionId}/decide`, { decision, note }),
+listNotificationEndpoints: (t: string) => get<NotificationEndpoint[]>(t, "/notifications/endpoints"),
+createNotificationEndpoint: (t: string, channelType: string, targetConfig: Record<string, unknown>) => post<unknown>(t, "/notifications/endpoints", { channel_type: channelType, target_config_json: targetConfig }),
+deleteNotificationEndpoint: (t: string, id: string) => del<void>(t, `/notifications/endpoints/${id}`),
+listDeliveries: (t: string) => get<EventDeliveryItem[]>(t, "/notifications/deliveries"),
+getNotificationSummary: (t: string, limit = 30) => get<NotificationSummary>(t, `/notifications/summary?limit=${limit}`),
+markNotificationsRead: (t: string, payload: { event_ids?: string[]; mark_all?: boolean }) => post<{ updated: number }>(t, "/notifications/read", payload),
+listSubscriptions: (t: string) => get<NotificationSubscriptionItem[]>(t, "/notifications/subscriptions"),
+createSubscription: (t: string, payload: { drawer_id?: string | null; keywords_json?: string[] }) => post<{ id: string }>(t, "/notifications/subscriptions", payload),
+deleteSubscription: (t: string, id: string) => del<void>(t, `/notifications/subscriptions/${id}`),
+eventStreamUrl: (t: string) => `${API_BASE}/events/stream?token=${enc(t)}`,
+runDigest: (t: string) => post<{ event_id: string; summary: string }>(t, "/notifications/digest/run"),
+listAgentScopes: (t: string) => get<{ scopes: AgentScope[] }>(t, "/agents/scopes"),
+listAgentTokens: (t: string) => get<AgentTokenInfo[]>(t, "/agents/tokens"),
+createAgentToken: (t: string, name: string, agentType: string) => post<{ id: string; name: string; agent_type: string; raw_token: string }>(t, "/agents/tokens", { name, agent_type: agentType }),
+updateTokenDelegations: (t: string, tokenId: string, grants: Array<Record<string, unknown>>) => put<unknown>(t, `/agents/tokens/${tokenId}/delegations`, { confirmed_in_web: true, grants }),
+revokeAgentToken: (t: string, tokenId: string) => del<void>(t, `/agents/tokens/${tokenId}`),
+listAgentActivity: (t: string) => get<AuditEntry[]>(t, "/agents/activity"),
+listModelProviders: (t: string) => get<AiModelProvider[]>(t, "/admin/models"),
+testInlineModel: (t: string, payload: Record<string, unknown>) => post<{ status: string; message: string }>(t, "/admin/models/test-connection", payload),
+saveModelProvider: (t: string, payload: Record<string, unknown>) => post<AiModelProvider>(t, "/admin/models", payload),
+importModelJson: (t: string, payload: Record<string, unknown>) => post<AiModelProvider>(t, "/admin/models/import-json", payload),
+testSavedModel: (t: string, id: string) => post<AiModelProvider>(t, `/admin/models/${id}/test`),
+setDefaultModel: (t: string, id: string) => post<AiModelProvider>(t, `/admin/models/${id}/set-default`),
+listAuditLogs: (t: string, limit = 100) => get<AuditEntry[]>(t, `/audit/logs?limit=${limit}`),
+};

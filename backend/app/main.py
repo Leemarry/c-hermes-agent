@@ -1,0 +1,71 @@
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.routes import (
+    agents,
+    assets,
+    audit,
+    auth,
+    drawers,
+    governance,
+    mcp,
+    models_admin,
+    notifications,
+    org,
+    search,
+    wiki,
+)
+from app.core.config import get_settings
+from app.db.session import AsyncSessionLocal
+from app.services.bootstrap_service import bootstrap_initial_data
+from app.services.storage_service import ensure_bucket
+
+settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if os.getenv("SKIP_STARTUP_BOOTSTRAP") != "1":
+        await ensure_bucket()
+        async with AsyncSessionLocal() as db:
+            await bootstrap_initial_data(db)
+    yield
+
+
+app = FastAPI(
+    title=settings.app_name,
+    version=settings.app_version,
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/healthz", tags=["System"])
+async def healthz():
+    return {"status": "ok", "version": settings.app_version}
+
+
+api_prefix = settings.api_v1_prefix
+app.include_router(auth.router, prefix=api_prefix)
+app.include_router(org.router, prefix=api_prefix)
+app.include_router(drawers.router, prefix=api_prefix)
+app.include_router(assets.router, prefix=api_prefix)
+app.include_router(wiki.router, prefix=api_prefix)
+app.include_router(search.router, prefix=api_prefix)
+app.include_router(governance.router, prefix=api_prefix)
+app.include_router(notifications.router, prefix=api_prefix)
+app.include_router(agents.router, prefix=api_prefix)
+app.include_router(models_admin.router, prefix=api_prefix)
+app.include_router(audit.router, prefix=api_prefix)
+app.include_router(mcp.router, prefix=api_prefix)
+app.include_router(mcp.router)  # Also mount /mcp at root for standard MCP clients

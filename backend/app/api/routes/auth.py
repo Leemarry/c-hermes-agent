@@ -1,0 +1,78 @@
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_principal
+from app.core.security import create_access_token, verify_password
+from app.db.session import get_db
+from app.models.drawer import QuotaPool
+from app.models.org import User
+from app.schemas import LoginRequest, QuotaSummary, TokenResponse, UserOut
+from app.services.audit_service import record_audit
+from app.services.permission_service import AuthPrincipal
+from app.services.quota_service import available_pool_bytes
+
+router = APIRouter(prefix="/auth", tags=["Auth"])
+
+
+async def build_user_out(db: AsyncSession, user: User) -> UserOut:
+    pool = (
+        await db.execute(
+            select(QuotaPool).where(
+                QuotaPool.owner_user_id == user.id,
+                QuotaPool.pool_type == "user_master",
+                QuotaPool.status == "active",
+            )
+        )
+    ).scalar_one_or_none()
+    quota_summary = None
+    if pool:
+        quota_summary = QuotaSummary(
+            pool_id=pool.id,
+            pool_type=pool.pool_type,
+            quota_limit_bytes=pool.quota_limit_bytes,
+            allocated_to_children_bytes=pool.allocated_to_children_bytes,
+            used_bytes=pool.used_bytes,
+            available_bytes=available_pool_bytes(pool),
+        )
+    return UserOut(
+        id=user.id,
+        username=user.username,
+        email=user.email,
+        display_name=user.display_name,
+        department_id=user.department_id,
+        global_role=user.global_role,
+        status=user.status,
+        created_at=user.created_at,
+        master_quota=quota_summary,
+    )
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    user = (await db.execute(select(User).where(User.username == body.username))).scalar_one_or_none()
+    if user is None or not verify_password(body.password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
+    if user.status != "active":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="账号已禁用或离职")
+
+    token = create_access_token(str(user.id), {"role": user.global_role})
+    ip = request.client.host if request.client else ""
+    await record_audit(
+        db,
+        action="auth.login",
+        target_type="user",
+        actor_user_id=user.id,
+        target_id=user.id,
+        ip_address=ip,
+    )
+    await db.commit()
+    return TokenResponse(access_token=token, user=await build_user_out(db, user))
+
+
+@router.get("/me", response_model=UserOut)
+async def get_me(
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    return await build_user_out(db, principal.user)

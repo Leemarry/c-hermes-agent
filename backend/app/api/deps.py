@@ -1,0 +1,92 @@
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.security import decode_access_token, hash_agent_token
+from app.db.session import get_db
+from app.models.org import User
+from app.models.wiki_and_ai import AgentToken
+from app.services.permission_service import AuthPrincipal
+
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else ""
+
+
+async def get_current_principal(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> AuthPrincipal:
+    """Authenticate either a Web JWT session OR a user-bound Agent Token (`dh_ag_*`)."""
+    token = creds.credentials if creds else request.query_params.get("token")
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="未提供登录凭证")
+
+    ip = _client_ip(request)
+    if token.startswith("dh_ag_"):
+        token_hash = hash_agent_token(token)
+        ag_token = (
+            await db.execute(
+                select(AgentToken).where(
+                    AgentToken.token_hash == token_hash,
+                    AgentToken.is_active.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if ag_token is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="无效或已吊销的 Agent Token")
+        if ag_token.expires_at and ag_token.expires_at <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Agent Token 已过期")
+
+        user = (await db.execute(select(User).where(User.id == ag_token.user_id))).scalar_one_or_none()
+        if user is None or user.status != "active":
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="关联员工账号不可用")
+
+        ag_token.last_used_at = datetime.now(timezone.utc)
+        await db.flush()
+        auth_mode = "agent_mcp" if request.headers.get("x-agent-channel") == "mcp" else "agent_api"
+        return AuthPrincipal(user=user, auth_mode=auth_mode, agent_token=ag_token, ip_address=ip)
+
+    try:
+        payload = decode_access_token(token)
+        user_id = uuid.UUID(payload["sub"])
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="登录令牌无效或已过期") from exc
+
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None or user.status != "active":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="账号不存在或已停用")
+
+    return AuthPrincipal(user=user, auth_mode="web_session", agent_token=None, ip_address=ip)
+
+
+def require_web_session(principal: AuthPrincipal = Depends(get_current_principal)) -> AuthPrincipal:
+    """Strictly forbid AI Agents from self-modifying Web consent grants or admin model keys."""
+    if principal.auth_mode != "web_session":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="安全红线：AI 授权开关与系统密钥配置仅允许本人在 Web 页面手动确认操作。",
+        )
+    return principal
+
+
+def require_super_admin(principal: AuthPrincipal = Depends(get_current_principal)) -> AuthPrincipal:
+    if principal.user.global_role != "super_admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="仅总监管（SuperAdmin）可执行此操作")
+    return principal
+
+
+def require_admin_or_sub_admin(principal: AuthPrincipal = Depends(get_current_principal)) -> AuthPrincipal:
+    if principal.user.global_role not in ("super_admin", "sub_admin"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="需要分监管或总监管权限")
+    return principal
