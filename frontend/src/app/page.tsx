@@ -13,6 +13,7 @@ import { SearchPanel } from "@/components/SearchPanel";
 import { StewardCenter } from "@/components/StewardCenter";
 import { Badge, Button, CloseButton, Field, Input, Modal, Select, Skeleton, Spinner, Textarea, cn, useToast, type IconType } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
+import { eventTypeLabel, roleLabel } from "@/lib/displayLabels";
 import type { Department, Drawer, NotificationInboxItem, NotificationSummary, User, UserGroup } from "@/lib/types";
 type NavSection = "search" | "drawer" | "approvals" | "agents" | "stewards" | "models" | "audit";
 const DEMO_ACCOUNTS = [
@@ -227,6 +228,8 @@ window.localStorage.setItem("dh_jwt", res.access_token);
 setBooting(false);
 setToken(res.access_token);
 setUser(res.user);
+setPassword("");
+setShowPassword(false);
 } catch (err) {
 setLoginError((err as Error).message || "登录失败，请稍后重试");
 } finally {
@@ -237,6 +240,10 @@ const handleLogout = () => {
 window.localStorage.removeItem("dh_jwt");
 setToken(null);
 setUser(null);
+setUsername("");
+setPassword("");
+setShowPassword(false);
+setLoginError(null);
 setBootError(null);
 setSection("drawer");
 };
@@ -354,7 +361,7 @@ return (
 <label className="ui-label" htmlFor="login-username">用户名</label>
 <div className="relative m1">
 <UserIcon className="pe absolute left-3.5 top-1/2 hx wx -translate-y-1/2 c4" />
-<Input id="login-username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="请输入用户名" disabled={loggingIn !== null} className="r3 py-2.5 pl-10" required />
+<Input id="login-username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="请输入用户名" disabled={loggingIn !== null} className="r3 py-2.5 pl-10" autoFocus required />
 </div>
 </div>
 <div>
@@ -426,7 +433,7 @@ return (
 <div className="border-b border-slate-800 p-4">
 <div className="f ic jb">
 <span className="f7 tracking-tight cw">Drawer Wiki Hub</span>
-<span className="rd bg-blue-600/20 p2 y1 t1 fm text-blue-300">{user.global_role}</span>
+<span className="rd bg-blue-600/20 p2 y1 t1 fm text-blue-300">{roleLabel(user.global_role)}</span>
 </div>
 <div className="m2 f ic jb g1 tx c4">
 <span className="tr pr-2">{user.display_name} (@{user.username})</span>
@@ -560,10 +567,10 @@ className={cn("f wf is gap-2.5 p2 py-2.5 tl tx tc hb0", !item.is_read && "bg-blu
 <span className={cn("mt-1.5 h-2 w-2 s0 rf", item.is_read ? "bg-transparent" : "bg-blue-600")} />
 <div className="min-w-0 f1">
 <div className="f ic jb g2">
-<Badge tone={item.payload_json?.urgency === "high" ? "amber" : "blue"}>{item.event_type}</Badge>
+<Badge tone={item.payload_json?.urgency === "high" ? "amber" : "blue"}>{eventTypeLabel(item.event_type)}</Badge>
 <span className="t0 c4">{new Date(item.created_at).toLocaleTimeString()}</span>
 </div>
-<p className="m1 lr c8">{item.payload_json?.summary || item.event_type}</p>
+<p className="m1 lr c8">{item.payload_json?.summary || eventTypeLabel(item.event_type)}</p>
 </div>
 </button>
 ))

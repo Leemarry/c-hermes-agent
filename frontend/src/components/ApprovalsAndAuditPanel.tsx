@@ -3,17 +3,17 @@ import React, { useEffect, useState } from "react";
 import { BookOpen, Check, ClipboardList, FileCheck, Inbox, ShieldCheck, UserPlus, Users, X } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Field, Input, Select, Skeleton, cn, useBusy, useToast } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
+import { accessRoleLabel, governanceModeLabel, roleLabel, statusLabel } from "@/lib/displayLabels";
 import type { AccessRequest, AuditEntry, Department, PendingGovernanceData, User } from "@/lib/types";
 interface ApprovalsProps { token: string; eventTick?: number; onRefreshAll: () => Promise<void>; }
 interface OrgAuditProps { token: string; currentUser: User; users: User[]; departments: Department[]; onRefreshAll: () => Promise<void>; }
-const STATUS: Record<string, [string, string]> = {
-pending: ["待审批", "amber"], pending_stage1: ["待初审", "amber"], pending_stage2: ["待终审", "orange"], approved: ["已通过", "green"],
-published: ["已发布", "green"], rejected: ["已驳回", "red"], retracted: ["已撤回", "gray"], success: ["成功", "green"], denied: ["已拦截", "red"],
+const STATUS_TONE: Record<string, string> = {
+pending: "amber", pending_stage1: "amber", pending_stage2: "orange", approved: "green",
+published: "green", rejected: "red", retracted: "gray", success: "green", denied: "red",
 };
-const StatusBadge = ({ status }: { status: string }) => {
-const [label, tone] = STATUS[status] || [status, "gray"];
-return <Badge tone={tone}>{label}</Badge>;
-};
+const StatusBadge = ({ status }: { status: string }) => (
+<Badge tone={STATUS_TONE[status] || "gray"}>{statusLabel(status)}</Badge>
+);
 const AUTH_MODE_LABEL: Record<string, string> = { web_session: "Web 本人", agent_token: "AI 代理", system_worker: "后台任务" };
 const ROLE_STYLE: Record<string, string> = {
 super_admin: "br50 text-red-700", sub_admin: "ba50 ca8", auditor: "bi50 ci7", employee: "s1 c7",
@@ -39,7 +39,7 @@ useEffect(() => { if (eventTick > 0) void load(true); }, [eventTick]);
 const decideAccess = (req: AccessRequest, decision: "approve" | "reject") =>
 run(`access-${req.id}-${decision}`, async () => {
 const res = await api.decideAccessRequest(token, req.id, { decision, note: decision === "approve" ? "Web 审批通过" : "Web 审批驳回" });
-toast.success(`访问申请单已处理：${res.status}`);
+toast.success(`访问申请单已处理：${statusLabel(res.status)}`);
 await load(true);
 await onRefreshAll();
 });
@@ -89,7 +89,7 @@ return (
 <StatusBadge status={r.status} />
 </div>
 <p className="m1 tx c6">
-期望权限：{r.requested_role} {r.requested_expires_days ? `(${r.requested_expires_days}天)` : "(长期)"} · 理由：{r.reason || "无"}
+期望权限：{accessRoleLabel(r.requested_role)} {r.requested_expires_days ? `(${r.requested_expires_days}天)` : "(长期)"} · 理由：{r.reason || "无"}
 </p>
 </div>
 {pair(`access-${r.id}`, (d) => void decideAccess(r, d), ["通过", "驳回"], <Check className="h3 w3" />)}
@@ -116,7 +116,7 @@ return (
 <StatusBadge status={a.publish_status} />
 <Badge tone="gray">{a.drawer_name}</Badge>
 </div>
-<p className="m1 tx c5">投稿人：{a.creator_name} · 抽屉策略：{a.governance_mode}</p>
+<p className="m1 tx c5">投稿人：{a.creator_name} · 抽屉策略：{governanceModeLabel(a.governance_mode)}</p>
 </div>
 {pair(`asset-${a.id}`, (d) => void decideAsset(a.id, d), ["批准发布", "驳回"])}
 </div>
@@ -149,7 +149,7 @@ const [logsLoading, setLogsLoading] = useState(true);
 const [username, setUsername] = useState("");
 const [email, setEmail] = useState("");
 const [displayName, setDisplayName] = useState("");
-const [password, setPassword] = useState("Pass@123456");
+const [password, setPassword] = useState("");
 const [deptId, setDeptId] = useState(departments[0]?.id || "");
 const [role, setRole] = useState("employee");
 const [quotaGb, setQuotaGb] = useState("10");
@@ -172,13 +172,14 @@ toast.success(`员工【${displayName}】创建成功，已自动开通 ${quotaG
 setUsername("");
 setEmail("");
 setDisplayName("");
+setPassword("");
 await onRefreshAll();
 await loadLogs(true);
 } catch (err) { toast.error((err as Error).message || "创建员工失败"); } finally { setCreating(false); }
 };
 const userInputs: Array<[string, string, string, (v: string) => void]> = [
 [username, "登录用户名 (如 lisi)", "text", setUsername], [displayName, "员工姓名 (如 李四)", "text", setDisplayName],
-[email, "企业邮箱 (如 lisi@company.local)", "email", setEmail], [password, "初始密码", "text", setPassword],
+[email, "企业邮箱 (如 lisi@company.local)", "email", setEmail], [password, "初始密码（至少 6 位）", "password", setPassword],
 ];
 return (
 <div className="ui-fade-in v5">
@@ -188,7 +189,7 @@ return (
 <form onSubmit={handleCreateUser} className="space-y-3">
 <h3 className="f ic g5 f7 c9"><UserPlus className="hx wx cb" /> 新增员工（自动分配配额）</h3>
 {userInputs.map(([val, ph, type, set]) => (
-<Input key={ph} type={type} value={val} onChange={(e) => set(e.target.value)} disabled={creating} placeholder={ph} required className="py-1.5" />
+<Input key={ph} type={type} value={val} onChange={(e) => set(e.target.value)} disabled={creating} placeholder={ph} required className="py-1.5" autoComplete={type === "password" ? "new-password" : undefined} minLength={type === "password" ? 6 : undefined} />
 ))}
 <div className="gd grid-cols-2 g2">
 <Select value={deptId} onChange={(e) => setDeptId(e.target.value)} disabled={creating} className="ui-input-sm pv">
@@ -212,7 +213,7 @@ return (
 <div>
 <span className="f6 c9">{u.display_name}</span>
 <span className="ml-2 tx c5">@{u.username}</span>
-<span className={cn("ml-2 rf p2 y1 tx", ROLE_STYLE[u.global_role] || ROLE_STYLE.employee)}>{u.global_role}</span>
+<span className={cn("ml-2 rf p2 y1 tx", ROLE_STYLE[u.global_role] || ROLE_STYLE.employee)}>{roleLabel(u.global_role)}</span>
 </div>
 {u.master_quota && (
 <div className="tx c6">
