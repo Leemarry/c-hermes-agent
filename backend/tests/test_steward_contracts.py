@@ -189,10 +189,24 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
             assert "status" in cols and "deleted_at" in cols
             assert "ck_persona_status" in persona_constraints()
             assert conn.scalar(text("SELECT status FROM agent_personas")) == "active"
-            for step in reversed(steps):
-                step.module.downgrade()
+            by_revision = {step.revision: step for step in steps}
+            for rev in (
+                "0007_persona_lifecycle",
+                "0006_channel_runtime",
+                "0005_steward_mounts",
+            ):
+                by_revision[rev].module.downgrade()
             assert not tables.intersection(inspect(conn).get_table_names(schema="test_steward_ddl"))
             assert conn.scalar(text("SELECT is_active FROM agent_tokens")) is False
+            for rev in (
+                "0005_steward_mounts",
+                "0006_channel_runtime",
+                "0007_persona_lifecycle",
+            ):
+                by_revision[rev].module.upgrade()
+            for step in reversed(steps):
+                step.module.downgrade()
+            assert inspect(conn).get_table_names(schema="test_steward_ddl") == []
             for step in steps:
                 step.module.upgrade()
 

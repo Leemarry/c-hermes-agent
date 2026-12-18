@@ -285,7 +285,7 @@ test("角色 CRUD 逻辑：编辑/启停/删除调用与重载、失败不污染
   assert.equal(deleted.ok, true);
   assert.deepEqual(calls[0], ["deleteAgentPersona", "p-pm"]);
   assert.ok(calls.some((entry) => entry[0] === "listAgentPersonas"));
-  assert.equal(deleted.data.personas.length, 0);
+  assert.deepEqual(deleted.data.personas.map((item) => item.id), ["p-new"]);
 
   calls.length = 0;
   const invalid = await logic.savePersonaAndReload(
