@@ -35,6 +35,7 @@ from app.services.permission_service import (
     AuthPrincipal,
     _apply_overrides,
     _subject_filter,
+    delegation_drawers,
     get_user_subject_pairs,
     require_agent_delegation,
     resolve_collection_access,
@@ -107,12 +108,14 @@ async def list_drawers(
     db: AsyncSession = Depends(get_db),
 ):
     """Constant-query batch drawer listing & ACL evaluation (zero N+1 queries)."""
-    await require_agent_delegation(
+    consent = await require_agent_delegation(
         db, principal, scope_key="kb:search", action="drawer.list", target_type="drawer"
     )
-    drawers = (
-        await db.execute(select(Drawer).where(Drawer.status == "active").order_by(Drawer.created_at))
-    ).scalars().all()
+    stmt = select(Drawer).where(Drawer.status == "active").order_by(Drawer.created_at)
+    allowed = delegation_drawers(consent)
+    if allowed is not None:
+        stmt = stmt.where(Drawer.id.in_(allowed))
+    drawers = (await db.execute(stmt)).scalars().all()
     if not drawers:
         return {"accessible": [], "discoverable": []}
 
@@ -940,10 +943,16 @@ async def decide_access_request(
     principal: AuthPrincipal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
 ):
-    req = (await db.execute(select(AccessRequest).where(AccessRequest.id == request_id))).scalar_one_or_none()
+    stmt = select(AccessRequest).where(AccessRequest.id == request_id)
+    if principal.mount_id:
+        stmt = stmt.where(AccessRequest.drawer_id.in_(principal.tool_drawer_ids or set())).with_for_update()
+    req = await db.scalar(stmt)
+    if principal.mount_id and (not req or body.decision not in ("approve", "reject")):
+        raise HTTPException(403, "挂载无权处理该申请")
     if req is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="访问申请不存在")
     drawer = (await db.execute(select(Drawer).where(Drawer.id == req.drawer_id))).scalar_one()
+    principal.require_approval_stage(drawer, req.status, "pending", "stage1_approved")
 
     acc = await resolve_drawer_access(db, principal.user, drawer)
     if not acc.allows("approve_access"):
@@ -985,6 +994,7 @@ async def decide_access_request(
         ):
             req.status = "stage1_approved"
             req.stage1_by_user_id = principal.user.id
+            req.decided_via_agent_id = principal.agent_token.id if principal.agent_token else None
             req.decision_note = body.note
         else:
             final_role = body.granted_role or req.requested_role

@@ -3,7 +3,7 @@ import re
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import Text, and_, cast, func, or_, select
+from sqlalchemy import Text, and_, cast, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import AssetNode, AssetShare, AssetVersion, Collection, OriginRecord
@@ -93,9 +93,13 @@ async def compute_user_acl_filters(
     db: AsyncSession,
     user: User,
     target_drawer_id: uuid.UUID | None = None,
+    *,
+    allowed_drawer_ids: set[uuid.UUID] | None = None,
 ) -> dict[uuid.UUID, AclDrawerFilter]:
     """Resolve authoritative SQL-layer ACL filters across all Drawers and Collections."""
     stmt = select(Drawer).where(Drawer.status == "active")
+    if allowed_drawer_ids is not None:
+        stmt = stmt.where(Drawer.id.in_(allowed_drawer_ids))
     if target_drawer_id is not None:
         stmt = stmt.where(Drawer.id == target_drawer_id)
     drawers = (await db.execute(stmt)).scalars().all()
@@ -108,15 +112,16 @@ async def compute_user_acl_filters(
         denied_cols: set[uuid.UUID] = set()
         for c in cols:
             c_acc = await resolve_collection_access(db, user, d, c.id)
-            if c_acc.allows("view_meta"):
+            if c_acc.allows("view_meta") and c_acc.allows("preview"):
                 allowed_cols.add(c.id)
             elif d_acc.allows("view_meta"):
                 denied_cols.add(c.id)
 
-        if d_acc.allows("view_meta") or allowed_cols:
+        full = d_acc.allows("view_meta") and d_acc.allows("preview")
+        if full or allowed_cols:
             filters[d.id] = AclDrawerFilter(
                 drawer=d,
-                full_drawer_access=d_acc.allows("view_meta"),
+                full_drawer_access=full,
                 can_download_default=d_acc.allows("download"),
                 can_approve=d_acc.allows("approve_access"),
                 allowed_collection_ids=allowed_cols,
@@ -125,30 +130,18 @@ async def compute_user_acl_filters(
     return filters
 
 
-def _build_collection_acl_clause(model_cls, acl_map: dict[uuid.UUID, AclDrawerFilter]):
+def collection_acl_clause(model_cls, acl_map: dict[uuid.UUID, AclDrawerFilter]):
     clauses = []
     for d_id, f in acl_map.items():
+        allowed = model_cls.collection_id.in_(f.allowed_collection_ids)
         if f.full_drawer_access:
-            if f.denied_collection_ids:
-                clauses.append(
-                    and_(
-                        model_cls.drawer_id == d_id,
-                        or_(
-                            model_cls.collection_id.is_(None),
-                            model_cls.collection_id.notin_(list(f.denied_collection_ids)),
-                        ),
-                    )
-                )
-            else:
-                clauses.append(model_cls.drawer_id == d_id)
-        elif f.allowed_collection_ids:
-            clauses.append(
-                and_(
-                    model_cls.drawer_id == d_id,
-                    model_cls.collection_id.in_(list(f.allowed_collection_ids)),
-                )
-            )
-    return or_(*clauses) if clauses else None
+            root = model_cls.collection_id.is_(None)
+            # Drawer-wide index/log pages can summarize denied subcollections.
+            if model_cls is WikiPage and f.denied_collection_ids:
+                root = and_(root, WikiPage.page_type.notin_(("index", "log")))
+            allowed = or_(allowed, root)
+        clauses.append(and_(model_cls.drawer_id == d_id, allowed))
+    return or_(*clauses) if clauses else false()
 
 
 async def federated_hybrid_search(
@@ -158,18 +151,22 @@ async def federated_hybrid_search(
     query: str,
     drawer_id: uuid.UUID | None = None,
     limit: int = 20,
+    allowed_drawer_ids: set[uuid.UUID] | None = None,
+    published_only: bool = False,
 ) -> tuple[list[dict], list[str]]:
     """Fail-closed federated semantic & fuzzy search across Wiki, pgvector/trgm chunks, and visual/OCR assets."""
     q_clean = query.strip()
     if not q_clean:
         return [], []
 
-    acl_map = await compute_user_acl_filters(db, user, target_drawer_id=drawer_id)
+    acl_map = await compute_user_acl_filters(
+        db, user, target_drawer_id=drawer_id, allowed_drawer_ids=allowed_drawer_ids
+    )
+    if allowed_drawer_ids is not None and not acl_map:
+        return [], []
 
-    # Choose safest privacy mode when scoped to one drawer, otherwise cloud_allowed for query term expansion only
-    query_ai_mode = "cloud_allowed"
-    if drawer_id and drawer_id in acl_map:
-        query_ai_mode = acl_map[drawer_id].drawer.ai_privacy_mode
+    modes = {f.drawer.ai_privacy_mode for f in acl_map.values()}
+    query_ai_mode = "disabled" if "disabled" in modes else "local_only" if "local_only" in modes else "cloud_allowed"
 
     terms = await _expand_query_terms_with_llm(db, query=q_clean, ai_privacy_mode=query_ai_mode)
     results: list[dict] = []
@@ -177,7 +174,11 @@ async def federated_hybrid_search(
 
     if acl_map:
         # 1. Search Wiki Pages inside SQL ACL filter with expanded terms + trigram similarity
-        wiki_clause = _build_collection_acl_clause(WikiPage, acl_map)
+        wiki_clause = collection_acl_clause(WikiPage, acl_map)
+        asset_clause = collection_acl_clause(AssetNode, acl_map)
+        if published_only:
+            asset_clause = and_(asset_clause, AssetNode.publish_status == "published")
+            wiki_clause = and_(wiki_clause, WikiPage.content_md != "", WikiPage.page_type.notin_(("index", "log")))
         if wiki_clause is not None:
             term_conds = [
                 or_(WikiPage.title.ilike(f"%{t}%"), WikiPage.content_md.ilike(f"%{t}%")) for t in terms
@@ -209,7 +210,15 @@ async def federated_hybrid_search(
                 )
 
         # 2. Hybrid Chunk Search (pgvector cosine + expanded multi-term ILIKE + pg_trgm fuzzy)
-        chunk_clause = _build_collection_acl_clause(DocumentChunk, acl_map)
+        chunk_clause = and_(
+            collection_acl_clause(DocumentChunk, acl_map),
+            select(AssetNode.id).where(
+                AssetNode.id == DocumentChunk.asset_id,
+                AssetNode.drawer_id == DocumentChunk.drawer_id,
+                AssetNode.collection_id.is_not_distinct_from(DocumentChunk.collection_id),
+                AssetNode.is_deleted.is_(False), asset_clause,
+            ).exists(),
+        )
         if chunk_clause is not None:
             query_vecs = await call_embedding(db, ai_privacy_mode=query_ai_mode, texts=[q_clean])
             chunk_rows: list[tuple[DocumentChunk, float]] = []
@@ -239,7 +248,8 @@ async def federated_hybrid_search(
                 if c_row.asset_id:
                     asset = (
                         await db.execute(
-                            select(AssetNode).where(AssetNode.id == c_row.asset_id, AssetNode.is_deleted.is_(False))
+                            select(AssetNode).where(AssetNode.id == c_row.asset_id, AssetNode.is_deleted.is_(False),
+                                                    AssetNode.drawer_id == c_row.drawer_id, asset_clause)
                         )
                     ).scalar_one_or_none()
                     if asset is None:
@@ -272,13 +282,12 @@ async def federated_hybrid_search(
                             "origin_uploader_name": uploader.display_name if uploader else "Unknown",
                             "title": asset.title,
                             "excerpt": c_row.content_text[:360],
-                            "can_download": acc.allows("download"),
+                            "can_download": not published_only and acc.allows("download"),
                             "has_thumbnail": bool(ver and ver.thumbnail_object_key),
                         }
                     )
 
         # 3. Direct Asset title, tags_json & vision/OCR extracted_metadata_json search
-        asset_clause = _build_collection_acl_clause(AssetNode, acl_map)
         if asset_clause is not None:
             asset_conds = [
                 or_(
@@ -319,13 +328,13 @@ async def federated_hybrid_search(
                         "origin_id": str(asset.origin_id),
                         "title": asset.title,
                         "excerpt": excerpt,
-                        "can_download": acc.allows("download"),
+                        "can_download": not published_only and acc.allows("download"),
                         "has_thumbnail": bool(ver and ver.thumbnail_object_key),
                     }
                 )
 
     # 4. Also include single-file AssetShares matching query
-    if drawer_id is None:
+    if drawer_id is None and allowed_drawer_ids is None:
         shares = (await db.execute(select(AssetShare).where(AssetShare.target_user_id == user.id))).scalars().all()
         for sh in shares:
             share_conds = [AssetNode.title.ilike(f"%{t}%") for t in terms]

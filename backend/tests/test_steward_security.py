@@ -1,7 +1,7 @@
 """Exercise the real JSON-RPC boundary on a fresh Postgres, before either B branch is merged."""
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -17,6 +17,7 @@ from app.models import (
     ChannelBinding,
     Collection,
     CollectionGrant,
+    DocumentChunk,
     Drawer,
     DrawerGrant,
     ExternalIdentityLink,
@@ -68,7 +69,11 @@ async def setup_mount(client, db_session_factory):
         group = scope == "org_group"
         hosted = scope == "user_personal_hosted"
         web, user = await login_user(
-            client, username, "Admin@123456" if username == "admin" else "User@123456"
+            client,
+            username,
+            {"admin": "Admin@123456", "subadmin": "SubAdmin@123", "zhangsan": "User@123456"}[
+                username
+            ],
         )
         token = (
             await client.post(
@@ -81,7 +86,13 @@ async def setup_mount(client, db_session_factory):
         token_id = UUID(token["id"])
         platform = "feishu_group" if group else "feishu_dm"
         sender = f"external-{username}"
-        scopes = ["kb:search", "file:read", "governance:approve_access", "file:submit_public"]
+        scopes = [
+            "kb:search",
+            "file:read",
+            "governance:approve_access",
+            "governance:approve_content",
+            "file:submit_public",
+        ]
         async with db_session_factory() as db:
             drawers = (await db.scalars(select(Drawer))).all()
             own = next(
@@ -211,6 +222,7 @@ async def test_group_isolation_sql_search_and_wiki(client, setup_mount, db_sessi
     assert "file_upload_text_or_base64" not in out["allowed_tools"]
     listed = await call(client, s.token, "drawer_list_accessible", {}, s.ctx)
     assert [d["id"] for d in listed["accessible"]] == [str(s.public)] and not listed["discoverable"]
+    assert set(listed["accessible"][0]) == {"id", "name", "drawer_type"}
     hits = await call(
         client, s.token, "kb_federated_search", {"query": "needle"}, s.ctx, path="/mcp"
     )
@@ -248,6 +260,13 @@ async def test_group_isolation_sql_search_and_wiki(client, setup_mount, db_sessi
             for r in rows
             if r.result == "success"
         )
+    activity = (await client.get("/api/v1/agents/activity", headers=auth_headers(s.web))).json()
+    assert any(
+        entry["target_id"] == str(s.mount.id)
+        and entry["delegation_grant_id"]
+        and entry["agent_token_id"] == str(s.token_id)
+        for entry in activity
+    )
 
 
 async def test_no_context_bypass_or_role_and_chat_switch(client, setup_mount, db_session_factory):
@@ -265,6 +284,9 @@ async def test_no_context_bypass_or_role_and_chat_switch(client, setup_mount, db
     ]:
         await call(client, a.token, "steward_resolve_context", bad, denied=True)
     await call(client, a.web, "steward_resolve_context", a.ctx, denied=True)
+    await call(
+        client, a.token, "drawer_list_accessible", {"drawer_ids": [str(a.own)]}, a.ctx, denied=True
+    )
     async with db_session_factory() as db:
         binding = await db.get(ChannelBinding, a.binding.id)
         binding.responder_mount_ids_json = [str(a.mount.id), str(b.mount.id)]
@@ -375,8 +397,16 @@ async def test_live_collab_revocation_and_collection_deny(client, setup_mount, d
         db.add(
             CollectionGrant(collection_id=col, subject_type="user", subject_id=s.uid, effect="deny")
         )
-        db.add(WikiPage(drawer_id=did, collection_id=col, slug="hidden", title="needle"))
-        db.add(WikiPage(drawer_id=did, slug="log", page_type="log", title="needle"))
+        db.add(
+            WikiPage(
+                drawer_id=did, collection_id=col, slug="hidden", title="needle", content_md="secret"
+            )
+        )
+        db.add(
+            WikiPage(
+                drawer_id=did, slug="log", page_type="log", title="needle", content_md="secret"
+            )
+        )
         grant = await db.scalar(
             select(DrawerGrant).where(DrawerGrant.drawer_id == did, DrawerGrant.subject_id == s.uid)
         )
@@ -393,5 +423,275 @@ async def test_live_collab_revocation_and_collection_deny(client, setup_mount, d
     await call(client, s.token, "kb_federated_search", {"query": "needle"}, s.ctx, denied=True)
     async with db_session_factory() as db:
         (await db.get(AgentToken, s.token_id)).is_active = False
+        await db.commit()
+    assert (await client.post("/mcp", headers=auth_headers(s.token), json={})).status_code == 401
+
+
+async def test_mounted_events_recheck_each_message(
+    client, setup_mount, db_session_factory, monkeypatch
+):
+    from unittest.mock import AsyncMock, MagicMock
+
+    s = await setup_mount()
+    url = "/api/v1/events/stream"
+    headers = auth_headers(s.token)
+    redis = MagicMock()
+    pubsub = AsyncMock()
+    redis.pubsub.return_value = pubsub
+    redis.aclose = AsyncMock()
+    monkeypatch.setattr("app.api.routes.notifications.get_redis_client", lambda: redis)
+    pubsub.get_message.side_effect = EOFError
+    assert (await client.get(url, headers=headers)).status_code == 403
+    assert (await client.get(url, headers=headers, params=s.ctx)).status_code == 403
+    async with db_session_factory() as db:
+        (await db.get(ChannelBinding, s.binding.id)).realtime_broadcast_enabled = True
+        page = WikiPage(drawer_id=s.public, slug="wiki", title="Demo", content_md="ok")
+        db.add(page)
+        await db.commit()
+
+    events = iter([("private", s.own), ("visible", s.public), ("revoked", s.public)])
+
+    async def receive(**kwargs):
+        event_id, drawer_id = next(events)
+        if event_id == "revoked":
+            await delegate(client, s, dict(scope_key="file:read", is_enabled=False))
+        return {
+            "data": json.dumps(
+                {
+                    "event_type": "wiki.updated",
+                    "drawer_id": str(drawer_id),
+                    "event_id": event_id,
+                    "summary": "confidential",
+                    "context": {"wiki_page_id": str(page.id), "private": "secret"},
+                }
+            )
+        }
+
+    pubsub.get_message.side_effect = receive
+    response = await client.get(url, headers=headers, params=s.ctx)
+    assert response.status_code == 200 and "visible" in response.text
+    assert "private" not in response.text and "confidential" not in response.text
+    assert "revoked" not in response.text and str(s.uid) not in response.text
+    assert response.text.count("event: drawer_event") == 1
+    assert (await client.get(url, headers=headers, params=s.ctx)).status_code == 403
+
+
+async def test_group_ingest_only_bound_drawer_and_collection(
+    client, setup_mount, db_session_factory
+):
+    s = await setup_mount()
+    tool = "file_upload_text_or_base64"
+    body = dict(drawer_id=str(s.public), filename="news.txt", text_content="approved news")
+    await call(client, s.token, tool, body, s.ctx, denied=True)
+    async with db_session_factory() as db:
+        (await db.get(ChannelBinding, s.binding.id)).allow_ingest_files = True
+        foreign = await db.scalar(select(Collection.id).where(Collection.drawer_id == s.own))
+        await db.commit()
+    await call(client, s.token, tool, body | {"collection_id": str(foreign)}, s.ctx, denied=True)
+    await call(client, s.token, tool, body | {"drawer_id": str(s.own)}, s.ctx, denied=True)
+    res = await call(client, s.token, tool, body, s.ctx)
+    assert res["publish_status"] == "published"
+    async with db_session_factory() as db:
+        asset = await db.get(AssetNode, UUID(res["asset_id"]))
+        origin = await db.get(OriginRecord, asset.origin_id)
+        assert origin.origin_agent_id == s.token_id and origin.origin_drawer_id == s.public
+        log = await db.scalar(
+            select(AuditLog).where(
+                AuditLog.action == "asset.upload", AuditLog.target_id == asset.id
+            )
+        )
+        assert (
+            log.actor_user_id == s.uid
+            and log.delegation_grant_id
+            and log.agent_token_id == s.token_id
+        )
+
+
+async def test_private_chat_approval_intersects_target_scope(
+    client, setup_mount, db_session_factory
+):
+    from app.models import AccessRequest
+
+    s = await setup_mount("user_personal_byo")
+    async with db_session_factory() as db:
+        applicant = await db.scalar(select(User.id).where(User.username == "zhangsan"))
+        req = AccessRequest(drawer_id=s.vip, applicant_user_id=applicant, status="stage1_approved")
+        db.add(req)
+        await db.commit()
+    approve = dict(request_id=str(req.id), decision="approve")
+    scope = "governance:approve_access"
+    for allowed, password in [([s.public], False), ([s.vip], True)]:
+        await delegate(
+            client,
+            s,
+            dict(
+                scope_key=scope,
+                is_enabled=True,
+                require_passphrase=password,
+                constraint_json={"drawer_ids": list(map(str, allowed))},
+            ),
+        )
+        await call(client, s.token, "access_request_decide", approve, s.ctx, denied=True)
+    await delegate(
+        client,
+        s,
+        dict(scope_key=scope, is_enabled=True, constraint_json={"drawer_ids": [str(s.vip)]}),
+    )
+    result = await call(client, s.token, "access_request_decide", approve, s.ctx)
+    assert result["status"] == "approved" and result["decided_via_agent_id"] == str(s.token_id)
+    await call(client, s.token, "access_request_decide", approve, s.ctx, denied=True)
+
+
+async def test_tools_list_and_context_do_not_overstate_grants(client, setup_mount):
+    s = await setup_mount()
+
+    async def names(params):
+        response = await client.post(
+            "/mcp",
+            headers=auth_headers(s.token),
+            json={"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": params},
+        )
+        return {t["name"] for t in response.json()["result"]["tools"]}
+
+    resolve = "steward_resolve_context"
+    assert await names({}) == {resolve}
+    metadata = {"_meta": {"steward": s.ctx}}
+    assert await names(metadata) == {
+        resolve,
+        "drawer_list_accessible",
+        "kb_federated_search",
+        "wiki_read_and_cite",
+    }
+    await delegate(client, s, dict(scope_key="kb:search", is_enabled=False))
+    assert await names(metadata) == {resolve, "wiki_read_and_cite"}
+
+
+async def test_two_tier_mounted_approvals(client, setup_mount, db_session_factory):
+    from app.models import AccessRequest
+
+    admin = await setup_mount("user_personal_hosted")
+    sub = await setup_mount("user_personal_byo", username="subadmin")
+    async with db_session_factory() as db:
+        applicant = await db.scalar(select(User.id).where(User.username == "zhangsan"))
+        req = AccessRequest(drawer_id=admin.vip, applicant_user_id=applicant)
+        origin = OriginRecord(
+            origin_uploader_id=applicant,
+            origin_drawer_id=admin.vip,
+            origin_filename="demo",
+            origin_sha256="b" * 64,
+        )
+        db.add_all([req, origin])
+        await db.flush()
+        asset = AssetNode(
+            drawer_id=admin.vip,
+            origin_id=origin.id,
+            created_by=applicant,
+            title="demo",
+            publish_status="pending_stage1",
+        )
+        db.add(asset)
+        await db.commit()
+    for name, args, key, stage, final in [
+        (
+            "access_request_decide",
+            {"request_id": str(req.id)},
+            "status",
+            "stage1_approved",
+            "approved",
+        ),
+        (
+            "governance_decide_content",
+            {"asset_id": str(asset.id)},
+            "publish_status",
+            "pending_stage2",
+            "published",
+        ),
+    ]:
+        body = args | {"decision": "approve"}
+        await call(client, admin.token, name, body, admin.ctx, denied=True)
+        assert (await call(client, sub.token, name, body, sub.ctx))[key] == stage
+        await call(client, sub.token, name, body, sub.ctx, denied=True)
+        assert (await call(client, admin.token, name, body, admin.ctx))[key] == final
+        await call(client, admin.token, name, body, admin.ctx, denied=True)
+
+
+async def test_vector_and_keyword_queries_filter_before_limit(
+    client, setup_mount, db_session_factory, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    s = await setup_mount()
+    async with db_session_factory() as db:
+        for drawer, label, state, vector in [
+            (s.own, "personal", "published", [1.0, 0.0]),
+            (s.public, "candidate", "pending_stage1", [1.0, 0.0]),
+            (s.public, "published", "published", [0.8, 0.6]),
+        ]:
+            origin = OriginRecord(
+                origin_uploader_id=s.uid,
+                origin_drawer_id=drawer,
+                origin_filename=label,
+                origin_sha256="f" * 64,
+            )
+            db.add(origin)
+            await db.flush()
+            asset = AssetNode(
+                drawer_id=drawer,
+                origin_id=origin.id,
+                created_by=s.uid,
+                title=label,
+                publish_status=state,
+            )
+            db.add(asset)
+            await db.flush()
+            db.add(
+                DocumentChunk(
+                    drawer_id=drawer,
+                    asset_id=asset.id,
+                    content_text="match " + label,
+                    embedding=vector,
+                )
+            )
+        await db.commit()
+    monkeypatch.setattr(
+        "app.services.search_service.call_embedding", AsyncMock(return_value=[[1.0, 0.0]])
+    )
+    for query in ["vector-only", "match"]:
+        out = await call(client, s.token, "kb_federated_search", dict(query=query, limit=1), s.ctx)
+        assert [row["excerpt"] for row in out["hits"]] == ["match published"]
+        assert out["hits"][0]["can_download"] is False
+
+    from app.schemas.steward import StewardResolveContextIn
+    from app.services.permission_service import AuthPrincipal
+    from app.services.steward_service import resolve_steward_context
+
+    async with db_session_factory() as db:
+        principal = AuthPrincipal(
+            user=await db.get(User, s.uid),
+            auth_mode="agent_mcp",
+            agent_token=await db.get(AgentToken, s.token_id),
+            mount_id=s.mount.id,
+        )
+        access = await resolve_steward_context(db, principal, StewardResolveContextIn(**s.ctx))
+        for scope, expected in [("file:read", ["published"]), ("governance:approve_content", [])]:
+            clause = await access.collection_filter(db, AssetNode, scope)
+            assert list(await db.scalars(select(AssetNode.title).where(clause))) == expected
+
+
+async def test_personal_owner_and_expiry(client, setup_mount, db_session_factory):
+    s = await setup_mount("user_personal_hosted")
+    async with db_session_factory() as db:
+        persona = await db.get(AgentPersona, s.persona.id)
+        persona.owner_user_id = await db.scalar(select(User.id).where(User.username == "zhangsan"))
+        await db.commit()
+        await call(client, s.token, "steward_resolve_context", s.ctx, denied=True)
+        persona.owner_user_id = s.uid
+        binding = await db.get(ChannelBinding, s.binding.id)
+        binding.bound_drawer_ids_json = []
+        await db.commit()
+        await call(client, s.token, "steward_resolve_context", s.ctx, denied=True)
+        binding.bound_drawer_ids_json = [str(s.own)]
+        token = await db.get(AgentToken, s.token_id)
+        token.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
         await db.commit()
     assert (await client.post("/mcp", headers=auth_headers(s.token), json={})).status_code == 401

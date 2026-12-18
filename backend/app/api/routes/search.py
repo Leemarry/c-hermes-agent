@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_principal
 from app.db.session import get_db
 from app.services.audit_service import record_audit
-from app.services.permission_service import AuthPrincipal, require_agent_delegation
+from app.services.permission_service import AuthPrincipal, delegation_drawers, require_agent_delegation
 from app.services.search_service import federated_hybrid_search
 
 router = APIRouter(prefix="/search", tags=["Federated Search"])
@@ -34,6 +34,7 @@ async def search_knowledge(
         query=body.query,
         drawer_id=body.drawer_id,
         limit=body.limit,
+        allowed_drawer_ids=delegation_drawers(ag_grant),
     )
     await record_audit(
         db,

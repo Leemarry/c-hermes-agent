@@ -145,6 +145,8 @@ flowchart LR
 
 ### 7.1 Backend-B 任务单
 
+联调前先在专用 PostgreSQL 17 + pgvector 数据库执行 `alembic upgrade head`。pytest 的 `db_session_factory` 会重建表，务必另设一次性测试库和独立 Redis。`tests/test_steward_security.py` 的 `setup_mount` 展示了如何用 Web 签发测试 Token、建立绑定和验证每次调用。`tools/list` 也要传 `params._meta.steward` 才会展示本轮允许的业务工具。
+
 1. 新建 `backend/app/api/routes/stewards.py`，在 `backend/app/main.py` 注册该路由。使用 `Depends(require_web_session)` 并校验 `super_admin`，`get_db` 提供事务，变更及导出调用 `record_audit` 后提交。只管理组织角色、本人专用 Token 的 `org_group` 挂载和群绑定。检查 Token 归属、有效期、运行时、角色、挂载及抽屉外键和白名单，调用 `resolve_drawer_access` 核验权限。协同抽屉只允许属主明确绑定，禁止个人抽屉和穿透工单。数组按 JSON 字符串 ID 保存，关联列保持 UUID。PUT 不得更换 Token，DELETE 仅停用。禁止新建委托、代签验证身份或返回密钥。
 
 | 路径（前缀 `/api/v1/stewards`） | 请求 | 响应 |

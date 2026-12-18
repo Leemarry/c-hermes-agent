@@ -174,7 +174,9 @@ flowchart TB
 
 每次取启用通道的抽屉白名单、角色默认范围（空表示不再收窄）、当前主体实时权限、挂载 scopes 与有效 Web 委托的交集。绑定抽屉或挂载 scopes 为空时无权。Web 约束省略 `drawer_ids` 表示不另限，显式空数组不授权，格式错误、需口令而未确认、未勾选、过期或撤销均拒绝。返回 `mode`、`drawer_ids`、`allowed_tools`、`tool_drawer_ids` 和 `allowed_extension_slots`。各工具独立使用自己的范围，禁止把合集当作每项权限。Phase 1 无高阶执行授权，槽位返回空。聚合查询必须在 SQL 内带入允许的抽屉与子分类，不能补回跨范围的单文件分享、候选稿或审计数据。成功和拒绝均留痕，关联员工、Token、挂载与命中授权。
 
-`drawer_recent_digest` 按 `file:read` 取已发布内容，`pending_approvals_list` 按 `access:approve_owned`、`governance:approve_access` 和 `governance:approve_content` 分别裁剪。仅开放给完成挂载校验的调用。挂载的 `GET /api/v1/events/stream` 使用 Bearer 和四个同名查询参数，仅向启用实时播报的唯一主播报者发送有权抽屉的变更提示，收到后通过受限简报工具获取内容，不转发员工原始通知。
+挂载的 `tools/list` 未带 `params._meta.steward` 时仅展示解析工具，带上后按本轮许可展示工具。适配器每轮可直接使用解析结果，不能假定跨轮缓存仍有效。挂载的 `drawer_list_accessible` 仅返回 `accessible` 中的 `id`、`name`、`drawer_type`，`discoverable` 为空。搜索命中始终标记 `can_download=false`，不提供员工下载权限、未发布资料或汇总各子分类的 Wiki 目录及日志。挂载审批仅允许对待审对象执行通过或拒绝。两级审核先由分监管初审、再由总监管终审，撤回或例外干预走 Web。委托写入要求显式布尔值 `confirmed_in_web: true`。验证口令的流程上线前，一律拒绝 `require_passphrase` 授权。
+
+`drawer_recent_digest` 按 `file:read` 取已发布内容，`pending_approvals_list` 按 `access:approve_owned`、`governance:approve_access` 和 `governance:approve_content` 分别裁剪。两个工具由 Backend-B 交付后再注册，仅开放给完成挂载校验的调用。挂载的 `GET /api/v1/events/stream` 使用 Bearer 和四个同名查询参数，仅向启用实时播报的唯一主播报者发送有权抽屉的变更提示 `{event_id, event_type, drawer_id}`，收到后通过受限简报工具获取内容，不转发员工原始通知。
 
 ---
 
@@ -275,7 +277,7 @@ flowchart TB
 
 ## 7. 分阶段落地路线图（Roadmap）
 
-> **当前状态**：已完成 v0.4 架构对齐与文档定稿。以下三个阶段将在审阅确认后按顺序分期实施，每期均独立可验收。
+> **当前状态**：Phase 1 的数据模型、契约、红线测试及三场景鉴权已在 `lead` 落地。管理接口、简报与待审工具、插件和管理页面见 [08 的两份任务单](08-ai-team-division-strategy.md#7-phase-1-开工包2026-12-18已冻结)。对接完成后再做真实通道验收。
 
 ### Phase 1：中枢插件化 + 外部 `hermes-agent` / `Muse` 生产级多管家挂载
 - **核心中枢补强（`backend/`）**：

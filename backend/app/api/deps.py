@@ -9,7 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import decode_access_token, hash_agent_token
 from app.db.session import get_db
 from app.models.org import User
+from app.models.steward import StewardMount
 from app.models.wiki_and_ai import AgentToken
+from app.services.audit_service import record_audit
 from app.services.permission_service import AuthPrincipal
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -35,16 +37,18 @@ async def get_current_principal(
     ip = _client_ip(request)
     if token.startswith("dh_ag_"):
         token_hash = hash_agent_token(token)
-        ag_token = (
+        row = (
             await db.execute(
-                select(AgentToken).where(
+                select(AgentToken, StewardMount.id)
+                .outerjoin(StewardMount, StewardMount.service_agent_token_id == AgentToken.id).where(
                     AgentToken.token_hash == token_hash,
                     AgentToken.is_active.is_(True),
                 )
             )
-        ).scalar_one_or_none()
-        if ag_token is None:
+        ).one_or_none()
+        if row is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="无效或已吊销的 Agent Token")
+        ag_token, mount_id = row
         if ag_token.expires_at and ag_token.expires_at <= datetime.now(timezone.utc):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Agent Token 已过期")
 
@@ -52,10 +56,19 @@ async def get_current_principal(
         if user is None or user.status != "active":
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="关联员工账号不可用")
 
+        endpoint = request.scope["endpoint"].__name__
+        if mount_id and (not creds or endpoint not in {"mcp_streamable_http_endpoint", "stream_user_events"}):
+            await record_audit(
+                db, action="steward.restricted_route", target_type="steward_mount",
+                actor_user_id=user.id, agent_token_id=ag_token.id, auth_mode="agent_api",
+                target_id=mount_id, result="denied_delegation", ip_address=ip,
+            )
+            await db.commit()
+            raise HTTPException(403, "挂载凭证仅允许使用受限 MCP 和事件流")
         ag_token.last_used_at = datetime.now(timezone.utc)
         await db.flush()
-        auth_mode = "agent_mcp" if request.headers.get("x-agent-channel") == "mcp" else "agent_api"
-        return AuthPrincipal(user=user, auth_mode=auth_mode, agent_token=ag_token, ip_address=ip)
+        auth_mode = "agent_mcp" if endpoint == "mcp_streamable_http_endpoint" else "agent_api"
+        return AuthPrincipal(user=user, auth_mode=auth_mode, agent_token=ag_token, ip_address=ip, mount_id=mount_id)
 
     try:
         payload = decode_access_token(token)

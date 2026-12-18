@@ -74,6 +74,17 @@ class AuthPrincipal:
     auth_mode: str = "web_session"  # web_session | agent_api | agent_mcp
     agent_token: AgentToken | None = None
     ip_address: str = ""
+    mount_id: uuid.UUID | None = None
+    tool_drawer_ids: set[uuid.UUID] | None = None
+
+    def require_approval_stage(self, drawer: Drawer, current: str, first: str, second: str) -> None:
+        if self.mount_id is None:
+            return
+        expected = first
+        if drawer.governance_mode == "two_tier":
+            expected = {"sub_admin": first, "super_admin": second}.get(self.user.global_role)
+        if current != expected:
+            raise HTTPException(403, "挂载无权处理当前审批阶段")
 
 
 @dataclass
@@ -131,7 +142,7 @@ async def _has_active_audit_ticket(db: AsyncSession, super_admin_id: uuid.UUID, 
             AuditPenetrationTicket.target_user_id == drawer.owner_user_id,
         ),
     )
-    return (await db.execute(stmt)).scalar_one_or_none() is not None
+    return await db.scalar(stmt.limit(1)) is not None
 
 
 async def _is_sub_admin_for_drawer(db: AsyncSession, user_id: uuid.UUID, drawer_id: uuid.UUID) -> bool:
@@ -282,6 +293,37 @@ async def resolve_asset_access(db: AsyncSession, user: User, drawer: Drawer, ass
     return ResolvedCapabilities(has_access=False)
 
 
+def delegation_drawers(grant: AgentDelegationGrant | None) -> set[uuid.UUID] | None:
+    """None means no extra restriction. Empty or malformed allowlists never grant access."""
+    if grant is None:
+        return None
+    constraints = grant.constraint_json
+    if not isinstance(constraints, dict) or set(constraints) - {"drawer_ids", "max_carve_bytes"}:
+        return set()
+    if "drawer_ids" not in constraints:
+        return None
+    ids = constraints["drawer_ids"]
+    if not isinstance(ids, list) or not all(isinstance(d, str) for d in ids):
+        return set()
+    try:
+        return {uuid.UUID(d) for d in ids}
+    except ValueError:
+        return set()
+
+
+def confirmed_grants(principal: AuthPrincipal):
+    if not principal.agent_token:
+        raise HTTPException(403, "需要员工 Agent Token")
+    return select(AgentDelegationGrant).where(
+        AgentDelegationGrant.agent_token_id == principal.agent_token.id,
+        AgentDelegationGrant.user_id == principal.user.id,
+        AgentDelegationGrant.is_enabled.is_(True),
+        AgentDelegationGrant.confirmed_in_web_at <= _now(),
+        AgentDelegationGrant.revoked_at.is_(None),
+        AgentDelegationGrant.require_passphrase.is_(False),
+    )
+
+
 async def require_agent_delegation(
     db: AsyncSession,
     principal: AuthPrincipal,
@@ -294,18 +336,12 @@ async def require_agent_delegation(
     carve_bytes: int | None = None,
 ) -> AgentDelegationGrant | None:
     """Enforce Web-confirmed AI Delegation Scope whenever request originates from an Agent Token."""
-    if principal.auth_mode == "web_session" or principal.agent_token is None:
+    if principal.auth_mode == "web_session" and principal.agent_token is None:
         return None
 
     grant = (
         await db.execute(
-            select(AgentDelegationGrant).where(
-                AgentDelegationGrant.agent_token_id == principal.agent_token.id,
-                AgentDelegationGrant.user_id == principal.user.id,
-                AgentDelegationGrant.scope_key == scope_key,
-                AgentDelegationGrant.is_enabled.is_(True),
-                AgentDelegationGrant.revoked_at.is_(None),
-            )
+            confirmed_grants(principal).where(AgentDelegationGrant.scope_key == scope_key)
         )
     ).scalar_one_or_none()
 
@@ -329,9 +365,11 @@ async def require_agent_delegation(
             detail=f"AI 授权未开放：请在 Web 端【AI 授权台】勾选并确认开放权限 `{scope_key}` 后再执行此操作。",
         )
 
-    constraints = grant.constraint_json or {}
-    allowed_drawers = constraints.get("drawer_ids")
-    if allowed_drawers and drawer_id and str(drawer_id) not in [str(d) for d in allowed_drawers]:
+    allowed_drawers = delegation_drawers(grant)
+    if allowed_drawers is not None and (
+        not allowed_drawers or (drawer_id is not None and drawer_id not in allowed_drawers)
+        or (drawer_id is None and action not in {"drawer.list", "kb.search", "mcp.kb_search"})
+    ):
         await record_audit(
             db,
             action=action,
@@ -352,8 +390,10 @@ async def require_agent_delegation(
             detail="AI 授权限定了抽屉白名单，目标抽屉不在您的 Web 授权范围内。",
         )
 
-    max_carve = constraints.get("max_carve_bytes")
-    if max_carve is not None and carve_bytes is not None and carve_bytes > int(max_carve):
+    max_carve = grant.constraint_json.get("max_carve_bytes")
+    if max_carve is not None and carve_bytes is not None and (
+        type(max_carve) is not int or carve_bytes > max_carve
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"超出 Web 授权单次划拨上限（上限 {max_carve} 字节，请求 {carve_bytes} 字节）。",

@@ -19,6 +19,7 @@ from app.services.permission_service import (
     resolve_drawer_access,
 )
 from app.services.pipeline_service import compile_drawer_pending_wiki, process_asset_ingest
+from app.services.search_service import collection_acl_clause, compute_user_acl_filters
 from app.services.wiki_service import human_edit_wiki_page
 
 router = APIRouter(tags=["LLM Wiki"])
@@ -91,7 +92,14 @@ async def get_wiki_page_detail(
     principal: AuthPrincipal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
 ):
-    page = (await db.execute(select(WikiPage).where(WikiPage.id == page_id))).scalar_one_or_none()
+    stmt = select(WikiPage).where(WikiPage.id == page_id)
+    if principal.mount_id:
+        acl = await compute_user_acl_filters(db, principal.user, allowed_drawer_ids=principal.tool_drawer_ids or set())
+        stmt = stmt.where(collection_acl_clause(WikiPage, acl), WikiPage.content_md != "",
+                          WikiPage.page_type.notin_(("index", "log")))
+    page = await db.scalar(stmt)
+    if principal.mount_id and page is None:
+        raise HTTPException(403, "挂载无权查看该知识页")
     if page is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="知识页不存在")
     drawer = (await db.execute(select(Drawer).where(Drawer.id == page.drawer_id))).scalar_one()
@@ -103,18 +111,21 @@ async def get_wiki_page_detail(
     if not acc.allows("view_meta"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权查看该知识页")
 
-    revs = (
-        await db.execute(
-            select(WikiRevision).where(WikiRevision.wiki_page_id == page.id).order_by(WikiRevision.revision_num.desc())
+    revisions = select(WikiRevision).where(WikiRevision.wiki_page_id == page.id)
+    sources = select(WikiCitation, AssetNode).join(AssetNode, AssetNode.id == WikiCitation.asset_id).where(
+        WikiCitation.wiki_page_id == page.id, AssetNode.drawer_id == page.drawer_id
+    )
+    if principal.mount_id:
+        revisions = revisions.where(WikiRevision.id == page.current_revision_id, WikiRevision.status == "committed")
+        sources = sources.where(
+            WikiCitation.wiki_revision_id == page.current_revision_id, collection_acl_clause(AssetNode, acl),
+            AssetNode.is_deleted.is_(False), AssetNode.publish_status == "published",
         )
-    ).scalars().all()
-    citations_rows = (
-        await db.execute(select(WikiCitation).where(WikiCitation.wiki_page_id == page.id))
-    ).scalars().all()
+    revs = (await db.scalars(revisions.order_by(WikiRevision.revision_num.desc()))).all()
+    citations_rows = (await db.execute(sources)).all()
 
     citations = []
-    for c in citations_rows:
-        asset = (await db.execute(select(AssetNode).where(AssetNode.id == c.asset_id))).scalar_one_or_none()
+    for c, asset in citations_rows:
         origin = (await db.execute(select(OriginRecord).where(OriginRecord.id == c.origin_id))).scalar_one_or_none()
         uploader = (
             await db.execute(select(User).where(User.id == origin.origin_uploader_id))
@@ -139,7 +150,7 @@ async def get_wiki_page_detail(
         "page_type": page.page_type,
         "content_md": page.content_md,
         "locked_by_human": page.locked_by_human,
-        "can_edit": acc.allows("upload") or acc.allows("edit_any"),
+        "can_edit": not principal.mount_id and (acc.allows("upload") or acc.allows("edit_any")),
         "updated_at": page.updated_at,
         "citations": citations,
         "revisions": [

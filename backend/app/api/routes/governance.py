@@ -14,6 +14,7 @@ from app.models.wiki_and_ai import WikiPage, WikiRevision
 from app.services.audit_service import record_audit
 from app.services.event_service import publish_event
 from app.services.permission_service import AuthPrincipal, require_agent_delegation, resolve_drawer_access
+from app.services.search_service import collection_acl_clause, compute_user_acl_filters
 from app.services.wiki_service import decide_wiki_candidate
 
 router = APIRouter(prefix="/governance", tags=["Governance"])
@@ -117,10 +118,17 @@ async def decide_asset_publication(
     principal: AuthPrincipal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
 ):
-    asset = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)))).scalar_one_or_none()
+    stmt = select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False))
+    if principal.mount_id:
+        acl = await compute_user_acl_filters(db, principal.user, allowed_drawer_ids=principal.tool_drawer_ids or set())
+        stmt = stmt.where(collection_acl_clause(AssetNode, acl)).with_for_update()
+    asset = await db.scalar(stmt)
+    if principal.mount_id and (not asset or body.decision not in ("approve", "reject")):
+        raise HTTPException(403, "挂载无权处理该内容")
     if asset is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="资产不存在")
     drawer = (await db.execute(select(Drawer).where(Drawer.id == asset.drawer_id))).scalar_one()
+    principal.require_approval_stage(drawer, asset.publish_status, "pending_stage1", "pending_stage2")
     acc = await resolve_drawer_access(db, principal.user, drawer)
     if not acc.allows("approve_access"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权审批该抽屉内容")

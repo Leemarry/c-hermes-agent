@@ -5,6 +5,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,9 +22,10 @@ from app.api.routes.drawers import (
     upsert_drawer_grant,
 )
 from app.api.routes.governance import ContentDecisionRequest, decide_asset_publication
+from app.api.routes.search import SearchRequest
 from app.api.routes.wiki import get_wiki_page_detail
 from app.db.session import get_db
-from app.models.asset import AssetNode, AssetVersion, OriginRecord
+from app.models.asset import AssetNode, AssetVersion, Collection, OriginRecord
 from app.models.drawer import Drawer
 from app.schemas import (
     AccessRequestCreate,
@@ -32,9 +34,11 @@ from app.schemas import (
     DrawerCreate,
     DrawerGrantUpsert,
 )
+from app.schemas.steward import StewardResolveContextIn
 from app.services.audit_service import record_audit
 from app.services.permission_service import (
     AuthPrincipal,
+    delegation_drawers,
     require_agent_delegation,
     resolve_asset_access,
     resolve_collection_access,
@@ -43,10 +47,16 @@ from app.services.pipeline_service import process_asset_ingest
 from app.services.quota_service import consume_quota
 from app.services.search_service import federated_hybrid_search
 from app.services.storage_service import store_asset_blob
+from app.services.steward_service import denied, resolve_steward_context
 
 router = APIRouter(tags=["MCP Server"])
 
 MCP_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "steward_resolve_context",
+        "description": "按当前挂载、通道和 Web 委托返回会话模式及每个工具可访问的抽屉。",
+        "inputSchema": StewardResolveContextIn.model_json_schema(),
+    },
     {
         "name": "drawer_list_accessible",
         "description": "列出当前员工有权访问的个人、协同与公共大抽屉（含空间配额）及可发现申请的抽屉。",
@@ -214,10 +224,6 @@ MCP_TOOLS: list[dict[str, Any]] = [
 ]
 
 
-def _jsonable(val: Any) -> Any:
-    return json.loads(json.dumps(val, default=str, ensure_ascii=False))
-
-
 async def _dispatch_mcp_tool(
     name: str,
     args: dict[str, Any],
@@ -225,6 +231,14 @@ async def _dispatch_mcp_tool(
     db: AsyncSession,
 ) -> Any:
     if name == "drawer_list_accessible":
+        if principal.mount_id:
+            # User role, quota and administration capabilities do not describe a bot's rights.
+            rows = await db.execute(
+                select(Drawer.id, Drawer.name, Drawer.drawer_type).where(
+                    Drawer.id.in_(principal.tool_drawer_ids or set()), Drawer.status == "active"
+                ).order_by(Drawer.created_at)
+            )
+            return {"accessible": [dict(row) for row in rows.mappings()], "discoverable": []}
         return await list_drawers(principal=principal, db=db)
 
     if name == "drawer_create_collab":
@@ -267,6 +281,10 @@ async def _dispatch_mcp_tool(
         drawer = (await db.execute(select(Drawer).where(Drawer.id == drawer_id, Drawer.status == "active"))).scalar_one_or_none()
         if drawer is None:
             raise HTTPException(status_code=404, detail="抽屉不存在")
+        if col_id and not await db.scalar(
+            select(Collection.id).where(Collection.id == col_id, Collection.drawer_id == drawer.id)
+        ):
+            raise denied()
         acc = await resolve_collection_access(db, principal.user, drawer, col_id)
         if not acc.allows("upload"):
             raise HTTPException(status_code=403, detail="无权向目标抽屉或分类上传")
@@ -277,7 +295,7 @@ async def _dispatch_mcp_tool(
 
         filename = args["filename"]
         if args.get("base64_content"):
-            raw_bytes = base64.b64decode(args["base64_content"])
+            raw_bytes = base64.b64decode(args["base64_content"], validate=True)
         else:
             raw_bytes = (args.get("text_content") or "").encode("utf-8")
         mime_type = args.get("mime_type") or mimetypes.guess_type(filename)[0] or "text/plain"
@@ -346,7 +364,7 @@ async def _dispatch_mcp_tool(
             db,
             asset_id=node.id,
             version_id=ver.id,
-            compile_wiki=args.get("compile_wiki"),
+            compile_wiki=None if principal.mount_id else args.get("compile_wiki"),
         )
         return {
             "asset_id": str(node.id),
@@ -375,12 +393,14 @@ async def _dispatch_mcp_tool(
         }
 
     if name == "kb_federated_search":
-        await require_agent_delegation(
-            db, principal, scope_key="kb:search", action="mcp.kb_search", target_type="search"
+        body = SearchRequest.model_validate({"limit": 15, **args})
+        grant = await require_agent_delegation(
+            db, principal, scope_key="kb:search", action="mcp.kb_search", target_type="search", drawer_id=body.drawer_id
         )
-        d_id = uuid.UUID(args["drawer_id"]) if args.get("drawer_id") else None
         hits, expanded_terms = await federated_hybrid_search(
-            db, user=principal.user, query=args["query"], drawer_id=d_id, limit=int(args.get("limit", 15))
+            db, user=principal.user, query=body.query, drawer_id=body.drawer_id, limit=body.limit,
+            allowed_drawer_ids=principal.tool_drawer_ids if principal.mount_id else delegation_drawers(grant),
+            published_only=bool(principal.mount_id),
         )
         return {"total": len(hits), "expanded_terms": expanded_terms, "hits": hits}
 
@@ -392,7 +412,8 @@ async def _dispatch_mcp_tool(
 
     if name == "access_request_submit":
         await require_agent_delegation(
-            db, principal, scope_key="kb:search", action="mcp.access_request", target_type="drawer"
+            db, principal, scope_key="kb:search", action="mcp.access_request", target_type="drawer",
+            drawer_id=uuid.UUID(args["drawer_id"]),
         )
         body = AccessRequestCreate(
             requested_role=args.get("requested_role", "viewer_download"),
@@ -416,7 +437,8 @@ async def _dispatch_mcp_tool(
 
     if name == "feed_and_audit_summary":
         await require_agent_delegation(
-            db, principal, scope_key="file:read", action="mcp.audit_summary", target_type="audit"
+            db, principal, scope_key="file:read", action="mcp.audit_summary", target_type="audit",
+            drawer_id=uuid.UUID(args["drawer_id"]) if args.get("drawer_id") else None,
         )
         d_id = uuid.UUID(args["drawer_id"]) if args.get("drawer_id") else None
         return await list_audit_logs(
@@ -426,6 +448,60 @@ async def _dispatch_mcp_tool(
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"未知 MCP 工具: {name}")
 
 
+async def _mounted_call(db: AsyncSession, principal: AuthPrincipal, name: str, args: dict, metadata: dict):
+    resolving = name == "steward_resolve_context"
+    audit = dict(
+        actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
+        agent_token_id=principal.agent_token.id if principal.agent_token else None,
+        action="steward.resolve_context" if resolving else "mcp.tool_invoked",
+        target_type="steward_mount", target_id=principal.mount_id, ip_address=principal.ip_address,
+    )
+    detail = {"tool": name if any(t["name"] == name for t in MCP_TOOLS) else "unknown"}
+    try:
+        if not principal.mount_id:
+            raise denied()
+        raw = args if resolving else metadata.get("steward")
+        if not raw or (resolving and "steward" in metadata and metadata["steward"] != raw):
+            raise denied()
+        request = StewardResolveContextIn.model_validate(raw)
+        access = await resolve_steward_context(db, principal, request)
+        detail.update(binding_id=str(access.binding.id), mode=access.context.mode)
+        drawer_id = None
+        if resolving:
+            result = access.context
+        else:
+            if name not in access.context.allowed_tools:
+                raise denied()
+            schema = next(t["inputSchema"] for t in MCP_TOOLS if t["name"] == name)
+            if set(args) - schema["properties"].keys() or not set(schema.get("required", ())) <= args.keys():
+                raise HTTPException(422, "无效的挂载工具参数")
+            principal.tool_drawer_ids = set(access.context.tool_drawer_ids[name])
+            if "drawer_id" in args:
+                drawer_id = uuid.UUID(args["drawer_id"])
+                if drawer_id not in principal.tool_drawer_ids:
+                    raise denied()
+            result = await _dispatch_mcp_tool(name, args, principal, db)
+            if name == "wiki_read_and_cite":
+                drawer_id = uuid.UUID(result["drawer_id"])
+            elif name == "access_request_decide":
+                drawer_id = result.drawer_id
+        grant_ids = access.grants_for(name, drawer_id)
+        if not grant_ids:
+            raise denied()
+        detail["grant_ids"] = list(map(str, grant_ids))
+        await record_audit(db, **audit, drawer_id=drawer_id, delegation_grant_id=grant_ids[0], detail_json=detail)
+        await db.commit()
+        return result
+    except (HTTPException, ValueError, TypeError, AttributeError) as exc:
+        # Do not commit partial business writes when persisting a denial.
+        await db.rollback()
+        await record_audit(db, **audit, result="denied_delegation", detail_json=detail)
+        await db.commit()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(422, "无效的挂载上下文或工具参数") from exc
+
+
 @router.post("/mcp")
 async def mcp_streamable_http_endpoint(
     request: Request,
@@ -433,11 +509,12 @@ async def mcp_streamable_http_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     """MCP JSON-RPC 2.0 Streamable HTTP endpoint authenticated via Employee Agent Token."""
-    # Force agent_mcp channel label when invoked via MCP endpoint with an Agent Token
-    if principal.agent_token is not None:
-        principal.auth_mode = "agent_mcp"
-
-    payload = await request.json()
+    try:
+        payload = await request.json()
+    except ValueError:
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+    if not isinstance(payload, dict) or not isinstance(payload.get("params", {}), dict):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
     method = payload.get("method")
     rpc_id = payload.get("id")
     params = payload.get("params") or {}
@@ -460,18 +537,35 @@ async def mcp_streamable_http_endpoint(
         return {"jsonrpc": "2.0", "id": rpc_id, "result": {}}
 
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": rpc_id, "result": {"tools": MCP_TOOLS}}
+        tools = MCP_TOOLS
+        if principal.mount_id:
+            allowed = {"steward_resolve_context"}
+            metadata = params.get("_meta")
+            if isinstance(metadata, dict) and "steward" in metadata:
+                try:
+                    context = await _mounted_call(db, principal, "steward_resolve_context", metadata["steward"], {})
+                    allowed.update(context.allowed_tools)
+                except HTTPException:
+                    pass
+            tools = [t for t in tools if t["name"] in allowed]
+        return {"jsonrpc": "2.0", "id": rpc_id, "result": {"tools": tools}}
 
     if method == "tools/call":
         tool_name = params.get("name", "")
-        arguments = params.get("arguments") or {}
+        arguments = params.get("arguments", {})
+        metadata = params.get("_meta", {})
         try:
-            res = await _dispatch_mcp_tool(tool_name, arguments, principal, db)
+            if not isinstance(tool_name, str) or not isinstance(arguments, dict) or not isinstance(metadata, dict):
+                raise HTTPException(422, "无效的工具参数")
+            if principal.mount_id or tool_name == "steward_resolve_context" or "steward" in metadata:
+                res = await _mounted_call(db, principal, tool_name, arguments, metadata)
+            else:
+                res = await _dispatch_mcp_tool(tool_name, arguments, principal, db)
             return {
                 "jsonrpc": "2.0",
                 "id": rpc_id,
                 "result": {
-                    "content": [{"type": "text", "text": json.dumps(_jsonable(res), ensure_ascii=False, indent=2)}],
+                    "content": [{"type": "text", "text": json.dumps(jsonable_encoder(res), ensure_ascii=False, indent=2)}],
                     "isError": False,
                 },
             }
@@ -484,12 +578,12 @@ async def mcp_streamable_http_endpoint(
                     "isError": True,
                 },
             }
-        except Exception as exc:
+        except Exception:
             return {
                 "jsonrpc": "2.0",
                 "id": rpc_id,
                 "result": {
-                    "content": [{"type": "text", "text": f"[内部异常] {str(exc)}"}],
+                    "content": [{"type": "text", "text": "工具执行失败，请核对参数或联系管理员"}],
                     "isError": True,
                 },
             }

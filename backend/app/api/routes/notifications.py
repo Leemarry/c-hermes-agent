@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,10 +15,14 @@ from app.db.session import get_db
 from app.models.asset import AssetNode
 from app.models.audit import EventDelivery, NotificationSubscription, UserNotificationEndpoint
 from app.models.drawer import AccessRequest, Drawer
-from app.models.wiki_and_ai import WikiRevision
+from app.models.steward import StewardMount
+from app.models.wiki_and_ai import AgentToken, WikiRevision
+from app.schemas.steward import StewardResolveContextIn
+from app.services.audit_service import record_audit
 from app.services.event_service import get_redis_client, publish_event
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
 from app.services.search_service import compute_user_acl_filters
+from app.services.steward_service import denied, steward_event
 
 router = APIRouter(tags=["Events & Notifications"])
 
@@ -47,17 +51,34 @@ class MarkReadRequest(BaseModel):
 async def stream_user_events(
     request: Request,
     principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
 ):
     """Long-lived SSE event stream for employee AI Agents (Hermes / Muse) and Web dashboards."""
     user_id = principal.user.id
+    context = None
+    if principal.mount_id:
+        try:
+            context = StewardResolveContextIn.model_validate(dict(request.query_params))
+            await steward_event(db, principal, context)
+        except (ValidationError, HTTPException) as exc:
+            await record_audit(
+                db, action="steward.subscribe", target_type="steward_mount", target_id=principal.mount_id,
+                actor_user_id=user_id, agent_token_id=principal.agent_token.id, auth_mode=principal.auth_mode,
+                result="denied_delegation", ip_address=principal.ip_address,
+            )
+            await db.commit()
+            raise denied() from exc
+    # Release the token row lock before waiting on Redis.
+    await db.commit()
 
     async def event_generator():
         connected_payload = {
             "event_type": "system.connected",
-            "user_id": str(user_id),
             "auth_mode": principal.auth_mode,
             "connected_at": datetime.now(timezone.utc).isoformat(),
         }
+        if not context:
+            connected_payload["user_id"] = str(user_id)
         yield f"event: connected\ndata: {json.dumps(connected_payload, ensure_ascii=False)}\n\n"
 
         redis_conn = None
@@ -71,7 +92,26 @@ async def stream_user_events(
                     break
                 msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15.0)
                 if msg and msg.get("data"):
-                    yield f"event: drawer_event\ndata: {msg['data']}\n\n"
+                    data = msg["data"]
+                    if context:
+                        async with db.begin():
+                            signal = await steward_event(db, principal, context, json.loads(data))
+                        if not signal:
+                            continue
+                        data = json.dumps(signal)
+                    elif principal.agent_token:
+                        # Close pre-existing personal streams if a Token is revoked or becomes mounted.
+                        async with db.begin():
+                            active = await db.scalar(
+                                select(AgentToken.id).outerjoin(StewardMount).where(
+                                    AgentToken.id == principal.agent_token.id, AgentToken.is_active.is_(True),
+                                    StewardMount.id.is_(None),
+                                    (AgentToken.expires_at.is_(None) | (AgentToken.expires_at > func.now())),
+                                )
+                            )
+                        if not active:
+                            break
+                    yield f"event: drawer_event\ndata: {data}\n\n"
                 else:
                     yield ": keepalive\n\n"
                     await asyncio.sleep(0.1)
