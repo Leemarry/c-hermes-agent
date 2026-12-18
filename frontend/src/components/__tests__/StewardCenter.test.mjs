@@ -670,3 +670,51 @@ test("键盘操作：Tab 标签支持方向键/Home/End 并正确维护焦点与
   assert.match(pageSource, /管家挂载与通道中心/);
   assert.match(pageSource, /user\.global_role === "super_admin"[\s\S]*StewardCenter/);
 });
+
+test("飞书草稿隔离：同外部 ID 的企微群不命中，仅预填本次所选挂载", () => {
+  const wecom = binding({
+    id: "b-wecom",
+    platform: "wecom_group",
+    external_chat_id: "oc_shared",
+    display_name: "企微同名群",
+    bound_drawer_ids_json: ["d-wecom"],
+    primary_broadcaster_mount_id: "m-wecom",
+    responder_mount_ids_json: ["m-wecom"],
+  });
+  const editor = logic.feishuBindingEditor({ chat_id: "oc_shared", name: "飞书产品群" }, "m-selected", [wecom]);
+  assert.equal(editor.editingId, null);
+  assert.deepEqual(editor.draft, {
+    platform: "feishu_group",
+    external_chat_id: "oc_shared",
+    display_name: "飞书产品群",
+    bound_drawer_ids_json: [],
+    owner_mode: "external_steward",
+    primary_broadcaster_mount_id: null,
+    responder_mount_ids_json: ["m-selected"],
+    max_agent_hops: 2,
+    realtime_broadcast_enabled: false,
+    cron_digest_expr: null,
+    allow_ingest_files: false,
+    enabled: false,
+  });
+  assert.equal(editor.draft.enabled, false);
+  assert.deepEqual(editor.draft.bound_drawer_ids_json, []);
+  assert.equal(editor.draft.primary_broadcaster_mount_id, null);
+  assert.deepEqual(editor.draft.responder_mount_ids_json, ["m-selected"]);
+});
+
+test("飞书草稿隔离：编辑已有飞书群时追加数组不修改原绑定", () => {
+  const original = binding();
+  const editor = logic.feishuBindingEditor(
+    { chat_id: original.external_chat_id, name: original.display_name },
+    "m-extra",
+    [original]
+  );
+  assert.equal(editor.editingId, "b-1");
+  editor.draft.bound_drawer_ids_json.push("d-extra");
+  editor.draft.responder_mount_ids_json.push("m-extra");
+  assert.deepEqual(editor.draft.bound_drawer_ids_json, ["d-public", "d-extra"]);
+  assert.deepEqual(editor.draft.responder_mount_ids_json, ["m-1", "m-2", "m-extra"]);
+  assert.deepEqual(original.bound_drawer_ids_json, ["d-public"]);
+  assert.deepEqual(original.responder_mount_ids_json, ["m-1", "m-2"]);
+});
