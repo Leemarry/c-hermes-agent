@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
 import {
-Bell, Bot, Building2, Check, ClipboardCheck, Cpu, Eye, EyeOff, FolderLock, HardDrive, Lock, LogOut, Plus, RefreshCw,
+Bell, Bot, Building2, Check, ClipboardCheck, Cpu, Eye, EyeOff, FolderLock, HardDrive, Lock, LogOut, Plug, Plus, RefreshCw,
 Search, Shield, User as UserIcon, Users,
 } from "lucide-react";
 import { AgentsConsole } from "@/components/AgentsConsole";
@@ -9,10 +9,11 @@ import { ApprovalsPanel, OrgAuditPanel } from "@/components/ApprovalsAndAuditPan
 import { DrawerWorkspace } from "@/components/DrawerWorkspace";
 import { ModelsAdminPanel } from "@/components/ModelsAdminPanel";
 import { SearchPanel } from "@/components/SearchPanel";
+import { StewardCenter } from "@/components/StewardCenter";
 import { Badge, Button, CloseButton, Field, Input, Modal, Select, Skeleton, Spinner, Textarea, cn, useToast, type IconType } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
 import type { Department, Drawer, NotificationInboxItem, NotificationSummary, User, UserGroup } from "@/lib/types";
-type NavSection = "search" | "drawer" | "approvals" | "agents" | "models" | "audit";
+type NavSection = "search" | "drawer" | "approvals" | "agents" | "stewards" | "models" | "audit";
 const DEMO_ACCOUNTS = [
 { label: "总监管 (admin)", username: "admin", password: "Admin@123456", badge: "全局配置 + 公共终审" },
 { label: "分监管 (subadmin)", username: "subadmin", password: "SubAdmin@123", badge: "公共大抽屉初审/治理" },
@@ -383,6 +384,7 @@ const navItems: Array<{ key: NavSection; label: string; icon: IconType }> = [
 { key: "search", label: "全库联邦检索", icon: Search },
 { key: "approvals", label: "待办审批与入库监管", icon: ClipboardCheck },
 { key: "agents", label: "AI 授权与推送台", icon: Bot },
+...(user.global_role === "super_admin" ? [{ key: "stewards" as NavSection, label: "管家挂载与通道中心", icon: Plug }] : []),
 ...(user.global_role === "super_admin" ? [{ key: "models" as NavSection, label: "AI 模型底座", icon: Cpu }] : []),
 { key: "audit", label: "审计账本与组织", icon: Shield },
 ];
@@ -577,6 +579,9 @@ className={cn("f wf is gap-2.5 p2 py-2.5 tl tx tc hb0", !item.is_read && "bg-blu
 )}
 {section === "approvals" && <ApprovalsPanel token={token} eventTick={eventTick} onRefreshAll={() => refreshAll()} />}
 {section === "agents" && <AgentsConsole token={token} />}
+{section === "stewards" && user.global_role === "super_admin" && (
+<StewardCenter token={token} currentUserId={user.id} onOpenAuthorization={() => setSection("agents")} />
+)}
 {section === "models" && user.global_role === "super_admin" && <ModelsAdminPanel token={token} />}
 {section === "audit" && <OrgAuditPanel token={token} currentUser={user} users={users} departments={departments} onRefreshAll={() => refreshAll()} />}
 </div>
