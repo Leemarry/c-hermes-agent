@@ -2,7 +2,7 @@ from app.models.asset import AssetNode, AssetShare, AssetVersion, Collection, Or
 from app.models.audit import AuditLog, EventDelivery, NotificationSubscription, UserNotificationEndpoint
 from app.models.drawer import AccessRequest, CollectionGrant, Drawer, DrawerGrant, QuotaPool
 from app.models.org import AuditPenetrationTicket, Department, SubAdminScope, User, UserGroup, UserGroupMember
-from app.models.steward import AgentPersona, ChannelBinding, ExternalIdentityLink, StewardMount
+from app.models.steward import (AgentPersona, ChannelBinding, ChannelDeliveryLog, ExternalIdentityAuthSession, ExternalIdentityLink, StewardMount)
 from app.models.wiki_and_ai import (
     AgentDelegationGrant,
     AgentToken,
@@ -18,6 +18,8 @@ __all__ = [
     "StewardMount",
     "ExternalIdentityLink",
     "ChannelBinding",
+    "ChannelDeliveryLog",
+    "ExternalIdentityAuthSession",
     "Department",
     "User",
     "UserGroup",

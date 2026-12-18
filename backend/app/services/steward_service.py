@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.models import (
     AgentDelegationGrant,
     AgentPersona,
@@ -26,6 +27,8 @@ from app.schemas.steward import (
     GROUP_PLATFORMS,
     AgentPersonaOut,
     ChannelBindingOut,
+    RuntimeContextOut,
+    RuntimePolicy,
     StewardContextOut,
     StewardMountOut,
     StewardResolveContextIn,
@@ -176,7 +179,10 @@ async def resolve_steward_context(
         if not primary or not binding.realtime_broadcast_enabled:
             raise denied()
     elif not responder and not (
-        primary and (binding.realtime_broadcast_enabled or binding.cron_digest_expr)
+        primary and (
+            binding.realtime_broadcast_enabled or binding.cron_digest_expr
+            or (binding.owner_mode == "self_runtime" and not binding.responder_mount_ids_json)
+        )
     ):
         raise denied()
     mode = await _resolve_mode(db, user, binding, mount, persona, request.sender_external_id)
@@ -258,6 +264,16 @@ async def resolve_steward_context(
         tool_drawer_ids=tool_ids,
         allowed_extension_slots=[],
     )
+    if binding.owner_mode == "self_runtime" and get_settings().enable_channel_runtime:
+        context = RuntimeContextOut(
+            **context.model_dump(),
+            runtime=RuntimePolicy(
+                binding_id=binding.id,
+                max_agent_hops=binding.max_agent_hops,
+                realtime_broadcast_enabled=primary and binding.realtime_broadcast_enabled,
+                cron_digest_expr=binding.cron_digest_expr if primary else None,
+            ),
+        )
     return StewardAccess(user, binding, context, scopes, grant_ids)
 
 

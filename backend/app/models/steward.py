@@ -6,7 +6,9 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
+    func,
     String,
     Text,
     UniqueConstraint,
@@ -130,3 +132,43 @@ class ChannelBinding(Base):
     cron_digest_expr: Mapped[str | None] = mapped_column(String(120))
     allow_ingest_files: Mapped[bool] = mapped_column(Boolean, server_default="false")
     enabled: Mapped[bool] = mapped_column(Boolean, server_default="false")
+
+
+class ChannelDeliveryLog(Base):
+    __tablename__ = "channel_delivery_logs"
+    __table_args__ = (
+        UniqueConstraint("binding_id", "dedupe_key", name="uq_channel_delivery"),
+        Index("ix_delivery_binding_created", "binding_id", "created_at"),
+        CheckConstraint(
+            "kind IN ('broadcast','cron','interaction','ingest')", name="ck_delivery_kind"
+        ),
+        CheckConstraint(
+            "status IN ('claimed','sent','failed','skipped')", name="ck_delivery_status"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    binding_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("channel_bindings.id"))
+    mount_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("steward_mounts.id"))
+    platform: Mapped[str] = mapped_column(String(32))
+    external_chat_id: Mapped[str] = mapped_column(String(255))
+    kind: Mapped[str] = mapped_column(String(16))
+    event_id: Mapped[str | None] = mapped_column(String(128))
+    dedupe_key: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(16), server_default="claimed")
+    summary: Mapped[str] = mapped_column(String(500), server_default="")
+    error: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ExternalIdentityAuthSession(Base):
+    __tablename__ = "external_identity_auth_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    platform: Mapped[str] = mapped_column(String(32))
+    state_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -209,6 +209,17 @@ class StewardContextOut(Contract):
     allowed_extension_slots: Names
 
 
+class RuntimePolicy(Contract):
+    binding_id: UUID
+    max_agent_hops: int
+    realtime_broadcast_enabled: bool
+    cron_digest_expr: str | None
+
+
+class RuntimeContextOut(StewardContextOut):
+    runtime: RuntimePolicy
+
+
 class DrawerRecentDigestIn(Contract):
     drawer_id: UUID | None = None
     since_hours: int = Field(default=24, ge=1, le=720, strict=True)

@@ -285,7 +285,13 @@ flowchart TB
 
 ## 7. 分阶段落地路线图（Roadmap）
 
-> **当前状态**：Phase 1 的数据模型、契约、红线测试及三场景鉴权已在 `lead` 落地。管理接口、简报与待审工具、插件和管理页面见 [08 的两份任务单](08-ai-team-division-strategy.md#7-phase-1-开工包2026-12-18已冻结)。对接完成后再做真实通道验收。
+> **当前状态（2026-12-18）**：Phase 1 已落地。Phase 2 按 [08 第 9 节](08-ai-team-division-strategy.md) 对接。独立进程默认关闭，复用受限 SSE 和 MCP，每次先解析上下文，再按工具授权取简报。外发前由中枢复核挂载、通道、角色、员工权限及 Web 委托，在 `channel_delivery_logs` 以绑定和去重键原子领取，只有首次领取可以发送。终态回报仅限原挂载。进程在领取后中断可能漏发，保留 claimed 供总监管排查，禁止自动重发。
+>
+> 员工用本人 Web 会话启动飞书 OAuth。`external_identity_auth_sessions` 只存 state 哈希、用户、平台和时效，先原子消费再交换身份。解除后保留归属、清空验证时间，私聊立即失去授权。迁移 `0006_channel_runtime` 仅增加这两张表。
+
+配置步骤、能力范围及离线验收见[运行说明](../services/channel-agent-runtime/README.md)。
+
+独立运行时通过 `steward_resolve_context` 得到当前挂载的 `runtime` 字段，仅在中枢总开关开启时对自研挂载返回，运行时启动时若未取得该字段则拒绝连接外部通道。包含 `binding_id`、`max_agent_hops`、`realtime_broadcast_enabled` 和 `cron_digest_expr`，后两项仅对主播报挂载生效。私聊目标和群聊目标均由可信事件与绑定匹配，运行时不得从消息正文指定目标。外部管家的 MCP 四字段输入和返回契约保持原样。
 
 ### Phase 1：中枢插件化 + 外部 `hermes-agent` / `Muse` 生产级多管家挂载
 - **核心中枢补强（`backend/`）**：

@@ -57,14 +57,23 @@ async def get_current_principal(
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="关联员工账号不可用")
 
         endpoint = request.scope["endpoint"].__name__
-        if mount_id and (not creds or endpoint not in {"mcp_streamable_http_endpoint", "stream_user_events"}):
+        if mount_id and (
+            not creds
+            or endpoint
+            not in {
+                "mcp_streamable_http_endpoint",
+                "stream_user_events",
+                "claim_delivery",
+                "report_delivery",
+            }
+        ):
             await record_audit(
                 db, action="steward.restricted_route", target_type="steward_mount",
                 actor_user_id=user.id, agent_token_id=ag_token.id, auth_mode="agent_api",
                 target_id=mount_id, result="denied_delegation", ip_address=ip,
             )
             await db.commit()
-            raise HTTPException(403, "挂载凭证仅允许使用受限 MCP 和事件流")
+            raise HTTPException(403, "挂载凭证仅允许使用受限 MCP、事件流和通道投递接口")
         ag_token.last_used_at = datetime.now(timezone.utc)
         await db.flush()
         auth_mode = "agent_mcp" if endpoint == "mcp_streamable_http_endpoint" else "agent_api"

@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     model_encryption_key: str | None = None
     hermes_feishu_url: str = "http://hermes-feishu:8080"
     hermes_feishu_key: str = ""
+    enable_channel_runtime: bool = False
+    feishu_oauth_app_id: str = ''
+    feishu_oauth_app_secret: str = ''
+    feishu_oauth_redirect_uri: str = ''
+    feishu_oauth_authorize_url: str = 'https://accounts.feishu.cn/open-apis/authen/v1/authorize'
+    feishu_oauth_api_base: str = 'https://open.feishu.cn/open-apis'
+    identity_oauth_ttl_seconds: int = 600
 
     # Quota Defaults
     default_user_quota_bytes: int = 10 * 1024 * 1024 * 1024  # 10 GB
