@@ -39,11 +39,14 @@ from app.services.permission_service import (
 )
 from app.services.search_service import collection_acl_clause, compute_user_acl_filters
 
-# Register digest and pending tools here when their Backend-B handlers are merged.
 TOOL_SCOPES = {
     "drawer_list_accessible": ("kb:search",),
     "kb_federated_search": ("kb:search",),
     "wiki_read_and_cite": ("file:read",),
+    "drawer_recent_digest": ("file:read",),
+    "pending_approvals_list": (
+        "access:approve_owned", "governance:approve_access", "governance:approve_content",
+    ),
     "file_upload_text_or_base64": ("file:upload_personal", "file:submit_public"),
     "access_request_decide": ("access:approve_owned", "governance:approve_access"),
     "governance_decide_content": ("governance:approve_content",),

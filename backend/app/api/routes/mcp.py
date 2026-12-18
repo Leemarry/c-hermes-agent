@@ -23,6 +23,7 @@ from app.api.routes.drawers import (
 )
 from app.api.routes.governance import ContentDecisionRequest, decide_asset_publication
 from app.api.routes.search import SearchRequest
+from app.api.routes.steward_tools import drawer_recent_digest, pending_approvals_list
 from app.api.routes.wiki import get_wiki_page_detail
 from app.db.session import get_db
 from app.models.asset import AssetNode, AssetVersion, Collection, OriginRecord
@@ -34,7 +35,7 @@ from app.schemas import (
     DrawerCreate,
     DrawerGrantUpsert,
 )
-from app.schemas.steward import StewardResolveContextIn
+from app.schemas.steward import DrawerRecentDigestIn, PendingApprovalsIn, StewardResolveContextIn
 from app.services.audit_service import record_audit
 from app.services.permission_service import (
     AuthPrincipal,
@@ -51,11 +52,23 @@ from app.services.steward_service import StewardAccess, denied, resolve_steward_
 
 router = APIRouter(tags=["MCP Server"])
 
+MOUNT_ONLY = {"steward_resolve_context", "drawer_recent_digest", "pending_approvals_list"}
+
 MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "steward_resolve_context",
         "description": "按当前挂载、通道和 Web 委托返回会话模式及每个工具可访问的抽屉。",
         "inputSchema": StewardResolveContextIn.model_json_schema(),
+    },
+    {
+        "name": "drawer_recent_digest",
+        "description": "查询当前通道获准读取的近期文件版本和已提交 Wiki 修订，可附变更摘要。",
+        "inputSchema": DrawerRecentDigestIn.model_json_schema(),
+    },
+    {
+        "name": "pending_approvals_list",
+        "description": "在已验证的个人通道汇总当前可处理的加入申请、内容审批和 Wiki 候选。",
+        "inputSchema": PendingApprovalsIn.model_json_schema(),
     },
     {
         "name": "drawer_list_accessible",
@@ -507,7 +520,7 @@ async def _mounted_call(db: AsyncSession, principal: AuthPrincipal, name: str, a
             principal.tool_drawer_ids = set(access.context.tool_drawer_ids[name])
             if name in ("access_request_decide", "governance_decide_content"):
                 drawer_id = await _approval_drawer(db, principal, access, name, args)
-            elif "drawer_id" in args:
+            elif args.get("drawer_id") is not None or name == "file_upload_text_or_base64":
                 drawer_id = uuid.UUID(args["drawer_id"])
                 if drawer_id not in principal.tool_drawer_ids:
                     raise denied()
@@ -515,7 +528,14 @@ async def _mounted_call(db: AsyncSession, principal: AuthPrincipal, name: str, a
         grant_ids = access.grants_for(name, drawer_id)
         if not grant_ids:
             raise denied()
-        result = access.context if resolving else await _dispatch_mcp_tool(name, args, principal, db)
+        if resolving:
+            result = access.context
+        elif name == "drawer_recent_digest":
+            result = await drawer_recent_digest(db, access, DrawerRecentDigestIn.model_validate(args))
+        elif name == "pending_approvals_list":
+            result = await pending_approvals_list(db, access, PendingApprovalsIn.model_validate(args))
+        else:
+            result = await _dispatch_mcp_tool(name, args, principal, db)
         if name == "wiki_read_and_cite":
             drawer_id = uuid.UUID(result["drawer_id"])
             if drawer_id not in principal.tool_drawer_ids:
@@ -570,7 +590,6 @@ async def mcp_streamable_http_endpoint(
         return {"jsonrpc": "2.0", "id": rpc_id, "result": {}}
 
     if method == "tools/list":
-        tools = MCP_TOOLS
         if principal.mount_id:
             allowed = {"steward_resolve_context"}
             metadata = params.get("_meta")
@@ -580,7 +599,9 @@ async def mcp_streamable_http_endpoint(
                     allowed.update(context.allowed_tools)
                 except HTTPException:
                     pass
-            tools = [t for t in tools if t["name"] in allowed]
+            tools = [t for t in MCP_TOOLS if t["name"] in allowed]
+        else:
+            tools = [t for t in MCP_TOOLS if t["name"] not in MOUNT_ONLY]
         return {"jsonrpc": "2.0", "id": rpc_id, "result": {"tools": tools}}
 
     if method == "tools/call":
@@ -590,7 +611,7 @@ async def mcp_streamable_http_endpoint(
         try:
             if not isinstance(tool_name, str) or not isinstance(arguments, dict) or not isinstance(metadata, dict):
                 raise HTTPException(422, "无效的工具参数")
-            if principal.mount_id or tool_name == "steward_resolve_context" or "steward" in metadata:
+            if principal.mount_id or tool_name in MOUNT_ONLY or "steward" in metadata:
                 res = await _mounted_call(db, principal, tool_name, arguments, metadata)
             else:
                 res = await _dispatch_mcp_tool(tool_name, arguments, principal, db)

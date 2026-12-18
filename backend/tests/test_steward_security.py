@@ -539,6 +539,8 @@ async def test_group_ingest_only_bound_drawer_and_collection(
     await call(client, s.token, tool, body | {"drawer_id": str(s.own)}, s.ctx, denied=True)
     res = await call(client, s.token, tool, body, s.ctx)
     assert res["publish_status"] == "published"
+    digest = await call(client, s.token, "drawer_recent_digest", {"include_diff": True}, s.ctx)
+    assert any(item["target_id"] == res["asset_id"] for item in digest["items"])
     async with db_session_factory() as db:
         asset = await db.get(AssetNode, UUID(res["asset_id"]))
         origin = await db.get(OriginRecord, asset.origin_id)
@@ -609,9 +611,37 @@ async def test_tools_list_and_context_do_not_overstate_grants(client, setup_moun
         "drawer_list_accessible",
         "kb_federated_search",
         "wiki_read_and_cite",
+        "drawer_recent_digest",
     }
     await delegate(client, s, dict(scope_key="kb:search", is_enabled=False))
-    assert await names(metadata) == {resolve, "wiki_read_and_cite"}
+    assert await names(metadata) == {resolve, "wiki_read_and_cite", "drawer_recent_digest"}
+
+
+async def test_mounted_digest_and_pending_boundary(client, setup_mount, db_session_factory):
+    s = await setup_mount()
+    digest, pending = "drawer_recent_digest", "pending_approvals_list"
+    for tool in (digest, pending):
+        await call(client, s.token, tool, {}, denied=True)
+        await call(client, s.web, tool, {}, denied=True)
+    await call(client, s.token, pending, {}, s.ctx, denied=True)
+    for invalid in ({"drawer_id": str(s.own)}, {"since_hours": True}, {"include_diff": 1}):
+        await call(client, s.token, digest, invalid, s.ctx, denied=True)
+    async with db_session_factory() as db:
+        binding = await db.get(ChannelBinding, s.binding.id)
+        binding.responder_mount_ids_json = []
+        binding.cron_digest_expr = "0 9 * * 1-5"
+        await db.commit()
+    context = await call(client, s.token, "steward_resolve_context", s.ctx)
+    assert context["allowed_tools"] == [digest]
+    assert await call(client, s.token, digest, {"drawer_id": None}, s.ctx) == {"items": []}
+    async with db_session_factory() as db:
+        log = await db.scalar(select(AuditLog).where(
+            AuditLog.agent_token_id == s.token_id, AuditLog.action == "mcp.tool_invoked",
+            AuditLog.delegation_grant_id.is_not(None)
+        ))
+        assert log.actor_user_id == s.uid and log.detail_json["tool"] == digest
+    await delegate(client, s, dict(scope_key="file:read", is_enabled=False))
+    await call(client, s.token, digest, {}, s.ctx, denied=True)
 
 
 async def test_two_tier_mounted_approvals(client, setup_mount, db_session_factory):
@@ -639,6 +669,13 @@ async def test_two_tier_mounted_approvals(client, setup_mount, db_session_factor
         )
         db.add(asset)
         await db.commit()
+    async def pending(actor):
+        result = await call(client, actor.token, "pending_approvals_list",
+                            {"drawer_id": str(admin.vip)}, actor.ctx)
+        return {row["target_id"] for row in result["items"]}
+
+    assert await pending(sub) == {str(req.id), str(asset.id)}
+    assert not await pending(admin)
     for name, args, key, stage, final in [
         (
             "access_request_decide",
@@ -658,8 +695,10 @@ async def test_two_tier_mounted_approvals(client, setup_mount, db_session_factor
         body = args | {"decision": "approve"}
         await call(client, admin.token, name, body, admin.ctx, denied=True)
         assert (await call(client, sub.token, name, body, sub.ctx))[key] == stage
+        assert await pending(admin) == set(args.values())
         await call(client, sub.token, name, body, sub.ctx, denied=True)
         assert (await call(client, admin.token, name, body, admin.ctx))[key] == final
+        assert not await pending(admin)
         await call(client, admin.token, name, body, admin.ctx, denied=True)
 
 
