@@ -9,15 +9,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_INDEX_URL=$PIP_INDEX_URL
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libpq5 \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY pyproject.toml ./
-RUN pip install --upgrade pip && pip install . ".[dev]"
+COPY app ./app
+RUN pip install --upgrade pip && pip install .
 
-COPY . .
+COPY alembic.ini ./
+COPY alembic ./alembic
 
 EXPOSE 8000
 
