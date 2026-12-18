@@ -10,6 +10,7 @@ import type { Asset, Collection, Department, Drawer, DrawerGrant, LineageInfo, P
 interface Props {
 token: string; currentUser: User; drawer: Drawer; allAccessibleDrawers: Drawer[]; users: User[]; departments: Department[]; groups: UserGroup[]; eventTick?: number;
 initialTab?: "files" | "members" | "wiki"; initialWikiPageId?: string | null; onJumpToWiki?: (drawerId: string, wikiPageId: string) => void;
+initialAssetId?: string | null; onAssetJumpHandled?: () => void;
 onRefreshAll: () => Promise<void>;
 }
 const TYPE_LABEL: Record<string, string> = { personal: "个人私有", collab: "协同办公抽屉" };
@@ -22,7 +23,8 @@ cloud_allowed: ["AI 隐私: 允许云端模型", "sky"], local_only: ["AI 隐私
 const REV_STATUS: Record<string, [string, string]> = { committed: ["已合入", "green"], candidate_pending: ["待审候选", "amber"], rejected: ["已驳回", "red"] };
 const CODE_BLOCK_CLS = "max-h-36 oa rd s9 p-2 t1 ce3";
 const MODAL_CLS = "max-w-md r4 bw p-6";
-export function DrawerWorkspace({ token, currentUser, drawer, allAccessibleDrawers, users, departments, groups, eventTick = 0, initialTab = "files", initialWikiPageId = null, onJumpToWiki, onRefreshAll }: Props) {
+export function DrawerWorkspace({ token, currentUser, drawer, allAccessibleDrawers, users, departments, groups, eventTick = 0, initialTab = "files", initialWikiPageId = null, initialAssetId, onAssetJumpHandled, onJumpToWiki, onRefreshAll }: Props) {
+const pendingJump = useRef({ assetId: initialAssetId, pageId: initialWikiPageId });
 const toast = useToast();
 const { busy, run: runBusy } = useBusy();
 const [tab, setTab] = useState<"files" | "members" | "wiki">(initialTab);
@@ -102,6 +104,18 @@ drawer.drawer_type !== "personal" ? api.listSubscriptions(token) : Promise.resol
 ]);
 setCollections(cols);
 setAssets(assetList);
+const { assetId, pageId } = pendingJump.current;
+if (assetId) {
+  pendingJump.current.assetId = null;
+  onAssetJumpHandled?.();
+  const target = assetList.find((a) => a.id === assetId);
+  if (target) void openPreview(target);
+  else toast.error("文件不存在或无权访问");
+}
+if (pageId) {
+  pendingJump.current.pageId = null;
+  if (!wikiList.some((w) => w.id === pageId)) toast.error("知识页不存在或无权访问");
+}
 setWikiPages(wikiList);
 setSubId(subs.find((s) => s.drawer_id === drawer.id && s.is_enabled)?.id ?? null);
 if (canView) setGrants(grantList);

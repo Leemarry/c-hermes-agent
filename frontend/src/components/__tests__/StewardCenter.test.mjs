@@ -43,10 +43,9 @@ const {
   StewardStatusNotice,
   StewardTabs,
   StewardCenterView,
-  MountEditorModal,
-  BindingEditorModal,
   BindingMatrix,
-} = require("../StewardCenter.tsx");
+} = require("../StewardCenterView.tsx");
+const { BindingEditorModal } = require("../StewardEditors.tsx");
 
 function render(Component, props) {
   return renderToStaticMarkup(React.createElement(Component, props));
@@ -137,6 +136,41 @@ const scopeCatalog = [
   { scope_key: "kb:search", label: "检索我有权限的知识库与文件目录", risk: "low", default_enabled: false },
   { scope_key: "file:read", label: "读取文件摘要、Wiki 页与血缘溯源", risk: "low", default_enabled: false },
 ];
+
+test("owner mode checks primary, responders and runtime edits", () => {
+  const mounts = [mount(), mount({id: "m-2", runtime_type: "self_runtime"})];
+  const draft = logic.draftFromBinding(binding());
+  assert.match(logic.validateBindingDraft(draft, {mounts}), /归属/);
+  draft.owner_mode = "self_runtime";
+  draft.responder_mount_ids_json = ["m-2"];
+  assert.match(logic.validateBindingDraft(draft, {mounts}), /归属/);
+  draft.primary_broadcaster_mount_id = "m-2";
+  assert.equal(logic.validateBindingDraft(draft, {mounts}), null);
+  assert.match(logic.validateMountDraft(logic.draftFromMount(mounts[1]), {
+    editingId: "m-2", bindings: [binding()]
+  }), /归属/);
+});
+
+test("disabled mounts still reserve their token, editing retains only the original", () => {
+  const tokens = [token(), token({id:"spare"})];
+  const mounts = [mount({status:"disabled"})];
+  assert.deepEqual(logic.mountTokenOptions(tokens, mounts, null), [tokens[1]]);
+  assert.deepEqual(logic.mountTokenOptions(tokens, mounts, "m-1"), [tokens[0]]);
+});
+
+test("digest links require an accessible drawer and one unique target", () => {
+  const {parseDrawerLink} = require("../drawerLink.ts");
+  const drawers = [drawer()];
+  const link = "?drawer_id=d-public&";
+  assert.deepEqual(parseDrawerLink(link + "asset_id=a", drawers), {drawerId:"d-public",assetId:"a",pageId:null});
+  for (const tab of ["", "tab=wiki&"]) {
+    assert.deepEqual(parseDrawerLink(link + tab + "wiki_page_id=p", drawers), {drawerId:"d-public",assetId:null,pageId:"p"});
+  }
+  for (const query of ["asset_id=a&wiki_page_id=p", "asset_id=a&asset_id=b", "drawer_id=b&asset_id=a", "asset_id="]) {
+    assert.equal(parseDrawerLink(link + query, drawers), null);
+  }
+  assert.equal(parseDrawerLink(link + "asset_id=a", []), null);
+});
 
 function viewProps(overrides = {}) {
   return {
@@ -487,7 +521,7 @@ test("保存与停用刷新：create/update/delete 后重新加载，失败不�
   const updated = await logic.saveMountAndReload(api, "tk", editDraft, "m-1", "u-admin", {
     personas: [persona()],
     tokens: [token()],
-    allowExistingToken: true,
+    editingId: "m-1",
   });
   assert.equal(updated.ok, true);
   const updateCall = calls.find((entry) => entry[0] === "updateStewardMount");

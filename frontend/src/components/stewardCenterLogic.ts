@@ -366,10 +366,20 @@ export function buildPersonaCreate(draft: PersonaDraft): AgentPersonaCreate {
   return body;
 }
 
+export function mountTokenOptions(tokens: AgentTokenInfo[], mounts: StewardMount[], editingId: string | null) {
+  const reserved = new Map(mounts.map((m) => [m.service_agent_token_id, m.id]));
+  return tokens.filter((t) => editingId ? reserved.get(t.id) === editingId : !reserved.has(t.id));
+}
+
+export function matchesOwner(mode: BindingDraft["owner_mode"], runtime: StewardRuntime) {
+  return (mode === "self_runtime") === (runtime === "self_runtime");
+}
+
 export interface MountValidationContext {
+  editingId?: string | null;
+  bindings?: ChannelBinding[];
   personas?: AgentPersona[];
   tokens?: AgentTokenInfo[];
-  allowExistingToken?: boolean;
 }
 
 export function validateMountDraft(draft: MountDraft, context: MountValidationContext = {}): string | null {
@@ -384,11 +394,15 @@ export function validateMountDraft(draft: MountDraft, context: MountValidationCo
   if (!draft.service_agent_token_id) return "请选择本人专用 Agent Token";
   if (
     context.tokens &&
-    !context.allowExistingToken &&
     !context.tokens.some((t) => t.id === draft.service_agent_token_id)
   ) {
     return "请选择有效且未过期的本人专用 Agent Token";
   }
+  const id = context.editingId;
+  if (id && context.bindings?.some((b) =>
+    (b.primary_broadcaster_mount_id === id || b.responder_mount_ids_json.includes(id)) &&
+    !matchesOwner(b.owner_mode, draft.runtime_type)
+  )) return "运行时与现有群绑定的归属模式不一致，请先调整绑定";
   if (new Set(draft.allowed_scopes_json).size !== draft.allowed_scopes_json.length) return "授权范围不允许重复项";
   if (draft.allowed_scopes_json.some((scope) => !STEWARD_SCOPES.includes(scope))) return "包含未知的授权范围";
   if (new Set(draft.allowed_extension_slots_json).size !== draft.allowed_extension_slots_json.length) {
@@ -450,6 +464,8 @@ export function validateBindingDraft(draft: BindingDraft, context: BindingValida
     const responders = draft.responder_mount_ids_json;
     if (new Set(responders).size !== responders.length) return "响应角色不允许重复项";
     if (responders.some((id) => !orgMountIds.has(id))) return "响应角色必须是已登记的 org_group 管家挂载";
+    if (context.mounts.some((m) => (m.id === primary || responders.includes(m.id)) &&
+      !matchesOwner(draft.owner_mode, m.runtime_type))) return "主播报者和响应角色的运行时须与群归属模式一致";
   }
   if (draft.enabled && drawerIds.length === 0) return "启用通道须至少选择一个抽屉白名单";
   if (draft.enabled && !primary && draft.responder_mount_ids_json.length === 0) {

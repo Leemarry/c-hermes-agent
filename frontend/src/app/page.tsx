@@ -7,6 +7,7 @@ Search, Shield, User as UserIcon, Users,
 import { AgentsConsole } from "@/components/AgentsConsole";
 import { ApprovalsPanel, OrgAuditPanel } from "@/components/ApprovalsAndAuditPanel";
 import { DrawerWorkspace } from "@/components/DrawerWorkspace";
+import { parseDrawerLink } from "@/components/drawerLink";
 import { ModelsAdminPanel } from "@/components/ModelsAdminPanel";
 import { SearchPanel } from "@/components/SearchPanel";
 import { StewardCenter } from "@/components/StewardCenter";
@@ -71,6 +72,7 @@ const [accessibleDrawers, setAccessibleDrawers] = useState<Drawer[]>([]);
 const [discoverableDrawers, setDiscoverableDrawers] = useState<Drawer[]>([]);
 const [selectedDrawerId, setSelectedDrawerId] = useState<string | null>(null);
 const [wikiJumpTarget, setWikiJumpTarget] = useState<{ drawerId: string; pageId: string; nonce: number } | null>(null);
+const [assetJumpTarget, setAssetJumpTarget] = useState<{ drawerId: string; assetId: string } | null>(null);
 const [users, setUsers] = useState<User[]>([]);
 const [departments, setDepartments] = useState<Department[]>([]);
 const [groups, setGroups] = useState<UserGroup[]>([]);
@@ -136,7 +138,21 @@ setUsers(userList);
 setDepartments(deptList);
 setGroups(groupList);
 if (summary) setNotifSummary(summary);
-if (drawerData.accessible.length > 0 && !drawerData.accessible.some((d) => d.id === selectedDrawerId)) setSelectedDrawerId(drawerData.accessible[0].id);
+const url = new URL(window.location.href);
+if (url.searchParams.has("asset_id") || url.searchParams.has("wiki_page_id")) {
+  const target = parseDrawerLink(url.search, drawerData.accessible);
+  for (const key of ["drawer_id", "tab", "asset_id", "wiki_page_id"]) url.searchParams.delete(key);
+  window.history.replaceState(window.history.state, "", url);
+  if (target) {
+    setSection("drawer");
+    setSelectedDrawerId(target.drawerId);
+    if (target.pageId) setWikiJumpTarget({ drawerId: target.drawerId, pageId: target.pageId, nonce: Date.now() });
+    if (target.assetId) setAssetJumpTarget({ drawerId: target.drawerId, assetId: target.assetId });
+    return;
+  }
+  toast.error("链接无效或没有访问该抽屉的权限");
+}
+setSelectedDrawerId((id) => drawerData.accessible.some((d) => d.id === id) ? id : drawerData.accessible[0]?.id ?? null);
 } catch (err) {
 const msg = (err as Error).message || "网络异常，请稍后重试";
 if (AUTH_FAILURE_RE.test(msg)) {
@@ -569,6 +585,8 @@ className={cn("f wf is gap-2.5 p2 py-2.5 tl tx tc hb0", !item.is_read && "bg-blu
   eventTick={eventTick}
   initialTab={wikiJumpTarget?.drawerId === activeDrawer.id ? "wiki" : "files"}
   initialWikiPageId={wikiJumpTarget?.drawerId === activeDrawer.id ? wikiJumpTarget.pageId : null}
+  initialAssetId={assetJumpTarget?.drawerId === activeDrawer.id ? assetJumpTarget.assetId : null}
+  onAssetJumpHandled={() => setAssetJumpTarget(null)}
   onJumpToWiki={(drawerId, pageId) => {
     setWikiJumpTarget({ drawerId, pageId, nonce: Date.now() });
     setSelectedDrawerId(drawerId);

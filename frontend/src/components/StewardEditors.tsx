@@ -1,0 +1,487 @@
+"use client";
+import React, {
+  useState,
+} from "react";
+import {
+  Badge,
+  Button,
+  CloseButton,
+  Field,
+  Input,
+  Modal,
+  Select,
+  cn,
+} from "@/components/ui";
+import type {
+  AgentPersona,
+  AgentScope,
+  AgentTokenInfo,
+  Drawer,
+  StewardMount,
+} from "@/lib/types";
+import {
+  GROUP_PLATFORM_OPTIONS,
+  RUNTIME_OPTIONS,
+  STEWARD_SCOPES,
+  drawerTypeLabel,
+  matchesOwner,
+  parseSlotList,
+  rolePresetLabel,
+  runtimeLabel,
+  scopeLabel,
+  toggleId,
+  type BindingDraft,
+  type MountDraft,
+} from "./stewardCenterLogic";
+
+
+const RISK_LABEL: Record<string, string> = { low: "低风险", medium: "中风险", high: "高风险", critical: "极高危" };
+const RISK_TONE: Record<string, string> = { low: "green", medium: "blue", high: "amber", critical: "red" };
+
+export function MountEditorModal({
+  editingId,
+  draft,
+  personas,
+  tokens,
+  scopes,
+  busy,
+  onChange,
+  onSubmit,
+  onClose,
+  onOpenAuthorization,
+}: {
+  editingId: string | null;
+  draft: MountDraft;
+  personas: AgentPersona[];
+  tokens: AgentTokenInfo[];
+  scopes: AgentScope[];
+  busy: boolean;
+  onChange: (patch: Partial<MountDraft>) => void;
+  onSubmit: (e: React.FormEvent) => void;
+  onClose: () => void;
+  onOpenAuthorization?: () => void;
+}) {
+  const [slotText, setSlotText] = useState(() => draft.allowed_extension_slots_json.join(", "));
+  const tokenMissingFromUsable =
+    Boolean(editingId) &&
+    Boolean(draft.service_agent_token_id) &&
+    !tokens.some((token) => token.id === draft.service_agent_token_id);
+  return (
+    <Modal
+      label={editingId ? "编辑管家挂载" : "登记管家挂载"}
+      className="max-h-[90vh] max-w-2xl oa r4 bw p-6"
+      onClose={onClose}
+    >
+      <form onSubmit={onSubmit} className="space-y-4">
+        <div className="f ic jb">
+          <div>
+            <h3 className="text-lg f7 c9">{editingId ? "编辑管家挂载" : "登记管家挂载"}</h3>
+            <p className="tx c5">Phase 1 仅管理 org_group 组织群挂载；新增默认停用、不授予任何 Capability Scope、不开放扩展槽位。</p>
+          </div>
+          <CloseButton onClick={onClose} disabled={busy} />
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="挂载名称">
+            <Input
+              aria-label="挂载名称"
+              value={draft.name}
+              onChange={(e) => onChange({ name: e.target.value })}
+              placeholder="例如：核心客户群管家"
+              maxLength={120}
+              disabled={busy}
+            />
+          </Field>
+          <Field label="运行类型 runtime_type">
+            <Select
+              aria-label="运行类型"
+              value={draft.runtime_type}
+              onChange={(e) => onChange({ runtime_type: e.target.value as MountDraft["runtime_type"] })}
+              disabled={busy}
+            >
+              {RUNTIME_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        <div className="f fw ic g2 r2 b b2 s50 px-3 y2 tm c7">
+          <span>挂载范围：</span>
+          <Badge tone="blue">org_group · 组织群挂载</Badge>
+          <span className="tx c5">个人托管 / 自备挂载不在本页开放。</span>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="绑定组织角色">
+            <Select
+              aria-label="绑定组织角色"
+              value={draft.persona_id}
+              onChange={(e) => onChange({ persona_id: e.target.value })}
+              disabled={busy || personas.length === 0}
+            >
+              <option value="">{personas.length === 0 ? "暂无组织角色，请先登记" : "请选择组织角色"}</option>
+              {personas.map((persona) => (
+                <option key={persona.id} value={persona.id}>
+                  {persona.name}（{rolePresetLabel(persona.role_preset)}）
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="本人专用 Agent Token">
+            <Select
+              aria-label="本人专用 Agent Token"
+              value={draft.service_agent_token_id}
+              onChange={(e) => onChange({ service_agent_token_id: e.target.value })}
+              disabled={busy || Boolean(editingId)}
+            >
+              <option value="">{tokens.length === 0 ? "暂无可用的本人 Token" : "请选择本人有效专用 Token"}</option>
+              {tokenMissingFromUsable && (
+                <option value={draft.service_agent_token_id}>当前绑定的 Token（已停用或过期，不可更换）</option>
+              )}
+              {tokens.map((token) => (
+                <option key={token.id} value={token.id}>
+                  {token.name}（{token.agent_type}）
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        {editingId && <p className="tx c5">PUT 全量替换时不会更换专用 Token，仅提交可写字段。</p>}
+        {!editingId && tokens.length === 0 && (
+          <div className="f fw ic jb g2 r2 b border-amber-200 ba50 px-3 y2 tx text-amber-800">
+            <span>尚未创建可用的本人专用 Agent Token，请先在 Web 授权台生成并确认委派范围。</span>
+            {onOpenAuthorization && (
+              <Button variant="outline" size="xs" onClick={onOpenAuthorization}>
+                前往 Web 授权台
+              </Button>
+            )}
+          </div>
+        )}
+        <div>
+          <span className="ui-label">授权范围 allowed_scopes_json（默认全部不勾选）</span>
+          <p className="tx c5">挂载范围只能收窄，最终是否允许 AI 代操作仍取决于 Web 授权台显式勾选确认。</p>
+          <div className="m2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            {STEWARD_SCOPES.map((scopeKey) => {
+              const scopeInfo = scopes.find((scope) => scope.scope_key === scopeKey);
+              const checked = draft.allowed_scopes_json.includes(scopeKey);
+              return (
+                <label
+                  key={scopeKey}
+                  className={cn(
+                    "f cp ic jb g2 r2 b px-3 y2 tx ta d1",
+                    checked ? "border-blue-300 bb text-blue-800" : "b2 hover:bg-slate-50"
+                  )}
+                >
+                  <span className="f ic g2">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        onChange({
+                          allowed_scopes_json: e.target.checked
+                            ? [...draft.allowed_scopes_json, scopeKey]
+                            : draft.allowed_scopes_json.filter((item) => item !== scopeKey),
+                        })
+                      }
+                      disabled={busy}
+                    />
+                    <span>{scopeLabel(scopes, scopeKey)}</span>
+                  </span>
+                  <span className="f s0 ic g1">
+                    <code className="rd s1 p1 t1 c6">{scopeKey}</code>
+                    {scopeInfo && (
+                      <Badge tone={RISK_TONE[scopeInfo.risk] || "gray"} className="text-[10px]">
+                        {RISK_LABEL[scopeInfo.risk] || scopeInfo.risk}
+                      </Badge>
+                    )}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+        <Field label="扩展槽位 allowed_extension_slots_json（Phase 1 默认留空关闭）">
+          <Input
+            aria-label="扩展槽位"
+            value={slotText}
+            onChange={(e) => {
+              setSlotText(e.target.value);
+              onChange({ allowed_extension_slots_json: parseSlotList(e.target.value) });
+            }}
+            placeholder="多个以逗号分隔，默认留空"
+            disabled={busy}
+          />
+        </Field>
+        <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tm c7">
+          <input
+            type="checkbox"
+            checked={draft.status === "active"}
+            onChange={(e) => onChange({ status: e.target.checked ? "active" : "disabled" })}
+            disabled={busy}
+          />
+          保存后启用该挂载（新增默认停用）
+        </label>
+        <div className="f justify-end g2">
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            取消
+          </Button>
+          <Button type="submit" variant="primary" loading={busy}>
+            {editingId ? "保存挂载修改" : "保存管家挂载"}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function BindingEditorModal({
+  editingId,
+  draft,
+  drawers,
+  mounts,
+  busy,
+  onChange,
+  onSubmit,
+  onClose,
+}: {
+  editingId: string | null;
+  draft: BindingDraft;
+  drawers: Drawer[];
+  mounts: StewardMount[];
+  busy: boolean;
+  onChange: (patch: Partial<BindingDraft>) => void;
+  onSubmit: (e: React.FormEvent) => void;
+  onClose: () => void;
+}) {
+  const orgMounts = mounts.filter((m) => m.mount_scope === "org_group" && matchesOwner(draft.owner_mode, m.runtime_type));
+  return (
+    <Modal
+      label={editingId ? "编辑群绑定" : "新增群绑定"}
+      className="max-h-[90vh] max-w-3xl oa r4 bw p-6"
+      onClose={onClose}
+    >
+      <form onSubmit={onSubmit} className="space-y-4">
+        <div className="f ic jb">
+          <div>
+            <h3 className="text-lg f7 c9">{editingId ? "编辑群绑定" : "新增群绑定"}</h3>
+            <p className="tx c5">群绑定严格限定白名单抽屉；新增默认停用、不允许归档、不开启实时播报；主动播报只由唯一主播报者发送。</p>
+          </div>
+          <CloseButton onClick={onClose} disabled={busy} />
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Field label="平台 platform">
+            <Select
+              aria-label="平台"
+              value={draft.platform}
+              onChange={(e) => onChange({ platform: e.target.value as BindingDraft["platform"] })}
+              disabled={busy}
+            >
+              {GROUP_PLATFORM_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="群名称 display_name">
+            <Input
+              aria-label="群名称"
+              value={draft.display_name}
+              onChange={(e) => onChange({ display_name: e.target.value })}
+              placeholder="例如：核心客户群"
+              maxLength={120}
+              disabled={busy}
+            />
+          </Field>
+          <Field label="群外部 ID external_chat_id">
+            <Input
+              aria-label="群外部 ID"
+              value={draft.external_chat_id}
+              onChange={(e) => onChange({ external_chat_id: e.target.value })}
+              placeholder="oc_xxx / chat_id"
+              maxLength={255}
+              disabled={busy}
+            />
+          </Field>
+        </div>
+        <div>
+          <span className="ui-label">绑定抽屉白名单 bound_drawer_ids_json（仅列出可绑定公共/部门与本人有权授权的协同抽屉）</span>
+          {drawers.length === 0 ? (
+            <p className="m1 tm c5">暂无可绑定抽屉（个人私有、仅可发现及他人协同抽屉不会显示）。</p>
+          ) : (
+            <div className="m2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {drawers.map((drawer) => {
+                const checked = draft.bound_drawer_ids_json.includes(drawer.id);
+                return (
+                  <label
+                    key={drawer.id}
+                    className={cn(
+                      "f cp ic jb g2 r2 b px-3 y2 tx ta d1",
+                      checked ? "border-blue-300 bb text-blue-800" : "b2 hover:bg-slate-50"
+                    )}
+                  >
+                    <span className="f ic g2 tr">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          onChange({
+                            bound_drawer_ids_json: e.target.checked
+                              ? [...draft.bound_drawer_ids_json, drawer.id]
+                              : draft.bound_drawer_ids_json.filter((id) => id !== drawer.id),
+                          })
+                        }
+                        disabled={busy}
+                      />
+                      <span className="tr">{drawer.name}</span>
+                    </span>
+                    <Badge tone={drawer.drawer_type === "collab" ? "purple" : "blue"} className="s0 text-[10px]">
+                      {drawerTypeLabel(drawer.drawer_type)}
+                    </Badge>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="唯一主播报者 primary_broadcaster_mount_id（单选）">
+            <Select
+              aria-label="唯一主播报者"
+              value={draft.primary_broadcaster_mount_id || ""}
+              onChange={(e) => onChange({ primary_broadcaster_mount_id: e.target.value || null })}
+              disabled={busy}
+            >
+              <option value="">未设置</option>
+              {orgMounts.map((mount) => (
+                <option key={mount.id} value={mount.id}>
+                  {mount.name}（{runtimeLabel(mount.runtime_type)}
+                  {mount.status === "disabled" ? " · 已停用" : ""}）
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="接力上限 max_agent_hops（1–8，默认 2）">
+            <Input
+              aria-label="接力上限"
+              type="number"
+              min={1}
+              max={8}
+              step={1}
+              value={Number.isFinite(draft.max_agent_hops) ? String(draft.max_agent_hops) : ""}
+              onChange={(e) =>
+                onChange({ max_agent_hops: e.target.value === "" ? Number.NaN : Number(e.target.value) })
+              }
+              disabled={busy}
+            />
+          </Field>
+        </div>
+        <div>
+          <span className="ui-label">响应角色 responder_mount_ids_json（可多选，同群多角色共存且不抢答）</span>
+          {orgMounts.length === 0 ? (
+            <p className="m1 tm c5">暂无 org_group 管家挂载，请先在「组织角色与管家挂载」中登记。</p>
+          ) : (
+            <div className="m2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {orgMounts.map((mount) => {
+                const checked = draft.responder_mount_ids_json.includes(mount.id);
+                return (
+                  <label
+                    key={mount.id}
+                    className={cn(
+                      "f cp ic jb g2 r2 b px-3 y2 tx ta d1",
+                      checked ? "border-indigo-300 bi50 ci8" : "b2 hover:bg-slate-50"
+                    )}
+                  >
+                    <span className="f ic g2 tr">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          onChange({
+                            responder_mount_ids_json: toggleId(draft.responder_mount_ids_json, mount.id),
+                          })
+                        }
+                        disabled={busy}
+                      />
+                      <span className="tr">{mount.name}</span>
+                    </span>
+                    <span className="f s0 ic g1">
+                      <Badge tone="indigo" className="text-[10px]">
+                        {runtimeLabel(mount.runtime_type)}
+                      </Badge>
+                      {mount.status === "disabled" && <Badge tone="gray" className="text-[10px]">已停用</Badge>}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="定时简报 Cron 表达式 cron_digest_expr（留空关闭）">
+            <Input
+              aria-label="定时简报 Cron 表达式"
+              value={draft.cron_digest_expr ?? ""}
+              onChange={(e) => onChange({ cron_digest_expr: e.target.value === "" ? null : e.target.value })}
+              placeholder="例如：0 9 * * 1-5"
+              maxLength={120}
+              disabled={busy}
+            />
+          </Field>
+          <Field label="通道归属模式 owner_mode">
+            <Select
+              aria-label="通道归属模式"
+              value={draft.owner_mode}
+              onChange={(e) => onChange({
+                owner_mode: e.target.value as BindingDraft["owner_mode"],
+                primary_broadcaster_mount_id: null,
+                responder_mount_ids_json: [],
+              })}
+              disabled={busy}
+            >
+              <option value="external_steward">外部管家 (external_steward)</option>
+              <option value="self_runtime">自研运行时 (self_runtime)</option>
+            </Select>
+          </Field>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7">
+            <input
+              type="checkbox"
+              checked={draft.realtime_broadcast_enabled}
+              onChange={(e) => onChange({ realtime_broadcast_enabled: e.target.checked })}
+              disabled={busy}
+            />
+            开启实时变更播报（仅唯一主播报者发送）
+          </label>
+          <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7">
+            <input
+              type="checkbox"
+              checked={draft.allow_ingest_files}
+              onChange={(e) => onChange({ allow_ingest_files: e.target.checked })}
+              disabled={busy}
+            />
+            允许向白名单抽屉归档文件（新增默认关闭）
+          </label>
+          <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7 sm:col-span-2">
+            <input
+              type="checkbox"
+              checked={draft.enabled}
+              onChange={(e) => onChange({ enabled: e.target.checked })}
+              disabled={busy}
+            />
+            启用该群绑定（新增默认停用）
+          </label>
+        </div>
+        <div className="f justify-end g2">
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            取消
+          </Button>
+          <Button type="submit" variant="primary" loading={busy}>
+            {editingId ? "保存群绑定修改" : "保存群绑定"}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
