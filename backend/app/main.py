@@ -59,6 +59,7 @@ async def healthz():
 
 
 api_prefix = settings.api_v1_prefix
+app.add_api_route(f"{api_prefix}/healthz", healthz, methods=["GET"], tags=["System"])
 app.include_router(auth.router, prefix=api_prefix)
 app.include_router(org.router, prefix=api_prefix)
 app.include_router(drawers.router, prefix=api_prefix)
