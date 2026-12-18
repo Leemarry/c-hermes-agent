@@ -1,7 +1,7 @@
 "use client";
 import React, { useCallback, useEffect, useState } from "react";
 import { Link2, RefreshCw, ShieldAlert, Trash2, Unlink } from "lucide-react";
-import { Badge, Button, Card, EmptyState, Modal, Skeleton, useToast } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, Modal, Skeleton, cn, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { ExternalIdentityLink } from "@/lib/types";
 import {
@@ -19,6 +19,7 @@ export interface IdentityLinkPanelProps {
   loading: boolean;
   error: string | null;
   busy: string | null;
+  forbidden?: boolean;
   onStart: () => void;
   onRefresh: () => void;
   onRequestUnlink: (link: ExternalIdentityLink) => void;
@@ -29,13 +30,15 @@ export function IdentityLinkPanel({
   loading,
   error,
   busy,
+  forbidden = false,
   onStart,
   onRefresh,
   onRequestUnlink,
 }: IdentityLinkPanelProps) {
   const starting = busy === "start";
+  const denied = Boolean(forbidden);
   return (
-    <Card className="p-5">
+    <Card className="p-5" aria-busy={loading || undefined}>
       <div className="f fw is jb gap-4">
         <div>
           <h3 className="f ic g2 f6 c9">
@@ -49,7 +52,7 @@ export function IdentityLinkPanel({
           <Button
             variant="outline"
             size="sm"
-            icon={<RefreshCw className="hy wy" />}
+            icon={<RefreshCw className={cn("hy wy", loading && "animate-spin")} />}
             onClick={onRefresh}
             disabled={loading || busy !== null}
           >
@@ -61,7 +64,8 @@ export function IdentityLinkPanel({
             icon={<Link2 className="h3 w3" />}
             loading={starting}
             onClick={onStart}
-            disabled={loading || busy !== null}
+            disabled={loading || busy !== null || denied}
+            title={denied ? "当前登录会话无权管理身份绑定，请使用员工本人登录工作台" : undefined}
           >
             {starting ? "正在准备飞书授权…" : "一键连接我的飞书"}
           </Button>
@@ -74,7 +78,12 @@ export function IdentityLinkPanel({
           className="m3 f fw ic jb g2 r2 b border-red-200 y2 tm text-red-700"
         >
           <span className="f ic g2">
-            <ShieldAlert className="h3 w3" /> {error}
+            <ShieldAlert className="h3 w3" />
+            <span>
+              {denied
+                ? `权限不足：${error}（仅员工本人登录工作台会话可管理身份绑定，AI Agent 凭证无权修改。）`
+                : error}
+            </span>
           </span>
           <Button variant="outline" size="xs" icon={<RefreshCw className="hy wy" />} onClick={onRefresh}>
             重试
@@ -88,9 +97,11 @@ export function IdentityLinkPanel({
           <Skeleton className="h-10 wf r2" />
         </div>
       ) : links.length === 0 ? (
-        <EmptyState icon={Link2}>
-          <p className="tm">尚未绑定任何外部身份；点击右上角「一键连接我的飞书」完成 OAuth 授权。</p>
-        </EmptyState>
+        error ? null : (
+          <EmptyState icon={Link2}>
+            <p className="tm">尚未绑定任何外部身份；点击右上角「一键连接我的飞书」完成 OAuth 授权。</p>
+          </EmptyState>
+        )
       ) : (
         <div className="m3 space-y-2">
           {links.map((link) => (
@@ -110,7 +121,7 @@ export function IdentityLinkPanel({
                 size="xs"
                 icon={<Unlink className="hy wy" />}
                 loading={busy === `unlink-${link.id}`}
-                disabled={busy !== null}
+                disabled={busy !== null || denied}
                 onClick={() => onRequestUnlink(link)}
               >
                 解除绑定
@@ -132,17 +143,22 @@ export function IdentityLinkCard({ token }: { token: string }) {
   const [links, setLinks] = useState<ExternalIdentityLink[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmUnlink, setConfirmUnlink] = useState<ExternalIdentityLink | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
+    setError(null);
     const outcome = await loadIdentityLinks(api, token);
     if (outcome.ok) {
       setLinks(outcome.links);
       setError(null);
+      setForbidden(false);
     } else {
       setError(outcome.error);
+      setForbidden(outcome.forbidden);
+      if (outcome.forbidden) setLinks([]);
     }
     setLoading(false);
   }, [token]);
@@ -152,8 +168,9 @@ export function IdentityLinkCard({ token }: { token: string }) {
   }, [refresh]);
 
   const handleStart = async () => {
-    if (busy) return;
+    if (busy || forbidden) return;
     setBusy("start");
+    setError(null);
     try {
       const outcome = await startFeishuConnect(api, token);
       if (outcome.ok && outcome.authorizeUrl) {
@@ -161,6 +178,7 @@ export function IdentityLinkCard({ token }: { token: string }) {
         return;
       }
       setError(outcome.error);
+      setForbidden(outcome.forbidden);
       toast.error(outcome.error || "发起飞书授权失败");
     } finally {
       setBusy(null);
@@ -175,10 +193,13 @@ export function IdentityLinkCard({ token }: { token: string }) {
       const outcome = await unlinkIdentity(api, token, target.id);
       setConfirmUnlink(null);
       if (outcome.ok) {
+        setError(null);
+        setForbidden(false);
         toast.success("已解除外部身份绑定");
         await refresh();
       } else {
         setError(outcome.error);
+        setForbidden(outcome.forbidden);
         toast.error(outcome.error || "解除外部身份绑定失败");
       }
     } finally {
@@ -193,6 +214,7 @@ export function IdentityLinkCard({ token }: { token: string }) {
         loading={loading}
         error={error}
         busy={busy}
+        forbidden={forbidden}
         onStart={() => void handleStart()}
         onRefresh={() => void refresh()}
         onRequestUnlink={setConfirmUnlink}

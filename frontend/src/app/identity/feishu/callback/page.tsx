@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Link2 } from "lucide-react";
 import { Badge, Card, Spinner, btnClass } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -9,6 +9,7 @@ import {
   formatVerifiedAt,
   identityPlatformLabel,
   maskExternalId,
+  type CompleteConnectOutcome,
 } from "@/components/identityLinkLogic";
 
 const TOKEN_STORAGE_KEY = "dh_jwt";
@@ -19,28 +20,46 @@ export default function FeishuIdentityCallbackPage() {
   const [phase, setPhase] = useState<CallbackPhase>("loading");
   const [message, setMessage] = useState<string | null>(null);
   const [link, setLink] = useState<ExternalIdentityLink | null>(null);
+  const searchRef = useRef<string | null>(null);
+  const outcomeRef = useRef<Promise<CompleteConnectOutcome> | null>(null);
 
   useEffect(() => {
     let active = true;
-    (async () => {
-      const token = window.localStorage.getItem(TOKEN_STORAGE_KEY) || "";
-      const search = window.location.search;
+    if (searchRef.current === null) {
+      searchRef.current = window.location.search;
       try {
         window.history.replaceState({}, "", window.location.pathname);
       } catch {
         // History API unavailable: still avoid persisting the one-time code anywhere else.
       }
-      const outcome = await completeFeishuCallback(api, token, search);
-      if (!active) return;
-      if (outcome.ok && outcome.link) {
-        setLink(outcome.link);
-        setMessage(null);
-        setPhase("success");
-        return;
+    }
+    const search = searchRef.current || "";
+    if (!outcomeRef.current) {
+      let token = "";
+      try {
+        token = window.localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+      } catch {
+        token = "";
       }
-      setMessage(outcome.error || "完成飞书身份绑定失败");
-      setPhase(outcome.unauthenticated ? "unauthenticated" : "error");
-    })();
+      outcomeRef.current = completeFeishuCallback(api, token, search);
+    }
+    outcomeRef.current
+      .then((outcome) => {
+        if (!active) return;
+        if (outcome.ok && outcome.link) {
+          setLink(outcome.link);
+          setMessage(null);
+          setPhase("success");
+          return;
+        }
+        setMessage(outcome.error || "完成飞书身份绑定失败");
+        setPhase(outcome.unauthenticated ? "unauthenticated" : "error");
+      })
+      .catch(() => {
+        if (!active) return;
+        setMessage("完成飞书身份绑定失败，请返回工作台重新发起连接。");
+        setPhase("error");
+      });
     return () => {
       active = false;
     };

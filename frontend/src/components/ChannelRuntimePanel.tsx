@@ -41,12 +41,26 @@ function DeliveryTable({
   deliveries,
   bindings,
   mounts,
+  filtered,
+  onClearFilter,
 }: {
   deliveries: ChannelDeliveryLog[];
   bindings: ChannelBinding[];
   mounts?: StewardMount[];
+  filtered: boolean;
+  onClearFilter: () => void;
 }) {
   if (deliveries.length === 0) {
+    if (filtered) {
+      return (
+        <EmptyState icon={Inbox}>
+          <p className="tm">当前筛选的通道绑定暂无投递记录。</p>
+          <Button variant="outline" size="xs" onClick={onClearFilter}>
+            查看全部绑定
+          </Button>
+        </EmptyState>
+      );
+    }
     return (
       <EmptyState icon={Inbox}>
         <p className="tm">暂无通道投递记录（总开关关闭或尚未产生播报 / 简报时属正常）。</p>
@@ -123,9 +137,12 @@ export function ChannelRuntimePanel({
   onRefresh,
 }: ChannelRuntimePanelProps) {
   const visible = filterDeliveries(deliveries, filterBindingId);
+  const filterMissing =
+    Boolean(filterBindingId) && !bindings.some((binding) => binding.id === filterBindingId);
+  const clearFilter = () => onFilterChange(null);
   return (
     <>
-      <Card className="p-5">
+      <Card className="p-5" aria-busy={loading || undefined}>
         <div className="f fw is jb gap-3">
           <div>
             <h3 className="f ic g2 f7 c9">
@@ -180,29 +197,34 @@ export function ChannelRuntimePanel({
               <div className="t1 c5">自研运行时启用绑定</div>
               <div className="m1 f ic g2">
                 <span className="f7 tabular-nums c9">{status.active_bindings}</span>
-                <span className="t1 c5">个 owner_mode=self_runtime 的启用群</span>
+                <span className="t1 c5">个 owner_mode=self_runtime 的启用绑定</span>
               </div>
             </div>
           </div>
+        ) : error ? (
+          <p className="m3 tm text-red-600">运行状态暂不可用，请点击下方「重试」重新加载。</p>
         ) : null}
       </Card>
 
-      <Card className="p-5">
+      <Card className="p-5" aria-busy={loading || undefined}>
         <div className="f fw ic jb g2">
           <div>
             <h3 className="f6 c9">投递日志（最近 100 条）</h3>
             <p className="tx c5">
-              唯一主播报防重复由后端 (binding_id, dedupe_key) 约束保证；状态由运行时 claim / report 回报。
+              唯一主播报防重复由后端 (binding_id, dedupe_key) 约束保证；状态由运行时 claim / report 回报，筛选会按所选通道绑定向服务端重新查询。
             </p>
           </div>
           <Select
-            aria-label="按群绑定筛选投递日志"
+            aria-label="按通道绑定筛选投递日志"
             className="w-56"
             value={filterBindingId ?? ""}
             onChange={(e) => onFilterChange(e.target.value || null)}
             disabled={loading && bindings.length === 0}
           >
             <option value="">全部绑定</option>
+            {filterMissing && filterBindingId && (
+              <option value={filterBindingId}>未知/已移除绑定</option>
+            )}
             {bindings.map((binding) => (
               <option key={binding.id} value={binding.id}>
                 {binding.display_name}
@@ -217,8 +239,10 @@ export function ChannelRuntimePanel({
             className="m3 f fw ic jb g2 r2 b border-red-200 y2 tm text-red-700"
           >
             <span className="f ic g2">
-              <ShieldAlert className="h3 w3" /> {error}
-              {forbidden ? "（仅总监管 super_admin 可查看组织投递日志）" : ""}
+              <ShieldAlert className="h3 w3" />
+              {forbidden
+                ? `权限不足：${error}（仅总监管 super_admin 且登录会话有效时可查看组织投递日志）`
+                : error}
             </span>
             <Button
               variant="outline"
@@ -231,14 +255,20 @@ export function ChannelRuntimePanel({
           </div>
         )}
 
-        {loading && deliveries.length === 0 && !error ? (
+        {loading ? (
           <div className="m3 v2">
             <Skeleton className="h-10 wf r2" />
             <Skeleton className="h-10 wf r2" />
             <Skeleton className="h-10 wf r2" />
           </div>
         ) : error && deliveries.length === 0 ? null : (
-          <DeliveryTable deliveries={visible} bindings={bindings} mounts={mounts} />
+          <DeliveryTable
+            deliveries={visible}
+            bindings={bindings}
+            mounts={mounts}
+            filtered={Boolean(filterBindingId)}
+            onClearFilter={clearFilter}
+          />
         )}
       </Card>
     </>

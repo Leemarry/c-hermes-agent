@@ -5,7 +5,7 @@ import type {
   ChannelDeliveryStatus,
   ChannelRuntimeStatus,
 } from "@/lib/types";
-import { formatHeartbeat, isForbiddenError, platformLabel } from "./stewardCenterLogic";
+import { errorStatus, formatHeartbeat, isForbiddenError, platformLabel } from "./stewardCenterLogic";
 
 export const DELIVERY_KIND_LABELS: Record<ChannelDeliveryKind, string> = {
   broadcast: "实时播报",
@@ -117,12 +117,13 @@ export function formatDeliveryTime(value: string | null): string {
 
 export async function loadChannelRuntimeData(
   apiClient: ChannelRuntimeApi,
-  token: string
+  token: string,
+  bindingId: string | null = null
 ): Promise<ChannelRuntimeLoadOutcome> {
   try {
     const [status, deliveries] = await Promise.all([
       apiClient.getChannelRuntimeStatus(token),
-      apiClient.listChannelDeliveries(token, null, 100),
+      apiClient.listChannelDeliveries(token, bindingId, 100),
     ]);
     return {
       ok: true,
@@ -137,7 +138,7 @@ export async function loadChannelRuntimeData(
     const message = (err as Error)?.message || "加载通道运行与投递日志失败";
     return {
       ok: false,
-      forbidden: isForbiddenError(message),
+      forbidden: isForbiddenError(message, errorStatus(err)),
       error: message,
       data: emptyRuntimeData(),
     };

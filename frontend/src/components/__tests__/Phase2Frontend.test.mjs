@@ -38,6 +38,8 @@ const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const runtimeLogic = require("../channelRuntimeLogic.ts");
 const identityLogic = require("../identityLinkLogic.ts");
+const stewardLogicModule = require("../stewardCenterLogic.ts");
+const apiModule = require("../../lib/api.ts");
 const { ChannelRuntimePanel } = require("../ChannelRuntimePanel.tsx");
 const { IdentityLinkPanel } = require("../IdentityLinkCard.tsx");
 const { StewardCenterView } = require("../StewardCenterView.tsx");
@@ -180,6 +182,167 @@ test("投递日志加载：成功、403 无权限与普通失败", async () => {
   assert.equal(failedOutcome.ok, false);
   assert.equal(failedOutcome.forbidden, false);
   assert.match(failedOutcome.error, /500/);
+
+  const filteredCalls = [];
+  const filteredOutcome = await runtimeLogic.loadChannelRuntimeData(
+    {
+      getChannelRuntimeStatus: async () => ({ enabled: true, platforms: ["feishu_group"], active_bindings: 1 }),
+      listChannelDeliveries: async (...args) => {
+        filteredCalls.push(args);
+        return [deliveryFixture({ binding_id: "b-2" })];
+      },
+    },
+    "tk",
+    "b-2"
+  );
+  assert.equal(filteredOutcome.ok, true);
+  assert.deepEqual(filteredCalls, [["tk", "b-2", 100]]);
+  assert.equal(filteredOutcome.data.deliveries[0].binding_id, "b-2");
+
+  const statusDenied = await runtimeLogic.loadChannelRuntimeData(
+    {
+      getChannelRuntimeStatus: async () => {
+        throw Object.assign(new Error("访问被拒绝"), { status: 403 });
+      },
+      listChannelDeliveries: async () => [],
+    },
+    "tk"
+  );
+  assert.equal(statusDenied.ok, false);
+  assert.equal(statusDenied.forbidden, true);
+  assert.match(statusDenied.error, /访问被拒绝/);
+});
+
+test("联调契约：api 包装路径/方法/查询参数与后端路由一致，并保留 HTTP 状态码", async () => {
+  const { ApiError, api } = apiModule;
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const okJson = (payload) => ({
+    ok: true,
+    status: 200,
+    json: async () => payload,
+  });
+  try {
+    let nextResponse = okJson({ enabled: false, platforms: [], active_bindings: 0 });
+    globalThis.fetch = async (url, init = {}) => {
+      calls.push({ url: String(url), method: init.method || "GET", headers: init.headers, body: init.body });
+      return nextResponse;
+    };
+
+    nextResponse = okJson({ enabled: true, platforms: ["feishu_group"], active_bindings: 2 });
+    const status = await api.getChannelRuntimeStatus("tk");
+    assert.equal(status.active_bindings, 2);
+    assert.equal(calls[0].url, "/api/v1/stewards/channel-runtime");
+    assert.equal(calls[0].method, "GET");
+    assert.equal(calls[0].headers.get("Authorization"), "Bearer tk");
+
+    nextResponse = okJson([deliveryFixture()]);
+    await api.listChannelDeliveries("tk", null, 100);
+    assert.equal(calls[1].url, "/api/v1/stewards/deliveries?limit=100");
+    await api.listChannelDeliveries("tk", "b-2", 50);
+    assert.equal(calls[2].url, "/api/v1/stewards/deliveries?binding_id=b-2&limit=50");
+    await api.listChannelDeliveries("tk");
+    assert.equal(calls[3].url, "/api/v1/stewards/deliveries?limit=50");
+
+    nextResponse = okJson([identityLinkFixture()]);
+    await api.listMyIdentityLinks("tk");
+    assert.equal(calls[4].url, "/api/v1/stewards/identity/links/me");
+    assert.equal(calls[4].method, "GET");
+
+    nextResponse = okJson({
+      authorize_url: "https://accounts.feishu.cn/open-apis/authen/v1/authorize?state=x",
+      expires_at: "2026-12-18T10:10:00Z",
+    });
+    await api.startFeishuIdentityLink("tk");
+    assert.equal(calls[5].url, "/api/v1/stewards/identity/feishu/oauth/start");
+    assert.equal(calls[5].method, "POST");
+
+    nextResponse = okJson(identityLinkFixture());
+    await api.completeFeishuIdentityLink("tk", { code: "c-1", state: "s-1" });
+    assert.equal(calls[6].url, "/api/v1/stewards/identity/feishu/oauth/complete");
+    assert.equal(calls[6].method, "POST");
+    assert.equal(calls[6].headers.get("Content-Type"), "application/json");
+    assert.deepEqual(JSON.parse(calls[6].body), { code: "c-1", state: "s-1" });
+
+    nextResponse = { ok: true, status: 204, json: async () => null };
+    const removed = await api.unlinkIdentityLink("tk", "link/1");
+    assert.equal(removed, undefined);
+    assert.equal(calls[7].url, "/api/v1/stewards/identity/links/link%2F1");
+    assert.equal(calls[7].method, "DELETE");
+
+    nextResponse = {
+      ok: false,
+      status: 403,
+      json: async () => ({
+        detail: "安全红线：AI 授权开关与系统密钥配置仅允许本人在 Web 页面手动确认操作。",
+      }),
+    };
+    let caught;
+    try {
+      await api.getChannelRuntimeStatus("tk");
+    } catch (err) {
+      caught = err;
+    }
+    assert.ok(caught instanceof ApiError);
+    assert.equal(caught.status, 403);
+    assert.equal(caught.name, "ApiError");
+    assert.match(caught.message, /安全红线/);
+    assert.equal(stewardLogicModule.errorStatus(caught), 403);
+    assert.equal(stewardLogicModule.isAuthFailure(caught), true);
+    const deniedLinks = await identityLogic.loadIdentityLinks(
+      {
+        listMyIdentityLinks: async () => {
+          throw caught;
+        },
+      },
+      "tk"
+    );
+    assert.equal(deniedLinks.forbidden, true);
+
+    nextResponse = {
+      ok: false,
+      status: 401,
+      json: async () => ({ detail: "登录令牌无效或已过期" }),
+    };
+    let caught401;
+    try {
+      await api.listMyIdentityLinks("tk");
+    } catch (err) {
+      caught401 = err;
+    }
+    assert.equal(caught401.status, 401);
+    const completed401 = await identityLogic.completeFeishuCallback(
+      {
+        completeFeishuIdentityLink: async () => {
+          throw caught401;
+        },
+      },
+      "tk",
+      `?code=c&state=${"s".repeat(32)}`
+    );
+    assert.equal(completed401.ok, false);
+    assert.equal(completed401.unauthenticated, true);
+    assert.equal(completed401.forbidden, true);
+    assert.equal(completed401.error, "登录令牌无效或已过期");
+
+    nextResponse = {
+      ok: false,
+      status: 500,
+      json: async () => {
+        throw new Error("non-json");
+      },
+    };
+    let caught500;
+    try {
+      await api.getChannelRuntimeStatus("tk");
+    } catch (err) {
+      caught500 = err;
+    }
+    assert.equal(caught500.status, 500);
+    assert.equal(caught500.message, "请求失败 (500)");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("运行与投递日志面板：关闭态、筛选、错误脱敏转义与空状态", () => {
@@ -261,6 +424,44 @@ test("运行与投递日志面板：关闭态、筛选、错误脱敏转义与�
   assert.match(enabledHtml, /总开关已开启/);
   assert.match(enabledHtml, /微信私聊/);
   assert.match(enabledHtml, /3/);
+
+  const filteredEmptyHtml = render(ChannelRuntimePanel, {
+    ...baseProps,
+    deliveries: [],
+    filterBindingId: "b-2",
+  });
+  assert.match(filteredEmptyHtml, /当前筛选的通道绑定暂无投递记录/);
+  assert.match(filteredEmptyHtml, /查看全部绑定/);
+  assert.doesNotMatch(filteredEmptyHtml, /暂无通道投递记录（总开关关闭/);
+
+  const missingFilterHtml = render(ChannelRuntimePanel, {
+    ...baseProps,
+    deliveries: [],
+    filterBindingId: "b-missing",
+  });
+  assert.match(missingFilterHtml, /未知\/已移除绑定/);
+  assert.match(missingFilterHtml, /value="b-missing"/);
+
+  const loadingHtml = render(ChannelRuntimePanel, {
+    ...baseProps,
+    status: null,
+    deliveries: [],
+    loading: true,
+  });
+  assert.match(loadingHtml, /aria-busy="true"/);
+  assert.match(loadingHtml, /ui-skeleton/);
+  assert.doesNotMatch(loadingHtml, /暂无通道投递记录/);
+
+  const statusErrorHtml = render(ChannelRuntimePanel, {
+    ...baseProps,
+    status: null,
+    deliveries: [],
+    error: "请求失败 (502)",
+  });
+  assert.match(statusErrorHtml, /运行状态暂不可用/);
+  assert.match(statusErrorHtml, /role="alert"/);
+  assert.match(statusErrorHtml, /请求失败 \(502\)/);
+  assert.doesNotMatch(statusErrorHtml, /暂无通道投递记录/);
 });
 
 test("StewardCenterView：runtime 分区渲染运行面板插槽", () => {
@@ -290,6 +491,13 @@ test("StewardCenterView：runtime 分区渲染运行面板插槽", () => {
   assert.match(viewHtml, /role="tab"/);
   assert.match(viewHtml, /运行面板插槽内容/);
   assert.match(viewHtml, /运行与投递日志/);
+
+  const centerSource = fs.readFileSync(path.join(srcRoot, "components", "StewardCenter.tsx"), "utf8");
+  assert.match(centerSource, /loadChannelRuntimeData\(api, token, bindingId\)/);
+  assert.match(centerSource, /loadRuntime\(deliveryFilter\)/);
+  assert.match(centerSource, /handleDeliveryFilterChange/);
+  assert.match(centerSource, /onFilterChange=\{handleDeliveryFilterChange\}/);
+  assert.match(centerSource, /runtimeRequestRef/);
 });
 
 test("身份绑定逻辑：外部 ID 脱敏、回调参数校验与授权地址域名白名单", () => {
@@ -462,6 +670,7 @@ test("身份绑定流程：加载、发起连接、回调完成、解除与失�
   const unlinkApi = makeApi();
   const unlinked = await identityLogic.unlinkIdentity(unlinkApi.apiClient, "tk", "link-1");
   assert.equal(unlinked.ok, true);
+  assert.equal(unlinked.forbidden, false);
   assert.deepEqual(unlinkApi.calls[0], ["unlink", "tk", "link-1"]);
   const unlinkFailed = await identityLogic.unlinkIdentity(
     makeApi({
@@ -474,6 +683,57 @@ test("身份绑定流程：加载、发起连接、回调完成、解除与失�
   );
   assert.equal(unlinkFailed.ok, false);
   assert.match(unlinkFailed.error, /404/);
+
+  const unlinkForbidden = await identityLogic.unlinkIdentity(
+    makeApi({
+      unlinkIdentityLink: async () => {
+        throw Object.assign(new Error("访问被拒绝"), { status: 403 });
+      },
+    }).apiClient,
+    "tk",
+    "link-1"
+  );
+  assert.equal(unlinkForbidden.ok, false);
+  assert.equal(unlinkForbidden.forbidden, true);
+
+  const statusForbidden = await identityLogic.loadIdentityLinks(
+    makeApi({
+      listMyIdentityLinks: async () => {
+        throw Object.assign(new Error("访问被拒绝"), { status: 401 });
+      },
+    }).apiClient,
+    "tk"
+  );
+  assert.equal(statusForbidden.ok, false);
+  assert.equal(statusForbidden.forbidden, true);
+  assert.deepEqual(statusForbidden.links, []);
+
+  const startForbidden = await identityLogic.startFeishuConnect(
+    makeApi({
+      startFeishuIdentityLink: async () => {
+        throw Object.assign(new Error("安全红线：仅允许本人在 Web 页面手动确认操作"), {
+          status: 403,
+        });
+      },
+    }).apiClient,
+    "tk"
+  );
+  assert.equal(startForbidden.ok, false);
+  assert.equal(startForbidden.forbidden, true);
+  assert.equal(startForbidden.authorizeUrl, null);
+
+  const expired401 = await identityLogic.completeFeishuCallback(
+    makeApi({
+      completeFeishuIdentityLink: async () => {
+        throw Object.assign(new Error("登录令牌无效或已过期"), { status: 401 });
+      },
+    }).apiClient,
+    "tk",
+    "?code=c&state=" + "s".repeat(32)
+  );
+  assert.equal(expired401.ok, false);
+  assert.equal(expired401.unauthenticated, true);
+  assert.equal(expired401.error, "登录令牌无效或已过期");
 });
 
 test("身份绑定卡片与回调页：脱敏展示、未登录/错误态与源码红线", () => {
@@ -510,6 +770,21 @@ test("身份绑定卡片与回调页：脱敏展示、未登录/错误态与源�
   const errorHtml = render(IdentityLinkPanel, { ...panelProps, error: "请求失败 (403)" });
   assert.match(errorHtml, /role="alert"/);
   assert.match(errorHtml, /请求失败 \(403\)/);
+  assert.doesNotMatch(errorHtml, /尚未绑定任何外部身份/);
+
+  const loadingPanelHtml = render(IdentityLinkPanel, { ...panelProps, loading: true });
+  assert.match(loadingPanelHtml, /ui-skeleton/);
+  assert.doesNotMatch(loadingPanelHtml, /尚未绑定任何外部身份/);
+
+  const forbiddenHtml = render(IdentityLinkPanel, {
+    ...panelProps,
+    error: "安全红线：AI 授权开关与系统密钥配置仅允许本人在 Web 页面手动确认操作。",
+    forbidden: true,
+  });
+  assert.match(forbiddenHtml, /权限不足/);
+  assert.match(forbiddenHtml, /AI Agent 凭证无权修改/);
+  assert.match(forbiddenHtml, /disabled=""[^>]*title="当前登录会话无权管理身份绑定/);
+  assert.doesNotMatch(forbiddenHtml, /尚未绑定任何外部身份/);
 
   const callbackHtml = render(callbackPageModule.default, {});
   assert.match(callbackHtml, /正在校验飞书授权并绑定身份/);
@@ -521,10 +796,17 @@ test("身份绑定卡片与回调页：脱敏展示、未登录/错误态与源�
   );
   assert.match(callbackSource, /dh_jwt/);
   assert.match(callbackSource, /completeFeishuCallback\(api, token, search\)/);
+  assert.equal((callbackSource.match(/completeFeishuCallback\(api, token, search\)/g) || []).length, 1);
+  assert.match(callbackSource, /outcomeRef\.current/);
+  assert.match(callbackSource, /searchRef\.current/);
   assert.match(callbackSource, /history\.replaceState/);
   assert.match(callbackSource, /返回工作台/);
   assert.doesNotMatch(callbackSource, /localStorage\.setItem/);
   assert.doesNotMatch(callbackSource, /console\.log/);
+
+  const cardSource = fs.readFileSync(path.join(srcRoot, "components", "IdentityLinkCard.tsx"), "utf8");
+  assert.match(cardSource, /forbidden=\{forbidden\}/);
+  assert.match(cardSource, /if \(outcome\.forbidden\) setLinks\(\[\]\)/);
 
   const agentsSource = fs.readFileSync(path.join(srcRoot, "components", "AgentsConsole.tsx"), "utf8");
   assert.match(agentsSource, /IdentityLinkCard/);

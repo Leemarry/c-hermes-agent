@@ -319,10 +319,21 @@ export function selectGroupBindings(bindings: ChannelBinding[]): ChannelBinding[
   return bindings.filter((binding) => GROUP_PLATFORMS.includes(binding.platform));
 }
 
-const FORBIDDEN_RE = /(^|\D)(401|403)(\D|$)|forbidden|无权访问|权限不足|仅.{0,8}(总监管|管理员)|需要.{0,8}(总监管|管理员)/i;
+const FORBIDDEN_RE = /(^|\D)(401|403)(\D|$)|forbidden|无权访问|权限不足|仅.{0,8}(总监管|管理员)|需要.{0,8}(总监管|管理员)|登录令牌|登录状态|未提供登录凭证|安全红线|账号不存在或已停用/i;
 
-export function isForbiddenError(message: string): boolean {
+export function errorStatus(err: unknown): number | undefined {
+  const status = (err as { status?: unknown } | null)?.status;
+  return typeof status === "number" ? status : undefined;
+}
+
+export function isForbiddenError(message: string, status?: number): boolean {
+  if (status === 401 || status === 403) return true;
   return FORBIDDEN_RE.test(message || "");
+}
+
+export function isAuthFailure(err: unknown): boolean {
+  const message = (err as Error | null)?.message || "";
+  return isForbiddenError(message, errorStatus(err));
 }
 
 export async function loadStewardData(
@@ -357,7 +368,7 @@ export async function loadStewardData(
     const message = (err as Error)?.message || "加载管家挂载与通道中心失败";
     return {
       ok: false,
-      forbidden: isForbiddenError(message),
+      forbidden: isAuthFailure(err),
       error: message,
       data: emptyStewardData(),
     };
@@ -531,7 +542,7 @@ export async function createPersonaAndReload(
     await apiClient.createAgentPersona(token, buildPersonaCreate(draft));
   } catch (err) {
     const message = errorText(err, "登记组织角色失败");
-    return { ok: false, error: message, forbidden: isForbiddenError(message) };
+    return { ok: false, error: message, forbidden: isAuthFailure(err) };
   }
   return mutationFromLoad(await loadStewardData(apiClient, token, currentUserId));
 }
@@ -552,7 +563,7 @@ export async function saveMountAndReload(
     else await apiClient.createStewardMount(token, body);
   } catch (err) {
     const message = errorText(err, "保存管家挂载失败");
-    return { ok: false, error: message, forbidden: isForbiddenError(message) };
+    return { ok: false, error: message, forbidden: isAuthFailure(err) };
   }
   return mutationFromLoad(await loadStewardData(apiClient, token, currentUserId));
 }
@@ -567,7 +578,7 @@ export async function disableMountAndReload(
     await apiClient.disableStewardMount(token, mountId);
   } catch (err) {
     const message = errorText(err, "停用管家挂载失败");
-    return { ok: false, error: message, forbidden: isForbiddenError(message) };
+    return { ok: false, error: message, forbidden: isAuthFailure(err) };
   }
   return mutationFromLoad(await loadStewardData(apiClient, token, currentUserId));
 }
@@ -588,7 +599,7 @@ export async function saveBindingAndReload(
     else await apiClient.createChannelBinding(token, body);
   } catch (err) {
     const message = errorText(err, "保存群绑定失败");
-    return { ok: false, error: message, forbidden: isForbiddenError(message) };
+    return { ok: false, error: message, forbidden: isAuthFailure(err) };
   }
   return mutationFromLoad(await loadStewardData(apiClient, token, currentUserId));
 }
@@ -603,7 +614,7 @@ export async function disableBindingAndReload(
     await apiClient.disableChannelBinding(token, bindingId);
   } catch (err) {
     const message = errorText(err, "停用群绑定失败");
-    return { ok: false, error: message, forbidden: isForbiddenError(message) };
+    return { ok: false, error: message, forbidden: isAuthFailure(err) };
   }
   return mutationFromLoad(await loadStewardData(apiClient, token, currentUserId));
 }

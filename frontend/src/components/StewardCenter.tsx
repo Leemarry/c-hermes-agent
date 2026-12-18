@@ -2,6 +2,7 @@
 import React, {
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import {
@@ -81,26 +82,31 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
   const [lastExport, setLastExport] = useState<ExportSummary | null>(null);
   const [feishuMount, setFeishuMount] = useState<StewardMount | null>(null);
   const [runtimeData, setRuntimeData] = useState<ChannelRuntimeData>(() => emptyRuntimeData());
-  const [runtimeLoading, setRuntimeLoading] = useState(false);
+  const [runtimeLoading, setRuntimeLoading] = useState(true);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [runtimeForbidden, setRuntimeForbidden] = useState(false);
   const [deliveryFilter, setDeliveryFilter] = useState<string | null>(null);
+  const runtimeRequestRef = useRef(0);
 
-  const loadRuntime = useCallback(async () => {
+  const loadRuntime = useCallback(async (bindingId: string | null) => {
+    const requestId = ++runtimeRequestRef.current;
     setRuntimeLoading(true);
+    setRuntimeError(null);
+    setRuntimeForbidden(false);
     try {
-      const outcome = await loadChannelRuntimeData(api, token);
+      const outcome = await loadChannelRuntimeData(api, token, bindingId);
+      if (requestId !== runtimeRequestRef.current) return;
       if (outcome.ok) {
         setRuntimeData(outcome.data);
         setRuntimeError(null);
         setRuntimeForbidden(false);
       } else {
+        setRuntimeData(emptyRuntimeData());
         setRuntimeError(outcome.error);
         setRuntimeForbidden(outcome.forbidden);
-        if (outcome.forbidden) setRuntimeData(emptyRuntimeData());
       }
     } finally {
-      setRuntimeLoading(false);
+      if (requestId === runtimeRequestRef.current) setRuntimeLoading(false);
     }
   }, [token]);
 
@@ -148,7 +154,7 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
     try {
       const outcome = await loadStewardData(api, token, currentUserId);
       applyLoadOutcome(outcome, status !== "ready");
-      if (outcome.ok && tab === "runtime") void loadRuntime();
+      if (outcome.ok && tab === "runtime") void loadRuntime(deliveryFilter);
     } finally {
       setRefreshing(false);
     }
@@ -156,8 +162,18 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
 
   useEffect(() => {
     if (status !== "ready" || tab !== "runtime") return;
-    void loadRuntime();
-  }, [status, tab, loadRuntime]);
+    void loadRuntime(deliveryFilter);
+  }, [status, tab, deliveryFilter, loadRuntime]);
+
+  const handleTabChange = (nextTab: CenterTab) => {
+    if (nextTab === "runtime" && tab !== "runtime") setRuntimeLoading(true);
+    setTab(nextTab);
+  };
+
+  const handleDeliveryFilterChange = (bindingId: string | null) => {
+    setRuntimeLoading(true);
+    setDeliveryFilter(bindingId);
+  };
 
   const runMutation = async (
     key: string,
@@ -328,7 +344,7 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
       <StewardCenterView
         data={data}
         tab={tab}
-        onTabChange={setTab}
+        onTabChange={handleTabChange}
         busy={busy}
         onOpenAuthorization={onOpenAuthorization}
         onRefresh={() => void handleRefresh()}
@@ -355,8 +371,8 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
             loading={runtimeLoading}
             error={runtimeError}
             forbidden={runtimeForbidden}
-            onFilterChange={setDeliveryFilter}
-            onRefresh={() => void loadRuntime()}
+            onFilterChange={handleDeliveryFilterChange}
+            onRefresh={() => void loadRuntime(deliveryFilter)}
           />
         }
       />

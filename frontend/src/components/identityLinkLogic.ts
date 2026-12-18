@@ -1,5 +1,5 @@
 import type { ExternalIdentityLink, FeishuOAuthComplete, FeishuOAuthStart } from "@/lib/types";
-import { formatHeartbeat, isForbiddenError, platformLabel } from "./stewardCenterLogic";
+import { errorStatus, formatHeartbeat, isForbiddenError, platformLabel } from "./stewardCenterLogic";
 
 export const FEISHU_CALLBACK_PATH = "/identity/feishu/callback";
 export const FEISHU_AUTH_HOSTS = ["accounts.feishu.cn", "open.feishu.cn"];
@@ -40,6 +40,7 @@ export interface CompleteConnectOutcome {
 
 export interface UnlinkOutcome {
   ok: boolean;
+  forbidden: boolean;
   error: string | null;
 }
 
@@ -117,7 +118,12 @@ export async function loadIdentityLinks(
     };
   } catch (err) {
     const message = (err as Error)?.message || "加载我的通道身份绑定失败";
-    return { ok: false, forbidden: isForbiddenError(message), error: message, links: [] };
+    return {
+      ok: false,
+      forbidden: isForbiddenError(message, errorStatus(err)),
+      error: message,
+      links: [],
+    };
   }
 }
 
@@ -147,7 +153,7 @@ export async function startFeishuConnect(
     const message = (err as Error)?.message || "发起飞书授权失败，请稍后重试";
     return {
       ok: false,
-      forbidden: isForbiddenError(message),
+      forbidden: isForbiddenError(message, errorStatus(err)),
       error: message,
       authorizeUrl: null,
       expiresAt: null,
@@ -193,7 +199,7 @@ export async function completeFeishuCallback(
     };
   } catch (err) {
     const message = (err as Error)?.message || "完成飞书身份绑定失败，请重新发起连接";
-    const forbidden = isForbiddenError(message);
+    const forbidden = isForbiddenError(message, errorStatus(err));
     return {
       ok: false,
       unauthenticated: forbidden,
@@ -211,8 +217,13 @@ export async function unlinkIdentity(
 ): Promise<UnlinkOutcome> {
   try {
     await apiClient.unlinkIdentityLink(token, linkId);
-    return { ok: true, error: null };
+    return { ok: true, forbidden: false, error: null };
   } catch (err) {
-    return { ok: false, error: (err as Error)?.message || "解除外部身份绑定失败" };
+    const message = (err as Error)?.message || "解除外部身份绑定失败";
+    return {
+      ok: false,
+      forbidden: isForbiddenError(message, errorStatus(err)),
+      error: message,
+    };
   }
 }

@@ -13,6 +13,14 @@ const units = ["B", "KB", "MB", "GB", "TB"];
 const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
 return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 2)} ${units[i]}`;
 }
+export class ApiError extends Error {
+status: number;
+constructor(status: number, message: string) {
+super(message);
+this.name = "ApiError";
+this.status = status;
+}
+}
 async function req<T>(path: string, token: string | null, init: RequestInit = {}): Promise<T> {
 const headers = new Headers(init.headers || {});
 if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -24,7 +32,7 @@ try {
 const err = await resp.json();
 if (err?.detail) msg = typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail);
 } catch { /* non-json error body */ }
-throw new Error(msg);
+throw new ApiError(resp.status, msg);
 }
 return (resp.status === 204 ? undefined : await resp.json()) as T;
 }
