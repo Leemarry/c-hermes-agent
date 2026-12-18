@@ -29,7 +29,7 @@
 3. **红线代码只归 `Lead`**：`permission_service.py`、`require_agent_delegation`、群/私聊/个人托管三场景鉴权、审计写入、`steward_resolve_context`、播报/交互路由——基础 AI 只能调用，不能修改。
 4. **测试门槛**：基础 AI 的每份产出都要带最小测试；`Lead` 负责 5 项红线集成测试（见 [AGENTS.md](../AGENTS.md) 第 6 节）以及本期新增的多角色隔离测试。
 5. **合并门禁**：基础 AI 提交 → `Lead` 审核（看权限、看审计、看是否越界改文件）→ 跑 `ruff` + `pytest` + `next build` → 通过才合并。
-6. **工作区准备**：当前工作区不是 Git 仓库。三方并行前先执行 `git init` 并做一次初始提交，每个 AI 在自己的分支上工作，避免互相覆盖。
+6. **工作区准备**：仓库已有初始提交。各方从 `lead` 最新提交分别建分支和工作树，禁止共用一个工作树切分支或并发使用同一个测试库。
 
 ---
 
@@ -136,3 +136,33 @@ flowchart LR
 | Backend-B / Frontend-B | 速度快、成本低的基础模型 | 任务边界清楚、照契约实现，量大但难度低 |
 
 > 预算紧张时可让 `Lead` 只做“契约 + 红线 + 审核”，把 Phase 3 的 Agent Loop 实现也下放给 `Backend-B`，但**护栏框架、租户隔离、Shell/代码执行槽位不可下放**。
+
+---
+
+## 7. Phase 1 开工包（2026-12-18，已冻结）
+
+契约基线 `lead@a4c6c48`，含迁移 `0005_steward_mounts`、[Pydantic](../backend/app/schemas/steward.py)、[types.ts](../frontend/src/lib/types.ts)、[api.ts](../frontend/src/lib/api.ts) 和先红测试。请从包含后续鉴权实现的最新 `lead` 分支开发。通道身份和每次调用的边界见 [07 第 3.4 节](07-active-hub-and-pluggable-agent-architecture.md#34-phase-1-实施约定)。如需改契约，带具体输入输出找 Lead，禁止自行扩字段或放宽校验。
+
+### 7.1 Backend-B 任务单
+
+1. 新建 `backend/app/api/routes/stewards.py`，在 `backend/app/main.py` 注册该路由。使用 `Depends(require_web_session)` 并校验 `super_admin`，`get_db` 提供事务，变更及导出调用 `record_audit` 后提交。只管理组织角色、本人专用 Token 的 `org_group` 挂载和群绑定。检查 Token 归属、有效期、运行时、角色、挂载及抽屉外键和白名单，调用 `resolve_drawer_access` 核验权限。协同抽屉只允许属主明确绑定，禁止个人抽屉和穿透工单。数组按 JSON 字符串 ID 保存，关联列保持 UUID。PUT 不得更换 Token，DELETE 仅停用。禁止新建委托、代签验证身份或返回密钥。
+
+| 路径（前缀 `/api/v1/stewards`） | 请求 | 响应 |
+| --- | --- | --- |
+| `/personas` | GET、POST `AgentPersonaCreate` | `AgentPersonaOut[]`、201 `AgentPersonaOut` |
+| `/mounts`、`/mounts/{id}` | GET、POST/PUT `StewardMountWrite`、DELETE | `StewardMountOut[]`、201/200 `StewardMountOut`、204 |
+| `/bindings`、`/bindings/{id}` | GET、POST/PUT `ChannelBindingWrite`、DELETE | `ChannelBindingOut[]`、201/200 `ChannelBindingOut`、204 |
+| `/mounts/{id}/export` | POST，无请求体 | 200 `StewardExport`，仅 Hermes/Muse，`files` 是文件名到 UTF-8 文本的映射 |
+
+2. 在 `backend/app/api/routes/steward_tools.py` 实现两个异步函数 `drawer_recent_digest(db, access, body: DrawerRecentDigestIn) -> DrawerRecentDigestOut` 和 `pending_approvals_list(db, access, body: PendingApprovalsIn) -> PendingApprovalsOut`。Lead 在合并时负责 MCP 注册、解析参数、传入 `app.services.steward_service.StewardAccess` 和调用审计。`access.drawer_ids_for(scope)` 返回 UUID 集合，`await access.collection_filter(db, model, scope)` 返回可用于 `where` 的抽屉与分类 SQL 条件。请求指定抽屉只可进一步取交集。简报用 `file:read`、已发布资产、已提交修订，限制时间窗和结果量。待办按 `access:approve_owned` / `governance:approve_access` 查加入申请，按 `governance:approve_content` 查内容和 Wiki，保留审批阶段限制。输入 `{"since_hours":24,"include_diff":true}` 或 `{}`，空结果统一 `{"items":[]}`，非空逐项符合 `DigestItem` / `PendingApproval`。
+3. 从 `agent-kit/` 复用示例，新建 `plugins/hermes-drawer-hub/{plugin.json,SKILL.md,mcp-config.template.yaml,cron-presets.yaml,event_bridge.py}`，在 `compose.yaml` 增加默认关闭的 `hermes-bot` profile。桥接器从可信事件取四字段，先调 `steward_resolve_context`，后续调用在 `params._meta.steward` 原样带回。示例 `{"platform":"feishu_group","external_chat_id":"oc_demo","sender_external_id":"ou_demo","target_mount_id":"00000000-0000-4000-8000-000000000001"}`。只由主播报者使用带四字段的受限 SSE 和定时简报，凭证读 `DRAWER_AGENT_TOKEN`，禁止写入模板、日志和 URL。
+4. 自带 `backend/tests/test_steward_routes.py`、`test_steward_tools.py` 和插件冒烟测试。覆盖成功、非 Web/非管理员拒绝、重复 409、跨用户 Token、私有抽屉、无权限分类、停用、无密钥导出和重复事件。提交 Ruff、pytest、`docker compose config --quiet` 结果。仅改本单文件，禁止改模型、迁移、schemas、`mcp.py`、鉴权、审计、事件、红线测试、前端和文档。
+
+### 7.2 Frontend-B 任务单
+
+1. 在 `frontend/src/components/StewardCenter.tsx` 新建「管家挂载与通道中心」，由 `frontend/src/app/page.tsx` 增加总监管入口。复用 `ui.tsx` 和 `api.listDrawers`、`listAgentTokens`、`listAgentScopes`。只显示可用组织角色、本人 Token、可绑定公共/部门抽屉及本人有权授权的协同抽屉，禁止个人和仅可发现的抽屉。
+2. 调用 `api.listAgentPersonas/createAgentPersona`、`listStewardMounts/createStewardMount/updateStewardMount/disableStewardMount`、`listChannelBindings/createChannelBinding/updateChannelBinding/disableChannelBinding`，呈现角色、挂载状态与心跳、群白名单矩阵、唯一主播报者、响应角色和接力上限。新增默认停用、无授权、无归档，显示 Web 授权台入口。PUT 只提交完整 Write 字段，禁止回传 id、心跳等只读字段。停用须确认，失败保留用户输入。
+3. 示例 `api.createAgentPersona(t, {name:"产品经理", owner_scope:"org_shared", role_preset:"pm"})` 返回含 `id` 的 `AgentPersona`。`api.exportStewardMount(t, id)` 返回形如 `{"mount_id":"00000000-0000-4000-8000-000000000001","runtime_type":"hermes","files":{"config.yaml":"token_env: DRAWER_AGENT_TOKEN"}}` 的 JSON 文件包。提供下载和环境变量提示，不保存或展示原始 Token。
+4. 在前端自有目录补最小测试，覆盖空列表、加载失败、无权访问、白名单选择、多角色单主播、保存与停用刷新、导出和键盘操作，提交 `tsc --noEmit` 与 `npm run build` 结果。仅改页面、组件及相应测试。禁止改 `src/lib/*`、代理、后端、插件、编排和文档，禁止直接 fetch 绕过契约。
+
+两方分别提交变更清单与实测结果。Lead 负责审核文件边界、SQL 范围、委托和双署名审计，运行全套门禁后再合并，最后用真实 Hermes、飞书测试群和 Cron 验收。
