@@ -130,10 +130,15 @@ export function StewardTabs({
   tab: CenterTab;
   onTabChange: (tab: CenterTab) => void;
 }) {
-  const tabRefs = useRef<Record<CenterTab, HTMLButtonElement | null>>({ roles_mounts: null, bindings: null });
+  const tabRefs = useRef<Record<CenterTab, HTMLButtonElement | null>>({
+    roles_mounts: null,
+    bindings: null,
+    runtime: null,
+  });
   const tabs: Array<{ key: CenterTab; label: string }> = [
     { key: "roles_mounts", label: "组织角色与管家挂载" },
     { key: "bindings", label: "群 ↔ 抽屉白名单矩阵" },
+    { key: "runtime", label: "运行与投递日志" },
   ];
   const onKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, current: CenterTab) => {
     const next = nextTabForKey(current, event.key);
@@ -263,6 +268,7 @@ export interface StewardCenterViewProps {
   onOpenEditBinding: (binding: ChannelBinding) => void;
   onRequestDisableBinding: (binding: ChannelBinding) => void;
   lastExport?: ExportSummary | null;
+  runtimePanel?: React.ReactNode;
 }
 
 export function StewardCenterView({
@@ -285,6 +291,7 @@ export function StewardCenterView({
   onOpenEditBinding,
   onRequestDisableBinding,
   lastExport,
+  runtimePanel,
 }: StewardCenterViewProps) {
   const { personas, tokens, scopes, mounts, bindings, drawers } = data;
   return (
@@ -630,6 +637,17 @@ export function StewardCenterView({
               </div>
             </Card>
           )}
+        </div>
+      )}
+
+      {tab === "runtime" && (
+        <div
+          id="steward-panel-runtime"
+          role="tabpanel"
+          aria-labelledby="steward-tab-runtime"
+          className="v5"
+        >
+          {runtimePanel}
         </div>
       )}
     </>

@@ -229,3 +229,38 @@ export interface FeishuResult {
   online: boolean;
   chats: FeishuChat[];
 }
+
+export type ChannelDeliveryKind = "broadcast" | "cron" | "interaction" | "ingest";
+export type ChannelDeliveryStatus = "claimed" | "sent" | "failed" | "skipped";
+
+export interface ChannelDeliveryLog {
+  id: string;
+  binding_id: string;
+  mount_id: string;
+  platform: ChannelPlatform;
+  external_chat_id: string;
+  kind: ChannelDeliveryKind;
+  event_id: string | null;
+  dedupe_key: string;
+  status: ChannelDeliveryStatus;
+  summary: string;
+  error: string | null;
+  created_at: string;
+  delivered_at: string | null;
+}
+
+export interface ChannelRuntimeStatus {
+  enabled: boolean;
+  platforms: ChannelPlatform[];
+  active_bindings: number;
+}
+
+export interface FeishuOAuthStart {
+  authorize_url: string;
+  expires_at: string;
+}
+
+export interface FeishuOAuthComplete {
+  code: string;
+  state: string;
+}

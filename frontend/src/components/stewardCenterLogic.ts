@@ -16,8 +16,8 @@ import type {
   StewardScope,
 } from "@/lib/types";
 
-export type CenterTab = "roles_mounts" | "bindings";
-export const CENTER_TABS: CenterTab[] = ["roles_mounts", "bindings"];
+export type CenterTab = "roles_mounts" | "bindings" | "runtime";
+export const CENTER_TABS: CenterTab[] = ["roles_mounts", "bindings", "runtime"];
 export type RolePreset = "default" | "pm" | "developer" | "designer" | "analyst" | "research" | "custom";
 export type StewardRuntime = RuntimeType;
 
@@ -97,6 +97,7 @@ export interface StewardData {
   scopes: AgentScope[];
   mounts: StewardMount[];
   bindings: ChannelBinding[];
+  allBindings: ChannelBinding[];
   drawers: Drawer[];
 }
 
@@ -177,7 +178,7 @@ export interface ExportSummary {
 }
 
 export function emptyStewardData(): StewardData {
-  return { personas: [], tokens: [], scopes: [], mounts: [], bindings: [], drawers: [] };
+  return { personas: [], tokens: [], scopes: [], mounts: [], bindings: [], allBindings: [], drawers: [] };
 }
 
 export function createDefaultPersonaDraft(): PersonaDraft {
@@ -348,6 +349,7 @@ export async function loadStewardData(
         scopes: scopeResponse.scopes,
         mounts: selectOrgMounts(mounts),
         bindings: selectGroupBindings(bindings),
+        allBindings: Array.isArray(bindings) ? bindings.slice() : [],
         drawers: selectBindableDrawers(drawerResponse, currentUserId),
       },
     };

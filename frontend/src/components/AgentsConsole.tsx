@@ -4,6 +4,7 @@ import { AlertTriangle, Bell, Bot, Check, Copy, KeyRound, Plug, Send, ShieldAler
 import { Badge, Button, Card, Input, Modal, Select, Skeleton, cn, copyToClipboard, useBusy, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { AgentScope, AgentTokenInfo, AuditEntry, EventDeliveryItem, NotificationEndpoint } from "@/lib/types";
+import { IdentityLinkCard } from "@/components/IdentityLinkCard";
 interface Props {
 token: string;
 }
@@ -190,6 +191,7 @@ onClick={() => void handleCopy("token", mintedToken)}
 </div>
 )}
 </Card>
+<IdentityLinkCard token={token} />
 <div className="gd gc gap-5 lg:grid-cols-3">
 <div className="space-y-4">
 <Card className="p-4">

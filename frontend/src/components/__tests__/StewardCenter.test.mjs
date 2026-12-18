@@ -632,10 +632,11 @@ test("导出配置包：下载数据、环境变量提示与运行时限制", as
 
 test("键盘操作：Tab 标签支持方向键/Home/End 并正确维护焦点与 aria 状态", () => {
   assert.equal(logic.nextTabForKey("roles_mounts", "ArrowRight"), "bindings");
-  assert.equal(logic.nextTabForKey("bindings", "ArrowRight"), "roles_mounts");
-  assert.equal(logic.nextTabForKey("roles_mounts", "ArrowLeft"), "bindings");
+  assert.equal(logic.nextTabForKey("bindings", "ArrowRight"), "runtime");
+  assert.equal(logic.nextTabForKey("runtime", "ArrowRight"), "roles_mounts");
+  assert.equal(logic.nextTabForKey("roles_mounts", "ArrowLeft"), "runtime");
   assert.equal(logic.nextTabForKey("bindings", "Home"), "roles_mounts");
-  assert.equal(logic.nextTabForKey("roles_mounts", "End"), "bindings");
+  assert.equal(logic.nextTabForKey("roles_mounts", "End"), "runtime");
   assert.equal(logic.nextTabForKey("roles_mounts", "Tab"), null);
 
   let changedTo = null;
@@ -664,6 +665,7 @@ test("键盘操作：Tab 标签支持方向键/Home/End 并正确维护焦点与
   assert.match(tabsHtml, /tabindex="0"/);
   assert.match(tabsHtml, /tabindex="-1"/);
   assert.match(tabsHtml, /群 ↔ 抽屉白名单矩阵/);
+  assert.match(tabsHtml, /运行与投递日志/);
 
   const pageSource = fs.readFileSync(path.join(srcRoot, "app", "page.tsx"), "utf8");
   assert.match(pageSource, /StewardCenter/);

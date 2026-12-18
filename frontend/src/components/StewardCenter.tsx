@@ -1,5 +1,6 @@
 "use client";
 import React, {
+  useCallback,
   useEffect,
   useState,
 } from "react";
@@ -48,6 +49,12 @@ import {
 import { MountEditorModal, BindingEditorModal } from "./StewardEditors";
 import { StewardCenterView, StewardStatusNotice } from "./StewardCenterView";
 import { FeishuBotModal } from "./FeishuBotModal";
+import { ChannelRuntimePanel } from "./ChannelRuntimePanel";
+import {
+  emptyRuntimeData,
+  loadChannelRuntimeData,
+  type ChannelRuntimeData,
+} from "./channelRuntimeLogic";
 
 export interface StewardCenterProps {
   token: string;
@@ -73,6 +80,29 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
   } | null>(null);
   const [lastExport, setLastExport] = useState<ExportSummary | null>(null);
   const [feishuMount, setFeishuMount] = useState<StewardMount | null>(null);
+  const [runtimeData, setRuntimeData] = useState<ChannelRuntimeData>(() => emptyRuntimeData());
+  const [runtimeLoading, setRuntimeLoading] = useState(false);
+  const [runtimeError, setRuntimeError] = useState<string | null>(null);
+  const [runtimeForbidden, setRuntimeForbidden] = useState(false);
+  const [deliveryFilter, setDeliveryFilter] = useState<string | null>(null);
+
+  const loadRuntime = useCallback(async () => {
+    setRuntimeLoading(true);
+    try {
+      const outcome = await loadChannelRuntimeData(api, token);
+      if (outcome.ok) {
+        setRuntimeData(outcome.data);
+        setRuntimeError(null);
+        setRuntimeForbidden(false);
+      } else {
+        setRuntimeError(outcome.error);
+        setRuntimeForbidden(outcome.forbidden);
+        if (outcome.forbidden) setRuntimeData(emptyRuntimeData());
+      }
+    } finally {
+      setRuntimeLoading(false);
+    }
+  }, [token]);
 
   const applyLoadOutcome = (
     outcome: Awaited<ReturnType<typeof loadStewardData>>,
@@ -118,10 +148,16 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
     try {
       const outcome = await loadStewardData(api, token, currentUserId);
       applyLoadOutcome(outcome, status !== "ready");
+      if (outcome.ok && tab === "runtime") void loadRuntime();
     } finally {
       setRefreshing(false);
     }
   };
+
+  useEffect(() => {
+    if (status !== "ready" || tab !== "runtime") return;
+    void loadRuntime();
+  }, [status, tab, loadRuntime]);
 
   const runMutation = async (
     key: string,
@@ -309,6 +345,20 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
         onOpenEditBinding={openEditBinding}
         onRequestDisableBinding={requestDisableBinding}
         lastExport={lastExport}
+        runtimePanel={
+          <ChannelRuntimePanel
+            status={runtimeData.status}
+            deliveries={runtimeData.deliveries}
+            bindings={data.allBindings}
+            mounts={data.mounts}
+            filterBindingId={deliveryFilter}
+            loading={runtimeLoading}
+            error={runtimeError}
+            forbidden={runtimeForbidden}
+            onFilterChange={setDeliveryFilter}
+            onRefresh={() => void loadRuntime()}
+          />
+        }
       />
       {feishuMount && (
         <FeishuBotModal

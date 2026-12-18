@@ -199,3 +199,66 @@ node --test frontend/src/components/__tests__/StewardCenter.test.mjs
 ### 8.3 Lead 验收记录
 
 交接前已通过后端 50 项测试、前端 12 项测试、TypeScript 检查、Next.js 构建、Hermes 环境 5 项离线测试及 Compose 配置校验。已验证扫码出码和取消，已有应用关联及群消息使用模拟数据。真实群问答及 Cron 投递待管理员关联机器人并指定获准测试群后验收。
+
+## 9. Phase 2 开工包（契约冻结，2026-12-18）
+
+> 分工（避免文件冲突）：**Codex** 在 `lead` 负责 `services/channel-agent-runtime/**`、`compose.yaml`、`.env.example`、`docs/07`、后端通道鉴权与迁移/接口实现（`backend/**`）。**Qoder CN** 负责 `docs/08`、`frontend/src/lib/{types,api}.ts`、`frontend/src/components/**`、`frontend/src/app/identity/**` 与前端测试，不改 `backend/**`、`compose.yaml`、`docs/07`。需要变更契约时先在群里说明并更新本节；前端按本节字段名/路径/状态码对接，后端不得擅自改名。
+
+### 9.1 红线与总则
+
+- 总开关 `ENABLE_CHANNEL_RUNTIME` 默认 `false`：关闭时运行时不启动、零通道连接、零推送；投递 claim 接口返回 403（Fail-Closed）。
+- 运行时不得直连中枢数据库、Redis 或 MinIO；只能通过 MCP（`/api/v1/mcp`，每轮先 `steward_resolve_context` 并透传 `params._meta.steward`）、受限 SSE（`/api/v1/events/stream`）与本节的 claim/report 接口访问中枢。
+- 凭证只从环境变量读取，不得进入模板、日志、URL、导出包或审计 detail；任何接口响应不得回传密钥、设备码、二维码或原始消息正文。
+- 投递去重与幂等由 `channel_delivery_logs` 唯一键 `(binding_id, dedupe_key)` 保证：运行时发送前必须先 claim，仅 `claimed=true` 才可发送，发送后必须 report（at-most-once，防重复刷屏）。
+- 唯一主播报：`broadcast` / `cron` 仅 `binding.primary_broadcaster_mount_id` 对应的 `self_runtime` 挂载且 `owner_mode=self_runtime` 可 claim；`interaction` 仅 `responder_mount_ids_json`（未配置响应者时允许主播报者）可 claim；`ingest` 需 `allow_ingest_files=true` 且为响应者之一。其余一律 403。
+- 投递 claim/report 仅接受「已挂载的专用 Agent Token」：`auth_mode` 为 agent 模式、`mount_id` 非空、Token 即该挂载的 `service_agent_token_id`、挂载与绑定均启用。Web JWT 与普通未挂载 Agent Token 一律 403。`deps.py` 的挂载 Token 端点白名单仅需新增本组 `/api/v1/channel-runtime/*`，并在路由内做更严格校验；不得放开其他业务端点。
+- 审计按现有 Append-Only 双署名规则记录：`channel.delivery_claim`（仅新建记录时）、`channel.delivery_report`（状态迁移时）、`steward.identity_oauth_start`、`steward.identity_link_verified`、`steward.identity_unlink`。
+
+### 9.2 后端契约（Codex 实现）
+
+**迁移 `0006_channel_runtime`（接 `0005_steward_mounts`）**
+
+- `channel_delivery_logs`：`id UUID PK`、`binding_id UUID FK channel_bindings.id`、`mount_id UUID FK steward_mounts.id`、`platform VARCHAR(32)`、`external_chat_id VARCHAR(255)`、`kind VARCHAR(16)`（`broadcast|cron|interaction|ingest`）、`event_id VARCHAR(128) NULL`、`dedupe_key VARCHAR(255)`、`status VARCHAR(16)` 默认 `claimed`（`claimed|sent|failed|skipped`）、`summary VARCHAR(500)` 默认 `''`、`error VARCHAR(500) NULL`、`created_at TIMESTAMPTZ NOT NULL`、`delivered_at TIMESTAMPTZ NULL`；`UNIQUE (binding_id, dedupe_key)`；索引 `(binding_id, created_at)`。
+- `external_identity_auth_sessions`：`id UUID PK`、`user_id UUID FK users.id`、`platform VARCHAR(32)`（当前仅 `feishu_dm`）、`state_hash VARCHAR(64) UNIQUE`（只存 SHA-256，绝不存原始 state）、`expires_at TIMESTAMPTZ NOT NULL`、`consumed_at TIMESTAMPTZ NULL`、`created_at TIMESTAMPTZ NOT NULL`；索引 `(user_id)`。
+- `downgrade()` 只删除上述两张新表，不动 0005 四表与审计触发器。
+
+**运行时投递接口（前缀 `/api/v1/channel-runtime`，挂载专用 Agent Token）**
+
+- `POST /deliveries/claim`，请求 `{binding_id: uuid, kind, dedupe_key: 非空白 1..255, event_id?: 1..128, summary?: ≤500}`（`extra=forbid`）。
+  - 200：`{claimed: bool, delivery_id: uuid, status: "claimed"|"sent"|"failed"|"skipped"}`。新建记录时 `claimed=true, status="claimed"`；同 `(binding_id, dedupe_key)` 已存在（任意状态）返回 `claimed=false` 与已有 `delivery_id/status`，不重复写审计。
+  - 403：总开关关闭 / 非挂载 Token / 非本挂载专用 Token / 挂载停用 / 绑定停用 / `owner_mode != self_runtime` / 角色校验失败（见 9.1）/ `broadcast` 且 `realtime_broadcast_enabled=false` / `cron` 且未配置 `cron_digest_expr` / `ingest` 且 `allow_ingest_files=false`。404：`binding_id` 不存在。
+- `POST /deliveries/{delivery_id}/report`，请求 `{status: "sent"|"failed"|"skipped", error?: ≤500}`。
+  - 200：`{delivery_id, status, delivered_at}`。仅 `log.mount_id == 当前挂载` 可上报（否则 404）；仅 `claimed` 可迁移到终态，终态重复上报幂等返回当前值；`failed` 保存 `error`，`sent/skipped` 置空 error；迁移时写 `delivered_at` 与审计。400：非法状态。
+
+**管理员白盒接口（前缀 `/api/v1/stewards`，Web 会话 + `super_admin`，其他角色 403）**
+
+- `GET /deliveries?binding_id=<uuid>&limit=50`（`limit` 1..200，默认 50）→ `ChannelDeliveryLog[]`，按 `created_at DESC, id DESC`。字段与上表同名同序：`id, binding_id, mount_id, platform, external_chat_id, kind, event_id, dedupe_key, status, summary, error, created_at, delivered_at`（`event_id`/`error`/`delivered_at` 可为 null）。`summary` 仅为运行时传入的纯文本摘要，前端按纯文本转义展示。
+- `GET /channel-runtime` → `{enabled: bool, platforms: ["feishu_group","wecom_group","feishu_dm","weixin_dm","email"], active_bindings: int}`；`enabled` 读配置 `ENABLE_CHANNEL_RUNTIME`（默认 false）；`active_bindings` = 启用且 `owner_mode=self_runtime` 的通道绑定数。
+
+**员工飞书身份绑定接口（前缀 `/api/v1/stewards/identity`，任意已登录 Web 会话；Agent Token 403）**
+
+- `GET /links/me` → `ExternalIdentityLink[]`（仅当前用户；`platform` 为 `ChannelPlatform`，`verified_at` 可为 null）。
+- `POST /feishu/oauth/start`（无请求体）→ 200 `{authorize_url: string, expires_at: ISO8601}`。
+  - 新增配置：`FEISHU_OAUTH_APP_ID`、`FEISHU_OAUTH_APP_SECRET`、`FEISHU_OAUTH_REDIRECT_URI`（前端回调页为 `{web_origin}/identity/feishu/callback`）、`FEISHU_OAUTH_AUTHORIZE_URL`（默认 `https://accounts.feishu.cn/open-apis/authen/v1/authorize`）、`FEISHU_OAUTH_API_BASE`（默认 `https://open.feishu.cn/open-apis`）、`IDENTITY_OAUTH_TTL_SECONDS`（默认 600）。未配置前三项时返回 503 且不泄露配置值。
+  - 生成 ≥32 字节随机 state，仅存 `sha256(state)`，绑定当前 `user_id` 与 `platform='feishu_dm'`；`authorize_url` 查询参数 `client_id`、`redirect_uri`、`response_type=code`、`state`。审计不含原始 state。
+- `POST /feishu/oauth/complete`，请求 `{code: 1..512, state: 16..256}` → `ExternalIdentityLink`。
+  - 校验会话存在、属于当前用户、未过期、未消费，原子消费（并发仅一次成功）；否则 400/409/410（前端统一展示后端 detail）。调飞书 `POST {base}/authen/v2/oauth/token`（`grant_type=authorization_code, client_id, client_secret, code, redirect_uri`）取 user access token，再 `GET {base}/authen/v1/user_info` 取 `data.open_id`（非空、无空白、≤255）。
+  - 若 `(feishu_dm, open_id)` 已绑定其他用户 → 409；否则 upsert 当前用户的 `ExternalIdentityLink(platform='feishu_dm', external_user_id=open_id, verified_at=now)` 并返回。飞书侧失败统一 502，不回传飞书响应体或令牌。
+- `DELETE /links/{id}` → 204。仅本人链接可解除（否则 404）；保留行并将 `verified_at` 置空（所有引用该身份的私聊通道鉴权立即失败，外部 ID 不被他人抢占）。
+
+**运行时（Codex）**：`services/channel-agent-runtime/` 独立进程；`compose.yaml` 增加可选服务（`profiles` 或 `ENABLE_CHANNEL_RUNTIME` 门控，默认不启动）；内部模块至少含：MCP/SSE 客户端、路由与 `max_agent_hops` 熔断、claim/report 幂等发送、飞书群（WebSocket 多机器人凭据池 + 卡片/图片）、企微群、邮箱 SMTP/IMAP、个人微信 iLink DM、Cron 定时引擎（防重入锁 + 会话隔离）。离线单测 + 真实通道 mock，不触达真实飞书/邮箱/微信。
+
+### 9.3 前端白盒界面（Qoder CN）
+
+1. `frontend/src/lib/types.ts` / `api.ts` 按 9.2 增加：`ChannelDeliveryKind`、`ChannelDeliveryStatus`、`ChannelDeliveryLog`、`ChannelRuntimeStatus`、`FeishuOAuthStart`、`FeishuOAuthComplete`；`api.getChannelRuntimeStatus`、`api.listChannelDeliveries`、`api.listMyIdentityLinks`、`api.startFeishuIdentityLink`、`api.completeFeishuIdentityLink`、`api.unlinkIdentityLink`。
+2. 管家挂载与通道中心新增第三个 Tab「运行与投递日志」（`centerTab = "runtime"`）：展示总开关状态、平台、自研运行时启用绑定数；投递日志列表（绑定筛选、刷新、类型/状态/时间/摘要/错误，纯文本转义），含加载/空/失败/无权重试状态。
+3. 「AI 授权与推送台」新增「我的通道身份绑定」卡片（所有登录用户可见）：列出本人在各平台的外部身份（脱敏展示外部 ID、验证时间/未验证），「一键连接我的飞书」调用 start 并校验 `authorize_url` 为 `https://*.feishu.cn` 后跳转；解除绑定带确认框。
+4. 新增回调页 `frontend/src/app/identity/feishu/callback/page.tsx`：从 `localStorage["dh_jwt"]` 取会话，读取 `code/state` 查询参数调用 complete，成功/失败/未登录三态白盒展示并可返回工作台；不持久化 code。
+5. 新增 `channelRuntimeLogic.ts`、`identityLinkLogic.ts` 纯逻辑与 `frontend/src/components/__tests__/Phase2Frontend.test.mjs`（`node --test`，不新增依赖）。
+
+### 9.4 验收门禁
+
+- 后端：`ruff check app tests` + 全量 `pytest`（仅指向一次性 `lead_test` 库）；新增红线测试：非挂载 Token/跨挂载/普通 Token 访问 claim 403、角色与总开关校验、重复 dedupe 返回 `claimed=false`、跨挂载 report 拒绝、终态幂等、非超管读投递日志 403、OAuth state 重放/换用户/过期拒绝、跨用户 open_id 409、解除后 `verified_at` 为空。
+- 运行时：`ENABLE_CHANNEL_RUNTIME=false` 不启动；路由/去重/hop 熔断/Cron 防重入离线单测通过。
+- 前端：`node --test frontend/src/components/__tests__/*.test.mjs`、`npx tsc --noEmit`、`npm run build`。
+- 编排：`docker compose config --quiet`。真实外部通道（飞书群/OAuth/邮箱/微信）验收须管理员显式配置凭据并授权测试目标；未授权前不得发送任何真实消息。
