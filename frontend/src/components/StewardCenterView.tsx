@@ -256,6 +256,7 @@ export interface StewardCenterViewProps {
   onCreatePersona: (e: React.FormEvent) => void;
   onOpenCreateMount: () => void;
   onOpenEditMount: (mount: StewardMount) => void;
+  onFeishu: (mount: StewardMount) => void;
   onExportMount: (mount: StewardMount) => void;
   onRequestDisableMount: (mount: StewardMount) => void;
   onOpenCreateBinding: () => void;
@@ -277,6 +278,7 @@ export function StewardCenterView({
   onCreatePersona,
   onOpenCreateMount,
   onOpenEditMount,
+  onFeishu,
   onExportMount,
   onRequestDisableMount,
   onOpenCreateBinding,
@@ -441,6 +443,12 @@ export function StewardCenterView({
                           <Badge tone="blue">{mountScopeLabel(mount.mount_scope)}</Badge>
                         </div>
                         <div className="f fw ic g2">
+                          {mount.runtime_type === "hermes" && (
+                            <Button variant="primary-soft" size="xs" icon={<Plug className="hy wy" />}
+                              onClick={() => onFeishu(mount)} disabled={busy !== null}>
+                              飞书群机器人
+                            </Button>
+                          )}
                           <Button
                             variant="outline"
                             size="xs"

@@ -29,6 +29,7 @@ import {
   draftFromBinding,
   draftFromMount,
   emptyStewardData,
+  feishuBindingEditor,
   exportMountPackage,
   loadStewardData,
   mountTokenOptions,
@@ -46,6 +47,7 @@ import {
 
 import { MountEditorModal, BindingEditorModal } from "./StewardEditors";
 import { StewardCenterView, StewardStatusNotice } from "./StewardCenterView";
+import { FeishuBotModal } from "./FeishuBotModal";
 
 export interface StewardCenterProps {
   token: string;
@@ -70,6 +72,7 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
     name: string;
   } | null>(null);
   const [lastExport, setLastExport] = useState<ExportSummary | null>(null);
+  const [feishuMount, setFeishuMount] = useState<StewardMount | null>(null);
 
   const applyLoadOutcome = (
     outcome: Awaited<ReturnType<typeof loadStewardData>>,
@@ -299,6 +302,7 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
         onCreatePersona={handleCreatePersona}
         onOpenCreateMount={openCreateMount}
         onOpenEditMount={openEditMount}
+        onFeishu={setFeishuMount}
         onExportMount={(mount) => void handleExportMount(mount)}
         onRequestDisableMount={requestDisableMount}
         onOpenCreateBinding={openCreateBinding}
@@ -306,6 +310,19 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
         onRequestDisableBinding={requestDisableBinding}
         lastExport={lastExport}
       />
+      {feishuMount && (
+        <FeishuBotModal
+          token={token}
+          mount={feishuMount}
+          bindings={data.bindings}
+          onClose={() => setFeishuMount(null)}
+          onSelect={(chat) => {
+            setFeishuMount(null);
+            setTab("bindings");
+            setBindingEditor(feishuBindingEditor(chat, feishuMount.id, data.bindings));
+          }}
+        />
+      )}
       {mountEditor && (
         <MountEditorModal
           key={mountEditor.editingId || "new-mount"}

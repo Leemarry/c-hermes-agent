@@ -39,6 +39,18 @@ require.extensions[".tsx"] = compileTs;
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const logic = require("../stewardCenterLogic.ts");
+test("选飞书群只预填草稿，已有绑定保留原权限", () => {
+  const chat = { chat_id: "oc_group", name: "产品讨论" };
+  const fresh = logic.feishuBindingEditor(chat, "m-1", []);
+  assert.deepEqual(fresh, { editingId: null, draft: {
+    ...logic.createDefaultBindingDraft(), external_chat_id: chat.chat_id,
+    display_name: chat.name, responder_mount_ids_json: ["m-1"],
+  } });
+  const existing = { ...fresh.draft, id: "b-1", enabled: true, bound_drawer_ids_json: ["d"] };
+  const editor = logic.feishuBindingEditor(chat, "m-2", [existing]);
+  assert.equal(editor.editingId, existing.id);
+  assert.deepEqual(editor.draft, logic.draftFromBinding(existing));
+});
 const {
   StewardStatusNotice,
   StewardTabs,

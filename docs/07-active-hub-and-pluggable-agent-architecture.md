@@ -178,7 +178,13 @@ flowchart TB
 
 挂载的 `tools/list` 未带 `params._meta.steward` 时仅展示解析工具，带上后按本轮许可展示工具。适配器每轮可直接使用解析结果，不能假定跨轮缓存仍有效。挂载的 `drawer_list_accessible` 仅返回 `accessible` 中的 `id`、`name`、`drawer_type`，`discoverable` 为空。搜索命中始终标记 `can_download=false`，不提供员工下载权限、未发布资料或汇总各子分类的 Wiki 目录及日志。挂载审批仅允许对待审对象执行通过或拒绝。两级审核先由分监管初审、再由总监管终审，撤回或例外干预走 Web。委托写入要求显式布尔值 `confirmed_in_web: true`。验证口令的流程上线前，一律拒绝 `require_passphrase` 授权。
 
-`drawer_recent_digest` 按 `file:read` 取已发布内容，`pending_approvals_list` 按 `access:approve_owned`、`governance:approve_access` 和 `governance:approve_content` 分别裁剪。两个工具由 Backend-B 交付后再注册，仅开放给完成挂载校验的调用。挂载的 `GET /api/v1/events/stream` 使用 Bearer 和四个同名查询参数，仅向启用实时播报的唯一主播报者发送有权抽屉的变更提示 `{event_id, event_type, drawer_id}`，收到后通过受限简报工具获取内容，不转发员工原始通知。
+`drawer_recent_digest` 按 `file:read` 取已发布内容，`pending_approvals_list` 按 `access:approve_owned`、`governance:approve_access` 和 `governance:approve_content` 分别裁剪。两个工具已注册，仅开放给完成挂载校验的调用。挂载的 `GET /api/v1/events/stream` 使用 Bearer 和四个同名查询参数，仅向启用实时播报的唯一主播报者发送有权抽屉的变更提示 `{event_id, event_type, drawer_id}`，收到后通过受限简报工具获取内容，不转发员工原始通知。
+
+#### 飞书群机器人接入
+
+`POST /api/v1/stewards/mounts/{id}/feishu` 只允许总监管在 Web 管理本人 Hermes 组织群挂载。操作为 `status / scan / poll / verify / cancel / confirm / chats / unlink`。扫码新建使用 Hermes 飞书设备授权，已有应用使用 App ID、App Secret 验证。两条路径均先展示机器人身份，再由管理员确认关联。临时会话有唯一编号和有效期。取消、过期、关闭未确认的页面都不能自动关联。响应禁止缓存，校验错误、审计与配置导出不得含密钥、设备码或二维码。撤销 Token 后仍可解除关联。
+
+可选 `hermes-feishu` 独立服务使用固定内网地址、独立服务密钥及专用 Token 摘要校验，一个实例服务一个挂载、一个应用和多个群。凭据仅由该服务加密持久化。机器人身份验证、长连接在线、群授权分别展示。选群只预填草稿，已有绑定保留原授权，禁止自动开启抽屉、播报或归档。群内仅接受飞书长连接收到的用户文本和显式 @ 本机器人，按群及真实发送者调用 MCP 解析与受限检索。拒绝时静默。停用挂载或禁用群绑定立即阻断取数，解除关联停止连接并清除本地凭据，保留 Web 授权与飞书应用。
 
 ---
 

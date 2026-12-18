@@ -7,6 +7,7 @@ import type {
   ChannelBindingWrite,
   ChannelPlatform,
   Drawer,
+  FeishuChat,
   MountScope,
   RuntimeType,
   StewardExport,
@@ -231,6 +232,20 @@ export function draftFromMount(mount: StewardMount): MountDraft {
     allowed_scopes_json: [...mount.allowed_scopes_json],
     allowed_extension_slots_json: [...mount.allowed_extension_slots_json],
     status: mount.status,
+  };
+}
+
+export function feishuBindingEditor(chat: FeishuChat, mountId: string, bindings: ChannelBinding[]) {
+  const existing = bindings.find(b => b.platform === "feishu_group" && b.external_chat_id === chat.chat_id);
+  if (existing) return { editingId: existing.id, draft: draftFromBinding(existing) };
+  return {
+    editingId: null,
+    draft: {
+      ...createDefaultBindingDraft(),
+      external_chat_id: chat.chat_id,
+      display_name: chat.name.slice(0, 120),
+      responder_mount_ids_json: [mountId],
+    },
   };
 }
 

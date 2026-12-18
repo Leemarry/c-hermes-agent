@@ -1,23 +1,15 @@
-# Hermes / Muse MCP Streamable HTTP 接入模板（hermes-drawer-hub）
+# Hermes config.yaml 片段。只供可信通道适配器使用，禁止将解析工具交给模型填写身份。
 # 凭证只从环境变量 DRAWER_AGENT_TOKEN 读取，切勿把任何 dh_ag_... Token 写入本模板、日志或 URL。
 # 每轮先调用 steward_resolve_context，后续 tools/call 在 params._meta.steward 原样带回四字段。
-mcpServers:
+mcp_servers:
   drawer-hub:
-    transport: streamable-http
     url: "${DRAWER_HUB_URL}/api/v1/mcp"
     headers:
       Authorization: "Bearer ${DRAWER_AGENT_TOKEN}"
     tools:
-      - steward_resolve_context
-      - drawer_list_accessible
-      - kb_federated_search
-      - wiki_read_and_cite
-      - drawer_recent_digest
-      - pending_approvals_list
-      - file_upload_text_or_base64
-      - access_request_decide
-      - governance_decide_content
+      include: [steward_resolve_context]
 
+# 下列段落供通道桥接器参考，Hermes 不会自动填充 _meta。
 steward:
   resolve_tool: steward_resolve_context
   meta_key: steward

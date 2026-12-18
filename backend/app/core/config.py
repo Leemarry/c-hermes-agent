@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 24 * 7  # 7 days
     model_encryption_key: str | None = None
+    hermes_feishu_url: str = "http://hermes-feishu:8080"
+    hermes_feishu_key: str = ""
 
     # Quota Defaults
     default_user_quota_bytes: int = 10 * 1024 * 1024 * 1024  # 10 GB

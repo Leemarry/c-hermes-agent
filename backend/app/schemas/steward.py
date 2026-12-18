@@ -9,6 +9,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SecretStr,
     StringConstraints,
     model_validator,
 )
@@ -156,6 +157,41 @@ class StewardExport(Contract):
     mount_id: UUID
     runtime_type: Literal["hermes", "muse"]
     files: dict[str, str] = Field(min_length=1)
+
+
+class FeishuCommand(Contract):
+    action: Literal["status", "scan", "poll", "verify", "confirm", "cancel", "chats", "unlink"]
+    session_id: UUID | None = None
+    app_id: str | None = Field(default=None, pattern=r"^cli_[A-Za-z0-9_-]{1,96}$")
+    app_secret: SecretStr | None = Field(default=None, min_length=1, max_length=256)
+
+    @model_validator(mode="after")
+    def check_command(self) -> Self:
+        required = {"action"}
+        if self.action == "verify":
+            required.update({"app_id", "app_secret"})
+        if self.action in ("poll", "confirm", "cancel"):
+            required.add("session_id")
+        if self.model_fields_set != required or any(not getattr(self, k) for k in required):
+            raise ValueError("invalid command")
+        return self
+
+
+class FeishuChat(BaseModel):
+    chat_id: str = Field(pattern=r"^oc_[A-Za-z0-9_-]{1,200}$")
+    name: str = Field(max_length=255)
+
+
+class FeishuResult(BaseModel):
+    state: Literal["idle", "waiting", "ready", "linked"]
+    session_id: UUID | None = None
+    qr_png: str | None = Field(default=None, max_length=100000, pattern=r"^[a-zA-Z0-9+/]+=*$")
+    expires_in: int | None = None
+    interval: int | None = None
+    bot_name: str | None = Field(default=None, max_length=255)
+    app_id: str | None = Field(default=None, pattern=r"^cli_[A-Za-z0-9_-]{1,96}$")
+    online: bool = False
+    chats: list[FeishuChat] = Field(default_factory=list)
 
 
 class StewardResolveContextIn(Contract):

@@ -4,12 +4,14 @@ import json
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_web_session
+from app.core.config import get_settings
 from app.db.session import get_db
 from app.models import (
     AgentPersona,
@@ -25,6 +27,8 @@ from app.schemas.steward import (
     AgentPersonaOut,
     ChannelBindingOut,
     ChannelBindingWrite,
+    FeishuCommand,
+    FeishuResult,
     StewardExport,
     StewardMountOut,
     StewardMountWrite,
@@ -414,6 +418,68 @@ async def disable_mount(
     await db.commit()
 
 
+@router.post("/mounts/{mount_id}/feishu", response_model=FeishuResult)
+async def manage_feishu(
+    mount_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    principal: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    _require_super_admin(principal)
+    mount = await _get_managed_mount(db, principal, mount_id)
+    # FastAPI's normal validation errors include raw input, including App Secret.
+    try:
+        command = FeishuCommand.model_validate_json(await request.body())
+    except ValueError:
+        raise HTTPException(422, "请检查飞书操作、应用凭据或扫码会话") from None
+    if mount.runtime_type != "hermes" and command.action not in ("status", "unlink"):
+        raise HTTPException(400, "请使用 Hermes 组织群挂载")
+    token = await db.get(AgentToken, mount.service_agent_token_id)
+    if command.action not in ("status", "unlink", "cancel"):
+        _ensure_token_usable(token)
+    config = get_settings()
+    if len(config.hermes_feishu_key) < 32:
+        raise HTTPException(503, "请配置 HERMES_FEISHU_KEY 并启动 hermes-feishu 服务")
+    payload = command.model_dump(mode="json", exclude_none=True)
+    if command.app_secret:
+        payload["app_secret"] = command.app_secret.get_secret_value()
+    headers = {
+        "Authorization": f"Bearer {config.hermes_feishu_key}",
+        "X-Mount-ID": str(mount_id),
+        "X-Token-Hash": token.token_hash,
+    }
+    # Release the database connection while waiting for the external platform.
+    actor_id = principal.user.id
+    await db.commit()
+    try:
+        async with httpx.AsyncClient(timeout=35, trust_env=False) as client:
+            result = await client.post(
+                config.hermes_feishu_url.rstrip("/") + "/manage", headers=headers, json=payload
+            )
+        if result.status_code != 200:
+            messages = {
+                401: "请核对两个服务的 HERMES_FEISHU_KEY",
+                403: "此 Hermes 服务的专用 Token 与当前挂载不匹配",
+                409: "关联状态已变化，请重新打开机器人设置",
+                410: "二维码或确认会话已失效，请重新开始",
+                422: "飞书未能验证机器人，请检查应用凭据、机器人能力和发布状态",
+                424: "无法读取群列表，请检查群信息权限和应用发布状态后刷新",
+            }
+            raise HTTPException(502, messages.get(result.status_code, "飞书服务暂不可用，请稍后重试"))
+        output = FeishuResult.model_validate(result.json())
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "无法连接飞书接入服务，请检查 hermes-feishu 配置") from None
+    if command.action not in ("status", "poll"):
+        await record_audit(
+            db, action=f"steward.feishu_{command.action}", target_type="steward_mount",
+            actor_user_id=actor_id, target_id=mount_id, detail_json={"state": output.state},
+        )
+        await db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return output
+
+
 @router.post("/mounts/{mount_id}/export", response_model=StewardExport)
 async def export_mount(
     mount_id: uuid.UUID,
@@ -681,9 +747,9 @@ def _build_export_files(
             "# Hermes / Muse MCP Streamable HTTP template.",
             "# The credential comes from the environment only; never paste a raw",
             "# token into this file, a URL or any log line.",
-            "mcpServers:",
+            "mcp_servers:" if mount.runtime_type == "hermes" else "mcpServers:",
             "  drawer-hub:",
-            "    transport: streamable-http",
+            "    # Trusted adapter must supply _meta.steward for every scoped tool call.",
             '    url: "${DRAWER_HUB_URL}/api/v1/mcp"',
             "    headers:",
             '      Authorization: "Bearer ${DRAWER_AGENT_TOKEN}"',

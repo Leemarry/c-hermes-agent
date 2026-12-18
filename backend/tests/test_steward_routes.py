@@ -19,6 +19,58 @@ from app.schemas.steward import AgentPersonaOut, ChannelBindingOut, StewardExpor
 from test_phase1_invariants import auth_headers, login_user
 
 PREFIX = "/api/v1/stewards"
+
+
+async def test_feishu_web_owner_only_and_no_secret_echo(client, db_session_factory, monkeypatch):
+    from app.core.config import get_settings
+    from app.core.security import hash_agent_token
+    import httpx
+
+    web, _ = await login_user(client, "admin", "Admin@123456")
+    sub, _ = await login_user(client, "subadmin", "SubAdmin@123")
+    persona = await _persona(client, web)
+    token = await _token(client, web)
+    mount = await _mount(client, web, persona["id"], token["id"])
+    path = f"{PREFIX}/mounts/{mount['id']}/feishu"
+
+    async def post(who=web, **body):
+        result = await client.post(path, headers=auth_headers(who), json=body or {"action": "status"})
+        assert "secret-value" not in result.text and token["raw_token"] not in result.text
+        return result
+
+    assert (await post(sub)).status_code == 403
+    assert (await post(token["raw_token"])).status_code == 403
+    assert (await post(action="verify", app_secret="secret-value")).status_code == 422
+    assert (await post(action="poll")).status_code == 422
+    settings = get_settings()
+    monkeypatch.setattr(settings, "hermes_feishu_key", "")
+    assert (await post()).status_code == 503
+    monkeypatch.setattr(settings, "hermes_feishu_key", "k" * 48)
+
+    async def send(self, request, **kwargs):
+        if request.url.path != "/manage":
+            return await original(self, request, **kwargs)
+        assert request.headers["X-Mount-ID"] == mount["id"]
+        assert request.headers["X-Token-Hash"] == hash_agent_token(token["raw_token"])
+        assert request.headers["Authorization"] == "Bearer " + "k" * 48
+        if json.loads(request.content)["action"] == "scan":
+            return httpx.Response(502, text="secret-value")
+        return httpx.Response(200, json={"state": "idle", "app_secret": "secret-value"})
+
+    original = httpx.AsyncClient.send
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    response = await post(action="verify", app_id="cli_test", app_secret="secret-value")
+    assert response.status_code == 200 and response.json()["state"] == "idle"
+    assert response.headers["cache-control"] == "no-store"
+    assert (await post(action="scan")).status_code == 502
+    await client.delete("/api/v1/agents/tokens/" + token["id"], headers=auth_headers(web))
+    assert (await post(action="chats")).status_code == 400
+    assert (await post(action="unlink")).status_code == 200
+    async with db_session_factory() as db:
+        audits = (await db.scalars(select(AuditLog).where(AuditLog.action.like("steward.feishu_%")))).all()
+        assert audits and "secret-value" not in str([a.detail_json for a in audits])
+
+
 ALL_SCOPES = [
     "kb:search",
     "file:read",
@@ -496,6 +548,7 @@ async def test_export_requires_hermes_or_muse_and_never_contains_secrets(client,
     assert {"config.yaml", "mcp-config.template.yaml", "cron-presets.yaml", "SKILL.md"} <= set(exported.files)
     assert all(isinstance(name, str) and isinstance(text, str) for name, text in exported.files.items())
     assert "token_env: DRAWER_AGENT_TOKEN" in exported.files["config.yaml"]
+    assert "mcp_servers:" in exported.files["mcp-config.template.yaml"]
     assert str(public.id) in exported.files["config.yaml"]
     cron = exported.files["cron-presets.yaml"]
     assert "morning-digest" in cron and "evening-digest" in cron

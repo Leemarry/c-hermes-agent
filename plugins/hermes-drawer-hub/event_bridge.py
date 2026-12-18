@@ -270,17 +270,25 @@ class EventBridge:
             return result
         return None
 
+    def call_authorized(
+        self,
+        trusted_event: Mapping[str, Any],
+        tool: str,
+        arguments: Mapping[str, Any] | None = None,
+    ) -> Any:
+        """Resolve a fresh context for the trusted platform event before each operation."""
+        context, resolved = self.resolve_first(trusted_event)
+        if tool not in (resolved.get("allowed_tools") or []):
+            raise PermissionError(f"当前上下文不允许调用 {tool}")
+        return self.call_tool(tool, dict(arguments or {}), context)
+
     def run_digest(
         self,
         trusted_event: Mapping[str, Any],
         tool: str = "drawer_recent_digest",
         arguments: Mapping[str, Any] | None = None,
     ) -> Any:
-        """Run a cron digest/pending tool; restricted to the primary broadcaster's allowed tools."""
-        context, resolved = self.resolve_first(trusted_event)
-        if tool not in (resolved.get("allowed_tools") or []):
-            raise PermissionError(f"当前主播报上下文不允许调用 {tool}")
-        return self.call_tool(tool, dict(arguments or {}), context)
+        return self.call_authorized(trusted_event, tool, arguments)
 
     def forward_to_webhook(self, result: Mapping[str, Any]) -> bool:
         event = result.get("event") or {}

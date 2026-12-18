@@ -3,6 +3,7 @@ AccessRequest, AgentScope, AgentTokenInfo, AiModelProvider, Asset, AuditEntry, C
 EventDeliveryItem, LineageInfo, NotificationEndpoint, NotificationSubscriptionItem, NotificationSummary,
 PendingGovernanceData, PromoteCheckResult, SearchHit, User, UserGroup, WikiPageDetail, WikiPageSummary,
 AgentPersona, AgentPersonaCreate, ChannelBinding, ChannelBindingWrite, StewardExport, StewardMount, StewardMountWrite,
+FeishuCommand, FeishuResult,
 } from "./types";
 const API_BASE = "/api/v1";
 export function formatBytes(bytes: number): string {
@@ -115,6 +116,8 @@ listAgentActivity: (t: string) => get<AuditEntry[]>(t, "/agents/activity"),
 listAgentPersonas: (t: string) => get<AgentPersona[]>(t, "/stewards/personas"),
 createAgentPersona: (t: string, body: AgentPersonaCreate) => post<AgentPersona>(t, "/stewards/personas", body),
 listStewardMounts: (t: string) => get<StewardMount[]>(t, "/stewards/mounts"),
+manageFeishu: (t: string, id: string, body: FeishuCommand) =>
+post<FeishuResult>(t, `/stewards/mounts/${enc(id)}/feishu`, body),
 createStewardMount: (t: string, body: StewardMountWrite) => post<StewardMount>(t, "/stewards/mounts", body),
 updateStewardMount: (t: string, id: string, body: StewardMountWrite) => put<StewardMount>(t, `/stewards/mounts/${enc(id)}`, body),
 disableStewardMount: (t: string, id: string) => del<void>(t, `/stewards/mounts/${enc(id)}`),

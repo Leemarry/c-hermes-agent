@@ -168,3 +168,34 @@ flowchart LR
 4. 在前端自有目录补最小测试，覆盖空列表、加载失败、无权访问、白名单选择、多角色单主播、保存与停用刷新、导出和键盘操作，提交 `tsc --noEmit` 与 `npm run build` 结果。仅改页面、组件及相应测试。禁止改 `src/lib/*`、代理、后端、插件、编排和文档，禁止直接 fetch 绕过契约。
 
 两方分别提交变更清单与实测结果。Lead 负责审核文件边界、SQL 范围、委托和双署名审计，运行全套门禁后再合并，最后用真实 Hermes、飞书测试群和 Cron 验收。
+
+## 8. 飞书群机器人回归任务（2026-12-18）
+
+本轮只做下列两份小任务，无需重做第 7 节。两人分别在自己的工作树根目录运行 PowerShell 命令。每人只在指定测试文件追加两个用例，沿用现有夹具，不改业务代码、原断言、依赖或配置。禁止使用真实凭据或向群发消息。只提交该文件到本人分支，回报提交号和测试结果。若发现失败，保留失败用例并说明预期与实际，交 Lead 排查。
+
+### 8.1 Backend-B · 关联会话隔离
+
+在 `backend-b` 的 `plugins/hermes-drawer-hub/test_feishu_service.py` 中复用 `FeishuTests.post` 和模拟凭据。
+
+1. 挂载 A 执行 verify，换成另一个有效 UUID 的 X-Mount-ID 后用原会话 confirm，应返回 410 且未写文件。切回 A 后同一会话仍能确认。
+2. 同一挂载连续 verify 两次。第一次的会话 confirm 应返回 410 且未写文件，第二次可以确认并写入文件。
+
+```powershell
+docker run --rm --network none -v "${PWD}/plugins/hermes-drawer-hub:/opt/feishu:ro" cplead1218-hermes-feishu:latest python -B -m unittest -q test_feishu_service
+```
+
+### 8.2 Frontend-B · 群绑定草稿隔离
+
+在 `frontend-b` 的 `frontend/src/components/__tests__/StewardCenter.test.mjs` 中复用 `binding()`，直接调用 `logic.feishuBindingEditor`。
+
+1. 已有企微群与选中飞书群的外部 ID 相同。断言新建飞书草稿、未启用、无抽屉、无主播、仅列出本次所选响应挂载。明确断言各值，避免用默认值函数生成预期。
+2. 选中已有飞书群，给草稿的抽屉和响应挂载数组分别追加一项，断言原绑定的两个数组内容保持不变。
+
+```powershell
+$env:NODE_PATH = (Resolve-Path ../c-p/frontend/node_modules).Path
+node --test frontend/src/components/__tests__/StewardCenter.test.mjs
+```
+
+### 8.3 Lead 验收记录
+
+交接前已通过后端 50 项测试、前端 12 项测试、TypeScript 检查、Next.js 构建、Hermes 环境 5 项离线测试及 Compose 配置校验。已验证扫码出码和取消，已有应用关联及群消息使用模拟数据。真实群问答及 Cron 投递待管理员关联机器人并指定获准测试群后验收。

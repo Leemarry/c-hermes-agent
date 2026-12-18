@@ -211,3 +211,21 @@ export interface PendingApproval {
 export interface PendingApprovalsOut {
   items: PendingApproval[];
 }
+
+export type FeishuCommand =
+  | { action: "status" | "scan" | "chats" | "unlink" }
+  | { action: "poll" | "cancel" | "confirm"; session_id: string }
+  | { action: "verify"; app_id: string; app_secret: string };
+
+export interface FeishuChat { chat_id: string; name: string }
+export interface FeishuResult {
+  state: "idle" | "waiting" | "ready" | "linked";
+  session_id: string | null;
+  qr_png: string | null;
+  expires_in: number | null;
+  interval: number | null;
+  bot_name: string | null;
+  app_id: string | null;
+  online: boolean;
+  chats: FeishuChat[];
+}
