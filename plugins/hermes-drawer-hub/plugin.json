@@ -1,0 +1,58 @@
+{
+  "name": "hermes-drawer-hub",
+  "version": "0.1.0",
+  "display_name": "企业抽屉知识中枢 · 管家挂载插件",
+  "description": "将 hermes-agent / Muse 以受限管家身份挂载到企业抽屉知识中枢：每轮先解析通道上下文，使用受限 MCP 工具与主播报受限 SSE，不接触员工个人私有抽屉。",
+  "runtimes": ["hermes", "muse"],
+  "mcp": {
+    "transport": "streamable-http",
+    "endpoint": "/api/v1/mcp",
+    "template": "mcp-config.template.yaml",
+    "tools": [
+      "steward_resolve_context",
+      "drawer_list_accessible",
+      "kb_federated_search",
+      "wiki_read_and_cite",
+      "drawer_recent_digest",
+      "pending_approvals_list",
+      "file_upload_text_or_base64",
+      "access_request_decide",
+      "governance_decide_content"
+    ]
+  },
+  "steward": {
+    "resolve_tool": "steward_resolve_context",
+    "meta_key": "steward",
+    "required_context_fields": [
+      "platform",
+      "external_chat_id",
+      "sender_external_id",
+      "target_mount_id"
+    ],
+    "example_context": {
+      "platform": "feishu_group",
+      "external_chat_id": "oc_demo",
+      "sender_external_id": "ou_demo",
+      "target_mount_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  "events": {
+    "stream_endpoint": "/api/v1/events/stream",
+    "query_params": [
+      "platform",
+      "external_chat_id",
+      "sender_external_id",
+      "target_mount_id"
+    ],
+    "bridge": "event_bridge.py",
+    "primary_broadcaster_only": true
+  },
+  "cron_presets": "cron-presets.yaml",
+  "skills": ["SKILL.md"],
+  "env": [
+    "DRAWER_HUB_URL",
+    "DRAWER_AGENT_TOKEN",
+    "LOCAL_AGENT_WEBHOOK"
+  ],
+  "credential_policy": "凭证仅从环境变量 DRAWER_AGENT_TOKEN 读取，只通过 Authorization 头发送，禁止写入模板、日志与 URL。"
+}

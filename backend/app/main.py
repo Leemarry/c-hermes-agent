@@ -16,6 +16,7 @@ from app.api.routes import (
     notifications,
     org,
     search,
+    stewards,
     wiki,
 )
 from app.core.config import get_settings
@@ -67,5 +68,6 @@ app.include_router(notifications.router, prefix=api_prefix)
 app.include_router(agents.router, prefix=api_prefix)
 app.include_router(models_admin.router, prefix=api_prefix)
 app.include_router(audit.router, prefix=api_prefix)
+app.include_router(stewards.router, prefix=api_prefix)
 app.include_router(mcp.router, prefix=api_prefix)
 app.include_router(mcp.router)  # Also mount /mcp at root for standard MCP clients

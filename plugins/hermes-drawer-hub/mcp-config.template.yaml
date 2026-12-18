@@ -1,0 +1,35 @@
+# Hermes / Muse MCP Streamable HTTP 接入模板（hermes-drawer-hub）
+# 凭证只从环境变量 DRAWER_AGENT_TOKEN 读取，切勿把任何 dh_ag_... Token 写入本模板、日志或 URL。
+# 每轮先调用 steward_resolve_context，后续 tools/call 在 params._meta.steward 原样带回四字段。
+mcpServers:
+  drawer-hub:
+    transport: streamable-http
+    url: "${DRAWER_HUB_URL}/api/v1/mcp"
+    headers:
+      Authorization: "Bearer ${DRAWER_AGENT_TOKEN}"
+    tools:
+      - steward_resolve_context
+      - drawer_list_accessible
+      - kb_federated_search
+      - wiki_read_and_cite
+      - drawer_recent_digest
+      - pending_approvals_list
+      - file_upload_text_or_base64
+      - access_request_decide
+      - governance_decide_content
+
+steward:
+  resolve_tool: steward_resolve_context
+  meta_key: steward
+  context_fields:
+    - platform
+    - external_chat_id
+    - sender_external_id
+    - target_mount_id
+  example_context:
+    platform: feishu_group
+    external_chat_id: oc_demo
+    sender_external_id: ou_demo
+    target_mount_id: "00000000-0000-4000-8000-000000000001"
+  events_stream: "${DRAWER_HUB_URL}/api/v1/events/stream"
+  events_note: "仅唯一主播报者使用；四字段作为同名查询参数，凭证仍只放在 Authorization 头，禁止拼进 URL。"
