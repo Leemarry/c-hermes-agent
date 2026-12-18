@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -258,6 +258,14 @@ async def resolve_steward_context(
     return StewardAccess(user, binding, context, scopes, grant_ids)
 
 
+async def touch_mount(db: AsyncSession, mount_id: UUID) -> None:
+    await db.execute(
+        update(StewardMount)
+        .where(StewardMount.id == mount_id, StewardMount.status == "active")
+        .values(last_heartbeat_at=func.clock_timestamp())
+    )
+
+
 async def steward_event(
     db: AsyncSession,
     principal: AuthPrincipal,
@@ -286,6 +294,7 @@ async def steward_event(
         if not await db.scalar(stmt):
             return None
         signal = {"event_type": kind, "event_id": payload["event_id"], "drawer_id": str(drawer_id)}
+    await touch_mount(db, context.target_mount_id)
     await record_audit(
         db,
         action="steward.subscribe" if signal is None else "steward.event",

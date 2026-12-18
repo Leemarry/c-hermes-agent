@@ -1,4 +1,4 @@
-"""Exercise the real JSON-RPC boundary on a fresh Postgres, before either B branch is merged."""
+"""Exercise the real JSON-RPC boundary on a fresh Postgres."""
 
 import json
 from datetime import datetime, timedelta, timezone
@@ -427,6 +427,52 @@ async def test_live_collab_revocation_and_collection_deny(client, setup_mount, d
     assert (await client.post("/mcp", headers=auth_headers(s.token), json={})).status_code == 401
 
 
+async def test_heartbeat_only_on_success(client, setup_mount, db_session_factory):
+    s = await setup_mount()
+
+    async def heartbeat():
+        async with db_session_factory() as db:
+            return (await db.get(StewardMount, s.mount.id)).last_heartbeat_at
+
+    await call(client, s.token, "steward_resolve_context", {}, denied=True)
+    assert await heartbeat() is None
+    await call(client, s.token, "steward_resolve_context", s.ctx)
+    first = await heartbeat()
+    assert first is not None
+    await call(client, s.token, "drawer_list_accessible", {}, s.ctx)
+    second = await heartbeat()
+    assert second > first
+    await call(client, s.token, "drawer_list_accessible", {"extra": 1}, s.ctx, denied=True)
+    await delegate(client, s, dict(scope_key="kb:search", is_enabled=False))
+    await call(client, s.token, "drawer_list_accessible", {}, s.ctx, denied=True)
+    assert await heartbeat() == second
+
+
+async def test_mount_rejects_writes_before_dispatch(
+    client, setup_mount, db_session_factory, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from app.services.steward_service import StewardAccess
+
+    s = await setup_mount("user_personal_byo")
+    async with db_session_factory() as db:
+        (await db.get(ChannelBinding, s.binding.id)).allow_ingest_files = True
+        await db.commit()
+    dispatch = AsyncMock(return_value={})
+    monkeypatch.setattr("app.api.routes.mcp._dispatch_mcp_tool", dispatch)
+    for name, body in [
+        ("access_request_decide", dict(request_id=str(uuid4()), decision="approve")),
+        ("governance_decide_content", dict(asset_id=str(uuid4()), decision="reject")),
+    ]:
+        await call(client, s.token, name, body, s.ctx, denied=True)
+        dispatch.assert_not_awaited()
+    monkeypatch.setattr(StewardAccess, "grants_for", lambda *args: [])
+    body = dict(drawer_id=str(s.public), filename="no.txt", text_content="denied")
+    await call(client, s.token, "file_upload_text_or_base64", body, s.ctx, denied=True)
+    dispatch.assert_not_awaited()
+
+
 async def test_mounted_events_recheck_each_message(
     client, setup_mount, db_session_factory, monkeypatch
 ):
@@ -473,6 +519,8 @@ async def test_mounted_events_recheck_each_message(
     assert "private" not in response.text and "confidential" not in response.text
     assert "revoked" not in response.text and str(s.uid) not in response.text
     assert response.text.count("event: drawer_event") == 1
+    async with db_session_factory() as db:
+        assert (await db.get(StewardMount, s.mount.id)).last_heartbeat_at is not None
     assert (await client.get(url, headers=headers, params=s.ctx)).status_code == 403
 
 

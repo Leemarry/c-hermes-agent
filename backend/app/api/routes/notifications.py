@@ -22,7 +22,7 @@ from app.services.audit_service import record_audit
 from app.services.event_service import get_redis_client, publish_event
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
 from app.services.search_service import compute_user_acl_filters
-from app.services.steward_service import denied, steward_event
+from app.services.steward_service import denied, resolve_steward_context, steward_event, touch_mount
 
 router = APIRouter(tags=["Events & Notifications"])
 
@@ -113,6 +113,10 @@ async def stream_user_events(
                             break
                     yield f"event: drawer_event\ndata: {data}\n\n"
                 else:
+                    if context:
+                        async with db.begin():
+                            await resolve_steward_context(db, principal, context, broadcast=True)
+                            await touch_mount(db, context.target_mount_id)
                     yield ": keepalive\n\n"
                     await asyncio.sleep(0.1)
         except Exception:

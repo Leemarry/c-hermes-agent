@@ -158,6 +158,8 @@ flowchart TB
 
 ### 3.4 Phase 1 实施约定
 
+成功的挂载 MCP 调用（含上下文解析）、受限 SSE 订阅、可见事件与通过重新鉴权的 SSE 保活会更新 `last_heartbeat_at`。普通握手、缺少通道上下文的列表和被拒绝的调用不更新心跳。写操作在分发前校验目标抽屉和实际委托。审批按申请或资产 ID 在工具授权范围内锁定目标并核对审批阶段，不能用客户端提供的抽屉代替。简报与待办仅对通过通道鉴权的挂载开放。
+
 迁移 `0005_steward_mounts` 接在 `0004_enterprise_notif_perf` 后。四表使用 UUID 主键、带时区时间和 JSONB 字符串数组。`agent_personas` 的组织模板无个人属主，个人模板必须有属主，模型槽位引用 `ai_model_providers.id`。`steward_mounts` 以唯一 `service_agent_token_id` 指向员工 Token，个人租户从 Token 所有人推导。停用挂载保留绑定，禁止删行或换 Token 让旧凭证恢复为普通 Token。`channel_bindings` 唯一键为 `(platform, external_chat_id)`，`max_agent_hops` 为 1–8，默认 2。`external_identity_links` 唯一键为 `(platform, external_user_id)`，未验证时 `verified_at` 为空。私聊绑定还须以 `external_identity_link_id` 指向已验证的同平台身份，群聊此字段为空。只有可信配对流程能标记已验证。审计表沿用现有字段，用数据库触发器拒绝更新、删除和清空。
 
 回退到 `0004` 会移除四表、审计触发器并停用已挂载 Token，避免降级后凭证失去通道限制。降级前先备份配置，重新上线时重新签发专用凭证。

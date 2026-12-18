@@ -26,7 +26,7 @@ from app.api.routes.search import SearchRequest
 from app.api.routes.wiki import get_wiki_page_detail
 from app.db.session import get_db
 from app.models.asset import AssetNode, AssetVersion, Collection, OriginRecord
-from app.models.drawer import Drawer
+from app.models.drawer import AccessRequest, Drawer
 from app.schemas import (
     AccessRequestCreate,
     AccessRequestDecision,
@@ -47,7 +47,7 @@ from app.services.pipeline_service import process_asset_ingest
 from app.services.quota_service import consume_quota
 from app.services.search_service import federated_hybrid_search
 from app.services.storage_service import store_asset_blob
-from app.services.steward_service import denied, resolve_steward_context
+from app.services.steward_service import StewardAccess, denied, resolve_steward_context, touch_mount
 
 router = APIRouter(tags=["MCP Server"])
 
@@ -448,6 +448,37 @@ async def _dispatch_mcp_tool(
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"未知 MCP 工具: {name}")
 
 
+async def _approval_drawer(
+    db: AsyncSession, principal: AuthPrincipal, access: StewardAccess, name: str, args: dict,
+) -> uuid.UUID:
+    """Lock the actual target before entering a handler that may commit."""
+    if args["decision"] not in ("approve", "reject"):
+        raise denied()
+    if name == "access_request_decide":
+        target = AccessRequest
+        condition = AccessRequest.id == uuid.UUID(args["request_id"])
+        state, stages = AccessRequest.status, ("pending", "stage1_approved")
+    else:
+        target = AssetNode
+        condition = (
+            (AssetNode.id == uuid.UUID(args["asset_id"])) & AssetNode.is_deleted.is_(False)
+            & await access.collection_filter(db, AssetNode, "governance:approve_content")
+        )
+        state, stages = AssetNode.publish_status, ("pending_stage1", "pending_stage2")
+    stmt = (
+        select(Drawer, state)
+        .join(target, target.drawer_id == Drawer.id)
+        .where(condition, target.drawer_id.in_(principal.tool_drawer_ids or ()), Drawer.status == "active")
+        .with_for_update(of=target)
+    )
+    row = (await db.execute(stmt)).one_or_none()
+    if not row:
+        raise denied()
+    drawer, current = row
+    principal.require_approval_stage(drawer, current, *stages)
+    return drawer.id
+
+
 async def _mounted_call(db: AsyncSession, principal: AuthPrincipal, name: str, args: dict, metadata: dict):
     resolving = name == "steward_resolve_context"
     audit = dict(
@@ -467,27 +498,29 @@ async def _mounted_call(db: AsyncSession, principal: AuthPrincipal, name: str, a
         access = await resolve_steward_context(db, principal, request)
         detail.update(binding_id=str(access.binding.id), mode=access.context.mode)
         drawer_id = None
-        if resolving:
-            result = access.context
-        else:
+        if not resolving:
             if name not in access.context.allowed_tools:
                 raise denied()
             schema = next(t["inputSchema"] for t in MCP_TOOLS if t["name"] == name)
             if set(args) - schema["properties"].keys() or not set(schema.get("required", ())) <= args.keys():
                 raise HTTPException(422, "无效的挂载工具参数")
             principal.tool_drawer_ids = set(access.context.tool_drawer_ids[name])
-            if "drawer_id" in args:
+            if name in ("access_request_decide", "governance_decide_content"):
+                drawer_id = await _approval_drawer(db, principal, access, name, args)
+            elif "drawer_id" in args:
                 drawer_id = uuid.UUID(args["drawer_id"])
                 if drawer_id not in principal.tool_drawer_ids:
                     raise denied()
-            result = await _dispatch_mcp_tool(name, args, principal, db)
-            if name == "wiki_read_and_cite":
-                drawer_id = uuid.UUID(result["drawer_id"])
-            elif name == "access_request_decide":
-                drawer_id = result.drawer_id
+        # Upload and approval handlers commit their own transactions.
         grant_ids = access.grants_for(name, drawer_id)
         if not grant_ids:
             raise denied()
+        result = access.context if resolving else await _dispatch_mcp_tool(name, args, principal, db)
+        if name == "wiki_read_and_cite":
+            drawer_id = uuid.UUID(result["drawer_id"])
+            if drawer_id not in principal.tool_drawer_ids:
+                raise denied()
+        await touch_mount(db, request.target_mount_id)
         detail["grant_ids"] = list(map(str, grant_ids))
         await record_audit(db, **audit, drawer_id=drawer_id, delegation_grant_id=grant_ids[0], detail_json=detail)
         await db.commit()
