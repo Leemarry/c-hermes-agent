@@ -236,3 +236,51 @@ async def test_unlink_revokes_hosted_delivery(client, setup_mount, monkeypatch):
     payload["dedupe_key"] = "interaction:b"
     assert (await client.post(API + "/claim", headers=agent, json=payload)).status_code == 403
     await call(client, s.token, "steward_resolve_context", s.ctx, denied=True)
+
+
+async def test_disabled_persona_blocks_new_channel_delivery(
+    client, setup_mount, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "enable_channel_runtime", True)
+    s = await setup_mount("user_personal_hosted")
+    agent = auth_headers(s.token)
+    payload = {
+        "binding_id": str(s.binding.id),
+        "kind": "interaction",
+        "dedupe_key": "persona-lifecycle:before-disable",
+    }
+    first = await client.post(API + "/claim", headers=agent, json=payload)
+    assert first.status_code == 200, first.text
+
+    persona = s.persona
+    body = {
+        "name": persona.name,
+        "avatar": persona.avatar,
+        "role_preset": persona.role_preset,
+        "system_prompt": persona.system_prompt,
+        "bound_skill_ids_json": list(persona.bound_skill_ids_json or []),
+        "preferred_model_id": (
+            str(persona.preferred_model_id) if persona.preferred_model_id else None
+        ),
+        "default_drawer_ids_json": list(persona.default_drawer_ids_json or []),
+        "allowed_extension_slots_json": list(persona.allowed_extension_slots_json or []),
+        "status": "disabled",
+    }
+    disabled = await client.put(
+        f"/api/v1/stewards/personas/mine/{persona.id}",
+        headers=auth_headers(s.web),
+        json=body,
+    )
+    assert disabled.status_code == 200, disabled.text
+
+    blocked = await client.post(
+        API + "/claim",
+        headers=agent,
+        json=payload | {"dedupe_key": "persona-lifecycle:after-disable"},
+    )
+    assert blocked.status_code == 403, blocked.text
+    assert (
+        await client.get(
+            "/api/v1/stewards/personas/authorized", headers=agent
+        )
+    ).status_code == 403
