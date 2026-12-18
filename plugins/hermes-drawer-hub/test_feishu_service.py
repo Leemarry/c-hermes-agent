@@ -175,3 +175,25 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(fs, "list_chats", side_effect=ValueError("hidden")):
             await self.post("chats", 424)
         self.assertEqual((await self.post("status"))["state"], "linked")
+
+    async def test_confirm_rejects_other_mount_then_accepts_original(self):
+        creds = {"app_id": "cli_1", "app_secret": "hidden"}
+        ready = await self.post("verify", **creds)
+        mount_a = self.headers["X-Mount-ID"]
+        self.headers["X-Mount-ID"] = str(uuid.uuid4())
+        await self.post("confirm", 410, session_id=ready["session_id"])
+        self.assertFalse(self.file.exists())
+        self.headers["X-Mount-ID"] = mount_a
+        linked = await self.post("confirm", session_id=ready["session_id"])
+        self.assertEqual(linked["state"], "linked")
+        self.assertTrue(self.file.exists())
+
+    async def test_second_verify_invalidates_previous_session(self):
+        first = await self.post("verify", app_id="cli_1", app_secret="hidden")
+        second = await self.post("verify", app_id="cli_2", app_secret="hidden")
+        await self.post("confirm", 410, session_id=first["session_id"])
+        self.assertFalse(self.file.exists())
+        linked = await self.post("confirm", session_id=second["session_id"])
+        self.assertEqual(linked["state"], "linked")
+        self.assertEqual(linked["app_id"], "cli_2")
+        self.assertTrue(self.file.exists())
