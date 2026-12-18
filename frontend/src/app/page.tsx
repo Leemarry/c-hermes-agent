@@ -20,6 +20,7 @@ const DEMO_ACCOUNTS = [
 { label: "分监管 (subadmin)", username: "subadmin", password: "SubAdmin@123", badge: "公共大抽屉初审/治理" },
 { label: "普通员工 (zhangsan)", username: "zhangsan", password: "User@123456", badge: "10G 个人 + 1G 协同" },
 ];
+const SHOW_DEMO_ACCOUNTS = process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS === "true";
 const AUTH_FAILURE_RE = /凭证|令牌|401|账号已被禁用/;
 function BootScreen({ label }: { label: string }) {
 return (
@@ -62,7 +63,7 @@ const [user, setUser] = useState<User | null>(null);
 const [booting, setBooting] = useState(true);
 const [bootError, setBootError] = useState<string | null>(null);
 const [refreshing, setRefreshing] = useState(false);
-const [username, setUsername] = useState("admin");
+const [username, setUsername] = useState("");
 const [password, setPassword] = useState("");
 const [showPassword, setShowPassword] = useState(false);
 const [loginError, setLoginError] = useState<string | null>(null);
@@ -353,7 +354,7 @@ return (
 <label className="ui-label" htmlFor="login-username">用户名</label>
 <div className="relative m1">
 <UserIcon className="pe absolute left-3.5 top-1/2 hx wx -translate-y-1/2 c4" />
-<Input id="login-username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="admin / subadmin / zhangsan" disabled={loggingIn !== null} className="r3 py-2.5 pl-10" required />
+<Input id="login-username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="请输入用户名" disabled={loggingIn !== null} className="r3 py-2.5 pl-10" required />
 </div>
 </div>
 <div>
@@ -371,6 +372,7 @@ className="ui-press absolute right-2.5 top-1/2 -translate-y-1/2 r2 p-1.5 c4 hb1 
 <Button type="submit" size="lg" loading={loggingIn === "form"} className="wf r3 y3 f6">
 {loggingIn === "form" ? "登录中…" : "登录工作台"}
 </Button>
+{SHOW_DEMO_ACCOUNTS && (
 <div className="border-t b1 pt-4">
 <div className="mb-2 tx f6 c5">本地体验账号（一键切换 3 种角色）：</div>
 <div className="space-y-1.5">
@@ -387,6 +389,7 @@ isBusy ? "border-blue-400 bb" : "b2 hover:border-blue-400 hbb active:scale-[0.99
 })}
 </div>
 </div>
+)}
 </form>
 </div>
 </div>

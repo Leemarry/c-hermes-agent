@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     bootstrap_admin_password: str = "Admin@123456"
     bootstrap_admin_display_name: str = "总监管"
     bootstrap_admin_email: str = "admin@company.local"
+    bootstrap_seed_demo_users: bool = True
 
     # CORS
     cors_origins: list[str] = ["http://localhost:3100", "http://127.0.0.1:3100", "http://localhost:3000"]

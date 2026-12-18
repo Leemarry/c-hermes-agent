@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-drawer_hub}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-drawer_hub_secret}
     ports:
-      - "${POSTGRES_PORT:-5433}:5432"
+      - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -21,7 +21,7 @@ services:
     restart: unless-stopped
     command: redis-server --appendonly yes
     ports:
-      - "${REDIS_PORT:-6380}:6379"
+      - "${REDIS_BIND:-127.0.0.1}:${REDIS_PORT:-6380}:6379"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -31,19 +31,19 @@ services:
       retries: 10
 
   minio:
-    image: minio/minio:latest
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2024-12-18T13-15-44Z}
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin123}
     ports:
-      - "${MINIO_API_PORT:-9100}:9000"
-      - "${MINIO_CONSOLE_PORT:-9101}:9001"
+      - "${MINIO_API_BIND:-127.0.0.1}:${MINIO_API_PORT:-9100}:9000"
+      - "${MINIO_CONSOLE_BIND:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9101}:9001"
     volumes:
       - miniodata:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -69,7 +69,9 @@ services:
       MINIO_BUCKET: ${MINIO_BUCKET:-drawer-assets}
       MINIO_SECURE: "false"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-change-me-in-production-drawer-hub-secret-key}
+      MODEL_ENCRYPTION_KEY: ${MODEL_ENCRYPTION_KEY:-}
       BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
+      BOOTSTRAP_SEED_DEMO_USERS: "${BOOTSTRAP_SEED_DEMO_USERS:-true}"
       HERMES_FEISHU_KEY: ${HERMES_FEISHU_KEY:-}
       FEISHU_OAUTH_APP_ID: "${FEISHU_OAUTH_APP_ID:-}"
       FEISHU_OAUTH_APP_SECRET: "${FEISHU_OAUTH_APP_SECRET:-}"
@@ -79,9 +81,9 @@ services:
       IDENTITY_OAUTH_TTL_SECONDS: "${IDENTITY_OAUTH_TTL_SECONDS:-600}"
       ENABLE_CHANNEL_RUNTIME: "${ENABLE_CHANNEL_RUNTIME:-false}"
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-Admin@123456}
-      CORS_ORIGINS: '["http://localhost:${WEB_PORT:-3100}","http://127.0.0.1:${WEB_PORT:-3100}"]'
+      CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:3100","http://127.0.0.1:3100"]}'
     ports:
-      - "${API_PORT:-8100}:8000"
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8100}:8000"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
       interval: 10s
@@ -112,6 +114,7 @@ services:
       MINIO_BUCKET: ${MINIO_BUCKET:-drawer-assets}
       MINIO_SECURE: "false"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-change-me-in-production-drawer-hub-secret-key}
+      MODEL_ENCRYPTION_KEY: ${MODEL_ENCRYPTION_KEY:-}
 
   web:
     build:
@@ -119,15 +122,17 @@ services:
       dockerfile: Dockerfile
       args:
         NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8100}
+        NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS: ${NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS:-false}
     restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy
     environment:
       NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8100}
+      NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS: ${NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS:-false}
       INTERNAL_API_BASE_URL: http://api:8000
     ports:
-      - "${WEB_PORT:-3100}:3000"
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3100}:3000"
 
   # 可选 Hermes / Muse 管家侧车模板：默认不启用，仅在 --profile hermes-bot 时启动。
   # 凭证通过宿主环境变量 DRAWER_AGENT_TOKEN 注入，不写入模板、日志或 URL。

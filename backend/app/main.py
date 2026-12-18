@@ -34,7 +34,7 @@ async def lifespan(_: FastAPI):
     if os.getenv("SKIP_STARTUP_BOOTSTRAP") != "1":
         await ensure_bucket()
         async with AsyncSessionLocal() as db:
-            await bootstrap_initial_data(db)
+            await bootstrap_initial_data(db, seed_demo_users=settings.bootstrap_seed_demo_users)
     yield
 
 
