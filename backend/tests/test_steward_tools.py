@@ -7,7 +7,11 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import select
 
-from app.api.routes.steward_tools import drawer_recent_digest, pending_approvals_list
+from app.api.routes.steward_tools import (
+    PENDING_MAX_ITEMS,
+    drawer_recent_digest,
+    pending_approvals_list,
+)
 from app.models import (
     AccessRequest,
     AgentPersona,
@@ -454,14 +458,14 @@ async def test_drawer_recent_digest_filters_published_window_and_group_scope(
         assert created_item.diff_summary == "初始上传版本"
         assert created_item.vision_summary == "一张蓝色科技海报"
         assert created_item.ocr_summary == "限时活动"
-        assert str(fresh.id) in created_item.web_url and str(public.id) in created_item.web_url
+        assert created_item.web_url == f"/?drawer_id={public.id}&asset_id={fresh.id}"
         version_item = by_key[("asset_version", updated.id, 2)]
         assert version_item.diff_summary == "文本变更：+2 行 / -1 行"
         wiki_item = by_key[("wiki_revision", committed.id, 1)]
         assert wiki_item.drawer_id == public.id
         assert wiki_item.title == "方案知识页"
         assert wiki_item.diff_summary == "增量编译《方案.txt》v2"
-        assert str(page.id) in wiki_item.web_url
+        assert wiki_item.web_url == f"/?drawer_id={public.id}&tab=wiki&wiki_page_id={page.id}"
         excluded_ids = {hidden[0].id, hidden[1].id, hidden[2].id, hidden[3].id, candidate.id, old_rev.id, index_rev.id}
         assert all(item.target_id not in excluded_ids for item in out.items)
         timestamps = [item.occurred_at for item in out.items]
@@ -942,3 +946,132 @@ async def test_pending_approvals_subadmin_stage_and_collection_deny(
             ("content", content_allowed.id),
             ("wiki", wiki_allowed.id),
         }
+
+
+async def test_pending_approvals_sql_stage_filter_beats_limit_and_hides_dissolved(
+    client, db_session_factory, tool_fixtures
+):
+    f = tool_fixtures
+    drawers = await _drawer_map(db_session_factory)
+    public, vip, _personal = _drawers_by_role(drawers, f.admin_uid)
+    setup = await f.create_access(
+        username="subadmin",
+        password="SubAdmin@123",
+        mount_scope="user_personal_byo",
+        drawers=[public.id, vip.id],
+        scopes=[
+            "kb:search",
+            "file:read",
+            "governance:approve_access",
+            "governance:approve_content",
+        ],
+    )
+    pub_col = (await _collections(db_session_factory, public.id))[0]
+    vip_col = (await _collections(db_session_factory, vip.id))[0]
+    now = datetime.now(timezone.utc)
+    overflow = PENDING_MAX_ITEMS + 5
+
+    async with db_session_factory() as db:
+        origin = OriginRecord(
+            origin_uploader_id=f.zhang_uid,
+            origin_drawer_id=vip.id,
+            origin_filename="bulk.txt",
+            origin_sha256=uuid4().hex + uuid4().hex,
+        )
+        db.add(origin)
+        await db.flush()
+        # Newer rows that belong to the second approval stage must be filtered in SQL
+        # so they cannot crowd out the older first-stage rows behind the LIMIT.
+        db.add_all(
+            [
+                AccessRequest(
+                    drawer_id=vip.id,
+                    applicant_user_id=f.zhang_uid,
+                    status="stage1_approved",
+                    created_at=now - timedelta(seconds=i),
+                )
+                for i in range(overflow)
+            ]
+        )
+        db.add_all(
+            [
+                AssetNode(
+                    drawer_id=vip.id,
+                    collection_id=vip_col.id,
+                    origin_id=origin.id,
+                    title=f"核心终审-{i}",
+                    mime_type="text/plain",
+                    publish_status="pending_stage2",
+                    created_by=f.zhang_uid,
+                    created_at=now - timedelta(seconds=i),
+                    updated_at=now - timedelta(seconds=i),
+                )
+                for i in range(overflow)
+            ]
+        )
+        valid_request = AccessRequest(
+            drawer_id=vip.id,
+            applicant_user_id=f.zhang_uid,
+            status="pending",
+            created_at=now - timedelta(days=1),
+        )
+        db.add(valid_request)
+        valid_asset = AssetNode(
+            drawer_id=vip.id,
+            collection_id=vip_col.id,
+            origin_id=origin.id,
+            title="核心初审-旧",
+            mime_type="text/plain",
+            publish_status="pending_stage1",
+            created_by=f.zhang_uid,
+            created_at=now - timedelta(days=1),
+            updated_at=now - timedelta(days=1),
+        )
+        db.add(valid_asset)
+        await db.flush()
+
+        vip_page = await _add_wiki_page(
+            db,
+            drawer_id=vip.id,
+            collection_id=vip_col.id,
+            slug="vip-cand",
+            title="核心候选页",
+        )
+        wiki_vip = await _add_revision(
+            db,
+            vip_page,
+            revision_num=1,
+            occurred_at=now,
+            user_id=f.zhang_uid,
+            status="candidate_pending",
+        )
+        public_page = await _add_wiki_page(
+            db,
+            drawer_id=public.id,
+            collection_id=pub_col.id,
+            slug="public-cand",
+            title="公共候选页",
+        )
+        wiki_public = await _add_revision(
+            db,
+            public_page,
+            revision_num=1,
+            occurred_at=now,
+            user_id=f.zhang_uid,
+            status="candidate_pending",
+        )
+        await db.commit()
+
+        access = await _load_access(db, setup)
+        # Dissolve one drawer after access resolution: its wiki candidate must disappear.
+        (await db.get(Drawer, public.id)).status = "dissolved"
+        await db.commit()
+
+        out = await pending_approvals_list(db, access, PendingApprovalsIn())
+        keys = {(item.kind, item.target_id) for item in out.items}
+        assert keys == {
+            ("access", valid_request.id),
+            ("content", valid_asset.id),
+            ("wiki", wiki_vip.id),
+        }
+        assert all(item.target_id != wiki_public.id for item in out.items)

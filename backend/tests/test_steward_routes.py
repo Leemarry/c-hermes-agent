@@ -368,6 +368,74 @@ async def test_binding_crud_validation_and_disable_preserves_row(client, db_sess
     )
     assert foreign.status_code == 403
 
+    # owner_mode must agree with every referenced mount's runtime_type.
+    self_token = await _token(client, admin_web, name="self-runtime", agent_type="custom")
+    self_mount = await _mount(
+        client,
+        admin_web,
+        persona["id"],
+        self_token["id"],
+        name="自研运行时",
+        runtime_type="self_runtime",
+    )
+    for mismatched in [
+        _binding_body(
+            [str(public.id)], mount_a["id"], owner_mode="self_runtime", external_chat_id="oc_mode_a"
+        ),
+        _binding_body([str(public.id)], self_mount["id"], external_chat_id="oc_mode_b"),
+        _binding_body(
+            [str(public.id)],
+            self_mount["id"],
+            owner_mode="self_runtime",
+            responder_mount_ids_json=[self_mount["id"], mount_a["id"]],
+            external_chat_id="oc_mode_c",
+        ),
+        _binding_body(
+            [str(public.id)],
+            mount_a["id"],
+            owner_mode="self_runtime",
+            responder_mount_ids_json=[mount_a["id"], self_mount["id"]],
+            external_chat_id="oc_mode_d",
+        ),
+    ]:
+        resp = await client.post(
+            f"{PREFIX}/bindings", headers=auth_headers(admin_web), json=mismatched
+        )
+        assert resp.status_code == 400, resp.text
+
+    self_binding = await client.post(
+        f"{PREFIX}/bindings",
+        headers=auth_headers(admin_web),
+        json=_binding_body(
+            [str(public.id)],
+            self_mount["id"],
+            owner_mode="self_runtime",
+            responder_mount_ids_json=[self_mount["id"]],
+            external_chat_id="oc_self_mode",
+        ),
+    )
+    assert self_binding.status_code == 201, self_binding.text
+
+    # runtime_type changes are rejected when existing group bindings would become inconsistent.
+    break_external = await client.put(
+        f"{PREFIX}/mounts/{mount_a['id']}",
+        headers=auth_headers(admin_web),
+        json=_mount_body(persona["id"], token_a["id"], runtime_type="self_runtime"),
+    )
+    assert break_external.status_code == 400
+    break_self = await client.put(
+        f"{PREFIX}/mounts/{self_mount['id']}",
+        headers=auth_headers(admin_web),
+        json=_mount_body(persona["id"], self_token["id"], runtime_type="hermes"),
+    )
+    assert break_self.status_code == 400
+    flip = await client.put(
+        f"{PREFIX}/bindings/{binding['id']}",
+        headers=auth_headers(admin_web),
+        json=updated_body | {"owner_mode": "self_runtime", "external_chat_id": "oc_flip"},
+    )
+    assert flip.status_code == 400
+
     # DELETE only disables the binding row; DM bindings stay out of reach (404).
     deleted = await client.delete(
         f"{PREFIX}/bindings/{binding['id']}", headers=auth_headers(admin_web)
@@ -429,6 +497,11 @@ async def test_export_requires_hermes_or_muse_and_never_contains_secrets(client,
     assert all(isinstance(name, str) and isinstance(text, str) for name, text in exported.files.items())
     assert "token_env: DRAWER_AGENT_TOKEN" in exported.files["config.yaml"]
     assert str(public.id) in exported.files["config.yaml"]
+    cron = exported.files["cron-presets.yaml"]
+    assert "morning-digest" in cron and "evening-digest" in cron
+    assert "drawer_recent_digest" in cron
+    assert "pending_approvals_list" not in cron
+    assert "pending-approvals-reminder" not in cron
     serialized = json.dumps(exported.model_dump(mode="json"), ensure_ascii=False)
     for secret in [
         hermes_token["raw_token"],
@@ -627,6 +700,13 @@ async def test_persona_mount_fk_expiry_and_personal_scope_rules(client, db_sessi
     async with db_session_factory() as db:
         (await db.get(AgentToken, UUID(active["id"]))).is_active = False
         await db.commit()
+    # Activating a mount whose underlying token is inactive (or expired) is rejected.
+    reactivate = await client.put(
+        f"{PREFIX}/mounts/{mount['id']}",
+        headers=auth_headers(admin_web),
+        json=_mount_body(ok_persona.json()["id"], active["id"], name="尝试重新启用", status="active"),
+    )
+    assert reactivate.status_code == 400
     kept = await client.put(
         f"{PREFIX}/mounts/{mount['id']}",
         headers=auth_headers(admin_web),
@@ -634,6 +714,28 @@ async def test_persona_mount_fk_expiry_and_personal_scope_rules(client, db_sessi
     )
     assert kept.status_code == 200, kept.text
     assert kept.json()["service_agent_token_id"] == active["id"]
+
+    expiring = await _token(client, admin_web, name="expiring")
+    expiring_mount = await _mount(
+        client, admin_web, ok_persona.json()["id"], expiring["id"], name="即将到期挂载"
+    )
+    async with db_session_factory() as db:
+        (await db.get(AgentToken, UUID(expiring["id"]))).expires_at = datetime.now(
+            timezone.utc
+        ) - timedelta(minutes=1)
+        await db.commit()
+    expired_active = await client.put(
+        f"{PREFIX}/mounts/{expiring_mount['id']}",
+        headers=auth_headers(admin_web),
+        json=_mount_body(ok_persona.json()["id"], expiring["id"], status="active"),
+    )
+    assert expired_active.status_code == 400
+    expired_disabled = await client.put(
+        f"{PREFIX}/mounts/{expiring_mount['id']}",
+        headers=auth_headers(admin_web),
+        json=_mount_body(ok_persona.json()["id"], expiring["id"], status="disabled"),
+    )
+    assert expired_disabled.status_code == 200, expired_disabled.text
 
     # Knowledge of a collab drawer plus a penetration ticket never grants bind permission.
     zhang_web, _ = await login_user(client, "zhangsan", "User@123456")

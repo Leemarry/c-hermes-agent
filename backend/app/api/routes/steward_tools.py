@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -44,11 +44,16 @@ def _asset_summaries(node: AssetNode) -> tuple[str | None, str | None]:
     return _clip(meta.get("vision_description")), _clip(meta.get("ocr_text"))
 
 
-def _expected_stage(drawer: Drawer, user: User, first: str, second: str) -> str | None:
-    """Mirror AuthPrincipal.require_approval_stage for the two-tier governance flow."""
-    if drawer.governance_mode == "two_tier":
-        return {"sub_admin": first, "super_admin": second}.get(user.global_role)
-    return first
+def _stage_condition(drawer_model, status_column, user: User, first: str, second: str):
+    """Mirror require_approval_stage in SQL so filtering happens before LIMIT."""
+    if user.global_role == "sub_admin":
+        return status_column == first
+    if user.global_role == "super_admin":
+        return or_(
+            and_(drawer_model.governance_mode == "two_tier", status_column == second),
+            and_(drawer_model.governance_mode != "two_tier", status_column == first),
+        )
+    return and_(drawer_model.governance_mode != "two_tier", status_column == first)
 
 
 def _sort_key(item: DigestItem | PendingApproval) -> tuple[datetime, str]:
@@ -95,7 +100,7 @@ async def drawer_recent_digest(
                 diff_summary=_clip(version.diff_summary) if body.include_diff else None,
                 vision_summary=vision_summary,
                 ocr_summary=ocr_summary,
-                web_url=f"/drawers/{node.drawer_id}/assets/{node.id}",
+                web_url=f"/?drawer_id={node.drawer_id}&asset_id={node.id}",
             )
         )
 
@@ -129,7 +134,7 @@ async def drawer_recent_digest(
                 diff_summary=summary,
                 vision_summary=None,
                 ocr_summary=None,
-                web_url=f"/drawers/{page.drawer_id}/wiki/{page.id}",
+                web_url=f"/?drawer_id={page.drawer_id}&tab=wiki&wiki_page_id={page.id}",
             )
         )
 
@@ -163,15 +168,15 @@ async def pending_approvals_list(
                     AccessRequest.drawer_id.in_(access_drawer_ids),
                     AccessRequest.status.in_(("pending", "stage1_approved")),
                     Drawer.status == "active",
+                    _stage_condition(
+                        Drawer, AccessRequest.status, user, "pending", "stage1_approved"
+                    ),
                 )
                 .order_by(AccessRequest.created_at.desc())
                 .limit(PENDING_MAX_ITEMS)
             )
         ).all()
         for request, drawer, applicant in rows:
-            expected = _expected_stage(drawer, user, "pending", "stage1_approved")
-            if expected is None or request.status != expected:
-                continue
             items.append(
                 PendingApproval(
                     drawer_id=drawer.id,
@@ -186,24 +191,28 @@ async def pending_approvals_list(
     if gov_content_ids:
         asset_clause = await access.collection_filter(db, AssetNode, "governance:approve_content")
         asset_rows = (
-            await db.execute(
-                select(AssetNode, Drawer)
+            await db.scalars(
+                select(AssetNode)
                 .join(Drawer, Drawer.id == AssetNode.drawer_id)
                 .where(
                     AssetNode.drawer_id.in_(gov_content_ids),
                     AssetNode.is_deleted.is_(False),
                     AssetNode.publish_status.in_(("pending_stage1", "pending_stage2")),
                     Drawer.status == "active",
+                    _stage_condition(
+                        Drawer,
+                        AssetNode.publish_status,
+                        user,
+                        "pending_stage1",
+                        "pending_stage2",
+                    ),
                     asset_clause,
                 )
                 .order_by(AssetNode.created_at.desc())
                 .limit(PENDING_MAX_ITEMS)
             )
         ).all()
-        for asset, drawer in asset_rows:
-            expected = _expected_stage(drawer, user, "pending_stage1", "pending_stage2")
-            if expected is None or asset.publish_status != expected:
-                continue
+        for asset in asset_rows:
             items.append(
                 PendingApproval(
                     drawer_id=asset.drawer_id,
@@ -220,9 +229,11 @@ async def pending_approvals_list(
             await db.execute(
                 select(WikiRevision, WikiPage)
                 .join(WikiPage, WikiPage.id == WikiRevision.wiki_page_id)
+                .join(Drawer, Drawer.id == WikiPage.drawer_id)
                 .where(
                     WikiRevision.status == "candidate_pending",
                     WikiPage.drawer_id.in_(gov_content_ids),
+                    Drawer.status == "active",
                     wiki_clause,
                 )
                 .order_by(WikiRevision.created_at.desc())

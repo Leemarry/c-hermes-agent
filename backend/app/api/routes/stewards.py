@@ -76,6 +76,13 @@ async def _ensure_org_persona(db: AsyncSession, persona_id: uuid.UUID) -> AgentP
     return persona
 
 
+def _ensure_token_usable(token: AgentToken) -> None:
+    if not token.is_active:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Agent Token 已停用")
+    if token.expires_at is not None and token.expires_at <= _now():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Agent Token 已过期")
+
+
 async def _validate_own_token(
     db: AsyncSession, principal: AuthPrincipal, token_id: uuid.UUID
 ) -> AgentToken:
@@ -86,10 +93,7 @@ async def _validate_own_token(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="只能使用本人签发的专用 Agent Token"
         )
-    if not token.is_active:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Agent Token 已停用")
-    if token.expires_at is not None and token.expires_at <= _now():
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Agent Token 已过期")
+    _ensure_token_usable(token)
     return token
 
 
@@ -165,10 +169,42 @@ async def _validate_binding_write(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="群绑定禁止关联外部身份")
     for drawer_id in body.bound_drawer_ids_json:
         await _ensure_drawer_bindable(db, principal, drawer_id)
+    mounts: list[StewardMount] = []
     if body.primary_broadcaster_mount_id is not None:
-        await _ensure_org_mount_ref(db, principal, body.primary_broadcaster_mount_id, "主播报挂载")
+        mounts.append(
+            await _ensure_org_mount_ref(
+                db, principal, body.primary_broadcaster_mount_id, "主播报挂载"
+            )
+        )
     for mount_id in body.responder_mount_ids_json:
-        await _ensure_org_mount_ref(db, principal, mount_id, "响应角色挂载")
+        mounts.append(await _ensure_org_mount_ref(db, principal, mount_id, "响应角色挂载"))
+    self_runtime = body.owner_mode == "self_runtime"
+    for mount in mounts:
+        if (mount.runtime_type == "self_runtime") != self_runtime:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="群绑定的 owner_mode 与所引用挂载的 runtime_type 不一致",
+            )
+
+
+async def _ensure_runtime_compatible_bindings(
+    db: AsyncSession, mount_id: uuid.UUID, runtime_type: str
+) -> None:
+    self_runtime = runtime_type == "self_runtime"
+    bindings = (
+        await db.scalars(
+            select(ChannelBinding).where(ChannelBinding.platform.in_(GROUP_PLATFORMS))
+        )
+    ).all()
+    for binding in bindings:
+        references = binding.primary_broadcaster_mount_id == mount_id or str(mount_id) in (
+            binding.responder_mount_ids_json or []
+        )
+        if references and (binding.owner_mode == "self_runtime") != self_runtime:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="挂载 runtime_type 与现有群绑定的 owner_mode 不一致",
+            )
 
 
 @router.get("/personas", response_model=list[AgentPersonaOut])
@@ -322,6 +358,15 @@ async def update_mount(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="PUT 不得更换挂载绑定的专用 Token"
         )
+    if body.status == "active":
+        token = await db.get(AgentToken, mount.service_agent_token_id)
+        if token is None or token.user_id != principal.user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="只能使用本人签发的专用 Agent Token"
+            )
+        _ensure_token_usable(token)
+    if body.runtime_type != mount.runtime_type:
+        await _ensure_runtime_compatible_bindings(db, mount.id, body.runtime_type)
     await _ensure_org_persona(db, body.persona_id)
     mount.name = body.name
     mount.runtime_type = body.runtime_type
@@ -650,7 +695,8 @@ def _build_export_files(
     )
     cron_template = "\n".join(
         [
-            "# Cron digest presets. Only the channel's primary broadcaster runs these jobs.",
+            "# Cron digest presets for org_group channels (read-only; group chats cannot approve).",
+            "# Only the channel's primary broadcaster runs these jobs.",
             "# Every job must call steward_resolve_context first and replay the same four",
             "# fields in params._meta.steward on each following tools/call.",
             "timezone: Asia/Shanghai",
@@ -667,11 +713,6 @@ def _build_export_files(
             "    arguments:",
             "      since_hours: 8",
             "      include_diff: true",
-            "  - id: pending-approvals-reminder",
-            '    schedule: "30 10 * * 1-5"',
-            "    tool: pending_approvals_list",
-            "    arguments: {}",
-            '    note: "汇总待审批待办，未经本人确认不得自动审批"',
         ]
     )
     skill = "\n".join(

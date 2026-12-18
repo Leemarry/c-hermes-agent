@@ -236,12 +236,12 @@ class EventBridge:
         include_diff: bool = True,
         on_result: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any] | None:
-        """Resolve context first, then fetch a restricted digest once per distinct event_id."""
+        """Resolve context first, fetch a digest, and remember event_id only after delivery succeeds."""
         context = extract_context(trusted_event)
         event_id = payload.get("event_id") if isinstance(payload, Mapping) else None
         if not isinstance(event_id, str) or not event_id:
             return None
-        if not self._remember(event_id):
+        if event_id in self._seen:
             return None
         drawer_id = payload.get("drawer_id")
         resolved = self.call_tool(RESOLVE_TOOL, context, None)
@@ -261,8 +261,14 @@ class EventBridge:
             },
             "digest": digest,
         }
-        (on_result or self.forward_to_webhook)(result)
-        return result
+        if on_result is not None:
+            on_result(result)
+            self._remember(event_id)
+            return result
+        if self.forward_to_webhook(result):
+            self._remember(event_id)
+            return result
+        return None
 
     def run_digest(
         self,
@@ -276,11 +282,11 @@ class EventBridge:
             raise PermissionError(f"当前主播报上下文不允许调用 {tool}")
         return self.call_tool(tool, dict(arguments or {}), context)
 
-    def forward_to_webhook(self, result: Mapping[str, Any]) -> None:
+    def forward_to_webhook(self, result: Mapping[str, Any]) -> bool:
         event = result.get("event") or {}
         if not self.webhook_url:
             print(f"[steward-bridge] event {event.get('event_id')} {event.get('event_type')}")
-            return
+            return True
         body = json.dumps(result, ensure_ascii=False).encode("utf-8")
         request = urllib.request.Request(
             self.webhook_url,
@@ -292,8 +298,10 @@ class EventBridge:
             with urllib.request.urlopen(request, timeout=self._request_timeout):
                 pass
             print(f"[steward-bridge] forwarded event {event.get('event_id')}")
+            return True
         except (OSError, ValueError) as exc:  # pragma: no cover - network failure path
             print(f"[steward-bridge] webhook forward failed: {type(exc).__name__}")
+            return False
 
     def stream(
         self,

@@ -79,6 +79,8 @@ def test_compose_has_default_disabled_hermes_bot_profile():
     assert "DRAWER_AGENT_TOKEN" in compose
     assert "event_bridge.py" in compose
     assert "dh_ag_" not in compose
+    assert "${DRAWER_AGENT_TOKEN:?" in compose
+    assert "${STEWARD_CONTEXT_JSON:?" in compose
 
 
 def test_extract_context_only_accepts_four_trusted_fields(bridge_module):
@@ -153,6 +155,77 @@ def test_event_bridge_resolves_first_and_deduplicates_repeated_events(bridge_mod
     assert token not in repr(bridge)
     captured = capsys.readouterr()
     assert token not in captured.out and token not in captured.err
+
+
+def test_event_bridge_does_not_mark_seen_when_fetch_fails(bridge_module):
+    calls = []
+    fail_next = {"value": True}
+
+    def flaky_call(name, arguments, context=None):
+        calls.append(name)
+        if name == "steward_resolve_context":
+            if fail_next["value"]:
+                fail_next["value"] = False
+                raise RuntimeError("MCP 请求失败: HTTP 503")
+            return {"mode": "group_mode", "allowed_tools": ["drawer_recent_digest"]}
+        return {"items": []}
+
+    bridge = bridge_module.EventBridge("http://hub:8100", "dh_ag_retry", call_tool=flaky_call)
+    event = {"event_id": "evt_retry", "event_type": "drawer.file_published", "drawer_id": "d1"}
+    with pytest.raises(RuntimeError):
+        bridge.handle_event(EXAMPLE_CONTEXT, event, on_result=lambda _r: None)
+    # The failed fetch was not recorded, so the same event is processed on retry.
+    result = bridge.handle_event(EXAMPLE_CONTEXT, event, on_result=lambda _r: None)
+    assert result is not None and result["event"]["event_id"] == "evt_retry"
+    assert bridge.handle_event(EXAMPLE_CONTEXT, event, on_result=lambda _r: None) is None
+    assert calls == [
+        "steward_resolve_context",
+        "steward_resolve_context",
+        "drawer_recent_digest",
+    ]
+
+
+def test_event_bridge_remembers_only_after_webhook_delivery(bridge_module):
+    calls = []
+    deliveries = []
+    attempts = {"count": 0}
+
+    def fake_call(name, arguments, context=None):
+        calls.append((name, dict(arguments)))
+        if name == "steward_resolve_context":
+            return {"mode": "group_mode", "allowed_tools": ["drawer_recent_digest"]}
+        return {"items": [{"kind": "asset_created"}]}
+
+    def flaky_urlopen(request, timeout=0):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise OSError("connection refused")
+        deliveries.append(json.loads(request.data.decode("utf-8")))
+        return _FakeResponse(b"")
+
+    token = "dh_ag_webhook_secret"
+    bridge = bridge_module.EventBridge(
+        "http://hub:8100",
+        token,
+        webhook_url="http://agent.local/hook",
+        call_tool=fake_call,
+    )
+    event = {"event_id": "evt_wh", "event_type": "drawer.file_published", "drawer_id": "d1"}
+    with patch.object(bridge_module.urllib.request, "urlopen", flaky_urlopen):
+        assert bridge.handle_event(EXAMPLE_CONTEXT, event) is None
+        delivered = bridge.handle_event(EXAMPLE_CONTEXT, event)
+        assert delivered is not None and delivered["event"]["event_id"] == "evt_wh"
+        assert bridge.handle_event(EXAMPLE_CONTEXT, event) is None
+
+    assert attempts["count"] == 2
+    assert [item["event"]["event_id"] for item in deliveries] == ["evt_wh"]
+    assert token not in json.dumps(deliveries)
+    assert calls == [
+        ("steward_resolve_context", EXAMPLE_CONTEXT),
+        ("drawer_recent_digest", {"since_hours": 1, "include_diff": True, "drawer_id": "d1"}),
+        ("steward_resolve_context", EXAMPLE_CONTEXT),
+        ("drawer_recent_digest", {"since_hours": 1, "include_diff": True, "drawer_id": "d1"}),
+    ]
 
 
 def test_run_digest_checks_allowed_tools_and_resolves_first(bridge_module):
