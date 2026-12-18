@@ -1,18 +1,20 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
 import {
-Bell, Bot, Building2, Check, ClipboardCheck, Cpu, Eye, EyeOff, FolderLock, HardDrive, Lock, LogOut, Plus, RefreshCw,
+Bell, Bot, Building2, Check, ClipboardCheck, Cpu, Eye, EyeOff, FolderLock, HardDrive, Lock, LogOut, Plug, Plus, RefreshCw,
 Search, Shield, User as UserIcon, Users,
 } from "lucide-react";
 import { AgentsConsole } from "@/components/AgentsConsole";
 import { ApprovalsPanel, OrgAuditPanel } from "@/components/ApprovalsAndAuditPanel";
 import { DrawerWorkspace } from "@/components/DrawerWorkspace";
+import { parseDrawerLink } from "@/components/drawerLink";
 import { ModelsAdminPanel } from "@/components/ModelsAdminPanel";
 import { SearchPanel } from "@/components/SearchPanel";
+import { StewardCenter } from "@/components/StewardCenter";
 import { Badge, Button, CloseButton, Field, Input, Modal, Select, Skeleton, Spinner, Textarea, cn, useToast, type IconType } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
 import type { Department, Drawer, NotificationInboxItem, NotificationSummary, User, UserGroup } from "@/lib/types";
-type NavSection = "search" | "drawer" | "approvals" | "agents" | "models" | "audit";
+type NavSection = "search" | "drawer" | "approvals" | "agents" | "stewards" | "models" | "audit";
 const DEMO_ACCOUNTS = [
 { label: "总监管 (admin)", username: "admin", password: "Admin@123456", badge: "全局配置 + 公共终审" },
 { label: "分监管 (subadmin)", username: "subadmin", password: "SubAdmin@123", badge: "公共大抽屉初审/治理" },
@@ -70,6 +72,7 @@ const [accessibleDrawers, setAccessibleDrawers] = useState<Drawer[]>([]);
 const [discoverableDrawers, setDiscoverableDrawers] = useState<Drawer[]>([]);
 const [selectedDrawerId, setSelectedDrawerId] = useState<string | null>(null);
 const [wikiJumpTarget, setWikiJumpTarget] = useState<{ drawerId: string; pageId: string; nonce: number } | null>(null);
+const [assetJumpTarget, setAssetJumpTarget] = useState<{ drawerId: string; assetId: string } | null>(null);
 const [users, setUsers] = useState<User[]>([]);
 const [departments, setDepartments] = useState<Department[]>([]);
 const [groups, setGroups] = useState<UserGroup[]>([]);
@@ -135,7 +138,21 @@ setUsers(userList);
 setDepartments(deptList);
 setGroups(groupList);
 if (summary) setNotifSummary(summary);
-if (drawerData.accessible.length > 0 && !drawerData.accessible.some((d) => d.id === selectedDrawerId)) setSelectedDrawerId(drawerData.accessible[0].id);
+const url = new URL(window.location.href);
+if (url.searchParams.has("asset_id") || url.searchParams.has("wiki_page_id")) {
+  const target = parseDrawerLink(url.search, drawerData.accessible);
+  for (const key of ["drawer_id", "tab", "asset_id", "wiki_page_id"]) url.searchParams.delete(key);
+  window.history.replaceState(window.history.state, "", url);
+  if (target) {
+    setSection("drawer");
+    setSelectedDrawerId(target.drawerId);
+    if (target.pageId) setWikiJumpTarget({ drawerId: target.drawerId, pageId: target.pageId, nonce: Date.now() });
+    if (target.assetId) setAssetJumpTarget({ drawerId: target.drawerId, assetId: target.assetId });
+    return;
+  }
+  toast.error("链接无效或没有访问该抽屉的权限");
+}
+setSelectedDrawerId((id) => drawerData.accessible.some((d) => d.id === id) ? id : drawerData.accessible[0]?.id ?? null);
 } catch (err) {
 const msg = (err as Error).message || "网络异常，请稍后重试";
 if (AUTH_FAILURE_RE.test(msg)) {
@@ -383,6 +400,7 @@ const navItems: Array<{ key: NavSection; label: string; icon: IconType }> = [
 { key: "search", label: "全库联邦检索", icon: Search },
 { key: "approvals", label: "待办审批与入库监管", icon: ClipboardCheck },
 { key: "agents", label: "AI 授权与推送台", icon: Bot },
+...(user.global_role === "super_admin" ? [{ key: "stewards" as NavSection, label: "管家挂载与通道中心", icon: Plug }] : []),
 ...(user.global_role === "super_admin" ? [{ key: "models" as NavSection, label: "AI 模型底座", icon: Cpu }] : []),
 { key: "audit", label: "审计账本与组织", icon: Shield },
 ];
@@ -567,6 +585,8 @@ className={cn("f wf is gap-2.5 p2 py-2.5 tl tx tc hb0", !item.is_read && "bg-blu
   eventTick={eventTick}
   initialTab={wikiJumpTarget?.drawerId === activeDrawer.id ? "wiki" : "files"}
   initialWikiPageId={wikiJumpTarget?.drawerId === activeDrawer.id ? wikiJumpTarget.pageId : null}
+  initialAssetId={assetJumpTarget?.drawerId === activeDrawer.id ? assetJumpTarget.assetId : null}
+  onAssetJumpHandled={() => setAssetJumpTarget(null)}
   onJumpToWiki={(drawerId, pageId) => {
     setWikiJumpTarget({ drawerId, pageId, nonce: Date.now() });
     setSelectedDrawerId(drawerId);
@@ -577,6 +597,9 @@ className={cn("f wf is gap-2.5 p2 py-2.5 tl tx tc hb0", !item.is_read && "bg-blu
 )}
 {section === "approvals" && <ApprovalsPanel token={token} eventTick={eventTick} onRefreshAll={() => refreshAll()} />}
 {section === "agents" && <AgentsConsole token={token} />}
+{section === "stewards" && user.global_role === "super_admin" && (
+<StewardCenter token={token} currentUserId={user.id} onOpenAuthorization={() => setSection("agents")} />
+)}
 {section === "models" && user.global_role === "super_admin" && <ModelsAdminPanel token={token} />}
 {section === "audit" && <OrgAuditPanel token={token} currentUser={user} users={users} departments={departments} onRefreshAll={() => refreshAll()} />}
 </div>
