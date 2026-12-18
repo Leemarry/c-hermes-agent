@@ -2,6 +2,7 @@ import type {
 AccessRequest, AgentScope, AgentTokenInfo, AiModelProvider, Asset, AuditEntry, Collection, Department, Drawer, DrawerGrant,
 EventDeliveryItem, LineageInfo, NotificationEndpoint, NotificationSubscriptionItem, NotificationSummary,
 PendingGovernanceData, PromoteCheckResult, SearchHit, User, UserGroup, WikiPageDetail, WikiPageSummary,
+AgentPersona, AgentPersonaCreate, ChannelBinding, ChannelBindingWrite, StewardExport, StewardMount, StewardMountWrite,
 } from "./types";
 const API_BASE = "/api/v1";
 export function formatBytes(bytes: number): string {
@@ -111,6 +112,17 @@ createAgentToken: (t: string, name: string, agentType: string) => post<{ id: str
 updateTokenDelegations: (t: string, tokenId: string, grants: Array<Record<string, unknown>>) => put<unknown>(t, `/agents/tokens/${tokenId}/delegations`, { confirmed_in_web: true, grants }),
 revokeAgentToken: (t: string, tokenId: string) => del<void>(t, `/agents/tokens/${tokenId}`),
 listAgentActivity: (t: string) => get<AuditEntry[]>(t, "/agents/activity"),
+listAgentPersonas: (t: string) => get<AgentPersona[]>(t, "/stewards/personas"),
+createAgentPersona: (t: string, body: AgentPersonaCreate) => post<AgentPersona>(t, "/stewards/personas", body),
+listStewardMounts: (t: string) => get<StewardMount[]>(t, "/stewards/mounts"),
+createStewardMount: (t: string, body: StewardMountWrite) => post<StewardMount>(t, "/stewards/mounts", body),
+updateStewardMount: (t: string, id: string, body: StewardMountWrite) => put<StewardMount>(t, `/stewards/mounts/${enc(id)}`, body),
+disableStewardMount: (t: string, id: string) => del<void>(t, `/stewards/mounts/${enc(id)}`),
+exportStewardMount: (t: string, id: string) => post<StewardExport>(t, `/stewards/mounts/${enc(id)}/export`),
+listChannelBindings: (t: string) => get<ChannelBinding[]>(t, "/stewards/bindings"),
+createChannelBinding: (t: string, body: ChannelBindingWrite) => post<ChannelBinding>(t, "/stewards/bindings", body),
+updateChannelBinding: (t: string, id: string, body: ChannelBindingWrite) => put<ChannelBinding>(t, `/stewards/bindings/${enc(id)}`, body),
+disableChannelBinding: (t: string, id: string) => del<void>(t, `/stewards/bindings/${enc(id)}`),
 listModelProviders: (t: string) => get<AiModelProvider[]>(t, "/admin/models"),
 testInlineModel: (t: string, payload: Record<string, unknown>) => post<{ status: string; message: string }>(t, "/admin/models/test-connection", payload),
 saveModelProvider: (t: string, payload: Record<string, unknown>) => post<AiModelProvider>(t, "/admin/models", payload),

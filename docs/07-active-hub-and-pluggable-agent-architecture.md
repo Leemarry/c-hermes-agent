@@ -137,9 +137,7 @@ flowchart TB
    - 访问中枢一律走该员工本人受控 Agent Token + Web 确认式 AI 委托开关（Fail-Closed）；
    - **员工 A 的托管个人 Agent 永远无法读取员工 B 的私有抽屉或个人记忆；总监管同样遵循既有隐私红线，无法偷窥员工个人私有抽屉与个人 Agent 记忆**。
 
-### 3.3 中枢侧新增数据模型与 MCP 增量契约（设计稿）
-
-> 注：以下为 Phase 1 数据库迁移与接口契约蓝图，本阶段仅定稿设计，暂不改动代码与迁移文件。
+### 3.3 中枢侧新增数据模型与 MCP 增量契约（Phase 1）
 
 #### 新增核心实体概念
 
@@ -157,6 +155,26 @@ flowchart TB
 1. **`drawer_recent_digest`**：入参 `drawer_id`（或绑定的抽屉集合）、`since_hours`（默认 24）、`include_diff`；返回该窗口内的新增/升版文件列表、文本改动 Diff 摘要、AI 识图/OCR 摘要、Wiki 更新记录与可点击 Web 溯源链接，直接支撑**实时群播报**与 **Cron 早晚报**。
 2. **`pending_approvals_list`**：按当前身份权限返回所有待处理的抽屉加入申请、公共库内容发布审核（`pending_stage1/2`）与 Wiki 待审候选修订（`candidate_pending`），便于管家定时催办或监管在对话中逐条批复。
 3. **`steward_resolve_context`**：供多群、多角色挂载的管家在每轮对话前传入 `platform`、`external_chat_id`、`sender_external_id`、`target_mount_id`，由中枢服务端权威返回本次会话的模式（`group_mode` / `dm_mode` / `personal_hosted_mode`）、允许操作的 `drawer_ids`、允许调用的 MCP 工具及高阶槽位白名单，杜绝客户端绕过。
+
+### 3.4 Phase 1 实施约定
+
+迁移 `0005_steward_mounts` 接在 `0004_enterprise_notif_perf` 后。四表使用 UUID 主键、带时区时间和 JSONB 字符串数组。`agent_personas` 的组织模板无个人属主，个人模板必须有属主，模型槽位引用 `ai_model_providers.id`。`steward_mounts` 以唯一 `service_agent_token_id` 指向员工 Token，个人租户从 Token 所有人推导。停用挂载保留绑定，禁止删行或换 Token 让旧凭证恢复为普通 Token。`channel_bindings` 唯一键为 `(platform, external_chat_id)`，`max_agent_hops` 为 1–8，默认 2。`external_identity_links` 唯一键为 `(platform, external_user_id)`，未验证时 `verified_at` 为空。私聊绑定还须以 `external_identity_link_id` 指向已验证的同平台身份，群聊此字段为空。只有可信配对流程能标记已验证。审计表沿用现有字段，用数据库触发器拒绝更新、删除和清空。
+
+回退到 `0004` 会移除四表、审计触发器并停用已挂载 Token，避免降级后凭证失去通道限制。降级前先备份配置，重新上线时重新签发专用凭证。
+
+**管理接口**统一位于 `/api/v1/stewards`，要求本人 Web 会话。Phase 1 管理页只开放总监管管理组织角色与群绑定，禁止列出其他员工个人配置。`GET /personas`、`POST /personas` 提供角色选择和登记，`/mounts`、`/bindings` 支持 GET 列表、POST 新增、PUT /{id} 全量替换、DELETE /{id} 停用。`POST /mounts/{id}/export` 返回 JSON 文件包，模板用环境变量引用一次性签发的 Token。接口、日志和导出均不得回显密钥。正文见 `app.schemas.steward` 和 `frontend/src/lib/types.ts`。
+
+**MCP 调用**使用专属 Bearer Token。`steward_resolve_context` 的四个参数由受信通道适配器从已校验的入站事件填入。后续每个 `tools/call` 由适配器在 `params._meta.steward` 附上相同四字段，禁止由模型生成或指定会话，服务端每次重新解析。解析结果只供展示，不能充当凭证。一个运行时可管理多个群，跨信任域须分配独立挂载与 Token。平台事件验签由接入方负责，中枢不能单凭四个 ID 证明外部事件真实。挂载 Token 缺少上下文、挂载停用、冒用目标角色、未绑定、未知工具均拒绝，禁止回退到通用 REST 或原有 MCP 权限。
+
+| 会话 | 身份与抽屉边界 | Phase 1 工具上限 |
+| --- | --- | --- |
+| `group_mode` | 飞书群或企微群，`org_group` + 组织角色，限绑定的公司、部门、显式授权协同抽屉，禁止个人和合规穿透 | 列表、检索、已发布 Wiki、近期简报，`allow_ingest_files` 开启才可归档，禁止审批 |
+| `dm_mode` | 飞书私聊、微信私聊或邮箱，`user_personal_byo`，绑定身份、发送者、Token 属主、个人角色属主一致 | 只读与可选归档，另可按委托查待审、处理加入申请和内容审批 |
+| `personal_hosted_mode` | 私聊规则另加 `user_personal_hosted` 与 `self_runtime`，禁止读取他人个人抽屉，监管工单不传递给挂载 | 同私聊 |
+
+每次取启用通道的抽屉白名单、角色默认范围（空表示不再收窄）、当前主体实时权限、挂载 scopes 与有效 Web 委托的交集。绑定抽屉或挂载 scopes 为空时无权。Web 约束省略 `drawer_ids` 表示不另限，显式空数组不授权，格式错误、需口令而未确认、未勾选、过期或撤销均拒绝。返回 `mode`、`drawer_ids`、`allowed_tools`、`tool_drawer_ids` 和 `allowed_extension_slots`。各工具独立使用自己的范围，禁止把合集当作每项权限。Phase 1 无高阶执行授权，槽位返回空。聚合查询必须在 SQL 内带入允许的抽屉与子分类，不能补回跨范围的单文件分享、候选稿或审计数据。成功和拒绝均留痕，关联员工、Token、挂载与命中授权。
+
+`drawer_recent_digest` 按 `file:read` 取已发布内容，`pending_approvals_list` 按 `access:approve_owned`、`governance:approve_access` 和 `governance:approve_content` 分别裁剪。仅开放给完成挂载校验的调用。挂载的 `GET /api/v1/events/stream` 使用 Bearer 和四个同名查询参数，仅向启用实时播报的唯一主播报者发送有权抽屉的变更提示，收到后通过受限简报工具获取内容，不转发员工原始通知。
 
 ---
 

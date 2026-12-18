@@ -303,13 +303,13 @@ class AgentTokenCreatedOut(BaseModel):
 
 class DelegationScopeUpdate(BaseModel):
     scope_key: str
-    is_enabled: bool
+    is_enabled: bool = Field(strict=True)
     constraint_json: dict[str, Any] = Field(default_factory=dict)
-    require_passphrase: bool = False
+    require_passphrase: bool = Field(default=False, strict=True)
 
 
 class DelegationUpdateBatch(BaseModel):
-    confirmed_in_web: bool = True
+    confirmed_in_web: bool = Field(strict=True)
     grants: list[DelegationScopeUpdate]
 
 

@@ -82,3 +82,132 @@ payload_json: { event_id?: string; event_type?: string; summary?: string; urgenc
 }
 export interface NotificationSummary { unread_count: number; pending_approvals_count: number; items: NotificationInboxItem[] }
 export interface NotificationSubscriptionItem { id: string; drawer_id: string | null; keywords_json: string[]; urgency_threshold: string; channels_json: string[]; digest_cron: string | null; is_enabled: boolean }
+
+export type ChannelPlatform = "feishu_group" | "wecom_group" | "feishu_dm" | "weixin_dm" | "email";
+export type RuntimeType = "hermes" | "muse" | "custom" | "self_runtime";
+export type MountScope = "org_group" | "user_personal_hosted" | "user_personal_byo";
+export type StewardScope = "kb:search" | "file:read" | "file:upload_personal" | "file:submit_public" | "access:approve_owned" | "governance:approve_access" | "governance:approve_content";
+export type StewardMode = "group_mode" | "dm_mode" | "personal_hosted_mode";
+export type StewardTool = "drawer_list_accessible" | "kb_federated_search" | "wiki_read_and_cite" | "file_upload_text_or_base64" | "access_request_decide" | "governance_decide_content" | "drawer_recent_digest" | "pending_approvals_list";
+
+export interface AgentPersonaCreate {
+  name: string;
+  owner_scope: "org_shared" | "user_personal";
+  owner_user_id?: string | null;
+  avatar?: string;
+  role_preset?: "default" | "pm" | "developer" | "designer" | "analyst" | "research" | "custom";
+  system_prompt?: string;
+  bound_skill_ids_json?: string[];
+  preferred_model_id?: string | null;
+  default_drawer_ids_json?: string[];
+  allowed_extension_slots_json?: string[];
+}
+
+export interface AgentPersona extends Required<AgentPersonaCreate> {
+  id: string;
+}
+
+export interface StewardMountWrite {
+  name: string;
+  mount_scope: MountScope;
+  runtime_type: RuntimeType;
+  persona_id: string;
+  service_agent_token_id: string;
+  allowed_scopes_json?: StewardScope[];
+  allowed_extension_slots_json?: string[];
+  status?: "active" | "disabled";
+}
+
+export interface StewardMount extends Required<StewardMountWrite> {
+  id: string;
+  last_heartbeat_at: string | null;
+}
+
+export interface ChannelBindingWrite {
+  platform: ChannelPlatform;
+  external_chat_id: string;
+  external_identity_link_id?: string | null;
+  display_name: string;
+  bound_drawer_ids_json?: string[];
+  owner_mode?: "external_steward" | "self_runtime";
+  primary_broadcaster_mount_id?: string | null;
+  responder_mount_ids_json?: string[];
+  max_agent_hops?: number;
+  realtime_broadcast_enabled?: boolean;
+  cron_digest_expr?: string | null;
+  allow_ingest_files?: boolean;
+  enabled?: boolean;
+}
+
+export interface ChannelBinding extends Required<ChannelBindingWrite> {
+  id: string;
+}
+
+export interface ExternalIdentityLink {
+  user_id: string;
+  platform: ChannelPlatform;
+  external_user_id: string;
+  id: string;
+  verified_at: string | null;
+}
+
+export interface StewardExport {
+  mount_id: string;
+  runtime_type: "hermes" | "muse";
+  files: Record<string, string>;
+}
+
+export interface StewardResolveContextIn {
+  platform: ChannelPlatform;
+  external_chat_id: string;
+  sender_external_id: string;
+  target_mount_id: string;
+}
+
+export interface StewardContextOut {
+  mode: StewardMode;
+  drawer_ids: string[];
+  allowed_tools: StewardTool[];
+  tool_drawer_ids: Partial<Record<StewardTool, string[]>>;
+  allowed_extension_slots: string[];
+}
+
+export interface DrawerRecentDigestIn {
+  drawer_id?: string | null;
+  since_hours?: number;
+  include_diff?: boolean;
+}
+
+export interface DigestItem {
+  drawer_id: string;
+  kind: "asset_created" | "asset_version" | "wiki_revision";
+  target_id: string;
+  title: string;
+  version: number;
+  occurred_at: string;
+  diff_summary: string | null;
+  vision_summary: string | null;
+  ocr_summary: string | null;
+  web_url: string;
+}
+
+export interface DrawerRecentDigestOut {
+  items: DigestItem[];
+}
+
+export interface PendingApprovalsIn {
+  drawer_id?: string | null;
+}
+
+export interface PendingApproval {
+  drawer_id: string;
+  kind: "access" | "content" | "wiki";
+  target_id: string;
+  title: string;
+  status: "pending" | "stage1_approved" | "pending_stage1" | "pending_stage2" | "candidate_pending";
+  created_at: string;
+}
+
+export interface PendingApprovalsOut {
+  items: PendingApproval[];
+}
