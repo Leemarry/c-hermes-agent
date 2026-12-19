@@ -673,7 +673,7 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
   <ChatPanel token={token} accessibleDrawers={accessibleDrawers} onGoAssistants={() => setSection("assistants")} />
 </Pane>
 <Pane active={section === "approvals"} mounted={alive("approvals")}>
-  <ApprovalsPanel token={token} eventTick={eventTick} onRefreshAll={() => refreshAll()} />
+  <ApprovalsPanel token={token} eventTick={eventTick} accessibleDrawers={accessibleDrawers} onRefreshAll={() => refreshAll()} />
 </Pane>
 <Pane active={section === "assistants"} mounted={alive("assistants")}>
   <AgentHubPanel

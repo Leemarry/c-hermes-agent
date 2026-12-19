@@ -1,12 +1,12 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import { BookOpen, Check, ClipboardList, FileCheck, History, Inbox, ShieldCheck } from "lucide-react";
+import { BookOpen, Check, ClipboardList, FileCheck, History, Inbox, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Skeleton, Tabs, useBusy, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { accessRoleLabel, governanceModeLabel, statusLabel } from "@/lib/displayLabels";
-import type { AccessRequest, AuditEntry, Department, GovernanceHistoryItem, PendingGovernanceData, User } from "@/lib/types";
+import type { AccessRequest, AuditEntry, Department, Drawer, GovernanceHistoryItem, PendingGovernanceData, User } from "@/lib/types";
 
-interface ApprovalsProps { token: string; eventTick?: number; onRefreshAll: () => Promise<void>; }
+interface ApprovalsProps { token: string; eventTick?: number; accessibleDrawers?: Drawer[]; onRefreshAll: () => Promise<void>; }
 interface OrgAuditProps { token: string; currentUser?: User; users?: User[]; departments?: Department[]; onRefreshAll?: () => Promise<void>; }
 type ApprovalView = "pending" | "history";
 
@@ -20,7 +20,7 @@ const StatusBadge = ({ status }: { status: string }) => (
 const AUTH_MODE_LABEL: Record<string, string> = { web_session: "Web 本人", agent_token: "AI 代理", system_worker: "后台任务", signed_link: "短时链接" };
 const DIFF_CLS = "m2 max-h-32 oa rd s9 p-2 t1 ce3";
 
-export function ApprovalsPanel({ token, eventTick = 0, onRefreshAll }: ApprovalsProps) {
+export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], onRefreshAll }: ApprovalsProps) {
   const toast = useToast();
   const { busy, run } = useBusy("审批操作失败");
   const [view, setView] = useState<ApprovalView>("pending");
@@ -29,6 +29,28 @@ export function ApprovalsPanel({ token, eventTick = 0, onRefreshAll }: Approvals
   const [history, setHistory] = useState<GovernanceHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [promptOpen, setPromptOpen] = useState(false);
+  const configurableDrawers = accessibleDrawers.filter(
+    (d) => d.drawer_type !== "personal" && (d.capabilities.includes("approve_access") || d.capabilities.includes("manage_quota")),
+  );
+  const [promptDrawerId, setPromptDrawerId] = useState("");
+  const [promptDraft, setPromptDraft] = useState("");
+  const activePromptDrawer = configurableDrawers.find((d) => d.id === promptDrawerId) || configurableDrawers[0] || null;
+  useEffect(() => {
+    if (activePromptDrawer) {
+      if (promptDrawerId !== activePromptDrawer.id) setPromptDrawerId(activePromptDrawer.id);
+      setPromptDraft(activePromptDrawer.review_prompt || "");
+    }
+  }, [activePromptDrawer?.id, activePromptDrawer?.review_prompt]);
+  const saveReviewPrompt = (text: string) => {
+    if (!activePromptDrawer) return;
+    return run(`prompt-${activePromptDrawer.id}`, async () => {
+      await api.updateDrawer(token, activePromptDrawer.id, { review_prompt: text.trim() });
+      setPromptDraft(text.trim());
+      toast.success(text.trim() ? "已保存该抽屉的 AI 审阅提示词" : "已恢复默认审阅规则");
+      await onRefreshAll();
+    });
+  };
 
   const load = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -139,9 +161,50 @@ export function ApprovalsPanel({ token, eventTick = 0, onRefreshAll }: Approvals
           </Card>
 
           <Card className="p-6">
-            <h3 className="f ic g2 text-base f7 c9">
-              <FileCheck className="h-5 w-5 ci6" /> 公共大抽屉入库与 Wiki 候选审核 ({governanceTotal})
-            </h3>
+            <div className="f fw ic jb g2">
+              <h3 className="f ic g2 text-base f7 c9">
+                <FileCheck className="h-5 w-5 ci6" /> 公共大抽屉入库与 Wiki 候选审核 ({governanceTotal})
+              </h3>
+              {configurableDrawers.length > 0 && (
+                <Button variant="outline" size="xs" icon={<SlidersHorizontal className="h3 w3" />} onClick={() => setPromptOpen((v) => !v)}>
+                  {promptOpen ? "收起审阅提示词" : "配置 AI 审阅提示词"}
+                </Button>
+              )}
+            </div>
+            {promptOpen && activePromptDrawer && (
+              <div className="m3 r2 b b2 bg-slate-50/70 p-3 v2">
+                <div className="f fw ic jb g2">
+                  <span className="tx f6 c9">动态审阅标准（代码只约束星级、匹配度与格式，判断标准由你写）</span>
+                  <select
+                    aria-label="选择配置审阅提示词的抽屉"
+                    className="r2 b b2 bg-white px-2 py-1 tx c8"
+                    value={activePromptDrawer.id}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setPromptDrawerId(nextId);
+                      setPromptDraft(configurableDrawers.find((d) => d.id === nextId)?.review_prompt || "");
+                    }}
+                  >
+                    {configurableDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </div>
+                <textarea
+                  className="wf r2 b b2 bg-white p-2 tx c8"
+                  rows={3}
+                  maxLength={1200}
+                  value={promptDraft}
+                  onChange={(e) => setPromptDraft(e.target.value)}
+                  placeholder="留空则使用默认规则。示例：重点看是否能补充客户案例、制度规范或品牌可用素材；随手拍/测试图/与业务无关内容给 1-2 星并建议驳回。"
+                />
+                <div className="f fw ic jb g2">
+                  <span className="t1 c5">{activePromptDrawer.review_prompt ? "当前：已使用自定义提示词" : "当前：使用系统默认规则"} · 飞书点「AI 要点」会立即按新规则重评</span>
+                  <div className="f g2">
+                    <Button variant="outline" size="xs" disabled={busy === `prompt-${activePromptDrawer.id}` || !activePromptDrawer.review_prompt} onClick={() => void saveReviewPrompt("")}>恢复默认</Button>
+                    <Button variant="primary" size="xs" loading={busy === `prompt-${activePromptDrawer.id}`} onClick={() => void saveReviewPrompt(promptDraft)}>保存提示词</Button>
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="m4 v3">
               {loading ? (
                 <div className="space-y-2"><Skeleton className="h-16 wf r2" /><Skeleton className="h-16 wf r2" /></div>
@@ -149,17 +212,29 @@ export function ApprovalsPanel({ token, eventTick = 0, onRefreshAll }: Approvals
                 <EmptyState icon={Inbox}>暂无待监管审核的文件投稿或 Wiki 候选改写</EmptyState>
               ) : (
                 <>
-                  {govData.pending_assets.map((a) => (
+                  {govData.pending_assets.map((a) => {
+                    const ra = a.review_assessment;
+                    const starTone = !ra ? "gray" : ra.stars >= 4 ? "green" : ra.stars <= 2 ? "red" : "amber";
+                    return (
                     <div key={a.id} className="f fw ic jb g3 r2 b b2 p-3 tm tc hb3">
                       <div className="min-w-0 flex-1">
                         <div className="f fw ic g2">
                           <span className="f6 c9">《{a.title}》</span>
                           <StatusBadge status={a.publish_status} />
                           <Badge tone="gray">{a.drawer_name}</Badge>
+                          {ra && <Badge tone={starTone}>{ra.stars_text} {ra.recommendation_label}</Badge>}
+                          {ra?.kb_match_label && <Badge tone="blue">匹配：{ra.kb_match_label}</Badge>}
                           <span className="t1 f0 c4">#{a.id.slice(0, 6)}</span>
                         </div>
                         <p className="m1 tx c5">投稿人：{a.creator_name} · 抽屉策略：{governanceModeLabel(a.governance_mode)}</p>
-                        {a.ai_summary && <p className="m1 tr t1 c6">内容摘要：{a.ai_summary}</p>}
+                        {ra ? (
+                          <div className="m1 v1 t1 c6">
+                            {ra.content_brief && <p>内容：{ra.content_brief}</p>}
+                            <p>理由：{ra.reason}{ra.matched_refs?.length ? `（参考现有库：${ra.matched_refs.join("、")}）` : ""} · <span className="c4">{ra.criteria_source === "custom" ? "自定义规则" : "默认规则"}</span></p>
+                          </div>
+                        ) : (
+                          a.ai_summary && <p className="m1 tr t1 c6">内容摘要：{a.ai_summary}</p>
+                        )}
                       </div>
                       {pair(
                         `asset-${a.id}`,
@@ -167,7 +242,8 @@ export function ApprovalsPanel({ token, eventTick = 0, onRefreshAll }: Approvals
                         [a.can_skip_stage1 ? "直接终审发布" : (a.publish_status === "pending_stage1" && a.governance_mode === "two_tier" ? "初审通过" : "批准发布"), "驳回"],
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                   {govData.pending_wiki_revisions.map((w) => (
                     <div key={w.revision_id} className="r2 b border-indigo-200 bg-indigo-50/40 p-3 tx">
                       <div className="f fw ic jb g2">

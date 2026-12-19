@@ -6,7 +6,7 @@ export interface Drawer {
 id: string; name: string; description: string; drawer_type: "personal" | "collab" | "department" | "company_public"; owner_user_id: string; owner_name: string;
 visibility_mode: "hidden" | "discoverable" | "org_open"; join_policy: "private" | "invite_only" | "approval_required" | "auto_join";
 governance_mode: "none" | "single_tier" | "two_tier"; publish_policy: "auto_publish" | "post_audit" | "pre_audit";
-ai_privacy_mode: "cloud_allowed" | "local_only" | "disabled"; auto_compile_wiki: boolean; status: string; acl_version: number;
+ai_privacy_mode: "cloud_allowed" | "local_only" | "disabled"; auto_compile_wiki: boolean; review_prompt?: string; status: string; acl_version: number;
 effective_role: string | null; capabilities: string[]; quota: QuotaSummary; created_at: string;
 }
 export interface DrawerGrant { id: string; subject_type: "user" | "department" | "group"; subject_id: string; subject_label: string; role: string; atomic_overrides: Record<string, boolean>; expires_at: string | null; created_at: string }
@@ -72,8 +72,14 @@ export interface SearchHit {
 hit_type: "wiki_page" | "chunk" | "asset" | "asset_share"; score: number; drawer_id: string; drawer_name: string; collection_id: string | null;
 wiki_page_id: string | null; asset_id: string | null; origin_id: string | null; origin_uploader_name?: string; title: string; excerpt: string; can_download: boolean; has_thumbnail: boolean;
 }
+export interface ReviewAssessment {
+content_brief: string; kb_match_level: "high" | "medium" | "low" | "duplicate" | "irrelevant"; kb_match_label: string;
+matched_refs: string[]; recommendation: "approve" | "review" | "reject"; recommendation_label: string;
+stars: number; stars_text: string; reason: string; criteria_source?: "custom" | "default"; source?: "llm" | "rule_fallback";
+assessed_version?: number; assessed_at?: string;
+}
 export interface PendingGovernanceData {
-pending_assets: Array<{ id: string; drawer_id: string; drawer_name: string; governance_mode: string; title: string; publish_status: string; creator_name: string; can_skip_stage1?: boolean; ai_summary?: string; created_at: string }>;
+pending_assets: Array<{ id: string; drawer_id: string; drawer_name: string; governance_mode: string; title: string; publish_status: string; creator_name: string; can_skip_stage1?: boolean; ai_summary?: string; review_assessment?: ReviewAssessment | null; created_at: string }>;
 pending_wiki_revisions: Array<{ revision_id: string; wiki_page_id: string; drawer_id: string; drawer_name: string; page_title: string; revision_num: number; change_summary: string; diff_patch: string; created_at: string }>;
 }
 export interface GovernanceHistoryItem {

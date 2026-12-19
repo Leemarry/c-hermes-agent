@@ -82,6 +82,7 @@ async def list_pending_governance_items(
             'creator_name': creator_map.get(a.created_by, 'Unknown'),
             'can_skip_stage1': bool(drawer.governance_mode == 'two_tier' and a.publish_status == 'pending_stage1' and is_final),
             'ai_summary': str(meta.get('vision_description') or meta.get('text_summary') or '')[:240],
+            'review_assessment': meta.get('review_assessment') if isinstance(meta.get('review_assessment'), dict) else None,
             'created_at': a.created_at,
         })
     wiki_items = []

@@ -26,21 +26,42 @@ def build_approval_card(card: dict) -> dict | None:
     title = _safe_card_text(card.get('title') or '', 100)
     uploader = _safe_card_text(card.get('uploader_name') or '', 40)
     tags = [_safe_card_text(t, 20) for t in (card.get('tags') or [])[:4] if str(t).strip()]
-    summary = _safe_card_text(card.get('summary') or '', 140)
+    brief = _safe_card_text(card.get('content_brief') or card.get('summary') or '', 100)
+    match_label = _safe_card_text(card.get('kb_match_label') or '', 24)
+    refs = [_safe_card_text(r, 24) for r in (card.get('matched_refs') or [])[:3] if str(r).strip()]
+    stars_val = card.get('stars')
+    stars_int = int(stars_val) if isinstance(stars_val, int) and 1 <= stars_val <= 5 else None
+    stars_str = _safe_card_text(card.get('stars_text') or (('★' * stars_int + '☆' * (5 - stars_int)) if stars_int else ''), 10)
+    rec_label = _safe_card_text(card.get('recommendation_label') or '', 24)
+    reason = _safe_card_text(card.get('reason') or '', 110)
     lines = [
         f'**抽屉**：{drawer_name}',
-        f'**文件**：{title}',
-        f'**投稿人**：{uploader}',
+        f'**文件**：{title}（{uploader}）',
     ]
-    if tags:
+    if brief:
+        lines.append(f'**内容**：{brief}')
+    if match_label:
+        ref_str = f"（参考：{'、'.join(refs)}）" if refs else ''
+        lines.append(f'**与本库匹配**：{match_label}{ref_str}')
+    if stars_str and rec_label:
+        reason_str = f' — {reason}' if reason else ''
+        lines.append(f'**建议**：{stars_str} {rec_label}{reason_str}')
+    elif tags:
         lines.append('**标签**：' + ' '.join(f'#{t}' for t in tags))
-    if summary:
-        lines.append(f'**说明**：{summary}')
+    header_title = f'{stage} #{code}' + (f' · {stars_str}' if stars_str else '')
+    if stars_int is not None and stars_int <= 2:
+        template = 'red'
+    elif '终审' in stage or stars_int == 3:
+        template = 'orange'
+    elif stars_int is not None and stars_int >= 4:
+        template = 'green'
+    else:
+        template = 'wathet'
     return {
         'config': {'wide_screen_mode': True},
         'header': {
-            'template': 'orange' if '终审' in stage else 'wathet',
-            'title': {'tag': 'plain_text', 'content': f'{stage} #{code}'},
+            'template': template,
+            'title': {'tag': 'plain_text', 'content': header_title},
         },
         'elements': [
             {'tag': 'div', 'text': {'tag': 'lark_md', 'content': '\n'.join(lines)}},

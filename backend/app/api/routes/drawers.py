@@ -25,7 +25,7 @@ async def _serialize_drawer(db: AsyncSession, drawer: Drawer, user: User) -> tup
     visible = access.has_access or has_collection_allow or drawer.visibility_mode in ('discoverable', 'org_open')
     if not visible:
         return (None, False)
-    out = DrawerOut(id=drawer.id, name=drawer.name, description=drawer.description, drawer_type=drawer.drawer_type, owner_user_id=drawer.owner_user_id, owner_name=owner.display_name if owner else 'Unknown', visibility_mode=drawer.visibility_mode, join_policy=drawer.join_policy, governance_mode=drawer.governance_mode, publish_policy=drawer.publish_policy, ai_privacy_mode=drawer.ai_privacy_mode, auto_compile_wiki=drawer.auto_compile_wiki, status=drawer.status, acl_version=drawer.acl_version, effective_role=access.effective_role or ('collection_scoped' if has_collection_allow else None), capabilities=sorted(access.capabilities), quota=quota, created_at=drawer.created_at)
+    out = DrawerOut(id=drawer.id, name=drawer.name, description=drawer.description, drawer_type=drawer.drawer_type, owner_user_id=drawer.owner_user_id, owner_name=owner.display_name if owner else 'Unknown', visibility_mode=drawer.visibility_mode, join_policy=drawer.join_policy, governance_mode=drawer.governance_mode, publish_policy=drawer.publish_policy, ai_privacy_mode=drawer.ai_privacy_mode, auto_compile_wiki=drawer.auto_compile_wiki, review_prompt=str((drawer.wiki_schema_json or {}).get('review_prompt') or ''), status=drawer.status, acl_version=drawer.acl_version, effective_role=access.effective_role or ('collection_scoped' if has_collection_allow else None), capabilities=sorted(access.capabilities), quota=quota, created_at=drawer.created_at)
     return (out, access.has_access or has_collection_allow)
 
 @router.get('', response_model=dict)
@@ -87,7 +87,7 @@ async def list_drawers(principal: AuthPrincipal=Depends(get_current_principal), 
             continue
         pool = pools_map[d.quota_pool_id]
         quota = QuotaSummary(pool_id=pool.id, pool_type=pool.pool_type, quota_limit_bytes=pool.quota_limit_bytes, allocated_to_children_bytes=pool.allocated_to_children_bytes, used_bytes=pool.used_bytes, available_bytes=available_pool_bytes(pool))
-        out = DrawerOut(id=d.id, name=d.name, description=d.description, drawer_type=d.drawer_type, owner_user_id=d.owner_user_id, owner_name=owners_map.get(d.owner_user_id, 'Unknown'), visibility_mode=d.visibility_mode, join_policy=d.join_policy, governance_mode=d.governance_mode, publish_policy=d.publish_policy, ai_privacy_mode=d.ai_privacy_mode, auto_compile_wiki=d.auto_compile_wiki, status=d.status, acl_version=d.acl_version, effective_role=eff_role or ('collection_scoped' if has_col_allow else None), capabilities=sorted(caps), quota=quota, created_at=d.created_at)
+        out = DrawerOut(id=d.id, name=d.name, description=d.description, drawer_type=d.drawer_type, owner_user_id=d.owner_user_id, owner_name=owners_map.get(d.owner_user_id, 'Unknown'), visibility_mode=d.visibility_mode, join_policy=d.join_policy, governance_mode=d.governance_mode, publish_policy=d.publish_policy, ai_privacy_mode=d.ai_privacy_mode, auto_compile_wiki=d.auto_compile_wiki, review_prompt=str((d.wiki_schema_json or {}).get('review_prompt') or ''), status=d.status, acl_version=d.acl_version, effective_role=eff_role or ('collection_scoped' if has_col_allow else None), capabilities=sorted(caps), quota=quota, created_at=d.created_at)
         if is_member:
             accessible.append(out)
         else:
@@ -142,12 +142,23 @@ async def update_drawer(drawer_id: uuid.UUID, body: DrawerUpdate, principal: Aut
     if drawer is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='抽屉不存在')
     access = await resolve_drawer_access(db, principal.user, drawer)
-    if not access.allows('manage_quota') and drawer.owner_user_id != principal.user.id:
+    fields_set = body.model_fields_set
+    can_manage = access.allows('manage_quota') or drawer.owner_user_id == principal.user.id
+    can_edit_review_prompt_only = access.allows('approve_access') and bool(fields_set) and fields_set <= {'review_prompt'}
+    if not can_manage and not can_edit_review_prompt_only:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='无权修改该抽屉策略')
     for field_name in ('name', 'description', 'visibility_mode', 'join_policy', 'governance_mode', 'publish_policy', 'ai_privacy_mode', 'auto_compile_wiki'):
         val = getattr(body, field_name)
         if val is not None:
             setattr(drawer, field_name, val)
+    if 'review_prompt' in fields_set:
+        schema_json = dict(drawer.wiki_schema_json or {})
+        cleaned_prompt = (body.review_prompt or '').strip()[:1200]
+        if cleaned_prompt:
+            schema_json['review_prompt'] = cleaned_prompt
+        else:
+            schema_json.pop('review_prompt', None)
+        drawer.wiki_schema_json = schema_json
     if body.resize_quota_mb is not None and drawer.drawer_type == 'collab':
         await resize_collab_sub_pool(db, sub_pool_id=drawer.quota_pool_id, new_limit_bytes=body.resize_quota_mb * 1024 * 1024)
     drawer.acl_version += 1

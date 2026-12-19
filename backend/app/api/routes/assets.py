@@ -165,7 +165,7 @@ async def upload_new_version(asset_id: uuid.UUID, file: UploadFile=File(...), co
     if drawer.publish_policy == 'pre_audit' or node.publish_status in ('rejected', 'retracted'):
         node.publish_status = 'pending_stage1'
         meta = dict(node.extracted_metadata_json or {})
-        for k in ('review', 'pending_notified_version', 'published_notified_version', 'vision_description', 'ocr_text', 'text_summary'):
+        for k in ('review', 'review_assessment', 'pending_notified_version', 'published_notified_version', 'vision_description', 'ocr_text', 'text_summary'):
             meta.pop(k, None)
         node.extracted_metadata_json = meta
         await db.execute(delete(DocumentChunk).where(DocumentChunk.tenant_id == node.tenant_id, DocumentChunk.asset_id == node.id))

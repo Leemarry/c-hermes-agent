@@ -52,6 +52,7 @@ class DrawerUpdate(BaseModel):
     name: str | None = None; description: str | None = None; visibility_mode: str | None = None; join_policy: str | None = None
     governance_mode: str | None = None; publish_policy: str | None = None; ai_privacy_mode: str | None = None
     auto_compile_wiki: bool | None = None; resize_quota_mb: int | None = Field(default=None, ge=10)
+    review_prompt: str | None = Field(default=None, max_length=1200)
 
 class DrawerGrantUpsert(BaseModel):
     subject_type: str = 'user'; subject_id: uuid.UUID; role: str = 'viewer_download'
@@ -63,7 +64,7 @@ class DrawerGrantOut(BaseModel):
 
 class DrawerOut(BaseModel):
     id: uuid.UUID; name: str; description: str; drawer_type: str; owner_user_id: uuid.UUID; owner_name: str; visibility_mode: str
-    join_policy: str; governance_mode: str; publish_policy: str; ai_privacy_mode: str; auto_compile_wiki: bool = False; status: str
+    join_policy: str; governance_mode: str; publish_policy: str; ai_privacy_mode: str; auto_compile_wiki: bool = False; review_prompt: str = ''; status: str
     acl_version: int; effective_role: str | None; capabilities: list[str]; quota: QuotaSummary; created_at: datetime
 
 class CollectionCreate(BaseModel):

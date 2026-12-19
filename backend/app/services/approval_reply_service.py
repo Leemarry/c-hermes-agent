@@ -9,13 +9,13 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.asset import AssetNode, AssetVersion
+from app.models.asset import AssetNode, AssetVersion, Collection
 from app.models.drawer import Drawer
 from app.models.org import User
-from app.services.ai_client import call_text_llm
 from app.services.governance_service import PENDING_STATUSES, approval_short_code, decide_asset_locked, status_zh
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
 from app.services.pipeline_service import clean_review_summary, extract_text_from_blob
+from app.services.review_assessment_service import assess_submission_value
 from app.services.signed_link_service import make_signed_asset_path, make_signed_asset_url
 from app.services.steward_service import StewardAccess
 from app.services.storage_service import read_object_bytes
@@ -223,6 +223,8 @@ async def try_handle_approval_reply(
         })
 
     if action == '3':
+        meta = asset.extracted_metadata_json or {}
+        assessment = meta.get('review_assessment') if isinstance(meta.get('review_assessment'), dict) else None
         lines = [
             f'【待审详情 #{code}】',
             f'抽屉：{drawer.name}',
@@ -231,8 +233,13 @@ async def try_handle_approval_reply(
         ]
         if asset.tags_json:
             lines.append('标签：' + ' '.join(f'#{t}' for t in asset.tags_json[:5]))
-        if ai_summary:
-            lines.append(ai_summary[:480])
+        if assessment:
+            lines.append(f"内容：{assessment.get('content_brief') or ''}")
+            lines.append(f"与本库匹配：{assessment.get('kb_match_label') or ''}")
+            if assessment.get('stars_text'):
+                lines.append(f"建议：{assessment['stars_text']} {assessment.get('recommendation_label') or ''} — {assessment.get('reason') or ''}")
+        elif ai_summary and not asset.mime_type.startswith('image/'):
+            lines.append(ai_summary[:320])
         if doc_text:
             lines.append(f'正文预览（前 2000 字）：\n{doc_text[:1800]}')
         if preview_url:
@@ -250,23 +257,41 @@ async def try_handle_approval_reply(
             'status': 'ok',
         }
 
-    # action == '4': AI full-content review summary
+    # action == '4': KB-grounded value assessment using dynamic drawer review prompt
+    col_name = ''
+    if asset.collection_id:
+        col = await db.scalar(select(Collection).where(Collection.id == asset.collection_id))
+        col_name = col.name if col else ''
     source_text = '\n\n'.join([p for p in [ai_summary, doc_text[:6000]] if p]).strip()
     if not source_text:
         source_text = f'文件名：{asset.title}，类型：{asset.mime_type}，暂无可提取正文。'
-    summary = await call_text_llm(
+    assessment = await assess_submission_value(
         db,
-        ai_privacy_mode=drawer.ai_privacy_mode,
-        system_prompt='你是企业资料审核助手。请用 3 条极简要点总结待审文件的核心用途、关键内容和潜在风险/敏感点（不要描写画面衣着细节，不要替管理员拍板），总字数不超过 160 字。',
-        user_prompt=f'抽屉：{drawer.name}\n文件：{asset.title}\n上传人：{uploader.display_name if uploader else "员工"}\n标签：{", ".join(asset.tags_json or [])}\n\n内容：\n{source_text}',
-        max_tokens=360,
+        drawer=drawer,
+        asset=asset,
+        version=version,
+        extracted_text=source_text,
+        collection_name=col_name,
     )
-    body = clean_review_summary(summary, max_len=600) if summary else f'当前未配置文本模型或抽屉限制了 AI 调用，以下为原文摘录：\n{source_text[:800]}'
+    await db.commit()
+    refs = assessment.get('matched_refs') or []
+    rule_label = '管理员自定义规则' if assessment.get('criteria_source') == 'custom' else '默认规则'
+    lines = [
+        f'【入库价值评估 #{code}】《{asset.title}》',
+        f"内容：{assessment.get('content_brief') or '暂无'}",
+        f"与本库匹配：{assessment.get('kb_match_label') or '未知'}" + (f"（参考：{'、'.join(refs)}）" if refs else ''),
+        f"建议星级：{assessment.get('stars_text') or ''} {assessment.get('recommendation_label') or ''}",
+        f"评估理由：{assessment.get('reason') or ''}",
+        f'评估依据：{rule_label}',
+    ]
+    if preview_url:
+        lines.append(f'10 分钟内有效预览链接：{preview_url}')
+    lines.append(f'\n快捷回复：1 {code} 通过｜2 {code} 原因 驳回')
     return {
-        'content': f'【审核要点 #{code}】《{asset.title}》\n{body}\n\n快捷回复：1 {code}｜2 {code} 原因',
+        'content': '\n'.join(lines),
         'citations': [],
         'tool_calls': [{'tool': 'approval_ai_summary', 'asset_id': str(asset.id)}],
         'grant_ids': list(steward_access.grant_ids.values()),
-        'model_label': 'AI 审阅摘要',
+        'model_label': 'AI 价值评估',
         'status': 'ok',
     }

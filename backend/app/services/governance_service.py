@@ -17,6 +17,7 @@ from app.models.wiki_and_ai import DocumentChunk, WikiPage, WikiRevision
 from app.services.audit_service import record_audit
 from app.services.event_service import publish_event, resolve_drawer_approver_ids, resolve_related_recipients
 from app.services.permission_service import AuthPrincipal, require_agent_delegation, resolve_drawer_access
+from app.services.review_assessment_service import build_approval_card_payload
 from app.services.search_service import collection_acl_clause, compute_user_acl_filters
 from app.services.wiki_service import decide_wiki_candidate
 
@@ -255,30 +256,33 @@ async def decide_asset_locked(
         if stage2_targets:
             short_code = approval_short_code(asset.id)
             tags = [str(t) for t in (asset.tags_json or []) if str(t).strip()][:4]
-            card_summary = (
+            fallback_summary = (
                 f'图片素材（{meta.get("dimensions") or asset.mime_type}），已通过初审等待终审。'
                 if asset.mime_type.startswith('image/')
                 else f'已由「{principal.user.display_name}」初审通过，等待终审。'
             )
+            summary_text, approval_card = build_approval_card_payload(
+                stage_label='待终审',
+                short_code=short_code,
+                drawer_label=drawer.name,
+                title=asset.title,
+                version_num=asset.current_version_num,
+                uploader_name=f'初审：{principal.user.display_name}',
+                tags=tags,
+                assessment=meta.get('review_assessment') if isinstance(meta.get('review_assessment'), dict) else None,
+                fallback_summary=fallback_summary,
+            )
             await publish_event(
                 db,
                 event_type='governance.candidate_pending',
-                summary=f'【待终审 #{short_code}】{drawer.name}：《{asset.title}》v{asset.current_version_num}\n{card_summary}\n快捷回复：1 {short_code} 通过｜2 {short_code} 理由 驳回｜3 {short_code} 看缩略图短链｜4 {short_code} AI要点',
+                summary=summary_text,
                 recipient_user_ids=stage2_targets,
                 drawer_id=drawer.id,
                 context={
                     'asset_id': str(asset.id),
                     'short_code': short_code,
                     'stage': 'stage2',
-                    'approval_card': {
-                        'stage_label': '待终审',
-                        'short_code': short_code,
-                        'drawer_name': drawer.name,
-                        'title': f'《{asset.title}》v{asset.current_version_num}',
-                        'uploader_name': f'初审：{principal.user.display_name}',
-                        'tags': tags,
-                        'summary': card_summary,
-                    },
+                    'approval_card': approval_card,
                 },
                 urgency='high',
             )

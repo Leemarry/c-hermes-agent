@@ -23,6 +23,7 @@ from app.models.wiki_and_ai import DocumentChunk, WikiCitation
 from app.services.ai_client import call_embedding, call_text_llm, call_vision_vlm; from app.services.audit_service import record_audit
 from app.services.event_service import get_redis_client, publish_event, resolve_drawer_approver_ids, resolve_related_recipients
 from app.services.permission_service import resolve_collection_access; from app.services.storage_service import read_object_bytes
+from app.services.review_assessment_service import assess_submission_value, build_approval_card_payload
 from app.services.wiki_service import compile_wiki_for_asset; INGEST_QUEUE_KEY = 'drawer:ingest_queue'
 VALID_KINDS = {'general', 'gallery', 'customer', 'worklog'}
 
@@ -308,29 +309,40 @@ async def process_asset_ingest(db: AsyncSession, *, asset_id: uuid.UUID, version
             uploader_name = uploader.display_name if uploader else '员工'
             stage_label = '待初审' if asset.publish_status == 'pending_stage1' else '待终审'
             tags = [str(t) for t in (asset.tags_json or []) if str(t).strip()][:4]
-            if asset.mime_type.startswith('image/'):
-                card_summary = f'图片素材（{meta.get("dimensions") or asset.mime_type}），点「看缩略图」查看原图。'
-            else:
-                card_summary = clean_review_summary(str(meta.get('text_summary') or ''), max_len=64) or '点击「看详情 / AI 摘要」查阅内容。'
-            tag_line = ('\n标签：' + ' '.join(f'#{t}' for t in tags)) if tags else ''
+            assessment = await assess_submission_value(
+                db,
+                drawer=drawer,
+                asset=asset,
+                version=version,
+                extracted_text=extracted_text,
+                collection_name=col_label,
+            )
+            fallback_summary = (
+                f'图片素材（{meta.get("dimensions") or asset.mime_type}），点「看缩略图 / 短链」查看原图。'
+                if asset.mime_type.startswith('image/')
+                else (clean_review_summary(str(meta.get('text_summary') or ''), max_len=64) or '点击「看缩略图 / 短链」或「AI 要点」查阅内容。')
+            )
+            summary_text, approval_card = build_approval_card_payload(
+                stage_label=stage_label,
+                short_code=short_code,
+                drawer_label=f'{drawer.name} / {col_label}',
+                title=asset.title,
+                version_num=version.version_num,
+                uploader_name=uploader_name,
+                tags=tags,
+                assessment=assessment,
+                fallback_summary=fallback_summary,
+            )
             await publish_event(
                 db,
                 event_type='governance.candidate_pending',
-                summary=f'【{stage_label} #{short_code}】{drawer.name} / {col_label}\n文件：《{asset.title}》v{version.version_num}｜投稿人：{uploader_name}{tag_line}\n{card_summary}\n快捷回复：1 {short_code} 通过｜2 {short_code} 理由 驳回｜3 {short_code} 看缩略图短链｜4 {short_code} AI要点',
+                summary=summary_text,
                 recipient_user_ids=approvers,
                 drawer_id=drawer.id,
                 context={
                     'asset_id': str(asset.id),
                     'short_code': short_code,
-                    'approval_card': {
-                        'stage_label': stage_label,
-                        'short_code': short_code,
-                        'drawer_name': f'{drawer.name} / {col_label}',
-                        'title': f'《{asset.title}》v{version.version_num}',
-                        'uploader_name': uploader_name,
-                        'tags': tags,
-                        'summary': card_summary,
-                    },
+                    'approval_card': approval_card,
                     'wiki_revision_id': str(wiki_rev.id) if wiki_rev else None,
                 },
                 suggested_actions=[{'action': 'approve', 'mcp_tool': 'governance_decide_content', 'required_scope': 'governance:approve_content'}, {'action': 'reject', 'mcp_tool': 'governance_decide_content', 'required_scope': 'governance:approve_content'}],

@@ -241,12 +241,24 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
             'title': '《demo.png》v1',
             'uploader_name': '张三',
             'tags': ['图库'],
-            'summary': '图片 <script> @all',
+            'content_brief': '无关测试图 <script> @all',
+            'kb_match_label': '主题无关',
+            'matched_refs': ['客户签约手册'],
+            'stars': 1,
+            'stars_text': '★☆☆☆☆',
+            'recommendation_label': '建议驳回',
+            'reason': '与当前知识库无关联',
         })
-        self.assertEqual(card['header']['title']['content'], '待初审 #fe4fd2')
+        self.assertEqual(card['header']['title']['content'], '待初审 #fe4fd2 · ★☆☆☆☆')
+        self.assertEqual(card['header']['template'], 'red')
+        md = card['elements'][0]['text']['content']
+        self.assertIn('**与本库匹配**：主题无关（参考：客户签约手册）', md)
+        self.assertIn('**建议**：★☆☆☆☆ 建议驳回', md)
         actions = card['elements'][1]['actions']
         self.assertEqual([a['value']['cmd'] for a in actions], ['approve', 'reject', 'preview', 'summary'])
         self.assertNotIn('<script>', json.dumps(card, ensure_ascii=False))
+        good_card = fs.build_approval_card({'short_code': 'a1b2c3', 'stars': 5, 'stars_text': '★★★★★', 'recommendation_label': '建议通过'})
+        self.assertEqual(good_card['header']['template'], 'green')
         ready = await self.post('verify', app_id='cli_1', app_secret='hidden')
         await self.post('confirm', session_id=ready['session_id'])
         with patch.object(fs, 'send_interactive_card', new=AsyncMock(return_value=True)) as card_mock:
