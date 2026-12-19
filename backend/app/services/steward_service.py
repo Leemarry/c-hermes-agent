@@ -247,6 +247,7 @@ async def resolve_steward_context(
         Drawer.tenant_id == tenant_id,
         Drawer.id.in_(allowed),
         Drawer.status == "active",
+        Drawer.ai_privacy_mode != "disabled",
     )
     public_types = ("company_public", "department")
     if group:

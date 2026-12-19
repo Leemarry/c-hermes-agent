@@ -1,7 +1,9 @@
 """Phase 1 wire contracts. Persist UUID arrays with model_dump(mode="json")."""
 
+import re
 from datetime import datetime
 from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import (
@@ -323,3 +325,156 @@ class PendingApproval(Contract):
 
 class PendingApprovalsOut(Contract):
     items: list[PendingApproval]
+
+
+MAX_RUNTIME_BODY_BYTES = 4_000_000
+MAX_RUNTIME_MESSAGES = 64
+MAX_RUNTIME_TOOLS = 32
+MAX_RUNTIME_TEXT_CHARS = 120_000
+MAX_RUNTIME_TOOL_ARGUMENT_CHARS = 120_000
+MAX_RUNTIME_IMAGE_URL_CHARS = 2_000_000
+MAX_RUNTIME_TOTAL_CHARS = 3_000_000
+MAX_RUNTIME_CONTENT_PARTS = 16
+
+
+class RuntimeImageUrl(Contract):
+    url: str = Field(min_length=1, max_length=MAX_RUNTIME_IMAGE_URL_CHARS)
+    detail: Literal["auto", "low", "high"] | None = None
+
+    @field_validator("url")
+    @classmethod
+    def _check_url(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("图片地址不合法")
+        if text[:5].lower() == "data:":
+            header, sep, payload = text.partition(",")
+            lowered = header.lower()
+            if not sep or not lowered.startswith("data:image/") or ";base64" not in lowered:
+                raise ValueError("图片地址不合法")
+            mime = lowered[5:].split(";", 1)[0]
+            if mime not in {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"}:
+                raise ValueError("图片地址不合法")
+            compact = "".join(payload.split())
+            if not compact or len(compact) % 4 == 1 or not re.fullmatch(
+                r"[A-Za-z0-9+/]+={0,2}", compact
+            ):
+                raise ValueError("图片地址不合法")
+            return text
+        parts = urlsplit(text)
+        if (
+            parts.scheme != "https"
+            or not parts.hostname
+            or parts.username is not None
+            or parts.password is not None
+            or parts.query
+            or parts.fragment
+        ):
+            raise ValueError("图片地址不合法")
+        return text
+
+
+class RuntimeTextPart(Contract):
+    type: Literal["text"]
+    text: str = Field(max_length=MAX_RUNTIME_TEXT_CHARS)
+
+
+class RuntimeImagePart(Contract):
+    type: Literal["image_url"]
+    image_url: RuntimeImageUrl
+
+    @field_validator("image_url", mode="before")
+    @classmethod
+    def _wrap_url(cls, value):
+        if isinstance(value, str):
+            return {"url": value}
+        return value
+
+
+RuntimeContentPart = Annotated[
+    RuntimeTextPart | RuntimeImagePart, Field(discriminator="type")
+]
+
+
+class RuntimeFunctionCall(Contract):
+    name: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    arguments: str = Field(default="{}", max_length=MAX_RUNTIME_TOOL_ARGUMENT_CHARS)
+
+
+class RuntimeToolCall(Contract):
+    id: str = Field(min_length=1, max_length=128)
+    type: Literal["function"]
+    function: RuntimeFunctionCall
+
+
+class RuntimeMessage(Contract):
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str | list[RuntimeContentPart] | None = None
+    tool_calls: list[RuntimeToolCall] | None = Field(default=None, max_length=MAX_RUNTIME_TOOLS)
+    tool_call_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @field_validator("content")
+    @classmethod
+    def _check_content(cls, value):
+        if isinstance(value, str):
+            if len(value) > MAX_RUNTIME_TEXT_CHARS:
+                raise ValueError("消息内容过长")
+        elif isinstance(value, list):
+            if not value or len(value) > MAX_RUNTIME_CONTENT_PARTS:
+                raise ValueError("消息内容不合法")
+        return value
+
+    @model_validator(mode="after")
+    def _check_role(self) -> Self:
+        if self.role in ("system", "user", "assistant", "tool"):
+            if self.tool_calls is not None and len(self.tool_calls) == 0:
+                raise ValueError("工具调用列表不能为空")
+        if self.role == "system":
+            if not isinstance(self.content, str) or self.tool_calls or self.tool_call_id:
+                raise ValueError("system 消息格式不合法")
+        elif self.role == "user":
+            if self.content is None or self.tool_calls or self.tool_call_id:
+                raise ValueError("user 消息格式不合法")
+        elif self.role == "assistant":
+            if self.tool_call_id or (self.content is not None and not isinstance(self.content, str)):
+                raise ValueError("assistant 消息格式不合法")
+            if self.content is None and not self.tool_calls:
+                raise ValueError("assistant 消息缺少内容或工具调用")
+        else:
+            if not isinstance(self.content, str) or not self.tool_call_id or self.tool_calls:
+                raise ValueError("tool 消息格式不合法")
+        return self
+
+
+class RuntimeToolFunction(Contract):
+    name: str = Field(
+        min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$"
+    )
+    description: str | None = Field(default=None, max_length=4096)
+    parameters: dict | None = None
+    strict: bool | None = None
+
+
+class RuntimeTool(Contract):
+    type: Literal["function"]
+    function: RuntimeToolFunction
+
+
+class RuntimeChatRequest(Contract):
+    context: StewardResolveContextIn
+    messages: list[RuntimeMessage] = Field(min_length=1, max_length=MAX_RUNTIME_MESSAGES)
+    tools: list[RuntimeTool] | None = Field(default=None, max_length=MAX_RUNTIME_TOOLS)
+
+
+class RuntimeAssistantMessage(Contract):
+    role: Literal["assistant"] = "assistant"
+    content: str = ""
+    tool_calls: list[RuntimeToolCall] | None = None
+
+
+class RuntimeAssistantChoice(Contract):
+    message: RuntimeAssistantMessage
+
+
+class RuntimeChatResponse(Contract):
+    choices: list[RuntimeAssistantChoice]

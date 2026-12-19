@@ -21,6 +21,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 RESTRICTED_MOUNT_ENDPOINTS = {
     "mcp_streamable_http_endpoint",
+    "stewards_runtime_chat",
     "stream_user_events",
     "claim_delivery",
     "report_delivery",
@@ -226,6 +227,36 @@ async def get_stream_principal(
             detail="SSE 仅支持通过 Authorization: Bearer 请求头认证",
         )
     principal = await _resolve_principal(request, creds.credentials, creds, db)
+    with tenant_scope(principal.tenant_id):
+        yield principal
+
+
+async def get_mount_principal(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> AsyncIterator[AuthPrincipal]:
+    """The runtime model proxy accepts only a mounted Agent Token in a Bearer header."""
+    if "token" in request.query_params:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="运行时接口仅支持通过 Authorization: Bearer 请求头认证，禁止在 URL 查询参数中传递凭证",
+        )
+    if not creds or not creds.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="运行时接口仅支持挂载专用 Bearer 凭证",
+        )
+    principal = await _resolve_principal(request, creds.credentials, creds, db)
+    if (
+        principal.auth_mode not in ("agent_api", "agent_mcp")
+        or principal.agent_token is None
+        or principal.mount_id is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="运行时接口仅允许已分配的挂载专用 Agent Token 使用",
+        )
     with tenant_scope(principal.tenant_id):
         yield principal
 

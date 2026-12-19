@@ -53,6 +53,7 @@ async def _probe_openai_endpoint(
     api_key: str,
     model_id: str,
     capability_slot: str,
+    api_protocol: str = "openai_chat",
 ) -> tuple[str, str]:
     base = base_url.rstrip("/")
     headers = {"Content-Type": "application/json"}
@@ -67,6 +68,16 @@ async def _probe_openai_endpoint(
                     f"{base}/embeddings",
                     headers=headers,
                     json={"model": model_id, "input": "ping"},
+                )
+            elif api_protocol == "openai_responses":
+                resp = await client.post(
+                    f"{base}/responses",
+                    headers=headers,
+                    json={
+                        "model": model_id,
+                        "input": "ping",
+                        "max_output_tokens": 5,
+                    },
                 )
             else:
                 resp = await client.post(
@@ -122,6 +133,7 @@ async def test_connection_inline(
         api_key=body.api_key,
         model_id=body.model_id,
         capability_slot=body.capability_slot,
+        api_protocol=body.api_protocol,
     )
     return {"status": status_str, "message": msg}
 
@@ -274,6 +286,7 @@ async def test_saved_provider(
         api_key=plain_key,
         model_id=row.model_id,
         capability_slot=row.capability_slot,
+        api_protocol=row.api_protocol,
     )
     row.last_test_status = status_str
     row.last_test_message = redact_text(msg)

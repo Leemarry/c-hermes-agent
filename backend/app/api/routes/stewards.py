@@ -10,7 +10,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_principal, require_web_session
+from app.api.deps import get_current_principal, get_mount_principal, require_web_session
 from app.core.config import get_settings
 from app.core.security import encrypt_secret
 from app.core.tenant import get_current_tenant_id
@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.schemas.steward import (
     GROUP_PLATFORMS,
+    MAX_RUNTIME_BODY_BYTES,
     AgentPersonaCreate,
     AgentPersonaOut,
     AgentPersonaUpdate,
@@ -35,12 +36,22 @@ from app.schemas.steward import (
     FeishuResult,
     PersonalPersonaCreate,
     PersonalPersonaUpdate,
+    RuntimeChatRequest,
     StewardExport,
     StewardMountOut,
     StewardMountWrite,
 )
 from app.services.audit_service import record_audit
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
+from app.services.steward_runtime_service import (
+    RuntimeModelUnavailable,
+    RuntimeUpstreamError,
+    RuntimeUpstreamTimeout,
+    call_runtime_model,
+    resolve_runtime_model,
+    validate_runtime_request,
+)
+from app.services.steward_service import resolve_steward_context, touch_mount
 
 router = APIRouter(prefix="/stewards", tags=["Steward Mounts"])
 
@@ -1099,6 +1110,100 @@ async def disable_binding(
         ip_address=principal.ip_address,
     )
     await db.commit()
+
+
+@router.post("/runtime/chat")
+async def stewards_runtime_chat(
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    principal: AuthPrincipal = Depends(get_mount_principal),
+):
+    """Limited model proxy for the current mount; keys never leave the hub."""
+    response.headers["Cache-Control"] = "no-store"
+    actor_id = principal.user.id
+    token_id = principal.agent_token.id
+    tenant_id = principal.tenant_id
+    auth_mode = principal.auth_mode
+    ip = principal.ip_address
+    mount_id = principal.mount_id
+
+    async def record_result(result: str, model_id: str | None = None) -> None:
+        await record_audit(
+            db,
+            action="steward.runtime_chat",
+            target_type="steward_mount",
+            target_id=mount_id,
+            tenant_id=tenant_id,
+            actor_user_id=actor_id,
+            agent_token_id=token_id,
+            auth_mode=auth_mode,
+            result=result,
+            detail_json={"model_id": model_id} if model_id else {},
+            ip_address=ip,
+        )
+
+    async def fail(exc: HTTPException, result: str, model_id: str | None = None) -> None:
+        await db.rollback()
+        await record_result(result, model_id)
+        await db.commit()
+        raise exc
+
+    content_length = request.headers.get("content-length")
+    if (
+        content_length
+        and content_length.isdigit()
+        and int(content_length) > MAX_RUNTIME_BODY_BYTES
+    ):
+        await fail(HTTPException(422, "运行时请求格式不合法"), "invalid_request")
+    raw = await request.body()
+    if not raw or len(raw) > MAX_RUNTIME_BODY_BYTES:
+        await fail(HTTPException(422, "运行时请求格式不合法"), "invalid_request")
+    try:
+        body = RuntimeChatRequest.model_validate_json(raw)
+    except (ValueError, TypeError):
+        await fail(HTTPException(422, "运行时请求格式不合法"), "invalid_request")
+
+    try:
+        access = await resolve_steward_context(db, principal, body.context)
+    except HTTPException as exc:
+        await fail(exc, "denied_delegation")
+    try:
+        exposed_names = validate_runtime_request(body, access)
+    except HTTPException as exc:
+        result = "denied_delegation" if exc.status_code == 403 else "invalid_request"
+        await fail(exc, result)
+    try:
+        mount = await db.scalar(
+            select(StewardMount)
+            .where(
+                StewardMount.tenant_id == tenant_id,
+                StewardMount.id == mount_id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if mount is None:
+            raise HTTPException(403, "挂载、通道身份或 Web 授权不允许本次操作")
+        model = await resolve_runtime_model(db, mount)
+    except HTTPException as exc:
+        await fail(exc, "denied_delegation")
+    except RuntimeModelUnavailable:
+        await fail(HTTPException(503, "当前挂载暂无可用模型"), "no_model")
+
+    try:
+        reply = await call_runtime_model(model, body, access, exposed_names)
+    except RuntimeUpstreamTimeout:
+        await fail(HTTPException(504, "模型服务响应超时"), "timeout", model.model_id)
+    except RuntimeUpstreamError:
+        await fail(HTTPException(502, "模型服务暂时不可用"), "upstream_error", model.model_id)
+
+    await touch_mount(db, mount_id)
+    await record_result("success", model.model_id)
+    await db.commit()
+    message: dict = {"role": "assistant", "content": reply.content}
+    if reply.tool_calls:
+        message["tool_calls"] = reply.tool_calls
+    return {"choices": [{"message": message}]}
 
 
 def _yaml_scalar(value: str) -> str:
