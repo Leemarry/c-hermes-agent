@@ -1,0 +1,276 @@
+"use client";
+import React, { useCallback, useEffect, useState } from "react";
+import { Bell, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
+import { Badge, Button, Card, EmptyState, Field, Input, Select, Skeleton, cn, useToast } from "@/components/ui";
+import { api } from "@/lib/api";
+import type { Drawer, NotificationSubscriptionItem } from "@/lib/types";
+import {
+  createDefaultSubscriptionDraft,
+  createNotificationSubscription,
+  loadNotificationPreferences,
+  removeNotificationSubscription,
+  subscriptionChannelsLabel,
+  subscriptionCronLabel,
+  subscriptionKeywordsLabel,
+  subscriptionScopeLabel,
+  type SubscriptionDraft,
+} from "./notificationCenterLogic";
+
+export interface NotificationPreferencesPanelProps {
+  subscriptions: NotificationSubscriptionItem[];
+  drawers: Drawer[];
+  loading: boolean;
+  error: string | null;
+  busy: string | null;
+  forbidden?: boolean;
+  draft: SubscriptionDraft;
+  onDraftChange: (next: SubscriptionDraft) => void;
+  onSubmit: () => void;
+  onRefresh: () => void;
+  onDelete: (id: string) => void;
+}
+
+export function NotificationPreferencesPanel({
+  subscriptions,
+  drawers,
+  loading,
+  error,
+  busy,
+  forbidden = false,
+  draft,
+  onDraftChange,
+  onSubmit,
+  onRefresh,
+  onDelete,
+}: NotificationPreferencesPanelProps) {
+  const denied = Boolean(forbidden);
+  const disabled = loading || busy !== null || denied;
+  return (
+    <Card className="p-5" aria-busy={loading || undefined}>
+      <div className="f fw is jb gap-4">
+        <div>
+          <h3 className="f ic g2 f6 c9">
+            <Bell className="hx wx cb" /> 我的通知订阅与定时简报
+          </h3>
+          <p className="m1 tx c5">
+            按抽屉范围与关键字订阅动态，并可设置五段 Cron 定时简报；简报在后台按 ACL 实时重算，只汇总您有权查看的内容。通知端点与订阅仅允许本人在 Web 工作台管理，AI Agent 凭证无权修改。
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          icon={<RefreshCw className={cn("hy wy", loading && "animate-spin")} />}
+          onClick={onRefresh}
+          disabled={loading || busy !== null}
+        >
+          刷新
+        </Button>
+      </div>
+
+      {error && (
+        <div role="alert" className="m3 f fw ic jb g2 r2 b border-red-200 y2 tm text-red-700">
+          <span className="f ic g2">
+            <ShieldAlert className="h3 w3" />
+            <span>
+              {denied
+                ? `权限不足：${error}（通知订阅仅允许本人在 Web 工作台会话配置，AI Agent 凭证无权管理。）`
+                : error}
+            </span>
+          </span>
+          <Button variant="outline" size="xs" icon={<RefreshCw className="hy wy" />} onClick={onRefresh}>
+            重试
+          </Button>
+        </div>
+      )}
+
+      <form
+        className="m3 gd gc gap-3 sm:grid-cols-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSubmit();
+        }}
+      >
+        <Field label="订阅范围">
+          <Select
+            aria-label="订阅范围"
+            value={draft.drawerId}
+            disabled={disabled}
+            onChange={(event) => onDraftChange({ ...draft, drawerId: event.target.value })}
+            className="ui-input-sm"
+          >
+            <option value="">全部我有权访问的抽屉</option>
+            {drawers.map((drawer) => (
+              <option key={drawer.id} value={drawer.id}>
+                {drawer.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="定时简报 Cron（可选）">
+          <Input
+            aria-label="定时简报 Cron"
+            value={draft.digestCron}
+            onChange={(event) => onDraftChange({ ...draft, digestCron: event.target.value })}
+            disabled={disabled}
+            placeholder="例如 0 9 * * 1-5（留空则仅手动/实时）"
+            maxLength={64}
+            className="ui-input-sm"
+          />
+        </Field>
+        <Field label="关注关键字（可选，用逗号分隔）" className="sm:col-span-2">
+          <Input
+            aria-label="关注关键字"
+            value={draft.keywordsText}
+            onChange={(event) => onDraftChange({ ...draft, keywordsText: event.target.value })}
+            disabled={disabled}
+            placeholder="例如：合同, 报价, 制度（留空表示不限关键字，最多 20 个）"
+            className="ui-input-sm"
+          />
+        </Field>
+        <div className="f fw ic jb gap-3 sm:col-span-2">
+          <p className="tx c5">
+            Cron 为五段格式（分 时 日 月 周，上海时间 UTC+8，如 <code className="fm">0 9 * * 1-5</code>）；当前通过站内 SSE 与已绑定通道送达。
+          </p>
+          <Button
+            type="submit"
+            variant="dark"
+            size="md"
+            loading={busy === "create"}
+            disabled={disabled}
+            title={denied ? "当前登录会话无权管理通知订阅，请使用员工本人登录工作台" : undefined}
+          >
+            {busy === "create" ? "保存中…" : "保存订阅"}
+          </Button>
+        </div>
+      </form>
+
+      <div className="m3">
+        {loading && subscriptions.length === 0 ? (
+          <div className="v2">
+            <Skeleton className="h-12 wf r2" />
+            <Skeleton className="h-12 wf r2" />
+          </div>
+        ) : subscriptions.length === 0 ? (
+          error ? null : (
+            <EmptyState icon={Bell}>
+              <p className="tm">尚未配置个人通知订阅；可在上方选择抽屉范围、关键字与定时 Cron 创建。</p>
+            </EmptyState>
+          )
+        ) : (
+          <div className="space-y-2">
+            {subscriptions.map((sub) => (
+              <div key={sub.id} className="f fw ic jb g2 r2 b b2 p-3">
+                <div className="min-w-0">
+                  <div className="f fw ic g2">
+                    <span className="tm fm c9">{subscriptionScopeLabel(sub)}</span>
+                    <Badge tone="blue">{subscriptionKeywordsLabel(sub.keywords_json)}</Badge>
+                    <Badge tone={sub.digest_cron ? "indigo" : "gray"}>{subscriptionCronLabel(sub.digest_cron)}</Badge>
+                  </div>
+                  <p className="m1 tx c5">
+                    推送通道：{subscriptionChannelsLabel(sub.channels_json)} · 状态：{sub.is_enabled ? "启用中" : "已停用"}
+                  </p>
+                </div>
+                <Button
+                  variant="danger-outline"
+                  size="xs"
+                  icon={<Trash2 className="hy wy" />}
+                  loading={busy === `del-${sub.id}`}
+                  disabled={busy !== null || denied}
+                  onClick={() => onDelete(sub.id)}
+                >
+                  删除
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+export function NotificationPreferencesCard({ token }: { token: string }) {
+  const toast = useToast();
+  const [subscriptions, setSubscriptions] = useState<NotificationSubscriptionItem[]>([]);
+  const [drawers, setDrawers] = useState<Drawer[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [draft, setDraft] = useState<SubscriptionDraft>(createDefaultSubscriptionDraft);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const outcome = await loadNotificationPreferences(api, token);
+    if (outcome.ok) {
+      setSubscriptions(outcome.subscriptions);
+      setDrawers(outcome.drawers);
+      setForbidden(false);
+      setError(null);
+    } else {
+      setError(outcome.error);
+      setForbidden(outcome.forbidden);
+      if (outcome.forbidden) {
+        setSubscriptions([]);
+        setDrawers([]);
+      }
+    }
+    setLoading(false);
+  }, [token]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const handleSubmit = async () => {
+    if (busy || forbidden) return;
+    setBusy("create");
+    const outcome = await createNotificationSubscription(api, token, draft);
+    if (outcome.ok) {
+      toast.success("通知订阅已保存");
+      setError(null);
+      setForbidden(false);
+      setDraft(createDefaultSubscriptionDraft());
+      await refresh();
+    } else {
+      setError(outcome.error);
+      if (outcome.forbidden) setForbidden(true);
+      toast.error(outcome.error || "保存通知订阅失败");
+    }
+    setBusy(null);
+  };
+
+  const handleDelete = async (id: string) => {
+    if (busy || forbidden) return;
+    setBusy(`del-${id}`);
+    const outcome = await removeNotificationSubscription(api, token, id);
+    if (outcome.ok) {
+      toast.success("已删除通知订阅");
+      setError(null);
+      setForbidden(false);
+      await refresh();
+    } else {
+      setError(outcome.error);
+      if (outcome.forbidden) setForbidden(true);
+      toast.error(outcome.error || "删除通知订阅失败");
+    }
+    setBusy(null);
+  };
+
+  return (
+    <NotificationPreferencesPanel
+      subscriptions={subscriptions}
+      drawers={drawers}
+      loading={loading}
+      error={error}
+      busy={busy}
+      forbidden={forbidden}
+      draft={draft}
+      onDraftChange={setDraft}
+      onSubmit={() => void handleSubmit()}
+      onRefresh={() => void refresh()}
+      onDelete={(id) => void handleDelete(id)}
+    />
+  );
+}

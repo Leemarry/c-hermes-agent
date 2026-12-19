@@ -1,8 +1,10 @@
 import asyncio
+import ipaddress
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
@@ -12,19 +14,162 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_principal, require_web_session
 from app.db.session import get_db
-from app.models.asset import AssetNode
+from app.models.asset import AssetNode, Collection
 from app.models.audit import EventDelivery, NotificationSubscription, UserNotificationEndpoint
 from app.models.drawer import AccessRequest, Drawer
 from app.models.steward import StewardMount
-from app.models.wiki_and_ai import AgentToken, WikiRevision
+from app.models.wiki_and_ai import AgentToken, WikiPage, WikiRevision
 from app.schemas.steward import StewardResolveContextIn
 from app.services.audit_service import record_audit
+from app.services.digest_service import build_user_digest, validate_cron
 from app.services.event_service import get_redis_client, publish_event
-from app.services.permission_service import AuthPrincipal, resolve_drawer_access
-from app.services.search_service import compute_user_acl_filters
+from app.services.permission_service import (
+    AuthPrincipal,
+    resolve_collection_access,
+    resolve_drawer_access,
+)
+from app.services.search_service import collection_acl_clause, compute_user_acl_filters
 from app.services.steward_service import denied, resolve_steward_context, steward_event, touch_mount
 
 router = APIRouter(tags=["Events & Notifications"])
+
+ENDPOINT_TYPES = {"webhook", "feishu_bot", "email"}
+SUBSCRIPTION_CHANNELS = {"sse", "webhook", "feishu_bot", "email"}
+SENSITIVE_CONFIG_KEYS = {
+    "secret",
+    "password",
+    "token",
+    "api_key",
+    "authorization",
+    "access_token",
+    "webhook_secret",
+}
+
+
+def _mask_url(raw: str) -> str:
+    try:
+        parts = urlsplit(raw)
+        if parts.scheme and parts.netloc:
+            return f"{parts.scheme}://{parts.netloc}/***"
+    except ValueError:
+        pass
+    return "***"
+
+
+def _redact_endpoint_config(cfg: dict[str, Any] | None) -> dict[str, Any]:
+    redacted: dict[str, Any] = {}
+    for key, value in (cfg or {}).items():
+        lower = str(key).lower()
+        if lower in SENSITIVE_CONFIG_KEYS or any(
+            word in lower
+            for word in (
+                "secret",
+                "password",
+                "token",
+                "apikey",
+                "api_key",
+                "authorization",
+                "credential",
+                "private_key",
+            )
+        ):
+            redacted[key] = "***"
+        elif lower in {"url", "webhook_url"} and isinstance(value, str):
+            redacted[key] = _mask_url(value)
+        else:
+            redacted[key] = value
+    return redacted
+
+
+def _validate_https_url(raw: Any, field_name: str) -> str:
+    if not isinstance(raw, str) or not raw.strip() or len(raw.strip()) > 2048:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{field_name} 必须为合法的 HTTPS 地址")
+    url = raw.strip()
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{field_name} 仅支持不含内嵌凭证的 HTTPS 地址",
+        )
+    host = parts.hostname.rstrip(".").lower()
+    if host in {"localhost", "localhost.localdomain"} or host.endswith(".localhost"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{field_name} 不允许指向本机或内网地址")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+    ):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{field_name} 不允许指向本机或内网地址")
+    return url
+
+
+def _validate_endpoint_config(channel_type: str, cfg: dict[str, Any]) -> None:
+    if channel_type == "webhook":
+        _validate_https_url(cfg.get("url"), "Webhook URL")
+    elif channel_type == "feishu_bot":
+        _validate_https_url(cfg.get("webhook_url"), "飞书机器人 Webhook")
+    elif channel_type == "email":
+        smtp_host = cfg.get("smtp_host")
+        to_email = cfg.get("to_email")
+        if not isinstance(smtp_host, str) or not smtp_host.strip() or "://" in smtp_host or any(ch.isspace() for ch in smtp_host):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="smtp_host 必须为合法的主机名")
+        if not isinstance(to_email, str) or "@" not in to_email or any(ch.isspace() for ch in to_email):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="to_email 必须为合法的接收邮箱")
+        port = cfg.get("smtp_port", 587)
+        if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="smtp_port 必须为 1-65535 的端口号")
+
+
+def _normalize_keywords(raw: list[str]) -> list[str]:
+    normalized: list[str] = []
+    for item in raw or []:
+        if not isinstance(item, str):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="keywords_json 只能包含字符串")
+        word = item.strip()
+        if not word:
+            continue
+        if len(word) > 64:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="单个订阅关键字不能超过 64 个字符")
+        if word not in normalized:
+            normalized.append(word)
+    if len(normalized) > 20:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="订阅关键字最多 20 个")
+    return normalized
+
+
+async def _validate_subscription_scope(
+    db: AsyncSession, principal: AuthPrincipal, body: "SubscriptionCreate"
+) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    drawer_id = body.drawer_id
+    collection_id = body.collection_id
+    if collection_id is not None:
+        collection = await db.get(Collection, collection_id)
+        if collection is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标分类不存在或无权订阅")
+        if drawer_id is not None and collection.drawer_id != drawer_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="分类不属于所选抽屉")
+        drawer_id = collection.drawer_id
+    if drawer_id is not None:
+        drawer = await db.get(Drawer, drawer_id)
+        if drawer is None or drawer.status != "active":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标抽屉不存在或无权订阅")
+        access = await resolve_drawer_access(db, principal.user, drawer)
+        if not (access.allows("view_meta") and access.allows("preview")):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标抽屉不存在或无权订阅")
+        if collection_id is not None:
+            collection_access = await resolve_collection_access(
+                db, principal.user, drawer, collection_id
+            )
+            if not (collection_access.allows("view_meta") and collection_access.allows("preview")):
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标分类不存在或无权订阅")
+    return drawer_id, collection_id
 
 
 class EndpointCreate(BaseModel):
@@ -143,7 +288,7 @@ async def stream_user_events(
 
 @router.get("/notifications/endpoints")
 async def list_endpoints(
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(require_web_session),
     db: AsyncSession = Depends(get_db),
 ):
     rows = (
@@ -153,7 +298,7 @@ async def list_endpoints(
         {
             "id": str(r.id),
             "channel_type": r.channel_type,
-            "target_config_json": r.target_config_json,
+            "target_config_json": _redact_endpoint_config(r.target_config_json),
             "is_enabled": r.is_enabled,
         }
         for r in rows
@@ -166,8 +311,9 @@ async def create_endpoint(
     principal: AuthPrincipal = Depends(require_web_session),
     db: AsyncSession = Depends(get_db),
 ):
-    if body.channel_type not in ("webhook", "feishu_bot", "email"):
+    if body.channel_type not in ENDPOINT_TYPES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="通道类型仅支持 webhook / feishu_bot / email")
+    _validate_endpoint_config(body.channel_type, body.target_config_json)
     ep = UserNotificationEndpoint(
         user_id=principal.user.id,
         channel_type=body.channel_type,
@@ -201,16 +347,23 @@ async def delete_endpoint(
 
 @router.get("/notifications/subscriptions")
 async def list_subscriptions(
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(require_web_session),
     db: AsyncSession = Depends(get_db),
 ):
     rows = (
         await db.execute(select(NotificationSubscription).where(NotificationSubscription.user_id == principal.user.id))
     ).scalars().all()
+    drawer_ids = {r.drawer_id for r in rows if r.drawer_id is not None}
+    drawer_names: dict[uuid.UUID, str] = {}
+    if drawer_ids:
+        drawer_rows = (await db.execute(select(Drawer.id, Drawer.name).where(Drawer.id.in_(drawer_ids)))).all()
+        drawer_names = {did: name for did, name in drawer_rows}
     return [
         {
             "id": str(r.id),
             "drawer_id": str(r.drawer_id) if r.drawer_id else None,
+            "drawer_name": drawer_names.get(r.drawer_id) if r.drawer_id else None,
+            "collection_id": str(r.collection_id) if r.collection_id else None,
             "keywords_json": r.keywords_json,
             "urgency_threshold": r.urgency_threshold,
             "channels_json": r.channels_json,
@@ -224,17 +377,31 @@ async def list_subscriptions(
 @router.post("/notifications/subscriptions", status_code=status.HTTP_201_CREATED)
 async def create_subscription(
     body: SubscriptionCreate,
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(require_web_session),
     db: AsyncSession = Depends(get_db),
 ):
+    drawer_id, collection_id = await _validate_subscription_scope(db, principal, body)
+    keywords = _normalize_keywords(body.keywords_json)
+    if body.urgency_threshold not in {"normal", "high", "critical"}:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="urgency_threshold 仅支持 normal / high / critical")
+    if not body.channels_json:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="channels_json 不能为空")
+    if any(channel not in SUBSCRIPTION_CHANNELS for channel in body.channels_json):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="channels_json 仅支持 sse / webhook / feishu_bot / email")
+    digest_cron = (body.digest_cron or "").strip() or None
+    if digest_cron is not None and (len(digest_cron) > 64 or not validate_cron(digest_cron)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="digest_cron 须为合法的五段 Cron 表达式（分 时 日 月 周）",
+        )
     sub = NotificationSubscription(
         user_id=principal.user.id,
-        drawer_id=body.drawer_id,
-        collection_id=body.collection_id,
-        keywords_json=body.keywords_json,
+        drawer_id=drawer_id,
+        collection_id=collection_id,
+        keywords_json=keywords,
         urgency_threshold=body.urgency_threshold,
-        channels_json=body.channels_json,
-        digest_cron=body.digest_cron,
+        channels_json=list(dict.fromkeys(body.channels_json)),
+        digest_cron=digest_cron,
         is_enabled=True,
     )
     db.add(sub)
@@ -245,7 +412,7 @@ async def create_subscription(
 @router.delete("/notifications/subscriptions/{subscription_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_subscription(
     subscription_id: uuid.UUID,
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(require_web_session),
     db: AsyncSession = Depends(get_db),
 ):
     sub = (
@@ -303,10 +470,21 @@ async def get_notification_summary(
         )
     ).scalars().all()
     pending_wiki_count = 0
-    if principal.user.global_role in ("super_admin", "sub_admin"):
-        pending_wiki_count = (
-            await db.execute(select(func.count(WikiRevision.id)).where(WikiRevision.status == "candidate_pending"))
-        ).scalar_one()
+    acl_map = await compute_user_acl_filters(db, principal.user)
+    approvable_drawer_ids = [did for did, f in acl_map.items() if f.can_approve]
+    if approvable_drawer_ids:
+        pending_wiki_count = int(
+            await db.scalar(
+                select(func.count(WikiRevision.id))
+                .join(WikiPage, WikiPage.id == WikiRevision.wiki_page_id)
+                .where(
+                    WikiPage.drawer_id.in_(approvable_drawer_ids),
+                    collection_acl_clause(WikiPage, acl_map),
+                    WikiRevision.status == "candidate_pending",
+                )
+            )
+            or 0
+        )
 
     needed_drawer_ids = {r.drawer_id for r in pending_reqs} | {a.drawer_id for a in pending_assets}
     drawers_map: dict[uuid.UUID, Drawer] = {}
@@ -396,36 +574,22 @@ async def list_my_deliveries(
 
 @router.post("/notifications/digest/run")
 async def run_proactive_digest_for_me(
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(require_web_session),
     db: AsyncSession = Depends(get_db),
 ):
-    """Generate and push a proactive 24h digest across all drawers the user can access."""
-    acl_map = await compute_user_acl_filters(db, principal.user)
-    since = datetime.now(timezone.utc) - timedelta(hours=24)
-    recent_lines: list[str] = []
-    for d_id, f in acl_map.items():
-        assets = (
-            await db.execute(
-                select(AssetNode)
-                .where(AssetNode.drawer_id == d_id, AssetNode.updated_at >= since, AssetNode.is_deleted.is_(False))
-                .order_by(AssetNode.updated_at.desc())
-                .limit(5)
-            )
-        ).scalars().all()
-        for a in assets:
-            recent_lines.append(f"• [{f.drawer.name}] 《{a.title}》 (v{a.current_version_num})")
-
-    summary = (
-        "今日抽屉动态简报：\n" + "\n".join(recent_lines)
-        if recent_lines
-        else "今日您有权查看的抽屉暂无新增变动。"
-    )
+    """Generate and push a proactive 24h digest across all ACL-accessible drawers."""
+    digest = await build_user_digest(db, principal.user, [(None, None)], since_hours=24)
+    summary = digest["summary"]
     evt_id = await publish_event(
         db,
         event_type="digest.periodic",
         summary=summary,
         recipient_user_ids=[principal.user.id],
-        context={"count": len(recent_lines)},
+        context={
+            "count": digest["count"],
+            "pending_approvals_count": digest["pending_approvals_count"],
+            "scheduled": False,
+        },
         urgency="high",
     )
     await db.commit()

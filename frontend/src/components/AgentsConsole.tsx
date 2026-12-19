@@ -5,6 +5,8 @@ import { Badge, Button, Card, Input, Modal, Select, Skeleton, cn, copyToClipboar
 import { api } from "@/lib/api";
 import type { AgentScope, AgentTokenInfo, AuditEntry, EventDeliveryItem, NotificationEndpoint } from "@/lib/types";
 import { IdentityLinkCard } from "@/components/IdentityLinkCard";
+import { NotificationPreferencesCard } from "@/components/NotificationPreferencesCard";
+import { deliveryStatusLabel, deliveryStatusTone, endpointSummary } from "@/components/notificationCenterLogic";
 interface Props {
 token: string;
 }
@@ -192,6 +194,7 @@ onClick={() => void handleCopy("token", mintedToken)}
 )}
 </Card>
 <IdentityLinkCard token={token} />
+<NotificationPreferencesCard token={token} />
 <div className="gd gc gap-5 lg:grid-cols-3">
 <div className="space-y-4">
 <Card className="p-4">
@@ -353,7 +356,7 @@ className="m1 hx wx tt active:scale-90"
 </>
 ) : (
 <>
-<Input value={epUrl} onChange={(e) => setEpUrl(e.target.value)} disabled={endpointBusy} placeholder="输入 Webhook URL" className={cn(EP_INPUT, "sm:col-span-2")} required />
+<Input value={epUrl} onChange={(e) => setEpUrl(e.target.value)} disabled={endpointBusy} placeholder="输入 HTTPS Webhook URL（公网地址）" className={cn(EP_INPUT, "sm:col-span-2")} required />
 {epType === "webhook" && (
 <Input value={epSecret} onChange={(e) => setEpSecret(e.target.value)} disabled={endpointBusy} placeholder="可选 HMAC 密钥" className={EP_INPUT} />
 )}
@@ -365,9 +368,7 @@ className="m1 hx wx tt active:scale-90"
 <div className="ui-fade-in space-y-1.5 tx">
 {endpoints.map((ep) => (
 <div key={ep.id} className="f ic jb g2 r2 s50 p3 y2 tc hover:bg-slate-100/70">
-<span className="min-w-0 tr">
-<b className="uppercase">{ep.channel_type}</b> · {JSON.stringify(ep.target_config_json)}
-</span>
+<span className="min-w-0 tr">{endpointSummary(ep)}</span>
 <Button
 variant="ghost" size="xs" className="s0 text-red-500 hover:bg-red-50 hover:text-red-700"
 loading={busy === `del-ep-${ep.id}`} onClick={() => void handleDeleteEndpoint(ep.id)}
@@ -395,7 +396,7 @@ deliveries.slice(0, 15).map((d) => (
 <span className="rd s1 p1 y1 f0 t1">{d.channel}</span>
 <span className="ml-2 fm c8">{String(d.payload_json?.summary || d.event_type)}</span>
 </div>
-<span className="s0 text-emerald-700">{d.delivery_status}</span>
+<Badge tone={deliveryStatusTone(d.delivery_status)} className="s0 t1">{deliveryStatusLabel(d.delivery_status)}</Badge>
 </div>
 ))
 )}

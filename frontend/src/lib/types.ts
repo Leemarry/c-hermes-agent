@@ -74,6 +74,7 @@ export interface PendingGovernanceData {
 pending_assets: Array<{ id: string; drawer_id: string; drawer_name: string; governance_mode: string; title: string; publish_status: string; creator_name: string; created_at: string }>;
 pending_wiki_revisions: Array<{ revision_id: string; wiki_page_id: string; drawer_id: string; drawer_name: string; page_title: string; revision_num: number; change_summary: string; diff_patch: string; created_at: string }>;
 }
+export type NotificationDeliveryStatus = "pending" | "queued" | "delivered" | "failed" | "skipped";
 export interface NotificationEndpoint { id: string; channel_type: "webhook" | "feishu_bot" | "email"; target_config_json: Record<string, unknown>; is_enabled: boolean }
 export interface EventDeliveryItem { id: string; event_id: string; event_type: string; channel: string; delivery_status: string; payload_json: Record<string, unknown>; created_at: string }
 export interface NotificationInboxItem {
@@ -81,7 +82,15 @@ id: string; event_id: string; event_type: string; is_read: boolean; created_at: 
 payload_json: { event_id?: string; event_type?: string; summary?: string; urgency?: string; drawer_id?: string | null; context?: Record<string, unknown>; occurred_at?: string };
 }
 export interface NotificationSummary { unread_count: number; pending_approvals_count: number; items: NotificationInboxItem[] }
-export interface NotificationSubscriptionItem { id: string; drawer_id: string | null; keywords_json: string[]; urgency_threshold: string; channels_json: string[]; digest_cron: string | null; is_enabled: boolean }
+export interface NotificationSubscriptionItem { id: string; drawer_id: string | null; drawer_name?: string | null; collection_id?: string | null; keywords_json: string[]; urgency_threshold: string; channels_json: string[]; digest_cron: string | null; is_enabled: boolean }
+export interface NotificationSubscriptionCreate {
+  drawer_id?: string | null;
+  collection_id?: string | null;
+  keywords_json?: string[];
+  urgency_threshold?: "normal" | "high" | "critical";
+  channels_json?: Array<"sse" | "webhook" | "feishu_bot" | "email">;
+  digest_cron?: string | null;
+}
 
 export type ChannelPlatform = "feishu_group" | "wecom_group" | "feishu_dm" | "weixin_dm" | "email";
 export type RuntimeType = "hermes" | "muse" | "custom" | "self_runtime";

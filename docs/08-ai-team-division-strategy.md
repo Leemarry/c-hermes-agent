@@ -327,3 +327,37 @@ node --test frontend/src/components/__tests__/StewardCenter.test.mjs
 - 后端：`ruff check app tests` + 全量 `pytest`（独立临时 PostgreSQL/Redis，不触碰 TDengine 与其他租户容器）：验证预设/自定义角色 CRUD 与启停/软删除、非超管 403、Agent Token 写 403、跨用户个人角色 404 隔离、`GET /personas/authorized` 仅返回活跃已授权角色、挂载 Token 仅见自身角色且停用/删除后 403、停用或删除后 MCP 上下文/导出/投递立即 403、审计动作与 `web_session` 署名、审计 append-only。
 - 前端：`node --test frontend/src/components/__tests__/*.test.mjs`、`npx tsc --noEmit`、`npm run build`。
 - 不接真实外部通道、不发任何真实消息、不改 TDengine。
+
+## 11. Phase 4 补强包：通知安全脱敏、订阅校验与自动定时简报（契约冻结，2026-12-19）
+
+> 范围：补齐 docs/03/04 已承诺但尚未闭环的「个人通知偏好 + 周期简报自动触发」，同时修复通知端点的凭证回显与订阅越权风险。不新增数据表与外部依赖，不连接真实外部通道，不改 `docs/07` 与 `compose.yaml`。
+
+### 11.1 安全与权限红线
+
+- 通知端点与订阅均为**本人 Web 会话专属**配置：`GET/POST/DELETE /notifications/endpoints`、`GET/POST/DELETE /notifications/subscriptions`、`POST /notifications/digest/run` 仅接受 `auth_mode='web_session'`；Agent Token 与挂载 Token 一律 403（Fail-Closed）。`/notifications/summary`、`/notifications/read`、`/notifications/deliveries` 维持既有主体读取本人数据能力用于 SSE/Agent 待办，不暴露端点配置。
+- `GET /notifications/endpoints` 永不回显明文密钥：`target_config_json` 中的 `secret`/`password`/`token` 等敏感键统一替换为 `"***"`；`url`/`webhook_url` 仅保留 `scheme://host/***`。创建端点校验：`webhook`/`feishu_bot` 必须为 `https` 且主机不得为 loopback/私网/链路本地 IP 或 `localhost`；`email` 需合法 `smtp_host` 与 `to_email`。
+- 创建订阅必须实时校验抽屉/分类访问权（当前主体无法访问 → 404，不泄露存在性），防止订阅他人私有抽屉；`keywords_json` 去空去重、最多 20 个且每个 ≤64 字符；`channels_json` 仅允许 `sse|webhook|feishu_bot|email`；`digest_cron` 为空或合法五段 Cron（分 时 日 月 周，支持 `*`、列表、区间、步长），否则 400。
+- 简报内容一律在 SQL 层带 ACL 与分类拒绝规则生成：`compute_user_acl_filters` + `collection_acl_clause(AssetNode, acl_map)`；仅包含 `published` 或本人上传的未发布文件，绝不包含他人待审/驳回内容与无权子分类。待办审批计数严格限定在当前主体可审批抽屉内（含 Wiki 候选修订）。
+
+### 11.2 后端契约
+
+- `GET /notifications/subscriptions` 在既有字段外新增只读 `drawer_name`（可为 null）；`POST /notifications/subscriptions` 沿用既有路径与字段。
+- 新增服务 `app/services/digest_service.py`：
+  - `validate_cron(expr)` / `cron_due(expr, now)`：上海时间（UTC+8）五段 Cron 解析与匹配；
+  - `build_user_digest(db, user, scopes, since_hours=24)`：按订阅范围（`(drawer_id|None, collection_id|None)` 列表，`None` 表示全部有权抽屉）聚合近 24 小时已发布/本人文件与可审批待办数，返回 `{summary, count, pending_approvals_count, accessible_scopes}`；
+  - `run_due_digests(db, now=None, redis_client=None)`：worker 每分钟调用；查询启用且 `digest_cron` 命中的活跃用户订阅，按用户合并范围并实时重算 ACL；若该用户无任何可见抽屉则跳过；用 Redis `SET NX EX` 键 `drawer:digest_scheduled:{user_id}:{YYYYMMDDHHMM}`（上海时间）+ 当分钟已有 `digest.periodic` 投递记录双重防重；通过 `publish_event` 走既有 SSE/外部通道队列发送 `digest.periodic`，返回本轮成功生成条数。
+- `worker.py` 在消费队列的同一事件循环内每分钟至多触发一次 `run_due_digests`；单次异常不得中断队列消费。
+- `POST /notifications/digest/run` 复用 `build_user_digest` 的 ACL/分类拒绝/发布态过滤，保留原有的全量可访问范围与 `digest.periodic` 事件输出。
+
+### 11.3 前端白盒界面（Qoder CN）
+
+1. `frontend/src/lib/types.ts`：`NotificationSubscriptionItem` 增加可选 `drawer_name`；新增 `NotificationSubscriptionCreate` 与 `NotificationDeliveryStatus` 等只读类型；`frontend/src/lib/api.ts` 的 `createSubscription` 接受完整订阅请求体。
+2. 新增 `notificationCenterLogic.ts`：Cron 五段校验、关键字规范化、订阅草稿校验、订阅范围/端点摘要/投递状态中文展示等纯函数。
+3. 新增 `NotificationPreferencesCard.tsx` 并接入「AI 授权与推送台」：列出本人订阅（抽屉名、关键字、定时 Cron、立即删除），支持新建订阅（抽屉范围、关键字、Cron），具备加载/空/失败/无权限重试状态；`AgentsConsole` 端点列表改为展示脱敏后的中文摘要（不再 `JSON.stringify` 原始配置），投递状态中文化。
+4. 新增 `Phase4Notifications.test.mjs`：覆盖 Cron 校验、关键字规范化、草稿校验、端点摘要不含密钥、回调/组件渲染及 API 路径。
+
+### 11.4 验收门禁
+
+- 后端：`ruff check app tests` + 全量 `pytest`（独立临时 PostgreSQL/Redis，不改 TDengine）；新增测试覆盖端点脱敏与仅 Web 会话、端点 URL 校验、订阅 ACL/字段校验、Cron 匹配、到期简报 ACL 与发布态过滤、同分钟防重、待办计数范围。
+- 前端：`node --test frontend/src/components/__tests__/*.test.mjs`、`npx tsc --noEmit`、`npm run build`。
+- 部署：重建 `api`、`worker`、`web` 镜像并验证健康检查、页面可达与接口脱敏；不发送真实外部消息。

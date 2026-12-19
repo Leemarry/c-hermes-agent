@@ -2,12 +2,14 @@ import asyncio
 import json
 import logging
 import uuid
+from datetime import datetime, timezone
 
 from redis.asyncio import Redis
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from app.core.config import get_settings
 from app.db.session import AsyncSessionLocal
+from app.services.digest_service import run_due_digests
 from app.services.event_service import NOTIFY_QUEUE_KEY, process_notification_delivery
 from app.services.pipeline_service import INGEST_QUEUE_KEY, process_asset_ingest
 
@@ -20,8 +22,21 @@ async def run_worker_loop() -> None:
     settings = get_settings()
     redis_conn = Redis.from_url(settings.redis_url, decode_responses=True, socket_timeout=15.0)
     try:
+        last_digest_slot: str | None = None
         while True:
             try:
+                now = datetime.now(timezone.utc)
+                slot = now.strftime("%Y%m%d%H%M")
+                if slot != last_digest_slot:
+                    last_digest_slot = slot
+                    try:
+                        async with AsyncSessionLocal() as db:
+                            sent = await run_due_digests(db, now=now, redis_client=redis_conn)
+                        if sent:
+                            logger.info("Dispatched %d scheduled digest(s) for slot %s", sent, slot)
+                    except Exception as exc:
+                        logger.exception("Scheduled digest tick failed: %s", exc)
+
                 # Prioritize real-time external notification queue before ingest jobs
                 item = await redis_conn.blpop([NOTIFY_QUEUE_KEY, INGEST_QUEUE_KEY], timeout=2)
                 if not item:

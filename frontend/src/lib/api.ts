@@ -1,6 +1,6 @@
 import type {
 AccessRequest, AgentScope, AgentTokenInfo, AiModelProvider, Asset, AuditEntry, Collection, Department, Drawer, DrawerGrant,
-EventDeliveryItem, LineageInfo, NotificationEndpoint, NotificationSubscriptionItem, NotificationSummary,
+EventDeliveryItem, LineageInfo, NotificationEndpoint, NotificationSubscriptionCreate, NotificationSubscriptionItem, NotificationSummary,
 PendingGovernanceData, PromoteCheckResult, SearchHit, User, UserGroup, WikiPageDetail, WikiPageSummary,
 AgentPersona, AgentPersonaCreate, AgentPersonaUpdate, ChannelBinding, ChannelBindingWrite, ChannelDeliveryLog, ChannelRuntimeStatus,
 ExternalIdentityLink, FeishuCommand, FeishuOAuthComplete, FeishuOAuthStart, FeishuResult, StewardExport,
@@ -112,7 +112,7 @@ listDeliveries: (t: string) => get<EventDeliveryItem[]>(t, "/notifications/deliv
 getNotificationSummary: (t: string, limit = 30) => get<NotificationSummary>(t, `/notifications/summary?limit=${limit}`),
 markNotificationsRead: (t: string, payload: { event_ids?: string[]; mark_all?: boolean }) => post<{ updated: number }>(t, "/notifications/read", payload),
 listSubscriptions: (t: string) => get<NotificationSubscriptionItem[]>(t, "/notifications/subscriptions"),
-createSubscription: (t: string, payload: { drawer_id?: string | null; keywords_json?: string[] }) => post<{ id: string }>(t, "/notifications/subscriptions", payload),
+createSubscription: (t: string, payload: NotificationSubscriptionCreate) => post<{ id: string }>(t, "/notifications/subscriptions", payload),
 deleteSubscription: (t: string, id: string) => del<void>(t, `/notifications/subscriptions/${id}`),
 eventStreamUrl: (t: string) => `${API_BASE}/events/stream?token=${enc(t)}`,
 runDigest: (t: string) => post<{ event_id: string; summary: string }>(t, "/notifications/digest/run"),
