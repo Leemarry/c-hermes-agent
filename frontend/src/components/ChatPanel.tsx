@@ -244,7 +244,7 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
         ) : (
           <div className="space-y-1.5">
             {agents.map((agent) => {
-              const preset = rolePreset(agent.persona?.role_preset);
+              const preset = rolePreset(agent.persona?.role_preset || "default");
               const active = agent.mount_id === selectedId;
               return (
                 <button
