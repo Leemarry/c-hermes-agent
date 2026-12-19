@@ -16,7 +16,7 @@ import { TenantOrgPanel } from "@/components/TenantOrgPanel";
 import { Badge, Button, CloseButton, Field, Input, Modal, PageHeader, Select, Skeleton, Spinner, StatTile, Tabs, Textarea, cn, useToast, type IconType } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
 import { eventTypeLabel, roleLabel } from "@/lib/displayLabels";
-import type { Department, Drawer, NotificationInboxItem, NotificationSummary, User, UserGroup } from "@/lib/types";
+import type { Department, Drawer, FeishuChat, NotificationInboxItem, NotificationSummary, User, UserGroup } from "@/lib/types";
 type NavSection = "workbench" | "chat" | "approvals" | "assistants" | "admin";
 type WorkbenchTab = "drawer" | "search";
 type AdminTab = "tenant_org" | "models" | "channels" | "audit";
@@ -71,6 +71,7 @@ const [loggingIn, setLoggingIn] = useState<string | null>(null);
 const [section, setSection] = useState<NavSection>("workbench");
 const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("drawer");
 const [adminTab, setAdminTab] = useState<AdminTab>("tenant_org");
+const [pendingGroupBind, setPendingGroupBind] = useState<{ chat: FeishuChat; mountId: string } | null>(null);
 const [visited, setVisited] = useState<string[]>(["workbench", "workbench:drawer"]);
 const viewKey = section === "admin" ? `admin:${adminTab}` : section === "workbench" ? `workbench:${workbenchTab}` : section;
 const alive = (key: string) => key === section || key === viewKey || visited.includes(key);
@@ -660,7 +661,18 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
   <ApprovalsPanel token={token} eventTick={eventTick} onRefreshAll={() => refreshAll()} />
 </Pane>
 <Pane active={section === "assistants"} mounted={alive("assistants")}>
-  <AgentHubPanel token={token} currentUser={user} users={users} accessibleDrawers={accessibleDrawers} onOpenChat={() => setSection("chat")} />
+  <AgentHubPanel
+    token={token}
+    currentUser={user}
+    users={users}
+    accessibleDrawers={accessibleDrawers}
+    onOpenChat={() => setSection("chat")}
+    onConfigureGroup={(chat, mountId) => {
+      setPendingGroupBind({ chat, mountId });
+      setAdminTab("channels");
+      setSection("admin");
+    }}
+  />
 </Pane>
 {isAdmin && (
 <Pane active={section === "admin"} mounted={alive("admin")}>
@@ -669,7 +681,7 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
     <Tabs<AdminTab> label="管理后台分区" value={adminTab} onChange={setAdminTab} items={adminTabs} />
   </PageHeader>
   <Pane active={adminTab === "tenant_org"} mounted={alive("admin:tenant_org")}>
-    <TenantOrgPanel token={token} currentUser={user} users={users} departments={departments} groups={groups} />
+    <TenantOrgPanel token={token} currentUser={user} users={users} departments={departments} groups={groups} onRefreshAll={() => refreshAll()} />
   </Pane>
   <Pane active={adminTab === "models"} mounted={alive("admin:models")}>
     <ModelsAdminPanel token={token} />
@@ -678,7 +690,13 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
     {user.global_role === "super_admin" ? (
       <div className="space-y-3">
         <PageHeader icon={Plug} title="管家挂载与通道中心" description="全局通道开关、飞书群↔抽屉白名单矩阵、唯一主播报者、运行与投递日志、外部挂载导出。" />
-        <StewardCenter token={token} currentUserId={user.id} onOpenAuthorization={() => setSection("assistants")} />
+        <StewardCenter
+          token={token}
+          currentUserId={user.id}
+          onOpenAuthorization={() => setSection("assistants")}
+          pendingGroupBind={pendingGroupBind}
+          onPendingGroupBindHandled={() => setPendingGroupBind(null)}
+        />
       </div>
     ) : (
       <div className="ui-card p-5 text-sm text-slate-600">仅租户超管可管理全局通道与挂载配置；个人助手通道请在「我的助手」中配置。</div>

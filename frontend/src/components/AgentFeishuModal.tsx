@@ -13,9 +13,10 @@ interface Props {
   initialMode?: AgentFeishuMode;
   onClose: () => void;
   onChanged?: () => void | Promise<void>;
+  onConfigureGroup?: (chat: FeishuChat, mountId: string) => void;
 }
 
-export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, onChanged }: Props) {
+export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, onChanged, onConfigureGroup }: Props) {
   const [result, setResult] = useState<FeishuResult | null>(null);
   const [busy, setBusy] = useState<FeishuCommand["action"] | null>(null);
   const [error, setError] = useState("");
@@ -372,7 +373,21 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
                   <p className="tm f6 truncate">{chat.name}</p>
                   <p className="tx c5 break-all">{chat.chat_id}</p>
                 </div>
-                <Badge tone="green">机器人已加入</Badge>
+                <div className="f shrink-0 ic g2">
+                  <Badge tone="green">机器人已加入</Badge>
+                  {onConfigureGroup && (
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        onConfigureGroup(chat, agent.mount_id);
+                        close();
+                      }}
+                    >
+                      去配置群白名单
+                    </Button>
+                  )}
+                </div>
               </div>
             ))}
           </div>

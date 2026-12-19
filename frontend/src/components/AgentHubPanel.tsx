@@ -19,7 +19,7 @@ import {
 import { api } from "@/lib/api";
 import { roleLabel } from "@/lib/displayLabels";
 import type {
-  AgentHubAssignmentRole, AgentHubItem, AiModelProvider, Drawer, ModelPreset, SystemCapabilities, User,
+  AgentHubAssignmentRole, AgentHubItem, AiModelProvider, Drawer, FeishuChat, ModelPreset, SystemCapabilities, User,
 } from "@/lib/types";
 
 interface AgentHubPanelProps {
@@ -28,6 +28,7 @@ interface AgentHubPanelProps {
   users?: User[];
   accessibleDrawers?: Drawer[];
   onOpenChat?: () => void;
+  onConfigureGroup?: (chat: FeishuChat, mountId: string) => void;
 }
 type HubTab = "overview" | "permissions" | "external" | "advanced";
 const ROLE_OPTIONS: AgentHubAssignmentRole[] = ["member", "owner", "admin"];
@@ -36,7 +37,7 @@ const MODE_BTN = "rounded-lg border px-2.5 py-1 text-[11px] font-semibold transi
 const isConnected = (agent: AgentHubItem) =>
   [...(agent.channels || []), ...(agent.channel_accounts || [])].some((channel) => channel.status === "connected");
 
-export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawers = [], onOpenChat }: AgentHubPanelProps) {
+export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawers = [], onOpenChat, onConfigureGroup }: AgentHubPanelProps) {
   const toast = useToast();
   const [agents, setAgents] = useState<AgentHubItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -780,7 +781,14 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
       )}
 
       {feishuTarget && feishuAgent && (
-        <AgentFeishuModal token={token} agent={feishuAgent} initialMode={feishuTarget.mode} onClose={() => setFeishuTarget(null)} onChanged={() => loadHub(feishuAgent.id, true)} />
+        <AgentFeishuModal
+          token={token}
+          agent={feishuAgent}
+          initialMode={feishuTarget.mode}
+          onClose={() => setFeishuTarget(null)}
+          onChanged={() => loadHub(feishuAgent.id, true)}
+          onConfigureGroup={currentUser.global_role === "super_admin" ? onConfigureGroup : undefined}
+        />
       )}
 
       {wizardOpen && (

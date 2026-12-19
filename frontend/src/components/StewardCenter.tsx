@@ -19,6 +19,7 @@ import {
 import type {
   AgentPersona,
   ChannelBinding,
+  FeishuChat,
   StewardMount,
 } from "@/lib/types";
 import {
@@ -65,9 +66,17 @@ export interface StewardCenterProps {
   token: string;
   currentUserId: string;
   onOpenAuthorization?: () => void;
+  pendingGroupBind?: { chat: FeishuChat; mountId: string } | null;
+  onPendingGroupBindHandled?: () => void;
 }
 
-export function StewardCenter({ token, currentUserId, onOpenAuthorization }: StewardCenterProps) {
+export function StewardCenter({
+  token,
+  currentUserId,
+  onOpenAuthorization,
+  pendingGroupBind,
+  onPendingGroupBindHandled,
+}: StewardCenterProps) {
   const toast = useToast();
   const [status, setStatus] = useState<"loading" | "ready" | "forbidden" | "error">("loading");
   const [error, setError] = useState<string | null>(null);
@@ -169,6 +178,13 @@ export function StewardCenter({ token, currentUserId, onOpenAuthorization }: Ste
     if (status !== "ready" || tab !== "runtime") return;
     void loadRuntime(deliveryFilter);
   }, [status, tab, deliveryFilter, loadRuntime]);
+
+  useEffect(() => {
+    if (status !== "ready" || !pendingGroupBind) return;
+    setTab("bindings");
+    setBindingEditor(feishuBindingEditor(pendingGroupBind.chat, pendingGroupBind.mountId, data.bindings));
+    onPendingGroupBindHandled?.();
+  }, [status, pendingGroupBind, data.bindings, onPendingGroupBindHandled]);
 
   const handleTabChange = (nextTab: CenterTab) => {
     if (nextTab === "runtime" && tab !== "runtime") setRuntimeLoading(true);

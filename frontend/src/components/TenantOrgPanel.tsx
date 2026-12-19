@@ -1,10 +1,12 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import { Building2, Cpu, ShieldCheck, Users } from "lucide-react";
-import { Badge, Card, Skeleton } from "@/components/ui";
+import { Building2, Cpu, ShieldCheck, UserPlus, Users } from "lucide-react";
+import { Badge, Button, Card, Field, Input, Select, Skeleton, useToast } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
 import { roleLabel } from "@/lib/displayLabels";
 import type { Department, SystemCapabilities, User, UserGroup } from "@/lib/types";
+
+const ROLE_OPTIONS: Array<[string, string]> = [["employee", "普通员工"], ["sub_admin", "分监管"], ["auditor", "审计员"], ["super_admin", "总监管"]];
 
 interface TenantOrgPanelProps {
   token: string;
@@ -12,11 +14,59 @@ interface TenantOrgPanelProps {
   users: User[];
   departments: Department[];
   groups: UserGroup[];
+  onRefreshAll?: () => Promise<void>;
 }
 
-export function TenantOrgPanel({ token, currentUser, users, departments, groups }: TenantOrgPanelProps) {
+export function TenantOrgPanel({ token, currentUser, users, departments, groups, onRefreshAll }: TenantOrgPanelProps) {
+  const toast = useToast();
   const [capabilities, setCapabilities] = useState<SystemCapabilities | null>(null);
   const [loading, setLoading] = useState(true);
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [password, setPassword] = useState("");
+  const [deptId, setDeptId] = useState(departments[0]?.id || "");
+  const [role, setRole] = useState("employee");
+  const [quotaGb, setQuotaGb] = useState("10");
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (!deptId && departments.length > 0) setDeptId(departments[0].id);
+  }, [departments, deptId]);
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (creating) return;
+    setCreating(true);
+    try {
+      await api.createUser(token, {
+        username,
+        email,
+        password,
+        display_name: displayName,
+        department_id: deptId || null,
+        global_role: role,
+        quota_limit_gb: Number(quotaGb),
+      });
+      toast.success(`员工【${displayName}】创建成功，已自动开通 ${quotaGb} GB 个人空间与私有抽屉`);
+      setUsername("");
+      setEmail("");
+      setDisplayName("");
+      setPassword("");
+      await onRefreshAll?.();
+    } catch (err) {
+      toast.error((err as Error).message || "创建员工失败");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const userInputs: Array<[string, string, string, (v: string) => void]> = [
+    [username, "登录用户名 (如 lisi)", "text", setUsername],
+    [displayName, "员工姓名 (如 李四)", "text", setDisplayName],
+    [email, "企业邮箱 (如 lisi@company.local)", "email", setEmail],
+    [password, "初始密码（至少 6 位）", "password", setPassword],
+  ];
 
   useEffect(() => {
     let cancelled = false;
@@ -88,6 +138,53 @@ export function TenantOrgPanel({ token, currentUser, users, departments, groups 
           </Badge>
         </div>
       </Card>
+
+      {currentUser.global_role === "super_admin" && (
+        <Card className="p-5">
+          <form onSubmit={handleCreateUser} className="space-y-3">
+            <div className="f fw ic jb gap-2">
+              <h3 className="f ic g5 f7 c9">
+                <UserPlus className="hx wx cb" /> 新增员工（自动开通个人空间与私有抽屉）
+              </h3>
+              <span className="tx c5">创建用户选「所属部门 + 全局角色」，不分“公司级/部门级”。</span>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {userInputs.map(([val, ph, type, set]) => (
+                <Input
+                  key={ph}
+                  type={type}
+                  value={val}
+                  onChange={(e) => set(e.target.value)}
+                  disabled={creating}
+                  placeholder={ph}
+                  required
+                  className="py-1.5"
+                  autoComplete={type === "password" ? "new-password" : undefined}
+                  minLength={type === "password" ? 6 : undefined}
+                />
+              ))}
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
+              <Field label="所属部门">
+                <Select value={deptId} onChange={(e) => setDeptId(e.target.value)} disabled={creating} className="ui-input-sm pv">
+                  {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </Select>
+              </Field>
+              <Field label="全局角色">
+                <Select value={role} onChange={(e) => setRole(e.target.value)} disabled={creating} className="ui-input-sm pv">
+                  {ROLE_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </Select>
+              </Field>
+              <Field label="初始个人空间配额 (GB)">
+                <Input type="number" value={quotaGb} onChange={(e) => setQuotaGb(e.target.value)} disabled={creating} className="py-1.5" />
+              </Field>
+              <Button type="submit" variant="dark" size="md" className="w-full" loading={creating}>
+                {creating ? "正在创建…" : "创建员工账号"}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
 
       <Card className="p-5">
         <div className="f ic jb gap-2">

@@ -1,12 +1,12 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import { BookOpen, Check, ClipboardList, FileCheck, Inbox, ShieldCheck, UserPlus, Users, X } from "lucide-react";
-import { Badge, Button, Card, EmptyState, Field, Input, Select, Skeleton, cn, useBusy, useToast } from "@/components/ui";
-import { api, formatBytes } from "@/lib/api";
-import { accessRoleLabel, governanceModeLabel, roleLabel, statusLabel } from "@/lib/displayLabels";
+import { BookOpen, Check, ClipboardList, FileCheck, Inbox, ShieldCheck } from "lucide-react";
+import { Badge, Button, Card, EmptyState, Skeleton, useBusy, useToast } from "@/components/ui";
+import { api } from "@/lib/api";
+import { accessRoleLabel, governanceModeLabel, statusLabel } from "@/lib/displayLabels";
 import type { AccessRequest, AuditEntry, Department, PendingGovernanceData, User } from "@/lib/types";
 interface ApprovalsProps { token: string; eventTick?: number; onRefreshAll: () => Promise<void>; }
-interface OrgAuditProps { token: string; currentUser: User; users: User[]; departments: Department[]; onRefreshAll: () => Promise<void>; }
+interface OrgAuditProps { token: string; currentUser?: User; users?: User[]; departments?: Department[]; onRefreshAll?: () => Promise<void>; }
 const STATUS_TONE: Record<string, string> = {
 pending: "amber", pending_stage1: "amber", pending_stage2: "orange", approved: "green",
 published: "green", rejected: "red", retracted: "gray", success: "green", denied: "red",
@@ -15,10 +15,6 @@ const StatusBadge = ({ status }: { status: string }) => (
 <Badge tone={STATUS_TONE[status] || "gray"}>{statusLabel(status)}</Badge>
 );
 const AUTH_MODE_LABEL: Record<string, string> = { web_session: "Web 本人", agent_token: "AI 代理", system_worker: "后台任务" };
-const ROLE_STYLE: Record<string, string> = {
-super_admin: "br50 text-red-700", sub_admin: "ba50 ca8", auditor: "bi50 ci7", employee: "s1 c7",
-};
-const ROLE_OPTIONS: Array<[string, string]> = [["employee", "普通员工"], ["sub_admin", "分监管"], ["auditor", "审计员"], ["super_admin", "总监管"]];
 const DIFF_CLS = "m2 max-h-32 oa rd s9 p-2 t1 ce3";
 export function ApprovalsPanel({ token, eventTick = 0, onRefreshAll }: ApprovalsProps) {
 const toast = useToast();
@@ -142,19 +138,10 @@ return (
 </div>
 );
 }
-export function OrgAuditPanel({ token, currentUser, users, departments, onRefreshAll }: OrgAuditProps) {
+export function OrgAuditPanel({ token }: OrgAuditProps) {
 const toast = useToast();
 const [logs, setLogs] = useState<AuditEntry[]>([]);
 const [logsLoading, setLogsLoading] = useState(true);
-const [username, setUsername] = useState("");
-const [email, setEmail] = useState("");
-const [displayName, setDisplayName] = useState("");
-const [password, setPassword] = useState("");
-const [deptId, setDeptId] = useState(departments[0]?.id || "");
-const [role, setRole] = useState("employee");
-const [quotaGb, setQuotaGb] = useState("10");
-const [creating, setCreating] = useState(false);
-useEffect(() => { if (!deptId && departments.length > 0) setDeptId(departments[0].id); }, [departments, deptId]);
 const loadLogs = async (silent = false) => {
 if (!silent) setLogsLoading(true);
 try { setLogs(await api.listAuditLogs(token, 100)); }
@@ -162,70 +149,8 @@ catch (err) { toast.error((err as Error).message || "加载审计日志失败");
 finally { setLogsLoading(false); }
 };
 useEffect(() => { void loadLogs(); }, []);
-const handleCreateUser = async (e: React.FormEvent) => {
-e.preventDefault();
-if (creating) return;
-setCreating(true);
-try {
-await api.createUser(token, { username, email, password, display_name: displayName, department_id: deptId || null, global_role: role, quota_limit_gb: Number(quotaGb) });
-toast.success(`员工【${displayName}】创建成功，已自动开通 ${quotaGb} GB 个人空间与私有抽屉`);
-setUsername("");
-setEmail("");
-setDisplayName("");
-setPassword("");
-await onRefreshAll();
-await loadLogs(true);
-} catch (err) { toast.error((err as Error).message || "创建员工失败"); } finally { setCreating(false); }
-};
-const userInputs: Array<[string, string, string, (v: string) => void]> = [
-[username, "登录用户名 (如 lisi)", "text", setUsername], [displayName, "员工姓名 (如 李四)", "text", setDisplayName],
-[email, "企业邮箱 (如 lisi@company.local)", "email", setEmail], [password, "初始密码（至少 6 位）", "password", setPassword],
-];
 return (
 <div className="ui-fade-in v5">
-{currentUser.global_role === "super_admin" && (
-<div className="gd gc gap-5 lg:grid-cols-3">
-<Card className="p-5">
-<form onSubmit={handleCreateUser} className="space-y-3">
-<h3 className="f ic g5 f7 c9"><UserPlus className="hx wx cb" /> 新增员工（自动分配配额）</h3>
-{userInputs.map(([val, ph, type, set]) => (
-<Input key={ph} type={type} value={val} onChange={(e) => set(e.target.value)} disabled={creating} placeholder={ph} required className="py-1.5" autoComplete={type === "password" ? "new-password" : undefined} minLength={type === "password" ? 6 : undefined} />
-))}
-<div className="gd grid-cols-2 g2">
-<Select value={deptId} onChange={(e) => setDeptId(e.target.value)} disabled={creating} className="ui-input-sm pv">
-{departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-</Select>
-<Select value={role} onChange={(e) => setRole(e.target.value)} disabled={creating} className="ui-input-sm pv">
-{ROLE_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-</Select>
-</div>
-<Field label="初始个人空间配额 (GB)">
-<Input type="number" value={quotaGb} onChange={(e) => setQuotaGb(e.target.value)} disabled={creating} className="py-1.5" />
-</Field>
-<Button type="submit" variant="dark" size="md" className="w-full" loading={creating}>{creating ? "正在创建…" : "创建员工账号"}</Button>
-</form>
-</Card>
-<Card className="p-5 lg:col-span-2">
-<h3 className="f ic g5 f7 c9"><Users className="hx wx cb" /> 组织成员与配额概览 ({users.length})</h3>
-<div className="mt-3 max-h-80 space-y-0.5 overflow-y-auto overflow-x-hidden">
-{users.map((u) => (
-<div key={u.id} className="flex flex-wrap ic justify-between gap-x-2 gap-y-1 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-slate-50">
-<div className="flex min-w-0 items-center">
-<span className="font-semibold text-slate-900">{u.display_name}</span>
-<span className="ml-2 text-xs text-slate-500">@{u.username}</span>
-<span className={cn("ml-2 shrink-0 rounded-full px-2 py-0.5 text-xs", ROLE_STYLE[u.global_role] || ROLE_STYLE.employee)}>{roleLabel(u.global_role)}</span>
-</div>
-{u.master_quota && (
-<div className="text-xs leading-5 text-slate-600">
-总额 {formatBytes(u.master_quota.quota_limit_bytes)} · 已划拨协同 {formatBytes(u.master_quota.allocated_to_children_bytes)} · 剩余 {formatBytes(u.master_quota.available_bytes)}
-</div>
-)}
-</div>
-))}
-</div>
-</Card>
-</div>
-)}
 <Card className="p-5">
 <div className="f ic jb g2">
 <h3 className="f ic g2 f7 c9"><ShieldCheck className="h-5 w-5 text-emerald-600" /> 企业级不可篡改审计账本（Append-Only）</h3>
