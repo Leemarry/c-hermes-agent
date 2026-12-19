@@ -36,6 +36,7 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
         env = patch.dict(
             os.environ,
             HERMES_FEISHU_KEY=KEY,
+            HERMES_HOME=str(self.home),
             DRAWER_AGENT_TOKEN="fixture",
             DRAWER_HUB_URL="http://hub.invalid",
         )
