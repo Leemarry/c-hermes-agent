@@ -204,6 +204,8 @@
 
 ## 两人交接与变更记录
 
+阶段证据、未通过项及复测范围见 [云端验收记录](v2-stage1-lead-acceptance.md)。
+
 2026-12-19 起只有 Codex 与 Qoder CN。上表是工作范围。Codex 负责契约终审、前端衔接、独立边界测试、集成及部署。Qoder CN 负责核心模块实现与返修，按批次接手后续向导和对话任务。每批交付提交号、改动范围与测试结果。双方在不同服务器工作树操作，禁止并发复用测试库。
 
 - 服务器 lead 及 v1-baseline 指向 1cb854d。本机 4dcee75 与四处改动保留在原处，服务器已有对应运行时与界面改动。V2 先进入 v2-redesign 集成验证。
@@ -219,26 +221,24 @@
 ### A. 自动化质量门禁（全部通过方可合并/上线）
 
 ```bash
-# 1. 后端（Ubuntu 服务器一次性测试库 + 独立 Redis）
-cd /home/ubuntu/projects/c-p/backend
-ruff check .
-alembic upgrade head
-pytest -q   # 必须含全部既有 63+ 用例及 test_v2_tenant_and_agent_isolation.py
+# 1. 从云端集成工作树运行。仅在已注入一次性测试容器连接信息的独立 shell 执行
+# conftest 会清表。禁止加载生产 .env，禁止连接生产 DB 或 Redis
+cd /home/ubuntu/projects/c-p-worktrees/v2-redesign
+: "${DATABASE_URL:?请先配置独立临时数据库}" "${REDIS_URL:?请先配置独立临时 Redis}"
+(cd backend && ruff check app tests && pytest -q)
+# 迁移往返由 test_v2_tenant_and_agent_isolation.py 在额外创建的测试库内执行
+# test_wizard_roundtrip.py 需完整前端树和 Node 22.6+，验收时不得跳过
 
 # 2. 通道运行时 & 大脑桥 & Hermes 插件
-cd /home/ubuntu/projects/c-p
 ruff check services/channel-agent-runtime services/harness-agent
 python -m pytest services/channel-agent-runtime/tests -q
 python -m pytest services/harness-agent/tests -q
 
 # 3. 前端
-cd /home/ubuntu/projects/c-p/frontend
-node --test src/components/__tests__/*.mjs
-npx tsc --noEmit
-npm run build
+(cd frontend && node --test src/components/__tests__/*.mjs && npx tsc --noEmit --incremental false && npm run build)
 
 # 4. 硬编码与敏感信息静态巡检
-git grep -n ":8100" frontend/src/ || echo "OK: no :8100 in frontend"
+git grep -l ":8100" -- frontend/src/  # 仅服务端代理的 localhost 回退可保留
 git status --short  # 确认无 .env、密钥、tsconfig.tsbuildinfo
 ```
 
