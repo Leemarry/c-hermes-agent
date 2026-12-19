@@ -102,6 +102,8 @@
 | [07-active-hub-and-pluggable-agent-architecture.md](docs/07-active-hub-and-pluggable-agent-architecture.md) | **活的企业智能中枢演进（v0.4）**、Monorepo 物理隔离、统一管家挂载契约（兼容 Hermes/Muse/自研）、**多角色同群多机器人协同**、**员工个人层官方托管平替（一键连飞书免折腾）**、三通道开关防重路由与**安全管控前置的全功能可扩展自研 Agent 蓝图** |
 | [08-ai-team-division-strategy.md](docs/08-ai-team-division-strategy.md) | **三 AI 协同开发分工（1 强 + 2 基础）**：契约先行、文件所有权、红线代码归强 AI、Phase 1–3 任务分配与合并门禁 |
 | [12-assistant-harness-feishu-multimount.md](docs/12-assistant-harness-feishu-multimount.md) | **助手 / Harness / 角色卡 / Token / AGENTS.md 五概念边界**、多挂载飞书方案 A、权限口径与删除助手软删除规则 |
+| [13-harness-adapter-cron-push-plan.md](docs/13-harness-adapter-cron-push-plan.md) | **优先开发文档（P0–P2）**：逻辑独立 `ROLE.md` 目录与按需沙盒、`HarnessAdapter` 统一转换器、节流防抖合并摘要、飞书 DM 主动推送与安全克隆 |
+| [14-enterprise-roadmap-benchmark-and-backlog.md](docs/14-enterprise-roadmap-benchmark-and-backlog.md) | **竞品评估与后期 5 项待办**：RAGFlow/Dify/Notion/飞书对标、技能蒸馏克隆、即时洞察活巡检、跨部门受控接力、白盒助手工位 |
 
 ---
 
