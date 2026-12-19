@@ -61,7 +61,8 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
   const [grantError, setGrantError] = useState("");
   const [savingGrants, setSavingGrants] = useState(false);
 
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"overview" | "permissions" | "external" | "advanced">("overview");
+  const [fineGrainedOpen, setFineGrainedOpen] = useState(false);
   const [origin, setOrigin] = useState("");
   const [copied, setCopied] = useState(false);
   const [assignUserId, setAssignUserId] = useState("");
@@ -432,14 +433,43 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
         </Card>
       ) : (
         <>
-          <div role="note" className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-medium text-blue-900">
+          <div role="note" className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-medium text-blue-900">
             当前配置仅作用于【{selectedAgent.name}】，不影响其他助手
+          </div>
+
+          <div role="tablist" aria-label="助手配置分区" className="flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-100/80 p-1">
+            {[
+              { id: "overview" as const, label: "模型与通道" },
+              { id: "permissions" as const, label: `【${selectedAgent.name}】权限` },
+              { id: "external" as const, label: "外部接入 / 克隆 (MCP)" },
+              { id: "advanced" as const, label: "分配与通知" },
+            ].map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    "rounded-lg px-3.5 py-2 text-xs font-semibold transition",
+                    active
+                      ? "bg-white text-blue-700 shadow-sm"
+                      : "text-slate-600 hover:bg-white/60 hover:text-slate-900"
+                  )}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
 
           {loadError && (
             <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{loadError}</p>
           )}
 
+          {activeTab === "overview" && (
           <div className="grid gap-5 xl:grid-cols-2">
             <Card className="space-y-4 p-5">
               <div className="flex items-center justify-between gap-2">
@@ -743,13 +773,15 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
               </p>
             </Card>
           </div>
+          )}
 
+          {activeTab === "permissions" && (
           <Card className="space-y-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-base font-bold text-slate-900">它能做什么</h3>
+                <h3 className="text-base font-bold text-slate-900">【{selectedAgent.name}】可以做什么</h3>
                 <p className="mt-0.5 text-sm text-slate-500">
-                  用白话勾选允许它替你做哪些事。勾选并点击确认后才生效；未勾选的一律关闭。
+                  以下勾选仅作用于当前选中的【{selectedAgent.name}】。勾选并点击确认后才生效；未勾选的一律关闭。
                 </p>
               </div>
               <Badge tone={enabledCount > 0 ? "green" : "gray"}>已启用 {enabledCount} 项能力</Badge>
@@ -860,144 +892,152 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                 仅本次显式勾选或调整的授权项会提交确认，未改动的项原样保留；部分已开启不会被自动全选。
               </span>
             </div>
-          </Card>
 
-          <Card className="border-blue-200 bg-blue-50/40 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                  接入我自己的 Hermes / Muse（MCP JSON 片段）
-                  <Badge tone="green">后端已就绪</Badge>
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-600">
-                  你自己小服务器或电脑上的 Hermes / Muse，复制下方配置粘到 MCP 插件设置即可按当前勾选范围接入；密钥原文不在页面回显。
+            <div className="border-t border-slate-200 pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-500">
+                  进阶：上面的 4 张白话卡片和下面的全部细粒度权限控制的是<b>同一把凭证</b>，保存后会自动同步。
                 </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-expanded={fineGrainedOpen}
+                  icon={fineGrainedOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                  onClick={() => setFineGrainedOpen((open) => !open)}
+                >
+                  {fineGrainedOpen ? "收起细粒度权限" : "展开全部细粒度权限"}
+                </Button>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                icon={copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                onClick={() => void handleCopyMcp()}
-              >
-                {copied ? "已复制" : "复制 JSON"}
-              </Button>
+              {fineGrainedOpen && (
+                <div className="mt-3">
+                  <AgentsConsole
+                    token={token}
+                    mode="scopes_only"
+                    lockedTokenId={selectedAgent.service_agent_token_id}
+                    lockedTokenLabel={selectedAgent.name}
+                    onGrantsSaved={() => void loadHub(selectedAgent.id, true)}
+                  />
+                </div>
+              )}
             </div>
-            <pre className="mt-3 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-slate-100">{mcpSnippet}</pre>
-            <p className="mt-2 text-xs text-slate-500">
-              提示：现阶段公司只需 1 个主 Hermes 底座；后续如需拆成「文档助手（文档类）」与「整理助手（整理类）」或统一分发给部门员工，可点右上角「新建助手」保留扩展。
-            </p>
           </Card>
+          )}
 
-          <Card className="p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">高级设置</h3>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  底层权限矩阵、员工分配、飞书个人身份绑定、通知偏好、Webhook/SMTP 与投递日志默认折叠，展开后可见。
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                aria-expanded={advancedOpen}
-                icon={advancedOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                onClick={() => setAdvancedOpen((open) => !open)}
-              >
-                {advancedOpen ? "收起高级设置" : "展开高级设置"}
-              </Button>
-            </div>
-
-            {advancedOpen && (
-              <div className="mt-4 space-y-5">
-
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                    <Users className="h-4 w-4 text-blue-600" /> 员工分配（仅租户超管）
-                  </h4>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    当前助手：{selectedAgent.name} · 类型：
-                    {selectedAgent.runtime_type === "hermes"
-                      ? "Hermes 外部接入"
-                      : selectedAgent.runtime_type === "muse"
-                        ? "Muse 外部接入"
-                        : "公司内置助手"}
-                    {" · "}范围：{selectedAgent.mount_scope === "org_group" ? "公司共用" : "个人专属"}
+          {activeTab === "external" && (
+          <div className="space-y-5">
+            <Card className="border-blue-200 bg-blue-50/40 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                    接入我自己的 Hermes / Muse（MCP JSON 片段）
+                    <Badge tone="green">后端已就绪</Badge>
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    克隆复制思路：Hermes 程序、技能与角色模板可以原样复制多份（如项目经理、文档助手）；但每个员工或角色请单独签发一把独立 Token，并用自己的记忆目录。
                   </p>
-                  {isSuperAdmin && (
-                    <div className="mt-3 flex flex-wrap items-end gap-2">
-                      <div className="min-w-[220px] flex-1">
-                        <Field label="选择员工">
-                          <Select value={assignUserId} onChange={(event) => setAssignUserId(event.target.value)} disabled={assignmentBusy !== null}>
-                            <option value="">请选择要分配使用权的员工</option>
-                            {assignableUsers.map((item) => (
-                              <option key={item.id} value={item.id}>
-                                {item.display_name} (@{item.username})
-                              </option>
-                            ))}
-                          </Select>
-                        </Field>
-                      </div>
-                      <div className="w-32">
-                        <Field label="角色">
-                          <Select
-                            value={assignRole}
-                            onChange={(event) => setAssignRole(event.target.value as AgentHubAssignmentRole)}
-                            disabled={assignmentBusy !== null}
-                          >
-                            {ROLE_OPTIONS.map((role) => (
-                              <option key={role} value={role}>{ASSIGNMENT_ROLE_LABEL[role]}</option>
-                            ))}
-                          </Select>
-                        </Field>
-                      </div>
-                      <Button
-                        icon={<Plus className="h-4 w-4" />}
-                        loading={assignmentBusy === "add"}
-                        disabled={!assignUserId || assignmentBusy !== null}
-                        onClick={() => void handleAddAssignment()}
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  icon={copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  onClick={() => void handleCopyMcp()}
+                >
+                  {copied ? "已复制" : "复制 JSON"}
+                </Button>
+              </div>
+              <pre className="mt-3 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-slate-100">{mcpSnippet}</pre>
+            </Card>
+
+            <Card className="space-y-3 p-5">
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                不需要在这里再新建【{selectedAgent.name}】。只有在给<b>外部 Hermes / Muse 或克隆出来的新员工助手</b>发独立钥匙时，才在下面生成新 Token。
+              </p>
+              <AgentsConsole token={token} mode="tokens" />
+            </Card>
+          </div>
+          )}
+
+          {activeTab === "advanced" && (
+          <div className="space-y-5">
+            <Card className="p-5">
+              <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <Users className="h-4 w-4 text-blue-600" /> 员工分配（仅租户超管）
+              </h4>
+              <p className="mt-0.5 text-xs text-slate-500">
+                当前助手：{selectedAgent.name} · 类型：
+                {selectedAgent.runtime_type === "hermes"
+                  ? "Hermes 外部接入"
+                  : selectedAgent.runtime_type === "muse"
+                    ? "Muse 外部接入"
+                    : "公司内置助手"}
+                {" · "}范围：{selectedAgent.mount_scope === "org_group" ? "公司共用" : "个人专属"}
+              </p>
+              {isSuperAdmin && (
+                <div className="mt-3 flex flex-wrap items-end gap-2">
+                  <div className="min-w-[220px] flex-1">
+                    <Field label="选择员工">
+                      <Select value={assignUserId} onChange={(event) => setAssignUserId(event.target.value)} disabled={assignmentBusy !== null}>
+                        <option value="">请选择要分配使用权的员工</option>
+                        {assignableUsers.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.display_name} (@{item.username})
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  </div>
+                  <div className="w-32">
+                    <Field label="角色">
+                      <Select
+                        value={assignRole}
+                        onChange={(event) => setAssignRole(event.target.value as AgentHubAssignmentRole)}
+                        disabled={assignmentBusy !== null}
                       >
-                        分配使用权
-                      </Button>
+                        {ROLE_OPTIONS.map((role) => (
+                          <option key={role} value={role}>{ASSIGNMENT_ROLE_LABEL[role]}</option>
+                        ))}
+                      </Select>
+                    </Field>
+                  </div>
+                  <Button
+                    icon={<Plus className="h-4 w-4" />}
+                    loading={assignmentBusy === "add"}
+                    disabled={!assignUserId || assignmentBusy !== null}
+                    onClick={() => void handleAddAssignment()}
+                  >
+                    分配使用权
+                  </Button>
+                </div>
+              )}
+              <div className="mt-3 space-y-2">
+                {(selectedAgent.assignments || []).map((assignment) => (
+                  <div key={assignment.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                    <div>
+                      <span className="font-medium text-slate-800">{userLabel(assignment.user_id)}</span>
+                      <span className="ml-2 text-xs text-slate-500">{ASSIGNMENT_ROLE_LABEL[assignment.role] || assignment.role}</span>
                     </div>
-                  )}
-                  <div className="mt-3 space-y-2">
-                    {(selectedAgent.assignments || []).map((assignment) => (
-                      <div key={assignment.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
-                        <div>
-                          <span className="font-medium text-slate-800">{userLabel(assignment.user_id)}</span>
-                          <span className="ml-2 text-xs text-slate-500">{ASSIGNMENT_ROLE_LABEL[assignment.role] || assignment.role}</span>
-                        </div>
-                        {isSuperAdmin && (
-                          <Button
-                            size="xs"
-                            variant="danger-outline"
-                            loading={assignmentBusy === assignment.user_id}
-                            disabled={assignmentBusy !== null}
-                            onClick={() => void handleRemoveAssignment(assignment.user_id)}
-                          >
-                            收回
-                          </Button>
-                        )}
-                      </div>
-                    ))}
-                    {(selectedAgent.assignments || []).length === 0 && (
-                      <p className="text-xs text-slate-500">暂无分配记录</p>
+                    {isSuperAdmin && (
+                      <Button
+                        size="xs"
+                        variant="danger-outline"
+                        loading={assignmentBusy === assignment.user_id}
+                        disabled={assignmentBusy !== null}
+                        onClick={() => void handleRemoveAssignment(assignment.user_id)}
+                      >
+                        收回
+                      </Button>
                     )}
                   </div>
-                </div>
-
-                <div>
-                  <h4 className="mb-1 text-sm font-bold text-slate-900">
-                    外置 Agent 专用密钥与底层权限矩阵（可选 · 仅员工接自己的 Hermes / Muse 时使用）
-                  </h4>
-                  <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                    上方已完成【{selectedAgent.name}】的配置，<b>不需要在这里再新建助手</b>。只有员工想把<b>自己电脑/小服务器上的 Hermes 或 Muse</b> 连进系统时，才需要在此签发一把独立 Token，下方同时收纳了飞书个人 OAuth 绑定、通知偏好、Webhook/SMTP 与投递日志。
-                  </p>
-                  <AgentsConsole token={token} />
-                </div>
+                ))}
+                {(selectedAgent.assignments || []).length === 0 && (
+                  <p className="text-xs text-slate-500">暂无分配记录</p>
+                )}
               </div>
-            )}
-          </Card>
+            </Card>
+
+            <AgentsConsole token={token} mode="notify" />
+          </div>
+          )}
         </>
       )}
 

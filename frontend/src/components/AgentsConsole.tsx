@@ -9,12 +9,16 @@ import { NotificationPreferencesCard } from "@/components/NotificationPreference
 import { deliveryStatusLabel, deliveryStatusTone, endpointSummary } from "@/components/notificationCenterLogic";
 interface Props {
 token: string;
+mode?: "all" | "scopes_only" | "tokens" | "notify";
+lockedTokenId?: string | null;
+lockedTokenLabel?: string;
+onGrantsSaved?: () => void;
 }
 const RISK_LABEL: Record<string, string> = { low: "低风险", medium: "中风险", high: "高风险", critical: "极高危" };
 const RISK_TONE: Record<string, string> = { low: "green", medium: "blue", high: "amber", critical: "red" };
 const EP_INPUT = "wf ui-input-sm";
 const SM: Record<string, string> = {};
-export function AgentsConsole({ token }: Props) {
+export function AgentsConsole({ token, mode = "all", lockedTokenId = null, lockedTokenLabel, onGrantsSaved }: Props) {
 const toast = useToast();
 const { busy, run: runBusy } = useBusy();
 const [scopes, setScopes] = useState<AgentScope[]>([]);
@@ -53,7 +57,7 @@ setTokens(tks);
 setActivity(act);
 setEndpoints(eps);
 setDeliveries(dels);
-const wantId = preferId !== undefined ? preferId : selectedTokenId;
+const wantId = lockedTokenId || (preferId !== undefined ? preferId : selectedTokenId);
 const target = (wantId ? tks.find((t) => t.id === wantId) : undefined) || tks.find((t) => t.is_active) || tks[0];
 if (target) selectToken(target);
 else {
@@ -66,7 +70,7 @@ let cancelled = false;
 (async () => {
 setLoading(true);
 try {
-await loadAll();
+await loadAll(lockedTokenId || undefined);
 } catch (err) {
 if (!cancelled) toast.error((err as Error).message || "加载 AI 授权台失败");
 } finally {
@@ -77,7 +81,7 @@ return () => {
 cancelled = true;
 if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
 };
-}, []);
+}, [lockedTokenId]);
 const handleCopy = async (kind: "token" | "json", text: string) => {
 if (!(await copyToClipboard(text))) return toast.error("复制失败，请手动选中文本复制");
 setCopied(kind);
@@ -107,6 +111,7 @@ require_passphrase: false,
 await api.updateTokenDelegations(token, selectedTokenId, grants);
 toast.success("Web 授权配置已确认生效！您的 AI Agent 现已在勾选范围内获准代为执行与审批");
 await loadAll(selectedTokenId);
+onGrantsSaved?.();
 });
 };
 const handleRevokeConfirm = () => {
@@ -159,8 +164,14 @@ null,
 2
 );
 const endpointBusy = busy === "endpoint";
+const showHeader = mode === "all";
+const showTokens = mode === "all" || mode === "tokens";
+const showMatrix = mode === "all" || mode === "scopes_only";
+const showNotify = mode === "all" || mode === "notify";
+const showMcpCard = mode === "all";
 return (
 <div className="ui-fade-in v5">
+{showHeader && (
 <Card className="p-5">
 <div className="f fw is jb gap-4">
 <div>
@@ -177,9 +188,11 @@ return (
 {busy === "digest" ? "正在推送…" : "触发 24h 主动简报推送"}
 </Button>
 </div>
-{mintedToken && (
-<div className="ui-slide-up mt-3 r3 b border-amber-300 ba50 p-4 tm">
-<div className="f7 text-amber-900">请立即复制保存您的 Agent Token（仅展示一次）：</div>
+</Card>
+)}
+{showTokens && mintedToken && (
+<div className="ui-slide-up r3 b border-amber-300 ba50 p-4 tm">
+<div className="f7 text-amber-900">请立即复制保存您的独立 Agent Token（仅展示一次）：</div>
 <div className="m2 f ic g2">
 <code className="f1 break-all rd b border-amber-200 bw p3 y2 f0 tx c9">{mintedToken}</code>
 <Button
@@ -192,29 +205,30 @@ onClick={() => void handleCopy("token", mintedToken)}
 </div>
 </div>
 )}
-</Card>
-<IdentityLinkCard token={token} />
-<NotificationPreferencesCard token={token} />
-<div className="gd gc gap-5 lg:grid-cols-3">
-<div className="space-y-4">
+{showNotify && <IdentityLinkCard token={token} />}
+{showNotify && <NotificationPreferencesCard token={token} />}
+<div className={cn("gd gc gap-5", mode === "all" ? "lg:grid-cols-3" : showTokens ? "lg:grid-cols-2" : "")}>
+{showTokens && (
+<div className={cn(mode === "tokens" ? "gd gc gap-5 lg:col-span-2 lg:grid-cols-2" : "space-y-4")}>
 <Card className="p-4">
 <form onSubmit={handleMint} className="space-y-3">
 <h3 className="f ic g5 f6 c9">
-<KeyRound className="hx wx cb" /> 新建 Agent 接入凭证
+<KeyRound className="hx wx cb" /> 签发外部独立 Token
 </h3>
-<Input value={newName} onChange={(e) => setNewName(e.target.value)} disabled={busy === "mint"} placeholder="例如：微信-飞书办公助手" />
+<p className="tx c5">用于员工自己的 Hermes / Muse，或从模板复制出来的独立助手，避免共用同一把密钥。</p>
+<Input value={newName} onChange={(e) => setNewName(e.target.value)} disabled={busy === "mint"} placeholder="例如：张三的项目经理助手" />
 <Select value={newType} onChange={(e) => setNewType(e.target.value as typeof newType)} disabled={busy === "mint"}>
 <option value="hermes">Hermes Agent</option>
 <option value="muse">Muse Agent</option>
 <option value="custom">其他兼容 MCP / REST Agent</option>
 </Select>
 <Button type="submit" variant="dark" size="md" className="w-full" loading={busy === "mint"}>
-{busy === "mint" ? "生成中…" : "生成 Token"}
+{busy === "mint" ? "生成中…" : "生成独立 Token"}
 </Button>
 </form>
 </Card>
 <Card className="p-4">
-<h3 className="f6 c9">已绑定的 Agent 凭证</h3>
+<h3 className="f6 c9">已签发的 Agent 凭证</h3>
 <div className="mt-3 v2">
 {loading ? (
 <div className="space-y-2">
@@ -264,6 +278,7 @@ className="ui-press r1 p-1 c4 tc hover:bg-red-50 hover:text-red-600"
 )}
 </div>
 </Card>
+{showMcpCard && (
 <Card className="v2 p-4">
 <div className="f ic jb">
 <h3 className="f ic g5 tm f6 c9">
@@ -282,13 +297,19 @@ onClick={() => void handleCopy("json", mcpSnippet)}
 SSE 实时订阅端点：<code>{apiHost}/api/v1/events/stream</code>（配套技能文档见仓库 <code>agent-kit/SKILL.md</code> 与 <code>sse_bridge.py</code>）
 </p>
 </Card>
+)}
 </div>
-<div className="v5 lg:col-span-2">
+)}
+{(showMatrix || showNotify) && (
+<div className={cn("v5", mode === "all" ? "lg:col-span-2" : "")}>
+{showMatrix && (
 <Card className="p-5">
 <div className="f fw ic jb g2 border-b b1 pb-3">
 <div>
-<h3 className="f7 c9">Web 权限确认矩阵（必须手动勾选开放）</h3>
-<p className="tx c5">勾选“代我审批协同抽屉/公共抽屉申请”后，您在微信/飞书回复自己的 Agent 说“通过”即可直接审批。</p>
+<h3 className="f7 c9">
+{lockedTokenLabel ? `【${lockedTokenLabel}】全部细粒度权限（同一把凭证）` : "Web 权限确认矩阵（必须手动勾选开放）"}
+</h3>
+<p className="tx c5">与上方白话卡片控制同一份权限，保存后自动同步；未勾选的一律关闭。</p>
 </div>
 <Button variant="primary" size="md" loading={busy === "delegate"} disabled={!selectedTokenId} onClick={() => void handleSaveDelegation()}>
 我已确认并开放所选权限
@@ -339,10 +360,19 @@ className="m1 hx wx tt active:scale-90"
 </div>
 )}
 </Card>
+)}
+{showNotify && (
 <Card className="space-y-4 p-5">
+<div className="f fw ic jb gap-3">
 <h3 className="f ic g5 f7 c9">
 <Bell className="hx wx cb" /> 个人主动推送通道（Agent 回调 / 飞书机器人 / 邮箱）
 </h3>
+{mode === "notify" && (
+<Button variant="primary" size="sm" loading={busy === "digest"} icon={<Send className="h3 w3" />} onClick={() => void handleRunDigest()}>
+{busy === "digest" ? "正在推送…" : "触发 24h 主动简报推送"}
+</Button>
+)}
+</div>
 <form onSubmit={handleAddEndpoint} className="gd gc g2 sm:grid-cols-4">
 <Select value={epType} onChange={(e) => setEpType(e.target.value as typeof epType)} disabled={endpointBusy} className={EP_INPUT}>
 <option value="feishu_bot">飞书机器人 Webhook</option>
@@ -403,6 +433,8 @@ deliveries.slice(0, 15).map((d) => (
 </div>
 </div>
 </Card>
+)}
+{showNotify && (
 <Card className="p-5">
 <h4 className="f ic g5 tm f6 c9">
 <ShieldAlert className="hx wx ca6" /> 我的 AI Agent 代操作与拦截记录（白盒透明）
@@ -432,7 +464,9 @@ activity.map((item) => (
 )}
 </div>
 </Card>
+)}
 </div>
+)}
 </div>
 {confirmRevoke && (
 <Modal label="确认吊销 Agent 凭证" className="max-w-sm r4 bw p-6" onClose={() => { if (busy !== `revoke-${confirmRevoke.id}`) setConfirmRevoke(null); }}>

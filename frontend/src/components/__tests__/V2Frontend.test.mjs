@@ -888,7 +888,14 @@ test("我的助手面板：源码覆盖模型切换、通道灰态、白话授�
   assert.match(panelSource, /未配置飞书/);
   assert.match(panelSource, /选择通道平台/);
   assert.match(panelSource, /个人微信（非企业账号，可选）/);
-  assert.match(panelSource, /不需要在这里再新建助手/);
+  assert.match(panelSource, /不需要在这里再新建【\{selectedAgent\.name\}】/);
+  assert.match(panelSource, /role="tablist"/);
+  assert.match(panelSource, /【\{selectedAgent\.name\}】可以做什么/);
+  assert.doesNotMatch(panelSource, />它能做什么</);
+  assert.match(panelSource, /mode="scopes_only"/);
+  assert.match(panelSource, /mode="tokens"/);
+  assert.match(panelSource, /mode="notify"/);
+  assert.match(panelSource, /lockedTokenId=\{selectedAgent\.service_agent_token_id\}/);
   assert.match(panelSource, /api\.updateTokenDelegations\(/);
   assert.match(panelSource, /buildScenarioGrantUpdates\(/);
   assert.match(panelSource, /drawerIdsFromGrants\(grants\)/);
@@ -901,10 +908,9 @@ test("我的助手面板：源码覆盖模型切换、通道灰态、白话授�
   assert.match(panelSource, /require_passphrase: grant\.require_passphrase/);
   assert.match(panelSource, /service_agent_token_id/);
   assert.match(panelSource, /确认授权并生效/);
-  assert.match(panelSource, /底层权限矩阵/);
+  assert.match(panelSource, /展开全部细粒度权限/);
   assert.match(panelSource, /MCP JSON 片段/);
   assert.match(panelSource, /buildMcpSnippet\(origin\)/);
-  assert.match(panelSource, /<AgentsConsole token=\{token\} \/>/);
   assert.match(panelSource, /AgentWizardModal/);
   assert.match(panelSource, /setWizardOpen\(true\)/);
   assert.match(panelSource, /if \(onOpenChat\) onOpenChat\(\);/);
