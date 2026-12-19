@@ -303,7 +303,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
   ];
 
   return (
-    <div className="ui-fade-in flex min-h-0 flex-col gap-3 xl:h-[calc(100vh-2.5rem)]">
+    <div className="ui-fade-in flex min-h-0 flex-col gap-3 lg:h-[calc(100vh-2rem)] xl:h-[calc(100vh-2.5rem)]">
       <Card className="shrink-0 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">

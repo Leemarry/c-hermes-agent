@@ -558,7 +558,8 @@ className={cn("ui-press relative flex items-center rounded-xl text-sm transition
 </>
 ) : (
 <>
-<button type="button" onClick={openInbox} title={`实时通知 · ${statusText}`} aria-label={`实时通知 · ${statusText}`} className={railIcon}><Bell className="h-4 w-4" />{unreadBadge}<span className={cn("absolute bottom-1.5 right-1.5 h-1.5 w-1.5 rounded-full ring-2 ring-white", statusDot)} /></button>
+<button type="button" onClick={openInbox} title={`实时通知 · ${statusText}`} aria-label={`实时通知 · ${statusText}`} className={railIcon}><Bell className="h-4 w-4" />{unreadBadge}<span className={cn("absolute right-1 top-1 h-1.5 w-1.5 rounded-full", statusDot)} /></button>
+<span className="-mt-1 text-[9px] font-medium leading-none text-slate-400">{sseStatus === "connected" ? "在线" : sseStatus === "reconnecting" ? "重连中" : "离线"}</span>
 <button type="button" onClick={() => void refreshAll()} disabled={refreshing} title="刷新全部数据" aria-label="刷新全部数据" className={railIcon}><RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} /></button>
 <button type="button" onClick={handleLogout} title="切换账号" aria-label="切换账号" className={railIcon}><LogOut className="h-4 w-4" /></button>
 </>
