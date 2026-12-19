@@ -6,6 +6,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenant import get_current_tenant_id
 from app.models.asset import AssetNode, AssetShare
 from app.models.drawer import CollectionGrant, Drawer, DrawerGrant
 from app.models.org import AuditPenetrationTicket, SubAdminScope, User, UserGroupMember
@@ -76,6 +77,11 @@ class AuthPrincipal:
     ip_address: str = ""
     mount_id: uuid.UUID | None = None
     tool_drawer_ids: set[uuid.UUID] | None = None
+    tenant_id: uuid.UUID | None = None
+
+    def __post_init__(self) -> None:
+        if self.tenant_id is None:
+            self.tenant_id = getattr(self.user, "tenant_id", None) or get_current_tenant_id()
 
     def require_approval_stage(self, drawer: Drawer, current: str, first: str, second: str) -> None:
         if self.mount_id is None:
@@ -120,7 +126,10 @@ async def get_user_subject_pairs(db: AsyncSession, user: User) -> list[tuple[str
     if user.department_id:
         pairs.append(("department", user.department_id))
     group_rows = await db.execute(
-        select(UserGroupMember.group_id).where(UserGroupMember.user_id == user.id)
+        select(UserGroupMember.group_id).where(
+            UserGroupMember.tenant_id == user.tenant_id,
+            UserGroupMember.user_id == user.id,
+        )
     )
     for group_id in group_rows.scalars().all():
         pairs.append(("group", group_id))
@@ -131,9 +140,13 @@ def _subject_filter(model_cls, pairs: list[tuple[str, uuid.UUID]]):
     return or_(*(and_(model_cls.subject_type == st, model_cls.subject_id == sid) for st, sid in pairs))
 
 
-async def _has_active_audit_ticket(db: AsyncSession, super_admin_id: uuid.UUID, drawer: Drawer) -> bool:
+async def _has_active_audit_ticket(
+    db: AsyncSession, super_admin_id: uuid.UUID, drawer: Drawer, tenant_id: uuid.UUID | None = None
+) -> bool:
     now = _now()
+    tenant_filter = tenant_id or drawer.tenant_id
     stmt = select(AuditPenetrationTicket.id).where(
+        AuditPenetrationTicket.tenant_id == tenant_filter,
         AuditPenetrationTicket.requested_by_user_id == super_admin_id,
         AuditPenetrationTicket.status == "active",
         AuditPenetrationTicket.expires_at > now,
@@ -145,8 +158,11 @@ async def _has_active_audit_ticket(db: AsyncSession, super_admin_id: uuid.UUID, 
     return await db.scalar(stmt.limit(1)) is not None
 
 
-async def _is_sub_admin_for_drawer(db: AsyncSession, user_id: uuid.UUID, drawer_id: uuid.UUID) -> bool:
+async def _is_sub_admin_for_drawer(
+    db: AsyncSession, user_id: uuid.UUID, drawer_id: uuid.UUID, tenant_id: uuid.UUID | None = None
+) -> bool:
     stmt = select(SubAdminScope.id).where(
+        SubAdminScope.tenant_id == (tenant_id or get_current_tenant_id()),
         SubAdminScope.user_id == user_id,
         SubAdminScope.scope_type == "drawer",
         SubAdminScope.target_id == drawer_id,
@@ -158,6 +174,9 @@ async def resolve_drawer_access(db: AsyncSession, user: User, drawer: Drawer) ->
     """Resolve effective capabilities for a user on a Drawer (multi-subject + privacy lock)."""
     if drawer.status != "active":
         return ResolvedCapabilities(has_access=False)
+    if drawer.tenant_id != user.tenant_id:
+        return ResolvedCapabilities(has_access=False)
+    tenant_id = user.tenant_id
 
     # Owner always retains full control over their own active drawer
     if drawer.owner_user_id == user.id:
@@ -167,7 +186,7 @@ async def resolve_drawer_access(db: AsyncSession, user: User, drawer: Drawer) ->
     if drawer.drawer_type in ("company_public", "department"):
         if user.global_role == "super_admin":
             return ResolvedCapabilities(has_access=True, effective_role="owner", capabilities=set(ALL_CAPABILITIES))
-        if user.global_role == "sub_admin" and await _is_sub_admin_for_drawer(db, user.id, drawer.id):
+        if user.global_role == "sub_admin" and await _is_sub_admin_for_drawer(db, user.id, drawer.id, tenant_id):
             return ResolvedCapabilities(
                 has_access=True, effective_role="maintainer", capabilities=set(ROLE_CAPABILITIES["maintainer"])
             )
@@ -178,6 +197,7 @@ async def resolve_drawer_access(db: AsyncSession, user: User, drawer: Drawer) ->
     grants = (
         await db.execute(
             select(DrawerGrant).where(
+                DrawerGrant.tenant_id == tenant_id,
                 DrawerGrant.drawer_id == drawer.id,
                 _subject_filter(DrawerGrant, pairs),
                 or_(DrawerGrant.expires_at.is_(None), DrawerGrant.expires_at > now),
@@ -204,7 +224,7 @@ async def resolve_drawer_access(db: AsyncSession, user: User, drawer: Drawer) ->
 
     # SuperAdmin privacy lock: personal & collab drawers require an active compliance/offboarding ticket
     if user.global_role == "super_admin" and drawer.drawer_type in ("personal", "collab"):
-        if await _has_active_audit_ticket(db, user.id, drawer):
+        if await _has_active_audit_ticket(db, user.id, drawer, tenant_id):
             return ResolvedCapabilities(
                 has_access=True,
                 effective_role="viewer_download",
@@ -223,7 +243,7 @@ async def resolve_collection_access(
 ) -> ResolvedCapabilities:
     """Apply Collection-level Allow / Deny overrides on top of Drawer access."""
     base = await resolve_drawer_access(db, user, drawer)
-    if collection_id is None:
+    if collection_id is None or drawer.tenant_id != user.tenant_id:
         return base
 
     # Drawer owner always keeps full control unless explicitly overridden? Owner keeps full control.
@@ -235,6 +255,7 @@ async def resolve_collection_access(
     c_grants = (
         await db.execute(
             select(CollectionGrant).where(
+                CollectionGrant.tenant_id == user.tenant_id,
                 CollectionGrant.collection_id == collection_id,
                 _subject_filter(CollectionGrant, pairs),
                 or_(CollectionGrant.expires_at.is_(None), CollectionGrant.expires_at > now),
@@ -263,6 +284,8 @@ async def resolve_collection_access(
 
 async def resolve_asset_access(db: AsyncSession, user: User, drawer: Drawer, asset: AssetNode) -> ResolvedCapabilities:
     """Resolve access to a specific asset, including single-file point-to-point AssetShare."""
+    if asset.tenant_id != user.tenant_id or drawer.tenant_id != user.tenant_id:
+        return ResolvedCapabilities(has_access=False)
     col_access = await resolve_collection_access(db, user, drawer, asset.collection_id)
     if col_access.has_access:
         # Pending audit assets in pre_audit drawers are only visible to uploader and reviewers
@@ -275,6 +298,7 @@ async def resolve_asset_access(db: AsyncSession, user: User, drawer: Drawer, ass
     share = (
         await db.execute(
             select(AssetShare).where(
+                AssetShare.tenant_id == user.tenant_id,
                 AssetShare.asset_id == asset.id,
                 AssetShare.target_user_id == user.id,
                 or_(AssetShare.expires_at.is_(None), AssetShare.expires_at > now),
@@ -314,7 +338,14 @@ def delegation_drawers(grant: AgentDelegationGrant | None) -> set[uuid.UUID] | N
 def confirmed_grants(principal: AuthPrincipal):
     if not principal.agent_token:
         raise HTTPException(403, "需要员工 Agent Token")
+    if (
+        principal.agent_token.tenant_id != principal.tenant_id
+        or principal.user.tenant_id != principal.tenant_id
+        or principal.agent_token.user_id != principal.user.id
+    ):
+        raise HTTPException(403, "Agent Token 与当前租户或员工不匹配")
     return select(AgentDelegationGrant).where(
+        AgentDelegationGrant.tenant_id == principal.tenant_id,
         AgentDelegationGrant.agent_token_id == principal.agent_token.id,
         AgentDelegationGrant.user_id == principal.user.id,
         AgentDelegationGrant.is_enabled.is_(True),

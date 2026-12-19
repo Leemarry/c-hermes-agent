@@ -3,6 +3,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.redaction import redact_secrets
+from app.core.tenant import get_current_tenant_id
 from app.models.audit import AuditLog
 
 
@@ -12,6 +14,7 @@ async def record_audit(
     action: str,
     target_type: str,
     actor_user_id: uuid.UUID | None = None,
+    tenant_id: uuid.UUID | None = None,
     auth_mode: str = "web_session",
     agent_token_id: uuid.UUID | None = None,
     delegation_grant_id: uuid.UUID | None = None,
@@ -24,6 +27,7 @@ async def record_audit(
 ) -> AuditLog:
     """Append an immutable audit log entry inside the active transaction."""
     entry = AuditLog(
+        tenant_id=tenant_id or get_current_tenant_id(),
         actor_user_id=actor_user_id,
         auth_mode=auth_mode,
         agent_token_id=agent_token_id,
@@ -34,7 +38,7 @@ async def record_audit(
         drawer_id=drawer_id,
         origin_id=origin_id,
         result=result,
-        detail_json=detail_json or {},
+        detail_json=redact_secrets(detail_json or {}),
         ip_address=ip_address,
     )
     db.add(entry)

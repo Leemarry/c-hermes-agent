@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 class LoginRequest(BaseModel):
     username: str
     password: str
+    tenant_slug: str | None = Field(default=None, max_length=64)
 
 
 class QuotaSummary(BaseModel):

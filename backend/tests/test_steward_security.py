@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models import (
+    AgentAssignment,
     AgentPersona,
     AgentToken,
     AssetNode,
@@ -266,6 +267,14 @@ async def setup_mount(client, db_session_factory):
             )
             db.add(mount)
             await db.flush()
+            db.add(
+                AgentAssignment(
+                    mount_id=mount.id,
+                    user_id=uid,
+                    role="owner",
+                    assigned_by=uid,
+                )
+            )
             chat = str(uuid4())
             bound = [public, own, other] if group else [public, vip, own, other]
             binding = ChannelBinding(

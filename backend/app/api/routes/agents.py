@@ -29,7 +29,12 @@ async def list_my_tokens(
 ):
     tokens = (
         await db.execute(
-            select(AgentToken).where(AgentToken.user_id == principal.user.id).order_by(AgentToken.created_at.desc())
+            select(AgentToken)
+            .where(
+                AgentToken.tenant_id == principal.tenant_id,
+                AgentToken.user_id == principal.user.id,
+            )
+            .order_by(AgentToken.created_at.desc())
         )
     ).scalars().all()
 
@@ -38,6 +43,7 @@ async def list_my_tokens(
         grants = (
             await db.execute(
                 select(AgentDelegationGrant).where(
+                    AgentDelegationGrant.tenant_id == principal.tenant_id,
                     AgentDelegationGrant.agent_token_id == tok.id,
                     AgentDelegationGrant.revoked_at.is_(None),
                 )
@@ -117,7 +123,11 @@ async def update_token_delegations(
 
     tok = (
         await db.execute(
-            select(AgentToken).where(AgentToken.id == token_id, AgentToken.user_id == principal.user.id)
+            select(AgentToken).where(
+                AgentToken.tenant_id == principal.tenant_id,
+                AgentToken.id == token_id,
+                AgentToken.user_id == principal.user.id,
+            )
         )
     ).scalar_one_or_none()
     if tok is None:
@@ -134,6 +144,7 @@ async def update_token_delegations(
         existing = (
             await db.execute(
                 select(AgentDelegationGrant).where(
+                    AgentDelegationGrant.tenant_id == principal.tenant_id,
                     AgentDelegationGrant.agent_token_id == tok.id,
                     AgentDelegationGrant.scope_key == item.scope_key,
                 )
@@ -181,7 +192,11 @@ async def revoke_agent_token(
 ):
     tok = (
         await db.execute(
-            select(AgentToken).where(AgentToken.id == token_id, AgentToken.user_id == principal.user.id)
+            select(AgentToken).where(
+                AgentToken.tenant_id == principal.tenant_id,
+                AgentToken.id == token_id,
+                AgentToken.user_id == principal.user.id,
+            )
         )
     ).scalar_one_or_none()
     if tok is None:
@@ -207,6 +222,7 @@ async def list_agent_activity(
         await db.execute(
             select(AuditLog)
             .where(
+                AuditLog.tenant_id == principal.tenant_id,
                 AuditLog.actor_user_id == principal.user.id,
                 AuditLog.auth_mode != "web_session",
             )

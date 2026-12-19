@@ -5,6 +5,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_principal
+from app.core.redaction import redact_secrets
 from app.db.session import get_db
 from app.models.audit import AuditLog
 from app.models.drawer import Drawer
@@ -23,7 +24,12 @@ async def list_audit_logs(
     principal: AuthPrincipal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
 ):
-    stmt = select(AuditLog).order_by(AuditLog.occurred_at.desc()).limit(limit)
+    stmt = (
+        select(AuditLog)
+        .where(AuditLog.tenant_id == principal.tenant_id)
+        .order_by(AuditLog.occurred_at.desc())
+        .limit(limit)
+    )
     if drawer_id:
         stmt = stmt.where(AuditLog.drawer_id == drawer_id)
     if origin_id:
@@ -37,12 +43,19 @@ async def list_audit_logs(
         scoped = (
             await db.execute(
                 select(SubAdminScope.target_id).where(
-                    SubAdminScope.user_id == principal.user.id, SubAdminScope.scope_type == "drawer"
+                    SubAdminScope.tenant_id == principal.tenant_id,
+                    SubAdminScope.user_id == principal.user.id,
+                    SubAdminScope.scope_type == "drawer",
                 )
             )
         ).scalars().all()
         owned = (
-            await db.execute(select(Drawer.id).where(Drawer.owner_user_id == principal.user.id))
+            await db.execute(
+                select(Drawer.id).where(
+                    Drawer.tenant_id == principal.tenant_id,
+                    Drawer.owner_user_id == principal.user.id,
+                )
+            )
         ).scalars().all()
         allowed_drawers = list(set(scoped) | set(owned))
         stmt = stmt.where(
@@ -53,7 +66,12 @@ async def list_audit_logs(
         )
     else:
         owned = (
-            await db.execute(select(Drawer.id).where(Drawer.owner_user_id == principal.user.id))
+            await db.execute(
+                select(Drawer.id).where(
+                    Drawer.tenant_id == principal.tenant_id,
+                    Drawer.owner_user_id == principal.user.id,
+                )
+            )
         ).scalars().all()
         stmt = stmt.where(
             or_(
@@ -69,7 +87,14 @@ async def list_audit_logs(
         actor_name = "System"
         if r.actor_user_id:
             if r.actor_user_id not in user_cache:
-                u = (await db.execute(select(User).where(User.id == r.actor_user_id))).scalar_one_or_none()
+                u = (
+                    await db.execute(
+                        select(User).where(
+                            User.tenant_id == principal.tenant_id,
+                            User.id == r.actor_user_id,
+                        )
+                    )
+                ).scalar_one_or_none()
                 user_cache[r.actor_user_id] = u.display_name if u else "Unknown"
             actor_name = user_cache[r.actor_user_id]
         out.append(
@@ -87,7 +112,7 @@ async def list_audit_logs(
                 "drawer_id": str(r.drawer_id) if r.drawer_id else None,
                 "origin_id": str(r.origin_id) if r.origin_id else None,
                 "result": r.result,
-                "detail_json": r.detail_json,
+                "detail_json": redact_secrets(r.detail_json or {}),
                 "ip_address": r.ip_address,
             }
         )

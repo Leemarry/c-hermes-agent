@@ -21,6 +21,9 @@ AsyncSessionLocal = async_sessionmaker(
     autoflush=False,
 )
 
+# Register session-level tenant isolation listeners before any request can query.
+from app.db import tenant_guard  # noqa: E402,F401
+
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     async with AsyncSessionLocal() as session:

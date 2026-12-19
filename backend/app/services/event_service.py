@@ -16,6 +16,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.redaction import redact_text
+from app.core.tenant import get_current_tenant_id
 from app.models.asset import AssetNode, AssetShare, AssetVersion, OriginRecord
 from app.models.audit import EventDelivery, NotificationSubscription, UserNotificationEndpoint
 from app.models.drawer import Drawer, DrawerGrant
@@ -95,7 +97,7 @@ async def _dispatch_to_endpoint(
 
         return "skipped", "unknown channel"
     except Exception as exc:
-        return "failed", str(exc)[:200]
+        return "failed", redact_text(str(exc))[:200]
 
 
 async def process_notification_delivery(
@@ -106,9 +108,22 @@ async def process_notification_delivery(
     payload: dict[str, Any],
 ) -> dict[str, str]:
     """Executed asynchronously by worker.py so slow Webhook/Feishu/SMTP calls never block API latency."""
-    delivery = (await db.execute(select(EventDelivery).where(EventDelivery.id == delivery_id))).scalar_one_or_none()
+    tenant_id = get_current_tenant_id()
+    delivery = (
+        await db.execute(
+            select(EventDelivery).where(
+                EventDelivery.tenant_id == tenant_id,
+                EventDelivery.id == delivery_id,
+            )
+        )
+    ).scalar_one_or_none()
     endpoint = (
-        await db.execute(select(UserNotificationEndpoint).where(UserNotificationEndpoint.id == endpoint_id))
+        await db.execute(
+            select(UserNotificationEndpoint).where(
+                UserNotificationEndpoint.tenant_id == tenant_id,
+                UserNotificationEndpoint.id == endpoint_id,
+            )
+        )
     ).scalar_one_or_none()
     if delivery is None or endpoint is None or not endpoint.is_enabled:
         return {"status": "skipped"}
@@ -127,7 +142,14 @@ async def process_notification_delivery(
             r = get_redis_client()
             await r.rpush(
                 NOTIFY_QUEUE_KEY,
-                json.dumps({"delivery_id": str(delivery_id), "endpoint_id": str(endpoint_id), "payload": payload}),
+                json.dumps(
+                    {
+                        "tenant_id": str(tenant_id),
+                        "delivery_id": str(delivery_id),
+                        "endpoint_id": str(endpoint_id),
+                        "payload": payload,
+                    }
+                ),
             )
             await r.aclose()
         except Exception:
@@ -147,6 +169,7 @@ async def publish_event(
     urgency: str = "normal",
 ) -> str:
     """Persist EventDelivery rows, publish over Redis SSE immediately, and queue external channels async."""
+    tenant_id = get_current_tenant_id()
     event_id = f"evt_{uuid.uuid4().hex[:12]}"
     payload: dict[str, Any] = {
         "event_id": event_id,
@@ -167,6 +190,7 @@ async def publish_event(
     all_subs = (
         await db.execute(
             select(NotificationSubscription).where(
+                NotificationSubscription.tenant_id == tenant_id,
                 NotificationSubscription.user_id.in_(unique_recipients),
                 NotificationSubscription.is_enabled.is_(True),
             )
@@ -179,6 +203,7 @@ async def publish_event(
     all_eps = (
         await db.execute(
             select(UserNotificationEndpoint).where(
+                UserNotificationEndpoint.tenant_id == tenant_id,
                 UserNotificationEndpoint.user_id.in_(unique_recipients),
                 UserNotificationEndpoint.is_enabled.is_(True),
             )
@@ -203,6 +228,7 @@ async def publish_event(
                 continue
 
         sse_delivery = EventDelivery(
+            tenant_id=tenant_id,
             event_id=event_id,
             event_type=event_type,
             recipient_user_id=uid,
@@ -217,6 +243,7 @@ async def publish_event(
 
         for ep in eps_by_user.get(uid, []):
             ext_delivery = EventDelivery(
+                tenant_id=tenant_id,
                 event_id=event_id,
                 event_type=event_type,
                 recipient_user_id=uid,
@@ -238,7 +265,12 @@ async def publish_event(
             await redis_conn.rpush(
                 NOTIFY_QUEUE_KEY,
                 json.dumps(
-                    {"delivery_id": str(ext_deliv.id), "endpoint_id": str(ep.id), "payload": payload},
+                    {
+                        "tenant_id": str(tenant_id),
+                        "delivery_id": str(ext_deliv.id),
+                        "endpoint_id": str(ep.id),
+                        "payload": payload,
+                    },
                     ensure_ascii=False,
                 ),
             )
@@ -253,15 +285,23 @@ async def resolve_drawer_approver_ids(
     db: AsyncSession, drawer_id: uuid.UUID, owner_user_id: uuid.UUID, drawer_type: str
 ) -> list[uuid.UUID]:
     """Determine who should receive actionable approval notifications for a drawer."""
+    tenant_id = get_current_tenant_id()
     approvers: list[uuid.UUID] = [owner_user_id]
     if drawer_type in ("company_public", "department"):
         super_admins = (
-            await db.execute(select(User.id).where(User.global_role == "super_admin", User.status == "active"))
+            await db.execute(
+                select(User.id).where(
+                    User.tenant_id == tenant_id,
+                    User.global_role == "super_admin",
+                    User.status == "active",
+                )
+            )
         ).scalars().all()
         approvers.extend(super_admins)
         sub_admins = (
             await db.execute(
                 select(SubAdminScope.user_id).where(
+                    SubAdminScope.tenant_id == tenant_id,
                     SubAdminScope.scope_type == "drawer",
                     SubAdminScope.target_id == drawer_id,
                 )
@@ -271,6 +311,7 @@ async def resolve_drawer_approver_ids(
     maintainers = (
         await db.execute(
             select(DrawerGrant.subject_id).where(
+                DrawerGrant.tenant_id == tenant_id,
                 DrawerGrant.drawer_id == drawer_id,
                 DrawerGrant.subject_type == "user",
                 DrawerGrant.role.in_(["owner", "maintainer"]),
@@ -293,6 +334,7 @@ async def resolve_related_recipients(
 ) -> list[uuid.UUID]:
     """Resolve ACL-verified users related to a drawer/asset update (collaborators, origin author, editors, shares, subscribers)."""
     now = datetime.now(timezone.utc)
+    tenant_id = get_current_tenant_id()
     candidate_ids: set[uuid.UUID] = {drawer.owner_user_id}
     if extra_user_ids:
         candidate_ids.update(extra_user_ids)
@@ -302,6 +344,7 @@ async def resolve_related_recipients(
         sub_admins = (
             await db.execute(
                 select(SubAdminScope.user_id).where(
+                    SubAdminScope.tenant_id == tenant_id,
                     SubAdminScope.scope_type == "drawer",
                     SubAdminScope.target_id == drawer.id,
                 )
@@ -312,6 +355,7 @@ async def resolve_related_recipients(
         subs = (
             await db.execute(
                 select(NotificationSubscription.user_id).where(
+                    NotificationSubscription.tenant_id == tenant_id,
                     NotificationSubscription.drawer_id == drawer.id,
                     NotificationSubscription.is_enabled.is_(True),
                 )
@@ -323,6 +367,7 @@ async def resolve_related_recipients(
     grants = (
         await db.execute(
             select(DrawerGrant).where(
+                DrawerGrant.tenant_id == tenant_id,
                 DrawerGrant.drawer_id == drawer.id,
                 or_(DrawerGrant.expires_at.is_(None), DrawerGrant.expires_at > now),
             )
@@ -344,28 +389,52 @@ async def resolve_related_recipients(
 
     if dept_ids:
         dept_users = (
-            await db.execute(select(User.id).where(User.department_id.in_(dept_ids), User.status == "active"))
+            await db.execute(
+                select(User.id).where(
+                    User.tenant_id == tenant_id,
+                    User.department_id.in_(dept_ids),
+                    User.status == "active",
+                )
+            )
         ).scalars().all()
         candidate_ids.update(dept_users)
     if group_ids:
         grp_users = (
-            await db.execute(select(UserGroupMember.user_id).where(UserGroupMember.group_id.in_(group_ids)))
+            await db.execute(
+                select(UserGroupMember.user_id).where(
+                    UserGroupMember.tenant_id == tenant_id,
+                    UserGroupMember.group_id.in_(group_ids),
+                )
+            )
         ).scalars().all()
         candidate_ids.update(grp_users)
 
     # Asset-level provenance stakeholders: original creator, node creator, version editors, explicit share recipients
     if asset is not None:
         candidate_ids.add(asset.created_by)
-        origin = (await db.execute(select(OriginRecord).where(OriginRecord.id == asset.origin_id))).scalar_one_or_none()
+        origin = (
+            await db.execute(
+                select(OriginRecord).where(
+                    OriginRecord.tenant_id == tenant_id,
+                    OriginRecord.id == asset.origin_id,
+                )
+            )
+        ).scalar_one_or_none()
         if origin is not None:
             candidate_ids.add(origin.origin_uploader_id)
         editors = (
-            await db.execute(select(AssetVersion.editor_user_id).where(AssetVersion.asset_id == asset.id))
+            await db.execute(
+                select(AssetVersion.editor_user_id).where(
+                    AssetVersion.tenant_id == tenant_id,
+                    AssetVersion.asset_id == asset.id,
+                )
+            )
         ).scalars().all()
         candidate_ids.update(editors)
         shares = (
             await db.execute(
                 select(AssetShare.target_user_id).where(
+                    AssetShare.tenant_id == tenant_id,
                     AssetShare.asset_id == asset.id,
                     or_(AssetShare.expires_at.is_(None), AssetShare.expires_at > now),
                 )
@@ -380,7 +449,13 @@ async def resolve_related_recipients(
 
     # Fail-closed verification: only notify users who currently retain view_meta permission on the target
     users = (
-        await db.execute(select(User).where(User.id.in_(list(candidate_ids)), User.status == "active"))
+        await db.execute(
+            select(User).where(
+                User.tenant_id == tenant_id,
+                User.id.in_(list(candidate_ids)),
+                User.status == "active",
+            )
+        )
     ).scalars().all()
     verified: list[uuid.UUID] = []
     eff_col_id = asset.collection_id if asset is not None else collection_id

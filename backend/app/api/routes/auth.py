@@ -4,9 +4,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_principal
 from app.core.security import create_access_token, verify_password
+from app.core.tenant import DEFAULT_TENANT_SLUG, DEFAULT_TENANT_ID, tenant_scope
 from app.db.session import get_db
 from app.models.drawer import QuotaPool
 from app.models.org import User
+from app.models.tenant import Tenant
 from app.schemas import LoginRequest, QuotaSummary, TokenResponse, UserOut
 from app.services.audit_service import record_audit
 from app.services.permission_service import AuthPrincipal
@@ -19,6 +21,7 @@ async def build_user_out(db: AsyncSession, user: User) -> UserOut:
     pool = (
         await db.execute(
             select(QuotaPool).where(
+                QuotaPool.tenant_id == user.tenant_id,
                 QuotaPool.owner_user_id == user.id,
                 QuotaPool.pool_type == "user_master",
                 QuotaPool.status == "active",
@@ -50,24 +53,58 @@ async def build_user_out(db: AsyncSession, user: User) -> UserOut:
 
 @router.post("/login", response_model=TokenResponse)
 async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
-    user = (await db.execute(select(User).where(User.username == body.username))).scalar_one_or_none()
-    if user is None or not verify_password(body.password, user.password_hash):
+    slug = (body.tenant_slug or DEFAULT_TENANT_SLUG).strip().lower()
+    tenant = (
+        await db.execute(
+            select(Tenant)
+            .where(Tenant.slug == slug)
+            .execution_options(tenant_bypass=True)
+        )
+    ).scalar_one_or_none()
+    if tenant is None and not body.tenant_slug:
+        tenant = (
+            await db.execute(
+                select(Tenant)
+                .where(Tenant.id == DEFAULT_TENANT_ID)
+                .execution_options(tenant_bypass=True)
+            )
+        ).scalar_one_or_none()
+    if tenant is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
-    if user.status != "active":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="账号已禁用或离职")
+    if tenant.status != "active":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="租户已停用")
 
-    token = create_access_token(str(user.id), {"role": user.global_role})
-    ip = request.client.host if request.client else ""
-    await record_audit(
-        db,
-        action="auth.login",
-        target_type="user",
-        actor_user_id=user.id,
-        target_id=user.id,
-        ip_address=ip,
-    )
-    await db.commit()
-    return TokenResponse(access_token=token, user=await build_user_out(db, user))
+    with tenant_scope(tenant.id):
+        user = (
+            await db.execute(
+                select(User).where(
+                    User.tenant_id == tenant.id,
+                    User.username == body.username,
+                )
+            )
+        ).scalar_one_or_none()
+        if user is None or not verify_password(body.password, user.password_hash):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户名或密码错误")
+        if user.status != "active":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="账号已禁用或离职")
+
+        token = create_access_token(
+            str(user.id),
+            {"role": user.global_role, "tid": str(tenant.id), "tenant_slug": tenant.slug},
+        )
+        ip = request.client.host if request.client else ""
+        await record_audit(
+            db,
+            action="auth.login",
+            target_type="user",
+            tenant_id=tenant.id,
+            actor_user_id=user.id,
+            target_id=user.id,
+            ip_address=ip,
+        )
+        await db.commit()
+        user_out = await build_user_out(db, user)
+    return TokenResponse(access_token=token, user=user_out)
 
 
 @router.get("/me", response_model=UserOut)

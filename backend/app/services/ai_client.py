@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decrypt_secret
+from app.core.tenant import get_current_tenant_id
 from app.models.wiki_and_ai import AiModelProvider
 
 
@@ -21,7 +22,10 @@ async def resolve_model_provider(
     if ai_privacy_mode == "disabled":
         return None
 
-    stmt = select(AiModelProvider).where(AiModelProvider.capability_slot == capability_slot)
+    stmt = select(AiModelProvider).where(
+        AiModelProvider.tenant_id == get_current_tenant_id(),
+        AiModelProvider.capability_slot == capability_slot,
+    )
     if ai_privacy_mode == "local_only":
         stmt = stmt.where(AiModelProvider.is_local_private.is_(True))
 
@@ -45,6 +49,7 @@ async def resolve_vision_provider(
         return dedicated
 
     stmt = select(AiModelProvider).where(
+        AiModelProvider.tenant_id == get_current_tenant_id(),
         AiModelProvider.capability_slot == "text_llm",
         AiModelProvider.supports_vision.is_(True),
     )

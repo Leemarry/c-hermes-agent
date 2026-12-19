@@ -42,7 +42,12 @@ def _pick_wiki_target(collection: Collection | None, asset: AssetNode) -> tuple[
 
 
 async def _refresh_wiki_chunks(db: AsyncSession, page: WikiPage, ai_privacy_mode: str) -> None:
-    await db.execute(delete(DocumentChunk).where(DocumentChunk.wiki_page_id == page.id))
+    await db.execute(
+        delete(DocumentChunk).where(
+            DocumentChunk.tenant_id == page.tenant_id,
+            DocumentChunk.wiki_page_id == page.id,
+        )
+    )
     text = f"# {page.title}\n\n{page.content_md}".strip()
     if not text:
         return

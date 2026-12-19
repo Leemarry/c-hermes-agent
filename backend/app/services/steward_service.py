@@ -10,7 +10,9 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.tenant import get_current_tenant_id
 from app.models import (
+    AgentAssignment,
     AgentDelegationGrant,
     AgentPersona,
     AgentToken,
@@ -103,14 +105,32 @@ async def _resolve_mode(
 ) -> str:
     if (binding.owner_mode == "self_runtime") != (mount.runtime_type == "self_runtime"):
         raise denied()
-    if binding.platform in GROUP_PLATFORMS:
-        if mount.mount_scope != "org_group" or persona.owner_scope != "org_shared":
+    entry_modes = mount.entry_modes_json
+    if not isinstance(entry_modes, list) or any(mode not in ("dm", "group") for mode in entry_modes):
+        raise denied()
+    is_group = binding.platform in GROUP_PLATFORMS
+    if ("group" if is_group else "dm") not in entry_modes:
+        raise denied()
+    mount_owner = getattr(mount, "owner_user_id", None)
+    if mount_owner is not None and mount_owner != user.id:
+        raise denied()
+    if is_group:
+        if mount.mount_scope == "org_group":
+            valid_identity = persona.owner_scope == "org_shared" and persona.owner_user_id is None
+        else:
+            valid_identity = (
+                persona.owner_scope == "user_personal" and persona.owner_user_id == user.id
+            )
+        if not valid_identity:
             raise denied()
         return "group_mode"
-    if mount.mount_scope == "org_group" or persona.owner_user_id != user.id:
+    if mount.mount_scope != "org_group" and (
+        persona.owner_scope != "user_personal" or persona.owner_user_id != user.id
+    ):
         raise denied()
     identity = await db.scalar(
         select(ExternalIdentityLink.id).where(
+            ExternalIdentityLink.tenant_id == user.tenant_id,
             ExternalIdentityLink.id == binding.external_identity_link_id,
             ExternalIdentityLink.platform == binding.platform,
             ExternalIdentityLink.external_user_id == sender,
@@ -137,6 +157,16 @@ async def resolve_steward_context(
     ):
         raise denied()
     now = datetime.now(timezone.utc)
+    tenant_id = principal.tenant_id
+    assignment_id = await db.scalar(
+        select(AgentAssignment.id).where(
+            AgentAssignment.tenant_id == tenant_id,
+            AgentAssignment.mount_id == request.target_mount_id,
+            AgentAssignment.user_id == principal.user.id,
+        )
+    )
+    if assignment_id is None:
+        raise denied()
     row = (
         await db.execute(
             select(StewardMount, AgentPersona, User)
@@ -144,6 +174,10 @@ async def resolve_steward_context(
             .join(AgentToken, AgentToken.id == StewardMount.service_agent_token_id)
             .join(User, User.id == AgentToken.user_id)
             .where(
+                StewardMount.tenant_id == tenant_id,
+                AgentPersona.tenant_id == tenant_id,
+                AgentToken.tenant_id == tenant_id,
+                User.tenant_id == tenant_id,
                 StewardMount.id == request.target_mount_id,
                 StewardMount.status == "active",
                 AgentPersona.status == "active",
@@ -160,6 +194,7 @@ async def resolve_steward_context(
     channel = await db.scalar(
         select(ChannelBinding)
         .where(
+            ChannelBinding.tenant_id == tenant_id,
             ChannelBinding.platform == request.platform,
             ChannelBinding.external_chat_id == request.external_chat_id,
             ChannelBinding.enabled.is_(True),
@@ -208,7 +243,11 @@ async def resolve_steward_context(
         grant_ids[grant.scope_key] = grant.id
 
     allowed = set().union(*limits.values())
-    stmt = select(Drawer).where(Drawer.id.in_(allowed), Drawer.status == "active")
+    stmt = select(Drawer).where(
+        Drawer.tenant_id == tenant_id,
+        Drawer.id.in_(allowed),
+        Drawer.status == "active",
+    )
     public_types = ("company_public", "department")
     if group:
         stmt = stmt.where(Drawer.drawer_type.in_((*public_types, "collab")))
@@ -229,6 +268,7 @@ async def resolve_steward_context(
             # An org-open default is not explicit permission to share a collaborative drawer.
             explicit = await db.scalar(
                 select(DrawerGrant.id).where(
+                    DrawerGrant.tenant_id == tenant_id,
                     DrawerGrant.drawer_id == drawer.id,
                     DrawerGrant.subject_type == "user",
                     DrawerGrant.subject_id == user.id,
@@ -282,7 +322,11 @@ async def resolve_steward_context(
 async def touch_mount(db: AsyncSession, mount_id: UUID) -> None:
     await db.execute(
         update(StewardMount)
-        .where(StewardMount.id == mount_id, StewardMount.status == "active")
+        .where(
+            StewardMount.id == mount_id,
+            StewardMount.tenant_id == get_current_tenant_id(),
+            StewardMount.status == "active",
+        )
         .values(last_heartbeat_at=func.clock_timestamp())
     )
 

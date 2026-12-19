@@ -97,7 +97,11 @@ async def compute_user_acl_filters(
     allowed_drawer_ids: set[uuid.UUID] | None = None,
 ) -> dict[uuid.UUID, AclDrawerFilter]:
     """Resolve authoritative SQL-layer ACL filters across all Drawers and Collections."""
-    stmt = select(Drawer).where(Drawer.status == "active")
+    tenant_id = user.tenant_id
+    stmt = select(Drawer).where(
+        Drawer.tenant_id == tenant_id,
+        Drawer.status == "active",
+    )
     if allowed_drawer_ids is not None:
         stmt = stmt.where(Drawer.id.in_(allowed_drawer_ids))
     if target_drawer_id is not None:
@@ -107,7 +111,14 @@ async def compute_user_acl_filters(
     filters: dict[uuid.UUID, AclDrawerFilter] = {}
     for d in drawers:
         d_acc = await resolve_drawer_access(db, user, d)
-        cols = (await db.execute(select(Collection).where(Collection.drawer_id == d.id))).scalars().all()
+        cols = (
+            await db.execute(
+                select(Collection).where(
+                    Collection.tenant_id == tenant_id,
+                    Collection.drawer_id == d.id,
+                )
+            )
+        ).scalars().all()
         allowed_cols: set[uuid.UUID] = set()
         denied_cols: set[uuid.UUID] = set()
         for c in cols:
@@ -184,7 +195,11 @@ async def federated_hybrid_search(
                 or_(WikiPage.title.ilike(f"%{t}%"), WikiPage.content_md.ilike(f"%{t}%")) for t in terms
             ]
             term_conds.append(func.similarity(WikiPage.content_md, q_clean) > 0.12)
-            wiki_stmt = select(WikiPage).where(wiki_clause, or_(*term_conds)).limit(limit)
+            wiki_stmt = select(WikiPage).where(
+                WikiPage.tenant_id == user.tenant_id,
+                wiki_clause,
+                or_(*term_conds),
+            ).limit(limit)
             for wp in (await db.execute(wiki_stmt)).scalars().all():
                 f = acl_map[wp.drawer_id]
                 key = f"wiki:{wp.id}"
@@ -211,8 +226,10 @@ async def federated_hybrid_search(
 
         # 2. Hybrid Chunk Search (pgvector cosine + expanded multi-term ILIKE + pg_trgm fuzzy)
         chunk_clause = and_(
+            DocumentChunk.tenant_id == user.tenant_id,
             collection_acl_clause(DocumentChunk, acl_map),
             select(AssetNode.id).where(
+                AssetNode.tenant_id == user.tenant_id,
                 AssetNode.id == DocumentChunk.asset_id,
                 AssetNode.drawer_id == DocumentChunk.drawer_id,
                 AssetNode.collection_id.is_not_distinct_from(DocumentChunk.collection_id),
@@ -248,8 +265,13 @@ async def federated_hybrid_search(
                 if c_row.asset_id:
                     asset = (
                         await db.execute(
-                            select(AssetNode).where(AssetNode.id == c_row.asset_id, AssetNode.is_deleted.is_(False),
-                                                    AssetNode.drawer_id == c_row.drawer_id, asset_clause)
+                            select(AssetNode).where(
+                                AssetNode.tenant_id == user.tenant_id,
+                                AssetNode.id == c_row.asset_id,
+                                AssetNode.is_deleted.is_(False),
+                                AssetNode.drawer_id == c_row.drawer_id,
+                                asset_clause,
+                            )
                         )
                     ).scalar_one_or_none()
                     if asset is None:
@@ -263,11 +285,28 @@ async def federated_hybrid_search(
                         continue
                     seen_keys.add(key)
                     ver = (
-                        await db.execute(select(AssetVersion).where(AssetVersion.id == asset.current_version_id))
+                        await db.execute(
+                            select(AssetVersion).where(
+                                AssetVersion.tenant_id == user.tenant_id,
+                                AssetVersion.id == asset.current_version_id,
+                            )
+                        )
                     ).scalar_one_or_none()
-                    origin = (await db.execute(select(OriginRecord).where(OriginRecord.id == asset.origin_id))).scalar_one_or_none()
+                    origin = (
+                        await db.execute(
+                            select(OriginRecord).where(
+                                OriginRecord.tenant_id == user.tenant_id,
+                                OriginRecord.id == asset.origin_id,
+                            )
+                        )
+                    ).scalar_one_or_none()
                     uploader = (
-                        await db.execute(select(User).where(User.id == origin.origin_uploader_id))
+                        await db.execute(
+                            select(User).where(
+                                User.tenant_id == user.tenant_id,
+                                User.id == origin.origin_uploader_id,
+                            )
+                        )
                     ).scalar_one_or_none() if origin else None
                     results.append(
                         {
@@ -299,7 +338,12 @@ async def federated_hybrid_search(
             ]
             asset_stmt = (
                 select(AssetNode)
-                .where(asset_clause, AssetNode.is_deleted.is_(False), or_(*asset_conds))
+                .where(
+                    AssetNode.tenant_id == user.tenant_id,
+                    asset_clause,
+                    AssetNode.is_deleted.is_(False),
+                    or_(*asset_conds),
+                )
                 .limit(limit)
             )
             for asset in (await db.execute(asset_stmt)).scalars().all():
@@ -310,7 +354,12 @@ async def federated_hybrid_search(
                 if any(r.get("asset_id") == str(asset.id) for r in results):
                     continue
                 ver = (
-                    await db.execute(select(AssetVersion).where(AssetVersion.id == asset.current_version_id))
+                    await db.execute(
+                        select(AssetVersion).where(
+                            AssetVersion.tenant_id == user.tenant_id,
+                            AssetVersion.id == asset.current_version_id,
+                        )
+                    )
                 ).scalar_one_or_none()
                 meta = asset.extracted_metadata_json or {}
                 v_desc = meta.get("vision_description") or ""
@@ -335,12 +384,20 @@ async def federated_hybrid_search(
 
     # 4. Also include single-file AssetShares matching query
     if drawer_id is None and allowed_drawer_ids is None:
-        shares = (await db.execute(select(AssetShare).where(AssetShare.target_user_id == user.id))).scalars().all()
+        shares = (
+            await db.execute(
+                select(AssetShare).where(
+                    AssetShare.tenant_id == user.tenant_id,
+                    AssetShare.target_user_id == user.id,
+                )
+            )
+        ).scalars().all()
         for sh in shares:
             share_conds = [AssetNode.title.ilike(f"%{t}%") for t in terms]
             asset = (
                 await db.execute(
                     select(AssetNode).where(
+                        AssetNode.tenant_id == user.tenant_id,
                         AssetNode.id == sh.asset_id,
                         AssetNode.is_deleted.is_(False),
                         or_(*share_conds),
@@ -349,7 +406,14 @@ async def federated_hybrid_search(
             ).scalar_one_or_none()
             if asset is None or any(r.get("asset_id") == str(asset.id) for r in results):
                 continue
-            d = (await db.execute(select(Drawer).where(Drawer.id == asset.drawer_id))).scalar_one()
+            d = (
+                await db.execute(
+                    select(Drawer).where(
+                        Drawer.tenant_id == user.tenant_id,
+                        Drawer.id == asset.drawer_id,
+                    )
+                )
+            ).scalar_one()
             acc = await resolve_asset_access(db, user, d, asset)
             if not acc.allows("view_meta"):
                 continue

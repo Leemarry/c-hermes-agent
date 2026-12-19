@@ -6,13 +6,14 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.tenant import TenantScopedMixin
 
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class Collection(Base):
+class Collection(TenantScopedMixin, Base):
     __tablename__ = "collections"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -31,7 +32,7 @@ class Collection(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class OriginRecord(Base):
+class OriginRecord(TenantScopedMixin, Base):
     """Immutable provenance root created the very first time an asset enters the hub."""
 
     __tablename__ = "origin_records"
@@ -46,7 +47,7 @@ class OriginRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class AssetNode(Base):
+class AssetNode(TenantScopedMixin, Base):
     __tablename__ = "asset_nodes"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -80,7 +81,7 @@ class AssetNode(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
 
-class AssetVersion(Base):
+class AssetVersion(TenantScopedMixin, Base):
     __tablename__ = "asset_versions"
     __table_args__ = (UniqueConstraint("asset_id", "version_num", name="uq_asset_version_num"),)
 
@@ -104,7 +105,7 @@ class AssetVersion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class AssetShare(Base):
+class AssetShare(TenantScopedMixin, Base):
     """Point-to-point temporary share of a single file to another employee."""
 
     __tablename__ = "asset_shares"
@@ -123,7 +124,7 @@ class AssetShare(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class PromotionRequest(Base):
+class PromotionRequest(TenantScopedMixin, Base):
     """Git PR-style snapshot push from private/collab drawer to a controlled public drawer."""
 
     __tablename__ = "promotion_requests"

@@ -6,13 +6,14 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.tenant import TenantScopedMixin
 
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class QuotaPool(Base):
+class QuotaPool(TenantScopedMixin, Base):
     __tablename__ = "quota_pools"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -30,7 +31,7 @@ class QuotaPool(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class Drawer(Base):
+class Drawer(TenantScopedMixin, Base):
     __tablename__ = "drawers"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -67,7 +68,7 @@ class Drawer(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class DrawerGrant(Base):
+class DrawerGrant(TenantScopedMixin, Base):
     __tablename__ = "drawer_grants"
     __table_args__ = (UniqueConstraint("drawer_id", "subject_type", "subject_id", name="uq_drawer_subject"),)
 
@@ -86,7 +87,7 @@ class DrawerGrant(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class CollectionGrant(Base):
+class CollectionGrant(TenantScopedMixin, Base):
     __tablename__ = "collection_grants"
     __table_args__ = (UniqueConstraint("collection_id", "subject_type", "subject_id", name="uq_collection_subject"),)
 
@@ -104,7 +105,7 @@ class CollectionGrant(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class AccessRequest(Base):
+class AccessRequest(TenantScopedMixin, Base):
     __tablename__ = "access_requests"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
