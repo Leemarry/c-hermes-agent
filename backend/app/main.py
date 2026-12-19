@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import (
     agents,
+    agents_hub,
     assets,
     audit,
     auth,
@@ -71,6 +72,7 @@ app.include_router(search.router, prefix=api_prefix)
 app.include_router(governance.router, prefix=api_prefix)
 app.include_router(notifications.router, prefix=api_prefix)
 app.include_router(agents.router, prefix=api_prefix)
+app.include_router(agents_hub.router, prefix=api_prefix)
 app.include_router(models_admin.router, prefix=api_prefix)
 app.include_router(audit.router, prefix=api_prefix)
 app.include_router(stewards.router, prefix=api_prefix)
