@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import delete, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -194,6 +195,12 @@ async def test_cross_tenant_isolation_rejects_reads_search_models_and_audit(
         },
     )
     assert model_b.status_code == 201, model_b.text
+    for headers, expected in [(a_headers, False), (b_headers, True)]:
+        response = await client.get("/api/v1/system/capabilities", headers=headers)
+        assert response.status_code == 200
+        assert response.json()["has_default_text_model"] is expected
+        assert (response.json()["tenant_name"] == "租户 B") is expected
+        assert secret_b not in response.text
     b_model_id = model_b.json()["id"]
     assert secret_b not in model_b.text
 
@@ -645,3 +652,23 @@ async def test_legacy_mount_edit_preserves_entry_and_model_settings(client, db_s
     assert edited.status_code == 200
     assert edited.json()["entry_modes_json"] == ["group"]
     assert edited.json()["model_override_json"]["model_id"] == "local-test"
+
+
+@pytest.mark.parametrize("operation", ["insert", "update", "delete", "reassign"])
+async def test_flush_requires_matching_tenant(db_session_factory, operation):
+    tenant_id, _, _, _ = await _seed_second_tenant(db_session_factory)
+    async with db_session_factory() as db:
+        if operation == "insert":
+            db.add(Department(name="Foreign", tenant_id=tenant_id, sort_order=0))
+        else:
+            with tenant_scope(tenant_id):
+                dept = (await db.scalars(select(Department))).one()
+            if operation == "update":
+                dept.name = "Changed"
+            elif operation == "delete":
+                await db.delete(dept)
+            else:
+                dept.tenant_id = DEFAULT_TENANT_ID
+        with pytest.raises(ValueError, match="tenant"):
+            await db.flush()
+        await db.rollback()

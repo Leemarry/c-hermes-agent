@@ -30,13 +30,18 @@ def _apply_tenant_criteria(execute_state) -> None:
 @event.listens_for(Session, "before_flush")
 def _populate_and_protect_tenant_id(session, flush_context, instances) -> None:
     tenant_id = get_current_tenant_id()
-    for obj in list(session.new):
-        if isinstance(obj, TenantScopedMixin) and getattr(obj, "tenant_id", None) is None:
-            obj.tenant_id = tenant_id
-    for obj in list(session.dirty):
+    for obj in session.new:
         if not isinstance(obj, TenantScopedMixin):
             continue
-        history = sa_inspect(obj).attrs.tenant_id.history
-        if history.has_changes() and history.deleted and history.added:
-            if history.deleted[0] != history.added[0]:
-                raise ValueError("tenant_id is immutable")
+        if obj.tenant_id is None:
+            obj.tenant_id = tenant_id
+        elif obj.tenant_id != tenant_id:
+            raise ValueError("tenant_id does not match active tenant")
+    for obj in session.dirty.union(session.deleted):
+        if not isinstance(obj, TenantScopedMixin):
+            continue
+        state = sa_inspect(obj)
+        if state.attrs.tenant_id.history.has_changes():
+            raise ValueError("tenant_id is immutable")
+        if state.dict.get("tenant_id") != tenant_id:
+            raise ValueError("tenant_id does not match active tenant")
