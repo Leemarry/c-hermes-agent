@@ -238,38 +238,131 @@ export interface ScenarioGrantUpdate {
   require_passphrase: boolean;
 }
 
-export function buildScenarioGrants(options: {
+export interface ScenarioGrantBuildOptions {
   selected: string[];
   drawerIds?: string[] | null;
   maxCarveBytes?: number | null;
   existingGrants?: AgentHubDelegationGrant[];
-}): ScenarioGrantUpdate[] {
-  const selectedScopes = new Set(scenarioScopes(options.selected));
+  changedScenarios?: string[];
+  drawerScopeKeys?: string[];
+  carveChanged?: boolean;
+}
+
+export function selectedScenariosFromGrants(grants: AgentHubDelegationGrant[] | null | undefined): string[] {
+  return SCENARIO_CARDS.filter((card) => scenarioEnabled(card.id, grants)).map((card) => card.id);
+}
+
+export function drawerIdsFromGrants(grants: AgentHubDelegationGrant[] | null | undefined): string[] {
+  const ids: string[] = [];
+  for (const grant of grants || []) {
+    if (!grant.is_enabled || grant.scope_key === "drawer:create_collab") continue;
+    const raw = grant.constraint_json?.drawer_ids;
+    if (!Array.isArray(raw)) continue;
+    for (const item of raw) {
+      if (typeof item === "string" && item && !ids.includes(item)) ids.push(item);
+    }
+  }
+  return ids;
+}
+
+function stableSerialize(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableSerialize).join(",")}]`;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "undefined";
+}
+
+export function buildScenarioGrants(options: ScenarioGrantBuildOptions): ScenarioGrantUpdate[] {
   const existing = new Map((options.existingGrants || []).map((grant) => [grant.scope_key, grant]));
+  const selected = new Set(options.selected || []);
+  const changedScenarios = new Set(options.changedScenarios || []);
+  const cleanDrawers = Array.isArray(options.drawerIds)
+    ? Array.from(new Set(options.drawerIds.filter(Boolean)))
+    : null;
+  const explicitDrawerScopes = Array.isArray(options.drawerScopeKeys)
+    ? new Set(options.drawerScopeKeys)
+    : null;
+
+  const desiredEnabled = new Map<string, boolean>();
+  for (const card of SCENARIO_CARDS) {
+    const existingRows = card.scopes
+      .map((scope) => existing.get(scope))
+      .filter((grant): grant is AgentHubDelegationGrant => Boolean(grant));
+    const enabledExisting = existingRows.filter((grant) => grant.is_enabled).length;
+    const cardSelected = selected.has(card.id);
+    let mode: "preserve" | "all_on" | "all_off";
+    if (changedScenarios.has(card.id)) {
+      mode = cardSelected ? "all_on" : "all_off";
+    } else if (existingRows.length === 0) {
+      mode = cardSelected ? "all_on" : "all_off";
+    } else if (enabledExisting === 0) {
+      mode = cardSelected ? "all_on" : "preserve";
+    } else if (enabledExisting < card.scopes.length) {
+      mode = "preserve";
+    } else {
+      mode = cardSelected ? "preserve" : "all_off";
+    }
+    for (const scope of card.scopes) {
+      const previous = existing.get(scope);
+      desiredEnabled.set(
+        scope,
+        mode === "all_on" ? true : mode === "all_off" ? false : previous?.is_enabled ?? false
+      );
+    }
+  }
+
   return allScenarioScopeKeys().map((scopeKey) => {
     const previous = existing.get(scopeKey);
     const constraint: Record<string, unknown> = { ...(previous?.constraint_json || {}) };
-    if (Array.isArray(options.drawerIds)) {
-      const cleanDrawers = Array.from(new Set(options.drawerIds.filter(Boolean)));
-      if (cleanDrawers.length > 0 && scopeKey !== "drawer:create_collab") {
-        constraint.drawer_ids = cleanDrawers;
-      } else if (scopeKey !== "drawer:create_collab") {
-        delete constraint.drawer_ids;
+    const nowEnabled = desiredEnabled.get(scopeKey) ?? false;
+    const wasEnabled = previous?.is_enabled ?? false;
+    if (cleanDrawers !== null && scopeKey !== "drawer:create_collab") {
+      const shouldUpdateDrawers = explicitDrawerScopes
+        ? explicitDrawerScopes.has(scopeKey)
+        : nowEnabled && !previous;
+      if (shouldUpdateDrawers) {
+        if (cleanDrawers.length > 0) constraint.drawer_ids = [...cleanDrawers];
+        else delete constraint.drawer_ids;
       }
     }
     if (scopeKey === "drawer:create_collab") {
-      if (typeof options.maxCarveBytes === "number" && Number.isFinite(options.maxCarveBytes) && options.maxCarveBytes > 0) {
-        constraint.max_carve_bytes = Math.floor(options.maxCarveBytes);
-      } else if (options.maxCarveBytes === null) {
-        delete constraint.max_carve_bytes;
+      const newlyEnabled = nowEnabled && (!previous || !wasEnabled);
+      if (options.carveChanged === true || newlyEnabled) {
+        if (
+          typeof options.maxCarveBytes === "number" &&
+          Number.isFinite(options.maxCarveBytes) &&
+          options.maxCarveBytes > 0
+        ) {
+          constraint.max_carve_bytes = Math.floor(options.maxCarveBytes);
+        } else if (options.maxCarveBytes === null) {
+          delete constraint.max_carve_bytes;
+        }
       }
     }
     return {
       scope_key: scopeKey,
-      is_enabled: selectedScopes.has(scopeKey),
+      is_enabled: nowEnabled,
       constraint_json: constraint,
       require_passphrase: previous?.require_passphrase ?? false,
     };
+  });
+}
+
+export function buildScenarioGrantUpdates(options: ScenarioGrantBuildOptions): ScenarioGrantUpdate[] {
+  const existing = new Map((options.existingGrants || []).map((grant) => [grant.scope_key, grant]));
+  return buildScenarioGrants(options).filter((grant) => {
+    const previous = existing.get(grant.scope_key);
+    if (!previous) return grant.is_enabled;
+    return (
+      previous.is_enabled !== grant.is_enabled ||
+      (previous.require_passphrase ?? false) !== grant.require_passphrase ||
+      stableSerialize(previous.constraint_json || {}) !== stableSerialize(grant.constraint_json)
+    );
   });
 }
 

@@ -187,10 +187,10 @@ test("白话授权：4 张场景卡映射 6 个 Scope，生成/合并 AgentDeleg
   assert.equal(grants.length, 6);
   const byScope = Object.fromEntries(grants.map((grant) => [grant.scope_key, grant]));
   assert.equal(byScope["file:read"].is_enabled, true);
-  assert.deepEqual(byScope["file:read"].constraint_json, { keep: true, drawer_ids: ["d-1", "d-2"] });
+  assert.deepEqual(byScope["file:read"].constraint_json, { keep: true });
   assert.equal(byScope["file:read"].require_passphrase, true);
   assert.equal(byScope["kb:search"].is_enabled, false);
-  assert.deepEqual(byScope["kb:search"].constraint_json, { drawer_ids: ["d-1", "d-2"] });
+  assert.deepEqual(byScope["kb:search"].constraint_json, {});
   assert.equal(byScope["drawer:create_collab"].is_enabled, true);
   assert.deepEqual(byScope["drawer:create_collab"].constraint_json, { max_carve_bytes: 1024 ** 3 });
   assert.equal(byScope["access:approve_owned"].is_enabled, false);
@@ -200,6 +200,7 @@ test("白话授权：4 张场景卡映射 6 个 Scope，生成/合并 AgentDeleg
   const cleared = logic.buildScenarioGrants({
     selected: ["lookup"],
     drawerIds: [],
+    drawerScopeKeys: ["file:read"],
     maxCarveBytes: null,
     existingGrants: [
       {
@@ -224,8 +225,146 @@ test("白话授权：4 张场景卡映射 6 个 Scope，生成/合并 AgentDeleg
   assert.deepEqual(fileGrant.constraint_json, { keep: 1 });
   assert.equal(fileGrant.is_enabled, true);
   const collabGrant = cleared.find((grant) => grant.scope_key === "drawer:create_collab");
-  assert.deepEqual(collabGrant.constraint_json, {});
+  assert.deepEqual(collabGrant.constraint_json, { max_carve_bytes: 99 });
   assert.equal(collabGrant.is_enabled, false);
+
+  const patchBase = [
+    {
+      id: "g-file",
+      scope_key: "file:read",
+      constraint_json: { drawer_ids: ["drawer-A"], keep: 1 },
+      require_passphrase: true,
+      is_enabled: true,
+      confirmed_in_web_at: "2026-12-19T00:00:00Z",
+    },
+    {
+      id: "g-kb",
+      scope_key: "kb:search",
+      constraint_json: { drawer_ids: ["drawer-B"] },
+      require_passphrase: false,
+      is_enabled: true,
+      confirmed_in_web_at: "2026-12-19T00:00:00Z",
+    },
+    {
+      id: "g-own",
+      scope_key: "access:approve_owned",
+      constraint_json: { note: "keep" },
+      require_passphrase: true,
+      is_enabled: true,
+      confirmed_in_web_at: "2026-12-19T00:00:00Z",
+    },
+    {
+      id: "g-gov-access",
+      scope_key: "governance:approve_access",
+      constraint_json: {},
+      require_passphrase: false,
+      is_enabled: false,
+      confirmed_in_web_at: "2026-12-19T00:00:00Z",
+    },
+    {
+      id: "g-gov-content",
+      scope_key: "governance:approve_content",
+      constraint_json: {},
+      require_passphrase: false,
+      is_enabled: false,
+      confirmed_in_web_at: "2026-12-19T00:00:00Z",
+    },
+  ];
+  const baselineSelection = logic.selectedScenariosFromGrants(patchBase);
+  assert.deepEqual(baselineSelection, ["lookup", "knowledge"]);
+  const noOpUpdates = logic.buildScenarioGrantUpdates({
+    selected: baselineSelection,
+    drawerIds: ["drawer-A"],
+    maxCarveBytes: null,
+    existingGrants: patchBase,
+  });
+  assert.deepEqual(noOpUpdates, []);
+
+  const partialPreserved = logic.buildScenarioGrants({
+    selected: [...baselineSelection, "approve"],
+    drawerIds: ["drawer-A"],
+    maxCarveBytes: null,
+    existingGrants: patchBase,
+  });
+  const preservedByScope = Object.fromEntries(partialPreserved.map((grant) => [grant.scope_key, grant]));
+  assert.deepEqual(preservedByScope["file:read"].constraint_json, { drawer_ids: ["drawer-A"], keep: 1 });
+  assert.deepEqual(preservedByScope["kb:search"].constraint_json, { drawer_ids: ["drawer-B"] });
+  assert.equal(preservedByScope["access:approve_owned"].is_enabled, true);
+  assert.equal(preservedByScope["governance:approve_access"].is_enabled, false);
+  assert.equal(preservedByScope["governance:approve_content"].is_enabled, false);
+  assert.deepEqual(preservedByScope["access:approve_owned"].constraint_json, { note: "keep" });
+  assert.equal(preservedByScope["access:approve_owned"].require_passphrase, true);
+
+  const partialExpanded = logic.buildScenarioGrantUpdates({
+    selected: [...baselineSelection, "approve"],
+    drawerIds: ["drawer-A"],
+    existingGrants: patchBase,
+    changedScenarios: ["approve"],
+  });
+  assert.deepEqual(
+    partialExpanded.map((grant) => [grant.scope_key, grant.is_enabled]),
+    [
+      ["governance:approve_access", true],
+      ["governance:approve_content", true],
+    ]
+  );
+
+  const partialDisabled = logic.buildScenarioGrantUpdates({
+    selected: baselineSelection,
+    drawerIds: ["drawer-A"],
+    existingGrants: patchBase,
+    changedScenarios: ["approve"],
+  });
+  assert.deepEqual(
+    partialDisabled.map((grant) => [grant.scope_key, grant.is_enabled]),
+    [["access:approve_owned", false]]
+  );
+
+  const drawerEdit = logic.buildScenarioGrantUpdates({
+    selected: baselineSelection,
+    drawerIds: ["drawer-A", "drawer-C"],
+    drawerScopeKeys: ["kb:search"],
+    existingGrants: patchBase,
+  });
+  assert.deepEqual(
+    drawerEdit.map((grant) => [grant.scope_key, grant.constraint_json]),
+    [["kb:search", { drawer_ids: ["drawer-A", "drawer-C"] }]]
+  );
+  assert.deepEqual(logic.drawerIdsFromGrants(patchBase), ["drawer-A", "drawer-B"]);
+
+  const carveBase = [
+    {
+      id: "g-collab",
+      scope_key: "drawer:create_collab",
+      constraint_json: { max_carve_bytes: 10 * 1024 ** 3, keep: "collab" },
+      require_passphrase: true,
+      is_enabled: true,
+      confirmed_in_web_at: "2026-12-19T00:00:00Z",
+    },
+  ];
+  assert.deepEqual(
+    logic.buildScenarioGrantUpdates({
+      selected: ["collab"],
+      maxCarveBytes: 10 * 1024 ** 3,
+      existingGrants: carveBase,
+      carveChanged: false,
+    }),
+    []
+  );
+  const carveEdit = logic.buildScenarioGrantUpdates({
+    selected: ["collab"],
+    maxCarveBytes: 2 * 1024 ** 3,
+    existingGrants: carveBase,
+    carveChanged: true,
+  });
+  assert.deepEqual(carveEdit, [
+    {
+      scope_key: "drawer:create_collab",
+      is_enabled: true,
+      constraint_json: { max_carve_bytes: 2 * 1024 ** 3, keep: "collab" },
+      require_passphrase: true,
+    },
+  ]);
 
   const enabled = logic.enabledGrantScopes([
     { scope_key: "file:read", is_enabled: true, confirmed_in_web_at: "2026-12-19T00:00:00Z" },
@@ -742,6 +881,13 @@ test("我的助手面板：源码覆盖模型切换、通道灰态、白话授�
   assert.match(panelSource, /已接入群列表/);
   assert.match(panelSource, /待管理员开通/);
   assert.match(panelSource, /api\.updateTokenDelegations\(/);
+  assert.match(panelSource, /buildScenarioGrantUpdates\(/);
+  assert.match(panelSource, /drawerIdsFromGrants\(grants\)/);
+  assert.match(panelSource, /selectedScenariosFromGrants\(grants\)/);
+  assert.match(panelSource, /changedScenarios/);
+  assert.match(panelSource, /setChangedScenarios\(\[\]\)/);
+  assert.match(panelSource, /仅本次显式勾选或调整的授权项会提交确认/);
+  assert.doesNotMatch(panelSource, /scenarioEnabled\(card\.id, grants\) \|\| scenarioPartial/);
   assert.match(panelSource, /is_enabled: grant\.is_enabled/);
   assert.match(panelSource, /require_passphrase: grant\.require_passphrase/);
   assert.match(panelSource, /service_agent_token_id/);
