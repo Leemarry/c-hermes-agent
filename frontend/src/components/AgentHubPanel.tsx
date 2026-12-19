@@ -8,8 +8,9 @@ import { AgentFeishuModal, type AgentFeishuMode } from "@/components/AgentFeishu
 import { AgentWizardModal } from "@/components/AgentWizardModal";
 import {
   SCENARIO_CARDS, buildAgentModelUpdate, buildMcpSnippet,
-  buildScenarioGrants, canManageDelegation, channelOptions, enabledGrantScopes, feishuChannelDisplay,
-  findFeishuChannel, modelFormFromAgent, modelSourceLabel, rolePreset, scenarioEnabled, scenarioPartial,
+  buildScenarioGrantUpdates, canManageDelegation, channelOptions, drawerIdsFromGrants, enabledGrantScopes,
+  feishuChannelDisplay, findFeishuChannel, modelFormFromAgent, modelSourceLabel, rolePreset, scenarioEnabled,
+  scenarioPartial, scenarioScopes, selectedScenariosFromGrants,
   type ModelFormState,
 } from "@/components/agentHubLogic";
 import {
@@ -50,8 +51,11 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
   const [savingModel, setSavingModel] = useState(false);
 
   const [selectedScenarios, setSelectedScenarios] = useState<string[]>([]);
+  const [changedScenarios, setChangedScenarios] = useState<string[]>([]);
   const [scenarioDrawerIds, setScenarioDrawerIds] = useState<string[]>([]);
+  const [drawerTouched, setDrawerTouched] = useState(false);
   const [maxCarveGb, setMaxCarveGb] = useState("1");
+  const [carveTouched, setCarveTouched] = useState(false);
   const [grantError, setGrantError] = useState("");
   const [savingGrants, setSavingGrants] = useState(false);
 
@@ -123,16 +127,11 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
     setCustomOpen(form.mode === "custom");
     setModelError("");
     const grants = selectedAgent?.delegation_grants || [];
-    setSelectedScenarios(
-      SCENARIO_CARDS.filter((card) => scenarioEnabled(card.id, grants) || scenarioPartial(card.id, grants)).map((card) => card.id)
-    );
-    let drawerIds: string[] = [];
+    setSelectedScenarios(selectedScenariosFromGrants(grants));
+    setChangedScenarios([]);
     let carve = "1";
     for (const grant of grants) {
       const constraint = grant.constraint_json || {};
-      if (drawerIds.length === 0 && Array.isArray(constraint.drawer_ids)) {
-        drawerIds = constraint.drawer_ids.filter((item): item is string => typeof item === "string");
-      }
       if (
         grant.scope_key === "drawer:create_collab" &&
         typeof constraint.max_carve_bytes === "number" &&
@@ -141,8 +140,10 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
         carve = String(Math.round((constraint.max_carve_bytes / (1024 ** 3)) * 100) / 100);
       }
     }
-    setScenarioDrawerIds(drawerIds);
+    setScenarioDrawerIds(drawerIdsFromGrants(grants));
+    setDrawerTouched(false);
     setMaxCarveGb(carve);
+    setCarveTouched(false);
     setGrantError("");
     setAssignUserId("");
     setAssignmentBusy(null);
@@ -193,6 +194,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
 
   const handleSaveGrants = async () => {
     if (!selectedAgent || savingGrants) return;
+    const existingGrants = selectedAgent.delegation_grants || [];
     const hasCollab = selectedScenarios.includes("collab");
     let maxCarveBytes: number | null = null;
     if (hasCollab) {
@@ -204,26 +206,35 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
       }
       maxCarveBytes = Math.round(value * 1024 ** 3);
     }
-    const grants = buildScenarioGrants({
+    const updates = buildScenarioGrantUpdates({
       selected: selectedScenarios,
       drawerIds: scenarioDrawerIds,
       maxCarveBytes: hasCollab ? maxCarveBytes : null,
-      existingGrants: selectedAgent.delegation_grants,
+      existingGrants,
+      changedScenarios,
+      drawerScopeKeys: drawerTouched
+        ? scenarioScopes(selectedScenarios).filter((scope) => scope !== "drawer:create_collab")
+        : undefined,
+      carveChanged: carveTouched,
     });
-    setSavingGrants(true);
     setGrantError("");
+    if (updates.length === 0) {
+      toast.info("授权配置未发生变化");
+      return;
+    }
+    setSavingGrants(true);
     try {
       await api.updateTokenDelegations(
         token,
         selectedAgent.service_agent_token_id,
-        grants.map((grant) => ({
+        updates.map((grant) => ({
           scope_key: grant.scope_key,
           is_enabled: grant.is_enabled,
           constraint_json: grant.constraint_json,
           require_passphrase: grant.require_passphrase,
         }))
       );
-      toast.success(`已保存【${selectedAgent.name}】的授权，立即对 AI 生效`);
+      toast.success(`已确认并保存【${selectedAgent.name}】的 ${updates.length} 项授权变更，立即对 AI 生效`);
       await loadHub(selectedAgent.id, true);
     } catch (err) {
       const msg = (err as Error).message || "保存授权失败";
@@ -276,9 +287,11 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
 
   const toggleScenario = (id: string, checked: boolean) => {
     setSelectedScenarios((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));
+    setChangedScenarios((prev) => (prev.includes(id) ? prev : [...prev, id]));
   };
 
   const toggleDrawerId = (id: string, checked: boolean) => {
+    setDrawerTouched(true);
     setScenarioDrawerIds((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));
   };
 
@@ -775,7 +788,10 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                       min={0.1}
                       step={0.1}
                       value={maxCarveGb}
-                      onChange={(event) => setMaxCarveGb(event.target.value)}
+                      onChange={(event) => {
+                        setCarveTouched(true);
+                        setMaxCarveGb(event.target.value);
+                      }}
                       disabled={!selectedScenarios.includes("collab") || !canManage || savingGrants}
                     />
                   </Field>
@@ -801,7 +817,9 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
               >
                 确认授权并生效
               </Button>
-              <span className="text-xs text-slate-500">点击确认按钮即在 Web 页面显式确认授权，未勾选场景不会开放。</span>
+              <span className="text-xs text-slate-500">
+                仅本次显式勾选或调整的授权项会提交确认，未改动的项原样保留；部分已开启不会被自动全选。
+              </span>
             </div>
           </Card>
 
