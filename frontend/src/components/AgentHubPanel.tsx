@@ -1,0 +1,914 @@
+"use client";
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  Bot, Check, ChevronDown, ChevronUp, Copy, KeyRound, Plus, RefreshCw, Save, ShieldCheck, Sparkles, Users,
+} from "lucide-react";
+import { AgentsConsole } from "@/components/AgentsConsole";
+import { AgentFeishuModal, type AgentFeishuMode } from "@/components/AgentFeishuModal";
+import {
+  CHANNEL_STATUS_TONE, MODEL_SOURCE_LABEL, SCENARIO_CARDS, SKILL_OPTIONS, buildAgentModelUpdate, buildMcpSnippet,
+  buildScenarioGrants, canManageDelegation, channelOptions, enabledGrantScopes, feishuChannelDisplay,
+  findFeishuChannel, modelFormFromAgent, modelSourceLabel, rolePreset, scenarioEnabled, scenarioPartial,
+  type ModelFormState,
+} from "@/components/agentHubLogic";
+import {
+  Badge, Button, Card, EmptyState, Field, Input, Select, Skeleton, cn, copyToClipboard, useToast,
+} from "@/components/ui";
+import { api } from "@/lib/api";
+import { roleLabel } from "@/lib/displayLabels";
+import type {
+  AgentHubAssignmentRole, AgentHubItem, AiModelProvider, Drawer, ModelPreset, SystemCapabilities, User,
+} from "@/lib/types";
+
+interface AgentHubPanelProps {
+  token: string;
+  currentUser: User;
+  users?: User[];
+  accessibleDrawers?: Drawer[];
+  onOpenChat?: () => void;
+}
+
+const ROLE_OPTIONS: AgentHubAssignmentRole[] = ["member", "owner", "admin"];
+const ASSIGNMENT_ROLE_LABEL: Record<string, string> = { member: "成员", owner: "拥有者", admin: "管理员" };
+
+export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawers = [], onOpenChat }: AgentHubPanelProps) {
+  const toast = useToast();
+  const [agents, setAgents] = useState<AgentHubItem[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [capabilities, setCapabilities] = useState<SystemCapabilities | null>(null);
+  const [providers, setProviders] = useState<AiModelProvider[]>([]);
+  const [presets, setPresets] = useState<ModelPreset[]>([]);
+  const [feishuTarget, setFeishuTarget] = useState<{ agentId: string; mode: AgentFeishuMode } | null>(null);
+
+  const [modelForm, setModelForm] = useState<ModelFormState>(() => modelFormFromAgent(null));
+  const [customOpen, setCustomOpen] = useState(false);
+  const [modelError, setModelError] = useState("");
+  const [savingModel, setSavingModel] = useState(false);
+
+  const [selectedScenarios, setSelectedScenarios] = useState<string[]>([]);
+  const [scenarioDrawerIds, setScenarioDrawerIds] = useState<string[]>([]);
+  const [maxCarveGb, setMaxCarveGb] = useState("1");
+  const [grantError, setGrantError] = useState("");
+  const [savingGrants, setSavingGrants] = useState(false);
+
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [origin, setOrigin] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [assignUserId, setAssignUserId] = useState("");
+  const [assignRole, setAssignRole] = useState<AgentHubAssignmentRole>("member");
+  const [assignmentBusy, setAssignmentBusy] = useState<string | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
+
+  const loadHub = useCallback(
+    async (preferId?: string | null, silent = false): Promise<void> => {
+      if (!silent) setRefreshing(true);
+      try {
+        const rows = await api.listAgentHub(token);
+        setAgents(rows);
+        setSelectedId((current) => {
+          const want = preferId !== undefined ? preferId : current;
+          return want && rows.some((agent) => agent.id === want) ? want : rows[0]?.id ?? null;
+        });
+        setLoadError("");
+      } catch (err) {
+        const msg = (err as Error).message || "加载助手列表失败";
+        setLoadError(msg);
+        if (!silent) toast.error(msg);
+      } finally {
+        if (!silent) setRefreshing(false);
+      }
+    },
+    [token, toast]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    api
+      .listAgentHub(token)
+      .then((rows) => {
+        if (cancelled) return;
+        setAgents(rows);
+        setSelectedId((current) => (current && rows.some((agent) => agent.id === current) ? current : rows[0]?.id ?? null));
+        setLoadError("");
+      })
+      .catch((err) => {
+        if (!cancelled) setLoadError((err as Error).message || "加载助手列表失败");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    api.systemCapabilities(token).then((data) => { if (!cancelled) setCapabilities(data); }).catch(() => {});
+    api.listModelProviders(token).then((rows) => { if (!cancelled) setProviders(Array.isArray(rows) ? rows : []); }).catch(() => {});
+    api.modelPresets(token).then((rows) => { if (!cancelled) setPresets(Array.isArray(rows) ? rows : []); }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  useEffect(() => {
+    setOrigin(window.location.origin);
+  }, []);
+
+  const selectedAgent = agents.find((agent) => agent.id === selectedId) || agents[0] || null;
+  const grantsKey = JSON.stringify(selectedAgent?.delegation_grants || []);
+
+  useEffect(() => {
+    const form = modelFormFromAgent(selectedAgent);
+    setModelForm(form);
+    setCustomOpen(form.mode === "custom");
+    setModelError("");
+    const grants = selectedAgent?.delegation_grants || [];
+    setSelectedScenarios(
+      SCENARIO_CARDS.filter((card) => scenarioEnabled(card.id, grants) || scenarioPartial(card.id, grants)).map((card) => card.id)
+    );
+    let drawerIds: string[] = [];
+    let carve = "1";
+    for (const grant of grants) {
+      const constraint = grant.constraint_json || {};
+      if (drawerIds.length === 0 && Array.isArray(constraint.drawer_ids)) {
+        drawerIds = constraint.drawer_ids.filter((item): item is string => typeof item === "string");
+      }
+      if (
+        grant.scope_key === "drawer:create_collab" &&
+        typeof constraint.max_carve_bytes === "number" &&
+        constraint.max_carve_bytes > 0
+      ) {
+        carve = String(Math.round((constraint.max_carve_bytes / (1024 ** 3)) * 100) / 100);
+      }
+    }
+    setScenarioDrawerIds(drawerIds);
+    setMaxCarveGb(carve);
+    setGrantError("");
+    setAssignUserId("");
+    setAssignmentBusy(null);
+  }, [selectedAgent?.id, grantsKey]);
+
+  const canManage = canManageDelegation(selectedAgent, currentUser.id, currentUser.global_role);
+  const isSuperAdmin = currentUser.global_role === "super_admin";
+  const textProviders = providers.filter((provider) => provider.capability_slot === "text_llm");
+  const selectedProviderMissing =
+    !!modelForm.provider_id && !textProviders.some((provider) => provider.id === modelForm.provider_id);
+  const feishuDisplay = feishuChannelDisplay(selectedAgent, capabilities);
+  const feishuAvailable = capabilities?.feishu_bot_qr_enabled === true;
+  const feishuChannel = findFeishuChannel(selectedAgent);
+  const channelList = channelOptions(capabilities);
+  const feishuAgent = feishuTarget ? agents.find((agent) => agent.id === feishuTarget.agentId) || null : null;
+  const mcpSnippet = buildMcpSnippet(origin);
+  const enabledCount = enabledGrantScopes(selectedAgent?.delegation_grants || []).size;
+  const assignedUserIds = new Set((selectedAgent?.assignments || []).map((assignment) => assignment.user_id));
+  const assignableUsers = users.filter((item) => !assignedUserIds.has(item.id) && item.status !== "disabled");
+
+  const patchModel = (patch: Partial<ModelFormState>) => setModelForm((prev) => ({ ...prev, ...patch }));
+
+  const handleSaveModel = async () => {
+    if (!selectedAgent || savingModel) return;
+    const built = buildAgentModelUpdate(modelForm);
+    if (!built.ok || !built.payload) {
+      setModelError(built.error || "模型配置不合法");
+      return;
+    }
+    setSavingModel(true);
+    setModelError("");
+    try {
+      const updated = await api.updateAgentHubModel(token, selectedAgent.mount_id, built.payload);
+      setAgents((prev) => prev.map((agent) => (agent.id === updated.id ? updated : agent)));
+      setSelectedId(updated.id);
+      const nextForm = modelFormFromAgent(updated);
+      setModelForm(nextForm);
+      setCustomOpen(nextForm.mode === "custom");
+      toast.success(`已更新【${updated.name}】的模型配置并立即生效`);
+    } catch (err) {
+      const msg = (err as Error).message || "保存模型失败";
+      setModelError(msg);
+      toast.error(msg);
+    } finally {
+      setSavingModel(false);
+    }
+  };
+
+  const handleSaveGrants = async () => {
+    if (!selectedAgent || savingGrants) return;
+    const hasCollab = selectedScenarios.includes("collab");
+    let maxCarveBytes: number | null = null;
+    if (hasCollab) {
+      const raw = maxCarveGb.trim() || "1";
+      const value = Number(raw);
+      if (!Number.isFinite(value) || value <= 0) {
+        setGrantError("划拨空间额度必须是大于 0 的数字（GB）");
+        return;
+      }
+      maxCarveBytes = Math.round(value * 1024 ** 3);
+    }
+    const grants = buildScenarioGrants({
+      selected: selectedScenarios,
+      drawerIds: scenarioDrawerIds,
+      maxCarveBytes: hasCollab ? maxCarveBytes : null,
+      existingGrants: selectedAgent.delegation_grants,
+    });
+    setSavingGrants(true);
+    setGrantError("");
+    try {
+      await api.updateTokenDelegations(
+        token,
+        selectedAgent.service_agent_token_id,
+        grants.map((grant) => ({
+          scope_key: grant.scope_key,
+          is_enabled: grant.is_enabled,
+          constraint_json: grant.constraint_json,
+          require_passphrase: grant.require_passphrase,
+        }))
+      );
+      toast.success(`已保存【${selectedAgent.name}】的授权，立即对 AI 生效`);
+      await loadHub(selectedAgent.id, true);
+    } catch (err) {
+      const msg = (err as Error).message || "保存授权失败";
+      setGrantError(msg);
+      toast.error(msg);
+    } finally {
+      setSavingGrants(false);
+    }
+  };
+
+  const handleCopyMcp = async () => {
+    const ok = await copyToClipboard(mcpSnippet);
+    if (!ok) {
+      toast.error("复制失败，请手动选择复制");
+      return;
+    }
+    setCopied(true);
+    toast.success("已复制 MCP JSON 片段");
+    window.setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleAddAssignment = async () => {
+    if (!selectedAgent || !assignUserId || assignmentBusy) return;
+    setAssignmentBusy("add");
+    try {
+      await api.addAgentAssignment(token, selectedAgent.mount_id, { user_id: assignUserId, role: assignRole });
+      toast.success("已分配助手使用权");
+      setAssignUserId("");
+      await loadHub(selectedAgent.id, true);
+    } catch (err) {
+      toast.error((err as Error).message || "分配助手失败");
+    } finally {
+      setAssignmentBusy(null);
+    }
+  };
+
+  const handleRemoveAssignment = async (userId: string) => {
+    if (!selectedAgent || assignmentBusy) return;
+    setAssignmentBusy(userId);
+    try {
+      await api.removeAgentAssignment(token, selectedAgent.mount_id, userId);
+      toast.success("已收回助手使用权");
+      await loadHub(selectedAgent.id, true);
+    } catch (err) {
+      toast.error((err as Error).message || "收回助手失败");
+    } finally {
+      setAssignmentBusy(null);
+    }
+  };
+
+  const toggleScenario = (id: string, checked: boolean) => {
+    setSelectedScenarios((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));
+  };
+
+  const toggleDrawerId = (id: string, checked: boolean) => {
+    setScenarioDrawerIds((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));
+  };
+
+  const openWizard = () => {
+    toast.info("三步新建助手向导将在下一提交接入");
+  };
+
+  const userLabel = (userId: string | null) => {
+    if (!userId) return "当前账号";
+    const found = users.find((item) => item.id === userId);
+    return found ? `${found.display_name} (@${found.username})` : userId.slice(0, 8);
+  };
+
+  return (
+    <div className="ui-fade-in space-y-5">
+      <Card className="p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">
+              <Bot className="h-5 w-5 text-blue-600" /> 我的助手
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              每个助手拥有独立人设、模型、通道与授权。配置只作用于当前选中的助手，所有 AI 委托均需在 Web 页面显式确认后生效。
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              icon={<RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} />}
+              loading={refreshing}
+              onClick={() => void loadHub()}
+            >
+              刷新
+            </Button>
+            <Button icon={<Plus className="h-4 w-4" />} onClick={openWizard}>
+              新建助手
+            </Button>
+          </div>
+        </div>
+
+        <div className="mt-4 flex gap-3 overflow-x-auto pb-1">
+          {loading ? (
+            <>
+              <Skeleton className="h-[104px] w-[112px] shrink-0 rounded-xl" />
+              <Skeleton className="h-[104px] w-[112px] shrink-0 rounded-xl" />
+              <Skeleton className="h-[104px] w-[112px] shrink-0 rounded-xl" />
+            </>
+          ) : (
+            agents.map((agent) => {
+              const active = selectedAgent?.id === agent.id;
+              const preset = rolePreset(agent.persona?.role_preset || "default");
+              return (
+                <button
+                  key={agent.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setSelectedId(agent.id)}
+                  title={`切换到【${agent.name}】`}
+                  className={cn(
+                    "flex min-w-[116px] shrink-0 flex-col items-center gap-1 rounded-2xl border p-3 text-left transition",
+                    active
+                      ? "border-blue-500 bg-blue-50 shadow-sm"
+                      : "border-slate-200 bg-white hover:border-blue-300"
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold text-white",
+                      active ? "bg-blue-600" : "bg-slate-900"
+                    )}
+                  >
+                    {(agent.name || preset.label).slice(0, 1)}
+                  </span>
+                  <span className="w-full truncate text-center text-xs font-semibold text-slate-900">{agent.name}</span>
+                  <span className="text-[11px] text-slate-500">{preset.label}</span>
+                </button>
+              );
+            })
+          )}
+          {!loading && (
+            <button
+              type="button"
+              onClick={openWizard}
+              className="flex min-w-[108px] shrink-0 flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-slate-300 bg-white p-3 text-xs font-semibold text-blue-600 transition hover:border-blue-400 hover:bg-blue-50"
+            >
+              <Plus className="h-5 w-5" />
+              新建助手
+            </button>
+          )}
+        </div>
+      </Card>
+
+      {loading ? (
+        <Card className="space-y-3 p-5">
+          <Skeleton className="h-8 w-1/2" />
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-24 w-full" />
+        </Card>
+      ) : loadError && agents.length === 0 ? (
+        <Card className="space-y-3 p-5">
+          <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{loadError}</p>
+          <Button onClick={() => void loadHub()}>重试加载</Button>
+        </Card>
+      ) : !selectedAgent ? (
+        <Card className="p-5">
+          <EmptyState icon={Bot}>
+            <p className="font-semibold text-slate-700">你还没有专属助手</p>
+            <p className="text-sm text-slate-500">点击「新建助手」，三步选择角色、授权与模型，马上拥有自己的 AI 助手。</p>
+            <Button className="mt-2" icon={<Plus className="h-4 w-4" />} onClick={openWizard}>
+              新建助手
+            </Button>
+          </EmptyState>
+        </Card>
+      ) : (
+        <>
+          <div role="note" className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-medium text-blue-900">
+            当前配置仅作用于【{selectedAgent.name}】，不影响其他助手
+          </div>
+
+          {loadError && (
+            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{loadError}</p>
+          )}
+
+          <div className="grid gap-5 xl:grid-cols-2">
+            <Card className="space-y-4 p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <KeyRound className="h-4 w-4 text-blue-600" /> 模型
+                </h3>
+                <Badge tone={selectedAgent.model.source === "none" ? "gray" : "blue"}>
+                  {modelSourceLabel(selectedAgent.model.source)}
+                </Badge>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+                <div className="font-semibold text-slate-900">
+                  {selectedAgent.model.display_name || selectedAgent.model.model_name || "未绑定命名模型"}
+                </div>
+                <div className="mt-1 text-xs text-slate-500">
+                  模型：{selectedAgent.model.model_id || "未设置"}
+                  {selectedAgent.model.api_protocol ? ` · 协议：${selectedAgent.model.api_protocol}` : ""}
+                </div>
+                <div className="mt-1 text-xs text-slate-500">
+                  {selectedAgent.has_api_key
+                    ? `私有 Key：${selectedAgent.api_key_masked || "已加密保存"}`
+                    : "未保存独立私有 Key（继承租户模型池凭据或未配置）"}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => patchModel({ mode: "pool" })}
+                  disabled={!canManage || savingModel}
+                  className={cn(
+                    "rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-60",
+                    modelForm.mode === "pool"
+                      ? "border-blue-400 bg-blue-50 text-blue-700"
+                      : "border-slate-200 bg-white text-slate-600 hover:border-blue-300"
+                  )}
+                >
+                  租户模型池 / 继承默认
+                </button>
+                <button
+                  type="button"
+                  aria-expanded={customOpen}
+                  onClick={() => {
+                    setCustomOpen((open) => !open);
+                    patchModel({ mode: "custom" });
+                  }}
+                  disabled={!canManage || savingModel}
+                  className={cn(
+                    "flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-60",
+                    modelForm.mode === "custom"
+                      ? "border-blue-400 bg-blue-50 text-blue-700"
+                      : "border-slate-200 bg-white text-slate-600 hover:border-blue-300"
+                  )}
+                >
+                  独立自定义 Key
+                  {customOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                </button>
+              </div>
+
+              {modelForm.mode === "pool" ? (
+                <Field label="选择租户模型池（下拉预设）">
+                  <Select
+                    aria-label="选择租户模型池"
+                    value={modelForm.provider_id}
+                    onChange={(event) => patchModel({ provider_id: event.target.value })}
+                    disabled={!canManage || savingModel}
+                  >
+                    <option value="">继承租户默认模型（不单独绑定）</option>
+                    {textProviders.map((provider) => (
+                      <option key={provider.id} value={provider.id}>
+                        {provider.display_name} · {provider.model_name}
+                        {provider.is_default ? "（租户默认）" : ""}
+                      </option>
+                    ))}
+                    {selectedProviderMissing && (
+                      <option value={modelForm.provider_id}>
+                        {selectedAgent.model.display_name || selectedAgent.model.provider_key || "当前绑定模型"}
+                      </option>
+                    )}
+                  </Select>
+                </Field>
+              ) : null}
+
+              {modelForm.mode === "custom" && (
+                <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+                  {presets.length > 0 && (
+                    <Field label="从厂商预设快速填充（可选）">
+                      <Select
+                        aria-label="模型厂商预设"
+                        defaultValue=""
+                        disabled={!canManage || savingModel}
+                        onChange={(event) => {
+                          const preset = presets.find((item) => item.id === event.target.value);
+                          if (preset) {
+                            patchModel({
+                              base_url: preset.base_url,
+                              model_id: preset.model_id,
+                              api_protocol: preset.api_protocol,
+                              mode: "custom",
+                            });
+                          }
+                        }}
+                      >
+                        <option value="">选择预设自动填入接口地址与模型名</option>
+                        {presets.map((preset) => (
+                          <option key={preset.id} value={preset.id}>{preset.name}</option>
+                        ))}
+                      </Select>
+                    </Field>
+                  )}
+                  <Field label="接口地址 Base URL">
+                    <Input
+                      value={modelForm.base_url}
+                      onChange={(event) => patchModel({ base_url: event.target.value })}
+                      placeholder="https://api.example.com/v1"
+                      disabled={!canManage || savingModel}
+                    />
+                  </Field>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="模型名称 Model ID">
+                      <Input
+                        value={modelForm.model_id}
+                        onChange={(event) => patchModel({ model_id: event.target.value })}
+                        placeholder="deepseek-chat"
+                        disabled={!canManage || savingModel}
+                      />
+                    </Field>
+                    <Field label="接口协议">
+                      <Select
+                        value={modelForm.api_protocol}
+                        onChange={(event) => patchModel({ api_protocol: event.target.value as ModelFormState["api_protocol"] })}
+                        disabled={!canManage || savingModel}
+                      >
+                        <option value="openai_chat">OpenAI Chat Completions</option>
+                        <option value="openai_responses">OpenAI Responses</option>
+                      </Select>
+                    </Field>
+                  </div>
+                  <Field label="私有 API Key（加密保存，不在页面回显）">
+                    <Input
+                      type="password"
+                      autoComplete="new-password"
+                      value={modelForm.api_key}
+                      onChange={(event) => patchModel({ api_key: event.target.value })}
+                      placeholder={
+                        selectedAgent.api_key_masked
+                          ? `已保存 ${selectedAgent.api_key_masked}，留空保持不变`
+                          : "输入私有 API Key（租户允许时生效）"
+                      }
+                      disabled={!canManage || savingModel}
+                    />
+                  </Field>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="temperature（0–2，可选）">
+                      <Input
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        max={2}
+                        value={modelForm.temperature}
+                        onChange={(event) => patchModel({ temperature: event.target.value })}
+                        disabled={!canManage || savingModel}
+                      />
+                    </Field>
+                    <Field label="max_tokens（可选）">
+                      <Input
+                        type="number"
+                        min={1}
+                        max={200000}
+                        value={modelForm.max_tokens}
+                        onChange={(event) => patchModel({ max_tokens: event.target.value })}
+                        disabled={!canManage || savingModel}
+                      />
+                    </Field>
+                  </div>
+                  <label className="flex items-center gap-2 text-sm text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={modelForm.clear_api_key}
+                      onChange={(event) => patchModel({ clear_api_key: event.target.checked })}
+                      disabled={!canManage || savingModel}
+                    />
+                    清空当前已保存的私有 Key（本表单不填写新 Key 时生效）
+                  </label>
+                </div>
+              )}
+
+              <p className="text-xs text-slate-500">
+                保存后立即对【{selectedAgent.name}】生效，不影响其他助手。连通性检测请由管理员在「管理后台 → 模型池」进行。
+              </p>
+              {!canManage && (
+                <p className="text-xs text-amber-700">仅 Agent 拥有者或管理员可配置模型，当前账号为只读查看。</p>
+              )}
+              {modelError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-700">{modelError}</p>}
+              <Button icon={<Save className="h-4 w-4" />} loading={savingModel} disabled={!canManage} onClick={() => void handleSaveModel()}>
+                保存并启用
+              </Button>
+            </Card>
+
+            <Card className="space-y-4 p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  <Sparkles className="h-4 w-4 text-blue-600" /> 通道
+                </h3>
+                <Badge tone={feishuDisplay.tone}>{feishuDisplay.label}</Badge>
+              </div>
+
+              <div
+                className={cn(
+                  "rounded-xl border p-4",
+                  feishuAvailable ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-slate-100 text-slate-600"
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold text-slate-900">飞书机器人</div>
+                    <div className="mt-0.5 text-xs text-slate-500">
+                      {feishuAvailable
+                        ? feishuDisplay.detail || "扫码新建机器人，或关联已有机器人并查看已加入的群"
+                        : "待管理员开通：管理员完成飞书通道配置后自动开放"}
+                    </div>
+                  </div>
+                  {!feishuAvailable && <Badge tone="gray">待管理员开通</Badge>}
+                </div>
+                {feishuAvailable ? (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button size="sm" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan" })}>
+                      扫码新建
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "manual" })}>
+                      关联已有机器人
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "chats" })}>
+                      已接入群列表
+                    </Button>
+                  </div>
+                ) : null}
+                {feishuAvailable && feishuChannel && (
+                  <div className="mt-2 text-xs text-slate-500">
+                    当前绑定：{feishuChannel.account_label || feishuChannel.external_app_id || "飞书机器人"}
+                    {feishuChannel.last_error ? ` · 最近错误：${feishuChannel.last_error}` : ""}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                {channelList.filter((option) => option.platform !== "feishu").map((option) => (
+                  <div
+                    key={option.platform}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-500"
+                    title={option.state === "pending_admin" ? "待管理员在后台开通该通道" : "敬请期待"}
+                  >
+                    <span className="text-sm font-medium">{option.label}</span>
+                    <Badge tone="gray">{option.statusText}</Badge>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-slate-500">
+                飞书机器人的群↔抽屉白名单、唯一主播报者与投递日志在「管理后台 → 通道与日志」配置；群聊不会读取任何人的个人私有抽屉。
+              </p>
+            </Card>
+          </div>
+
+          <Card className="space-y-4 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">它能做什么</h3>
+                <p className="mt-0.5 text-sm text-slate-500">
+                  用白话勾选允许它替你做哪些事。勾选并点击确认后才会写入 AgentDelegationGrant；未勾选的一律关闭（Fail-Closed）。
+                </p>
+              </div>
+              <Badge tone={enabledCount > 0 ? "green" : "gray"}>已启用 {enabledCount} 项能力</Badge>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {SCENARIO_CARDS.map((card) => {
+                const checked = selectedScenarios.includes(card.id);
+                return (
+                  <label
+                    key={card.id}
+                    className={cn(
+                      "flex cursor-pointer gap-3 rounded-xl border p-4 transition",
+                      checked ? "border-blue-400 bg-blue-50" : "border-slate-200 bg-white hover:border-blue-300",
+                      (!canManage || savingGrants) && "cursor-not-allowed opacity-70"
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={checked}
+                      onChange={(event) => toggleScenario(card.id, event.target.checked)}
+                      disabled={!canManage || savingGrants}
+                    />
+                    <span className="min-w-0">
+                      <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
+                        {card.title}
+                        <span className="text-xs font-normal text-slate-500">{card.hint}</span>
+                        {scenarioPartial(card.id, selectedAgent.delegation_grants) && <Badge tone="amber">部分已开启</Badge>}
+                      </span>
+                      <span className="mt-1 block text-sm text-slate-600">{card.description}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="rounded-xl border border-slate-200 p-4">
+                <div className="text-sm font-semibold text-slate-900">可访问抽屉（可选约束）</div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  不勾选表示不额外限定抽屉，但仍受你本人的实时抽屉权限约束；被踢出抽屉后权限立即失效。
+                </p>
+                <div className="mt-2 max-h-40 space-y-1 overflow-auto rounded-lg border border-slate-100 p-2">
+                  {accessibleDrawers.length === 0 ? (
+                    <p className="text-xs text-slate-500">暂无可选抽屉</p>
+                  ) : (
+                    accessibleDrawers.map((drawer) => {
+                      const checked = scenarioDrawerIds.includes(drawer.id);
+                      return (
+                        <label key={drawer.id} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-sm text-slate-700 hover:bg-slate-50">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(event) => toggleDrawerId(drawer.id, event.target.checked)}
+                            disabled={!canManage || savingGrants}
+                          />
+                          <span className="truncate">{drawer.name}</span>
+                          <span className="ml-auto text-xs text-slate-400">{drawer.drawer_type}</span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-4">
+                <div className="text-sm font-semibold text-slate-900">建协同空间划拨上限</div>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  仅勾选「建协同空间」时需要：允许 AI 从你的个人主配额中最多划出的空间（GB）。
+                </p>
+                <div className="mt-3 max-w-xs">
+                  <Field label="最大划拨额度（GB）">
+                    <Input
+                      type="number"
+                      min={0.1}
+                      step={0.1}
+                      value={maxCarveGb}
+                      onChange={(event) => setMaxCarveGb(event.target.value)}
+                      disabled={!selectedScenarios.includes("collab") || !canManage || savingGrants}
+                    />
+                  </Field>
+                </div>
+                <p className="mt-2 text-xs text-slate-500">
+                  当前角色：{roleLabel(currentUser.global_role)} · 授权写入后会记录 Web 确认时间，AI 只能使用你本人拥有的权限。
+                </p>
+              </div>
+            </div>
+
+            {!canManage && (
+              <p className="text-xs text-amber-700">
+                仅助手拥有者或管理员可修改白话授权；如为他人共享助手，请由拥有者本人在 Web 页面确认。
+              </p>
+            )}
+            {grantError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-700">{grantError}</p>}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                icon={<ShieldCheck className="h-4 w-4" />}
+                loading={savingGrants}
+                disabled={!canManage}
+                onClick={() => void handleSaveGrants()}
+              >
+                确认授权并生效
+              </Button>
+              <span className="text-xs text-slate-500">点击确认按钮即在 Web 页面显式确认授权，未勾选场景不会开放。</span>
+            </div>
+          </Card>
+
+          <Card className="p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">高级设置</h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  底层权限矩阵、MCP JSON 片段、飞书个人 OAuth 绑定、通知偏好、Webhook/SMTP 与投递日志默认折叠，展开后可见。
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-expanded={advancedOpen}
+                icon={advancedOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                onClick={() => setAdvancedOpen((open) => !open)}
+              >
+                {advancedOpen ? "收起高级设置" : "展开高级设置"}
+              </Button>
+            </div>
+
+            {advancedOpen && (
+              <div className="mt-4 space-y-5">
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900">MCP JSON 片段（同源 URL）</h4>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        供 Hermes / Muse 或其他兼容 MCP 客户端使用当前助手专用令牌接入；令牌原文不在页面回显。
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      icon={copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                      onClick={() => void handleCopyMcp()}
+                    >
+                      {copied ? "已复制" : "复制 JSON"}
+                    </Button>
+                  </div>
+                  <pre className="mt-3 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-slate-100">{mcpSnippet}</pre>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <Users className="h-4 w-4 text-blue-600" /> 员工分配（仅租户超管）
+                  </h4>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    当前助手：{selectedAgent.name} · 运行时：{selectedAgent.runtime_type} · 挂载范围：{selectedAgent.mount_scope}
+                  </p>
+                  {isSuperAdmin && (
+                    <div className="mt-3 flex flex-wrap items-end gap-2">
+                      <div className="min-w-[220px] flex-1">
+                        <Field label="选择员工">
+                          <Select value={assignUserId} onChange={(event) => setAssignUserId(event.target.value)} disabled={assignmentBusy !== null}>
+                            <option value="">请选择要分配使用权的员工</option>
+                            {assignableUsers.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.display_name} (@{item.username})
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
+                      </div>
+                      <div className="w-32">
+                        <Field label="角色">
+                          <Select
+                            value={assignRole}
+                            onChange={(event) => setAssignRole(event.target.value as AgentHubAssignmentRole)}
+                            disabled={assignmentBusy !== null}
+                          >
+                            {ROLE_OPTIONS.map((role) => (
+                              <option key={role} value={role}>{ASSIGNMENT_ROLE_LABEL[role]}</option>
+                            ))}
+                          </Select>
+                        </Field>
+                      </div>
+                      <Button
+                        icon={<Plus className="h-4 w-4" />}
+                        loading={assignmentBusy === "add"}
+                        disabled={!assignUserId || assignmentBusy !== null}
+                        onClick={() => void handleAddAssignment()}
+                      >
+                        分配使用权
+                      </Button>
+                    </div>
+                  )}
+                  <div className="mt-3 space-y-2">
+                    {(selectedAgent.assignments || []).map((assignment) => (
+                      <div key={assignment.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                        <div>
+                          <span className="font-medium text-slate-800">{userLabel(assignment.user_id)}</span>
+                          <span className="ml-2 text-xs text-slate-500">{ASSIGNMENT_ROLE_LABEL[assignment.role] || assignment.role}</span>
+                        </div>
+                        {isSuperAdmin && (
+                          <Button
+                            size="xs"
+                            variant="danger-outline"
+                            loading={assignmentBusy === assignment.user_id}
+                            disabled={assignmentBusy !== null}
+                            onClick={() => void handleRemoveAssignment(assignment.user_id)}
+                          >
+                            收回
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                    {(selectedAgent.assignments || []).length === 0 && (
+                      <p className="text-xs text-slate-500">暂无分配记录</p>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <h4 className="mb-2 text-sm font-bold text-slate-900">
+                    底层权限矩阵与个人通道（飞书个人 OAuth 绑定、通知偏好、Webhook/SMTP、投递日志）
+                  </h4>
+                  <AgentsConsole token={token} />
+                </div>
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+
+      {feishuTarget && feishuAgent && (
+        <AgentFeishuModal
+          token={token}
+          agent={feishuAgent}
+          initialMode={feishuTarget.mode}
+          onClose={() => setFeishuTarget(null)}
+          onChanged={() => loadHub(feishuAgent.id, true)}
+        />
+      )}
+    </div>
+  );
+}

@@ -5,6 +5,7 @@ PendingGovernanceData, PromoteCheckResult, SearchHit, User, UserGroup, WikiPageD
 AgentPersona, AgentPersonaCreate, AgentPersonaUpdate, ChannelBinding, ChannelBindingWrite, ChannelDeliveryLog, ChannelRuntimeStatus,
 ExternalIdentityLink, FeishuCommand, FeishuOAuthComplete, FeishuOAuthStart, FeishuResult, StewardExport,
 StewardMount, StewardMountWrite, SystemCapabilities, ModelPreset,
+AgentHubAssignment, AgentHubAssignmentWrite, AgentHubItem, AgentHubModelUpdate, AgentHubWizardRequest,
 } from "./types";
 import { openSseStream } from "./sse";
 const API_BASE = "/api/v1";
@@ -125,6 +126,13 @@ onEvent: ({ event, data }) => onEvent(event, data),
 }),
 runDigest: (t: string) => post<{ event_id: string; summary: string }>(t, "/notifications/digest/run"),
 listAgentScopes: (t: string) => get<{ scopes: AgentScope[] }>(t, "/agents/scopes"),
+listAgentHub: (t: string) => get<AgentHubItem[]>(t, "/agents/hub"),
+createAgentWizard: (t: string, body: AgentHubWizardRequest) => post<AgentHubItem>(t, "/agents/hub/wizard", body),
+updateAgentHubModel: (t: string, mountId: string, body: AgentHubModelUpdate) => put<AgentHubItem>(t, `/agents/hub/${enc(mountId)}/model`, body),
+addAgentAssignment: (t: string, mountId: string, body: AgentHubAssignmentWrite) => post<AgentHubAssignment>(t, `/agents/hub/${enc(mountId)}/assignments`, body),
+removeAgentAssignment: (t: string, mountId: string, userId: string) => del<void>(t, `/agents/hub/${enc(mountId)}/assignments/${enc(userId)}`),
+bindAgentChannel: (t: string, mountId: string, platform: string, body: FeishuCommand) =>
+post<FeishuResult>(t, `/agents/hub/${enc(mountId)}/channels/${enc(platform)}/bind`, body),
 listAgentTokens: (t: string) => get<AgentTokenInfo[]>(t, "/agents/tokens"),
 createAgentToken: (t: string, name: string, agentType: string) => post<{ id: string; name: string; agent_type: string; raw_token: string }>(t, "/agents/tokens", { name, agent_type: agentType }),
 updateTokenDelegations: (t: string, tokenId: string, grants: Array<Record<string, unknown>>) => put<unknown>(t, `/agents/tokens/${tokenId}/delegations`, { confirmed_in_web: true, grants }),
