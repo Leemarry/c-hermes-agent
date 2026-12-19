@@ -14,6 +14,7 @@ from app.db.session import get_db
 from app.models.wiki_and_ai import AiModelProvider
 from app.schemas import AiModelProviderOut, AiModelProviderUpsert
 from app.services.audit_service import record_audit
+from app.services.model_presets import get_model_presets
 from app.services.permission_service import AuthPrincipal
 
 router = APIRouter(prefix="/admin/models", tags=["AI Model Providers"])
@@ -84,6 +85,14 @@ async def _probe_openai_endpoint(
             return "failed", f"HTTP {resp.status_code}: {body_text}"
     except Exception as exc:
         return "failed", f"连接异常: {redact_text(str(exc)[:240])}"
+
+
+@router.get("/presets")
+async def list_model_presets(
+    _: AuthPrincipal = Depends(require_super_admin),
+    __: AuthPrincipal = Depends(require_web_session),
+):
+    return get_model_presets()
 
 
 @router.get("", response_model=list[AiModelProviderOut])
