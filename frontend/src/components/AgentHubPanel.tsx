@@ -162,8 +162,6 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
     !!modelForm.provider_id && !textProviders.some((provider) => provider.id === modelForm.provider_id);
   const feishuDisplay = feishuChannelDisplay(selectedAgent, capabilities);
   const feishuAvailable = capabilities?.feishu_bot_qr_enabled === true;
-  const runtimeTokenReady = selectedAgent?.runtime_token_ready !== false;
-  const feishuBindable = feishuAvailable && runtimeTokenReady;
   const feishuChannel = findFeishuChannel(selectedAgent);
   const channelList = channelOptions(capabilities);
   const feishuAgent = feishuTarget ? agents.find((agent) => agent.id === feishuTarget.agentId) || null : null;
@@ -738,9 +736,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                   <option key={option.platform} value={option.platform}>
                     {option.label}（
                     {option.platform === "feishu" && feishuAvailable
-                      ? runtimeTokenReady
-                        ? "已开通·可扫码"
-                        : "已开通·旧 Token 待迁移"
+                      ? "已开通·可扫码"
                       : option.statusText}
                     ）
                   </option>
@@ -751,7 +747,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                 <div
                   className={cn(
                     "rounded-xl border p-4",
-                    feishuBindable ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-slate-100 text-slate-600"
+                    feishuAvailable ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-slate-100 text-slate-600"
                   )}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -760,23 +756,20 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                       <div className="mt-0.5 text-xs text-slate-500">
                         {!feishuAvailable
                           ? "未配置飞书：管理员配好凭证并启动服务后自动开放，不弹红错。"
-                          : !runtimeTokenReady
-                            ? "该助手使用旧版专用 Token，尚未托管加密凭据，暂时无法绑定飞书；请删除后重新创建助手，或由管理员完成旧 Token 迁移。"
-                            : "每个助手可独立绑定自己的飞书机器人；同一个飞书账号也能同时私聊多个助手。"}
+                          : "每个助手可独立绑定自己的飞书机器人；同一个飞书账号也能同时私聊多个助手。"}
                       </div>
                     </div>
                     {!feishuAvailable && <Badge tone="gray">未配置飞书</Badge>}
-                    {feishuAvailable && !runtimeTokenReady && <Badge tone="amber">旧 Token 待迁移</Badge>}
                   </div>
                   {feishuAvailable ? (
                     <div className="mt-3 flex flex-wrap gap-2">
-                      <Button size="sm" disabled={!feishuBindable} onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan" })}>
+                      <Button size="sm" disabled={!feishuAvailable} onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan" })}>
                         扫码新建
                       </Button>
-                      <Button size="sm" variant="outline" disabled={!feishuBindable} onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "manual" })}>
+                      <Button size="sm" variant="outline" disabled={!feishuAvailable} onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "manual" })}>
                         关联已有机器人
                       </Button>
-                      <Button size="sm" variant="outline" disabled={!feishuBindable} onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "chats" })}>
+                      <Button size="sm" variant="outline" disabled={!feishuAvailable} onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "chats" })}>
                         已接入群列表
                       </Button>
                     </div>

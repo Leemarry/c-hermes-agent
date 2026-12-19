@@ -1544,7 +1544,7 @@ async def test_internal_runtime_token_and_legacy_backfill(client, db_session_fac
         headers=auth_headers(zhang_web),
         json={"action": "scan"},
     )
-    assert legacy_scan.status_code == 400 and "旧版" in legacy_scan.text
+    assert legacy_scan.status_code == 400 and "重新创建助手" in legacy_scan.text
 
     backfill = await client.post(
         f"{HUB}/internal/legacy-token", headers=svc, json={"runtime_token": raw}

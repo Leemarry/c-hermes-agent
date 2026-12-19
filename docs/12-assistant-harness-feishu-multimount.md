@@ -42,8 +42,8 @@
 
 1. `feishu_service.py` 通过内部接口 `GET /api/v1/agents/hub/internal/runtime-token/{mount_id}` 获取明文 Token，请求头携带 `X-FEISHU-SERVICE-KEY: <HERMES_FEISHU_KEY>`；接口只在服务间 Docker 网络可达，响应带 `Cache-Control: no-store`，不写日志、不回显到任何列表接口。
 2. API 从 `agent_tokens.token_secret_encrypted` 解密校验 `token_hash` 后返回；Token 已停用 / 过期 / 助手已停用均拒绝。
-3. 旧版 Token（只有 hash、没有加密明文）在桥接服务启动时通过 `POST /api/v1/agents/hub/internal/legacy-token` 用环境变量 `DRAWER_AGENT_TOKEN` 自动回填为加密密文；回填前前端会禁用飞书绑定按钮并显示原因，不再盲点弹 403。
-4. 新增助手（`POST /agents/hub/wizard`）与新建外部 Token（`POST /agents/tokens`）时同时写入 `token_secret_encrypted`；`GET /agents/hub` 返回 `runtime_token_ready` 供前端判断。
+3. 历史数据中只有 hash 的旧版令牌，由桥接服务启动时通过 `POST /api/v1/agents/hub/internal/legacy-token` 用环境变量 `DRAWER_AGENT_TOKEN` 自动回填为加密密文；该过程仅存在于服务端，前端不展示旧 Token / 迁移类提示，测试环境直接清理旧助手数据。
+4. 新增助手（`POST /agents/hub/wizard`）与新建外部 Token（`POST /agents/tokens`）时同时写入 `token_secret_encrypted`；`GET /agents/hub` 仍返回 `runtime_token_ready` 供内部诊断使用。
 
 ---
 
@@ -95,4 +95,4 @@
 
 - 新增 Alembic 迁移 `0009_agent_delete_feishu_multimount`：`agent_tokens.token_secret_encrypted`、`steward_mounts.deleted_at`。
 - 需重建并重启 `c-p-api-1`、`c-p-worker-1`、`c-p-hermes-feishu-1`、`c-p-web-1`；升级前在 `c-p-api-1` 内执行 `alembic upgrade head`。
-- 环境变量 `HERMES_FEISHU_KEY` 仍必需（≥32 字符）；`DRAWER_AGENT_TOKEN` 仅保留作为旧 Token 的一次性迁移种子，多挂载运行不再依赖单一 Token。
+- 环境变量 `HERMES_FEISHU_KEY` 仍必需（≥32 字符）；`DRAWER_AGENT_TOKEN` 仅保留作为历史环境变量的一次性回填种子，多挂载运行不再依赖单一 Token。

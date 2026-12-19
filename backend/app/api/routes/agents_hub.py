@@ -754,7 +754,7 @@ async def internal_runtime_token(
     if not raw or hashlib.sha256(raw.encode("utf-8")).hexdigest() != token.token_hash:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="该助手使用旧版专用 Token，缺少可托管的加密凭据；请重新创建助手或先完成旧 Token 迁移",
+            detail="该助手的运行时令牌不可用，请删除后重新创建助手",
         )
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
@@ -1684,7 +1684,7 @@ async def bind_channel(
     if command.action in RESERVING_CHANNEL_ACTIONS and not token.token_secret_encrypted:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="该助手使用旧版专用 Token、尚未托管加密凭据，暂时无法绑定飞书；请重新创建助手，或由管理员完成旧 Token 迁移后再试",
+            detail="该助手的运行时令牌不可用，请删除后重新创建助手再绑定飞书",
         )
 
     config = get_settings()

@@ -78,7 +78,7 @@ git submodule update --init --remote --depth 1 vendor/hermes-agent
 现在的行为：
 - `c-p-hermes-feishu-1` 按 `X-Mount-ID` 维护多个独立 `Connector`，每个助手拥有 `/data/hermes/bots/<mount_id>.enc` 独立飞书凭据与独立机器人连接；
 - 每个挂载的运行时 Token 通过 Hub 内部接口按挂载换取（DB 中 `agent_tokens.token_secret_encrypted` 加密托管），不再共用单一 `DRAWER_AGENT_TOKEN`；
-- 旧 Token 若尚未迁移，网页会显示「旧 Token 待迁移」并禁用绑定按钮，不会再盲点弹 403。
+- 运行时令牌由数据库加密托管，前端不再展示任何旧 Token / 迁移类提示；测试环境旧助手数据直接清理，新助手创建即带加密运行时令牌。
 
 ---
 
