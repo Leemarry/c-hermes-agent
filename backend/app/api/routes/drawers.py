@@ -1,5 +1,6 @@
 import uuid; from datetime import datetime, timedelta, timezone; from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import or_, select; from sqlalchemy.ext.asyncio import AsyncSession; from app.api.deps import get_current_principal
+from sqlalchemy import or_, select;
+from sqlalchemy.exc import IntegrityError; from sqlalchemy.ext.asyncio import AsyncSession; from app.api.deps import get_current_principal
 from app.core.config import get_settings; from app.db.session import get_db; from app.models.asset import Collection
 from app.models.drawer import AccessRequest, CollectionGrant, Drawer, DrawerGrant, QuotaPool
 from app.models.org import AuditPenetrationTicket, Department, SubAdminScope, User, UserGroup
@@ -71,7 +72,7 @@ async def list_drawers(principal: AuthPrincipal=Depends(get_current_principal), 
         elif d.drawer_type in ('company_public', 'department') and user.global_role == 'sub_admin' and (d.id in sub_admin_drawers):
             has_access, eff_role, caps = (True, 'maintainer', set(ROLE_CAPABILITIES['maintainer']))
         else:
-            if d.visibility_mode == 'org_open' and d.join_policy == 'auto_join':
+            if d.drawer_type != 'personal' and d.visibility_mode == 'org_open' and d.join_policy == 'auto_join':
                 eff_role = 'viewer_download'; caps |= ROLE_CAPABILITIES['viewer_download']
             for g in grants_by_drawer.get(d.id, []):
                 if eff_role is None or ROLE_RANK.get(g.role, 0) > ROLE_RANK.get(eff_role, 0):
@@ -104,8 +105,12 @@ async def create_drawer(body: DrawerCreate, principal: AuthPrincipal=Depends(get
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='创建公司级大抽屉需在 Web 端操作')
         pool = (await db.execute(select(QuotaPool).where(QuotaPool.pool_type == 'org_public', QuotaPool.status == 'active').limit(1))).scalar_one_or_none()
         if pool is None:
-            pool = QuotaPool(pool_type='org_public', owner_user_id=principal.user.id, quota_limit_bytes=settings.org_public_quota_bytes)
-            db.add(pool); await db.flush()
+            try:
+                async with db.begin_nested():
+                    pool = QuotaPool(pool_type='org_public', owner_user_id=principal.user.id, quota_limit_bytes=settings.org_public_quota_bytes)
+                    db.add(pool); await db.flush()
+            except IntegrityError:
+                pool = (await db.execute(select(QuotaPool).where(QuotaPool.pool_type == 'org_public', QuotaPool.status == 'active').limit(1))).scalar_one()
     elif body.drawer_type == 'collab':
         carve_bytes = body.carve_quota_mb * 1024 * 1024
         grant = await require_agent_delegation(db, principal, scope_key='drawer:create_collab', action='drawer.create_collab', target_type='drawer', carve_bytes=carve_bytes)
@@ -138,11 +143,16 @@ async def create_drawer(body: DrawerCreate, principal: AuthPrincipal=Depends(get
 
 @router.patch('/{drawer_id}', response_model=DrawerOut)
 async def update_drawer(drawer_id: uuid.UUID, body: DrawerUpdate, principal: AuthPrincipal=Depends(get_current_principal), db: AsyncSession=Depends(get_db)):
+    if principal.auth_mode != 'web_session':
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='抽屉策略与设置仅允许在 Web 页面手动修改（禁止 AI Token 直接改权限策略）')
     drawer = (await db.execute(select(Drawer).where(Drawer.id == drawer_id, Drawer.status == 'active'))).scalar_one_or_none()
     if drawer is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='抽屉不存在')
     access = await resolve_drawer_access(db, principal.user, drawer)
     fields_set = body.model_fields_set
+    mutated = {f for f in fields_set if f != 'review_prompt' and getattr(body, f) is not None}
+    if drawer.drawer_type == 'personal' and (mutated & {'visibility_mode', 'join_policy', 'governance_mode', 'publish_policy'}):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='个人私有抽屉不可修改可见性、加入方式、审批或发布策略')
     can_manage = access.allows('manage_quota') or drawer.owner_user_id == principal.user.id
     can_edit_review_prompt_only = access.allows('approve_access') and bool(fields_set) and fields_set <= {'review_prompt'}
     if not can_manage and not can_edit_review_prompt_only:
@@ -213,8 +223,20 @@ async def upsert_drawer_grant(drawer_id: uuid.UUID, body: DrawerGrantUpsert, pri
     access = await resolve_drawer_access(db, principal.user, drawer)
     if not access.allows('invite_member'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='无权邀请或调整成员权限')
+    if body.subject_type not in ('user', 'department', 'group'):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='非法授权主体类型')
     if body.role not in ROLE_CAPABILITIES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='非法角色名')
+    if body.role == 'owner' and drawer.owner_user_id != principal.user.id and principal.user.global_role != 'super_admin':
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='仅抽屉创建者或总监管可授予 owner 角色')
+    if body.subject_type == 'user' and body.subject_id == principal.user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='不能修改自己的抽屉授权')
+    override_keys = set((body.atomic_overrides or {}).keys())
+    if override_keys - set(ALL_CAPABILITIES):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='存在非法能力覆盖项')
+    target_caps = _apply_overrides(ROLE_CAPABILITIES.get(body.role, set()), body.atomic_overrides or {})
+    if not target_caps.issubset(access.capabilities):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='不能授予超出自身权限范围的角色或能力')
     ag_grant = await require_agent_delegation(db, principal, scope_key='member:manage_owned', action='member.grant', target_type='drawer', drawer_id=drawer_id)
     expires_at = datetime.now(timezone.utc) + timedelta(days=body.expires_days) if body.expires_days else None
     existing = (await db.execute(select(DrawerGrant).where(DrawerGrant.drawer_id == drawer_id, DrawerGrant.subject_type == body.subject_type, DrawerGrant.subject_id == body.subject_id))).scalar_one_or_none()
@@ -289,18 +311,40 @@ async def upsert_collection_grant(collection_id: uuid.UUID, body: CollectionGran
     if col is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='子分类不存在')
     drawer = (await db.execute(select(Drawer).where(Drawer.id == col.drawer_id))).scalar_one()
+    if drawer.status != 'active':
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='抽屉不存在或已停用')
     access = await resolve_drawer_access(db, principal.user, drawer)
     if not access.allows('invite_member'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='无权配置子分类覆盖权限')
+    if body.subject_type not in ('user', 'department', 'group'):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='非法授权主体类型')
+    if body.effect not in ('allow', 'deny'):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='effect 仅支持 allow / deny')
+    if body.subject_type == 'user' and body.subject_id == principal.user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='不能修改自己的子分类授权')
+    ag_grant = await require_agent_delegation(db, principal, scope_key='member:manage_owned', action='collection.grant', target_type='collection', drawer_id=drawer.id, target_id=collection_id)
+    final_role: str | None = None; final_overrides: dict[str, bool] = {}
+    if body.effect == 'allow':
+        final_role = body.role or 'viewer_download'
+        if final_role not in ROLE_CAPABILITIES or final_role == 'owner':
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='非法或不允许的子分类角色')
+        final_overrides = dict(body.atomic_overrides or {})
+        if set(final_overrides.keys()) - set(ALL_CAPABILITIES):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='存在非法能力覆盖项')
+        target_caps = _apply_overrides(ROLE_CAPABILITIES.get(final_role, set()), final_overrides)
+        if not target_caps.issubset(access.capabilities):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='不能授予超出自身权限范围的子分类权限')
+    elif body.role is not None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='deny 覆盖不允许同时指定 role')
     expires_at = datetime.now(timezone.utc) + timedelta(days=body.expires_days) if body.expires_days else None
     existing = (await db.execute(select(CollectionGrant).where(CollectionGrant.collection_id == collection_id, CollectionGrant.subject_type == body.subject_type, CollectionGrant.subject_id == body.subject_id))).scalar_one_or_none()
     if existing:
-        existing.effect = body.effect; existing.role = body.role; existing.atomic_overrides_json = body.atomic_overrides
+        existing.effect = body.effect; existing.role = final_role; existing.atomic_overrides_json = final_overrides
         existing.expires_at = expires_at
     else:
-        db.add(CollectionGrant(collection_id=collection_id, subject_type=body.subject_type, subject_id=body.subject_id, effect=body.effect, role=body.role, atomic_overrides_json=body.atomic_overrides, expires_at=expires_at, granted_by=principal.user.id))
+        db.add(CollectionGrant(collection_id=collection_id, subject_type=body.subject_type, subject_id=body.subject_id, effect=body.effect, role=final_role, atomic_overrides_json=final_overrides, expires_at=expires_at, granted_by=principal.user.id))
     drawer.acl_version += 1
-    await record_audit(db, action='collection.grant_override', target_type='collection', actor_user_id=principal.user.id, target_id=collection_id, drawer_id=drawer.id, detail_json={'effect': body.effect, 'subject_type': body.subject_type, 'subject_id': str(body.subject_id)}, ip_address=principal.ip_address)
+    await record_audit(db, action='collection.grant_override', target_type='collection', actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id if principal.agent_token else None, delegation_grant_id=ag_grant.id if ag_grant else None, target_id=collection_id, drawer_id=drawer.id, detail_json={'effect': body.effect, 'subject_type': body.subject_type, 'subject_id': str(body.subject_id), 'role': final_role}, ip_address=principal.ip_address)
     await db.commit(); return {'status': 'ok'}
 
 @router.post('/{drawer_id}/access-requests', response_model=AccessRequestOut, status_code=status.HTTP_201_CREATED)
@@ -339,15 +383,17 @@ async def list_pending_access_requests(principal: AuthPrincipal=Depends(get_curr
 
 @router.post('/access-requests/{request_id}/decide', response_model=AccessRequestOut)
 async def decide_access_request(request_id: uuid.UUID, body: AccessRequestDecision, principal: AuthPrincipal=Depends(get_current_principal), db: AsyncSession=Depends(get_db)):
-    stmt = select(AccessRequest).where(AccessRequest.id == request_id)
+    stmt = select(AccessRequest).where(AccessRequest.id == request_id).with_for_update()
     if principal.mount_id:
-        stmt = stmt.where(AccessRequest.drawer_id.in_(principal.tool_drawer_ids or set())).with_for_update()
+        stmt = stmt.where(AccessRequest.drawer_id.in_(principal.tool_drawer_ids or set()))
     req = await db.scalar(stmt)
     if principal.mount_id and (not req or body.decision not in ('approve', 'reject')):
         raise HTTPException(403, '挂载无权处理该申请')
     if req is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='访问申请不存在')
-    drawer = (await db.execute(select(Drawer).where(Drawer.id == req.drawer_id))).scalar_one()
+    if req.status not in ('pending', 'stage1_approved'):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f'该访问申请已处理（当前状态：{req.status}），请刷新后重试')
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == req.drawer_id).with_for_update())).scalar_one()
     principal.require_approval_stage(drawer, req.status, 'pending', 'stage1_approved')
     acc = await resolve_drawer_access(db, principal.user, drawer)
     if not acc.allows('approve_access'):
@@ -364,7 +410,9 @@ async def decide_access_request(request_id: uuid.UUID, body: AccessRequestDecisi
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='仅总监管或抽屉主可撤回')
         req.status = 'retracted'; req.decided_by_user_id = principal.user.id; req.decision_note = body.note; req.decided_at = now
     elif body.decision == 'approve':
-        if drawer.governance_mode == 'two_tier' and principal.user.global_role == 'sub_admin' and (req.status == 'pending'):
+        if drawer.governance_mode == 'two_tier' and req.status == 'stage1_approved' and principal.user.global_role != 'super_admin' and drawer.owner_user_id != principal.user.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='两级审批终审仅允许总监管或抽屉创建者完成')
+        if drawer.governance_mode == 'two_tier' and principal.user.global_role == 'sub_admin' and drawer.owner_user_id != principal.user.id and req.status == 'pending':
             req.status = 'stage1_approved'; req.stage1_by_user_id = principal.user.id
             req.decided_via_agent_id = principal.agent_token.id if principal.agent_token else None; req.decision_note = body.note
         else:

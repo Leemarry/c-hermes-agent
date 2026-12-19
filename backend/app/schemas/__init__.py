@@ -102,6 +102,7 @@ class AssetOut(BaseModel):
     extracted_metadata_json: dict[str, Any] = Field(default_factory=dict)
     related_wiki_refs: list[dict[str, Any]] = Field(default_factory=list); publish_status: str; has_thumbnail: bool; can_download: bool
     created_by: uuid.UUID; creator_name: str; created_at: datetime; updated_at: datetime
+    preview_url: str | None = None; thumbnail_url: str | None = None; download_url: str | None = None
 
 class AssetShareCreate(BaseModel):
     target_user_id: uuid.UUID; allow_download: bool = False; expires_days: int | None = Field(default=7, ge=1, le=365)

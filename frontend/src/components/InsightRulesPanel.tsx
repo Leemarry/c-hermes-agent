@@ -32,9 +32,10 @@ interface InsightRulesPanelProps {
   mountId?: string | null;
   accessibleDrawers?: Drawer[];
   compact?: boolean;
+  readOnly?: boolean;
 }
 
-export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact }: InsightRulesPanelProps) {
+export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, readOnly = false }: InsightRulesPanelProps) {
   const toast = useToast();
   const [rules, setRules] = useState<InsightRule[]>([]);
   const [drawers, setDrawers] = useState<Drawer[]>(accessibleDrawers || []);
@@ -189,7 +190,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact }
           </div>
           <div className="flex items-center gap-1.5">
             <Button variant="outline" size="xs" icon={<RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />} onClick={() => void load()}>刷新</Button>
-            <Button size="xs" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setWizardOpen(true)}>新建规则</Button>
+            {!readOnly && <Button size="xs" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setWizardOpen(true)}>新建规则</Button>}
           </div>
         </div>
         <div className="mt-2.5 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
@@ -201,11 +202,12 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact }
         </div>
       </Card>
 
+      {readOnly && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">当前为只读视角：仅助手主人可创建、启停、试跑或删除巡检规则。</div>}
       {loading ? <p className="p-3 text-xs text-slate-500">加载规则中…</p> : rules.length === 0 ? (
         <Card className="p-5 text-center">
           <p className="text-sm font-semibold text-slate-700">还没有洞察规则</p>
           <p className="mt-1 text-xs text-slate-500">用 4 句大白话创建第一条：什么时候触发 → 盯哪个抽屉 → 查什么/阈值 → 怎么通知你。</p>
-          <Button className="mt-2" size="xs" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setWizardOpen(true)}>新建洞察规则</Button>
+          {!readOnly && <Button className="mt-2" size="xs" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setWizardOpen(true)}>新建洞察规则</Button>}
         </Card>
       ) : (
         <div className={cn("grid gap-2.5", compact ? "grid-cols-1" : "xl:grid-cols-2")}>
@@ -229,13 +231,13 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact }
                 {rule.prompt_instruction && <p className="mt-1 line-clamp-2 text-xs text-slate-600">{rule.prompt_instruction}</p>}
                 {rule.keywords_json?.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{rule.keywords_json.slice(0, 6).map((kw) => <span key={kw} className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">{kw}</span>)}</div>}
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <button type="button" role="switch" aria-checked={rule.is_enabled} disabled={busyId === rule.id} onClick={() => void toggleRule(rule)}
-                    className={cn("inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold transition", rule.is_enabled ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-white text-slate-500")}>
+                  <button type="button" role="switch" aria-checked={rule.is_enabled} disabled={readOnly || busyId === rule.id} onClick={() => { if (!readOnly) void toggleRule(rule); }}
+                    className={cn("inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold transition", rule.is_enabled ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-white text-slate-500", readOnly && "cursor-not-allowed opacity-70")}>
                     <span className={cn("h-2 w-2 rounded-full", rule.is_enabled ? "bg-emerald-500" : "bg-slate-300")} /> {rule.is_enabled ? "已启用" : "已停用"}
                   </button>
-                  <Button size="xs" variant="outline" icon={<Play className="h-3 w-3" />} loading={busyId === rule.id} onClick={() => void runNow(rule)}>立即试跑</Button>
+                  {!readOnly && <Button size="xs" variant="outline" icon={<Play className="h-3 w-3" />} loading={busyId === rule.id} onClick={() => void runNow(rule)}>立即试跑</Button>}
                   <Button size="xs" variant="ghost" icon={expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />} onClick={() => void toggleExpand(rule.id)}>运行记录</Button>
-                  <Button size="xs" variant="ghost" icon={<Trash2 className="h-3 w-3" />} disabled={busyId === rule.id} onClick={() => void deleteRule(rule)}>删除</Button>
+                  {!readOnly && <Button size="xs" variant="ghost" icon={<Trash2 className="h-3 w-3" />} disabled={busyId === rule.id} onClick={() => void deleteRule(rule)}>删除</Button>}
                 </div>
                 {rule.last_run_at && <p className="mt-1.5 text-[10px] text-slate-400"><Clock className="mr-1 inline h-3 w-3" /> 最近运行：{new Date(rule.last_run_at).toLocaleString()} · {meta.hint}</p>}
                 {expanded && (
@@ -261,7 +263,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact }
         </div>
       )}
 
-      {wizardOpen && (
+      {!readOnly && wizardOpen && (
         <Modal onClose={() => { if (!saving) setWizardOpen(false); }} label="新建洞察规则" className="max-w-2xl">
           <div className="space-y-3">
             <div>

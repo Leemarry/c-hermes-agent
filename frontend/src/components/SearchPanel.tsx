@@ -134,7 +134,7 @@ className="ui-press rf b b2 s50 p3 py-1 tx c6 hover:border-blue-300 hbb hover:te
 {h.hit_type === "wiki_page" ? (
 <BookOpen className="hx wx ci6" />
 ) : h.has_thumbnail && h.asset_id ? (
-<img src={api.assetThumbUrl(token, h.asset_id)} alt={h.title} className="h-full wf r2 object-cover" />
+<img src={api.assetThumbUrl(h)} alt={h.title} className="h-full wf r2 object-cover" />
 ) : (
 <FileText className="hx wx c6" />
 )}
@@ -154,7 +154,7 @@ className="ui-press rf b b2 s50 p3 py-1 tx c6 hover:border-blue-300 hbb hover:te
 进入抽屉
 </Button>
 {h.asset_id && h.can_download && (
-<a href={api.assetContentUrl(token, h.asset_id, true)} className={btnClass("primary-soft", "sm")}>
+<a href={api.assetDownloadUrl(h) || undefined} target="_blank" rel="noreferrer" className={btnClass("primary-soft", "sm")}>
 <Download className="h3 w3" /> 下载原件
 </a>
 )}

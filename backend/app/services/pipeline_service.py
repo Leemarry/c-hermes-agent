@@ -250,6 +250,7 @@ async def process_asset_ingest(db: AsyncSession, *, asset_id: uuid.UUID, version
     uploader = (await db.execute(select(User).where(User.id == asset.created_by))).scalar_one_or_none()
     raw_bytes = await read_object_bytes(version.minio_object_key)
     extracted_text = extract_text_from_blob(raw_bytes, asset.title, asset.mime_type); meta = dict(asset.extracted_metadata_json or {})
+    vlm_tags_out: list[str] = []
     if asset.mime_type.startswith('image/'):
         try:
             with Image.open(io.BytesIO(raw_bytes)) as img:
@@ -272,12 +273,13 @@ async def process_asset_ingest(db: AsyncSession, *, asset_id: uuid.UUID, version
             if vlm_raw:
                 desc, ocr_text, vlm_tags = _parse_vision_json(vlm_raw); meta['vision_description'] = desc; meta['ocr_text'] = ocr_text
                 if vlm_tags:
-                    existing_tags = list(asset.tags_json or []); asset.tags_json = list(dict.fromkeys([*existing_tags, *vlm_tags]))[:12]
+                    vlm_tags_out = [str(t).strip() for t in vlm_tags if str(t).strip()]
+                merged_tags = list(dict.fromkeys([*(asset.tags_json or []), *vlm_tags_out]))[:12]
                 parts = [f'【图片画面理解】{desc}']
                 if ocr_text:
                     parts.append(f'【图片 OCR 文字】{ocr_text}')
-                if asset.tags_json:
-                    parts.append(f"【视觉标签】{', '.join(asset.tags_json)}")
+                if merged_tags:
+                    parts.append(f"【视觉标签】{', '.join(merged_tags)}")
                 parts.append(f'文件名: {asset.title}'); extracted_text = '\n'.join(parts)
             elif not extracted_text:
                 extracted_text = f"图片素材: {asset.title} 尺寸: {meta.get('dimensions', 'unknown')}"
@@ -285,6 +287,14 @@ async def process_asset_ingest(db: AsyncSession, *, asset_id: uuid.UUID, version
         extracted_text = f"文件名称: {asset.title} | 类型: {asset.mime_type} | 标签: {', '.join(asset.tags_json or [])}"
     if not asset.mime_type.startswith('image/') and extracted_text and not meta.get('text_summary'):
         meta['text_summary'] = clean_review_summary(extracted_text, max_len=240)
+    asset = await db.scalar(select(AssetNode).where(AssetNode.id == asset_id).with_for_update().execution_options(populate_existing=True))
+    if asset is None or asset.is_deleted or asset.current_version_id != version_id or asset.tenant_id != version.tenant_id:
+        return {'status': 'stale_skipped'}
+    version = await db.scalar(select(AssetVersion).where(AssetVersion.id == version_id))
+    if version is None:
+        return {'status': 'stale_skipped'}
+    if vlm_tags_out:
+        asset.tags_json = list(dict.fromkeys([*(asset.tags_json or []), *vlm_tags_out]))[:12]
     collection = await _auto_classify_and_tag_asset(db, drawer=drawer, uploader=uploader, asset=asset, extracted_text=extracted_text, meta=meta)
     asset.extracted_metadata_json = meta
     await db.execute(delete(DocumentChunk).where(DocumentChunk.tenant_id == asset.tenant_id, DocumentChunk.asset_id == asset.id))

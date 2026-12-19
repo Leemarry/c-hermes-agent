@@ -32,6 +32,13 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
 INTERNAL_IP_RE = re.compile(r'(?<![\d.])(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?![\d.])')
 BLOCKING_TYPES = frozenset({'secret_key', 'token', 'url_with_creds'})
 
+def _safe_int(raw: Any, default: int, minimum: int = 0) -> int:
+    try:
+        value = int(raw) if raw is not None and not isinstance(raw, bool) else default
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, value)
+
 
 def _mask_excerpt(kind: str, value: str) -> str:
     raw = value.strip()
@@ -225,8 +232,8 @@ def sanitize_package_payload(payload: dict[str, Any]) -> dict[str, Any]:
             'prompt_instruction': str(raw.get('prompt_instruction') or '')[:1000],
             'severity_threshold': severity,
             'skip_if_empty': bool(raw.get('skip_if_empty', True)),
-            'cooldown_minutes': max(0, min(int(raw.get('cooldown_minutes', 30) or 0), 1440)),
-            'daily_max_runs': max(1, min(int(raw.get('daily_max_runs', 20) or 20), 500)),
+            'cooldown_minutes': max(0, min(_safe_int(raw.get('cooldown_minutes', 30), 30, 0), 1440)),
+            'daily_max_runs': max(1, min(_safe_int(raw.get('daily_max_runs', 20), 20, 1), 500)),
         })
     tags = []
     for tag in payload.get('tags_json') or []:

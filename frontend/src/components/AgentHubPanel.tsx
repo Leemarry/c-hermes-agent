@@ -287,7 +287,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
   const handleWizardGoChat = () => {
     setWizardOpen(false);
     if (onOpenChat) onOpenChat();
-    else toast.info("请从左侧导航进入「对话」查看（站内对话待接入）");
+    else toast.info("请在左侧导航进入「对话」并选择该助手开始站内对话");
   };
   const handleWizardGoChannel = (agent: AgentHubItem) => {
     setWizardOpen(false);

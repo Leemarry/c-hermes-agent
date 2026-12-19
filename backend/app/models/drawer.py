@@ -1,5 +1,5 @@
 import uuid; from datetime import datetime, timezone
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID; from sqlalchemy.orm import Mapped, mapped_column; from app.db.base import Base
 from app.models.tenant import TenantScopedMixin
 
@@ -7,7 +7,8 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 class QuotaPool(TenantScopedMixin, Base):
-    __tablename__ = 'quota_pools'; id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    __tablename__ = 'quota_pools'; __table_args__ = (Index('uq_quota_pool_org_public_active', 'tenant_id', 'pool_type', unique=True, postgresql_where=text("pool_type = 'org_public' AND status = 'active'")),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     pool_type: Mapped[str] = mapped_column(String(32), nullable=False)
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     parent_pool_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey('quota_pools.id', ondelete='SET NULL'), nullable=True, index=True)

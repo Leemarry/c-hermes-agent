@@ -75,7 +75,7 @@ async def _resolve_principal(request: Request, token: str, creds: HTTPAuthorizat
 
 async def get_current_principal(request: Request, creds: HTTPAuthorizationCredentials | None=Depends(bearer_scheme), db: AsyncSession=Depends(get_db)) -> AsyncIterator[AuthPrincipal]:
     """Authenticate either a Web JWT session OR a user-bound Agent Token (`dh_ag_*`)."""
-    token = creds.credentials if creds else request.query_params.get('token')
+    token = creds.credentials if creds else None
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='未提供登录凭证')
     principal = await _resolve_principal(request, token, creds, db)

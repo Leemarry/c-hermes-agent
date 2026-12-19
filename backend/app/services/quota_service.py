@@ -37,7 +37,10 @@ async def resize_collab_sub_pool(db: AsyncSession, *, sub_pool_id: uuid.UUID, ne
         if parent is not None:
             if delta > 0 and available_pool_bytes(parent) < delta:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='主配额池剩余空间不足以扩容')
-            parent.allocated_to_children_bytes = max(0, parent.allocated_to_children_bytes + delta)
+            new_allocated = parent.allocated_to_children_bytes + delta
+            if new_allocated < 0:
+                raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail='配额账本不一致：父池已分配额度小于应回收额度，已中止操作并请管理员核对')
+            parent.allocated_to_children_bytes = new_allocated
     sub.quota_limit_bytes = new_limit_bytes; await db.flush(); return sub
 
 async def reclaim_collab_sub_pool(db: AsyncSession, *, sub_pool_id: uuid.UUID) -> int:

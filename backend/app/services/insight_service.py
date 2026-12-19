@@ -245,6 +245,27 @@ async def _redis_set(redis_client: Any, key: str, value: str, ttl: int) -> None:
     except Exception:
         pass
 
+async def _redis_claim_nx(redis_client: Any, key: str, value: str, ttl: int) -> bool:
+    """Atomically claim a cooldown key. Returns False if already held; True/None-as-claimed on success."""
+    if redis_client is None or ttl <= 0:
+        return True
+    try:
+        return bool(await redis_client.set(key, value, nx=True, ex=ttl))
+    except TypeError:
+        await _redis_set(redis_client, key, value, ttl); return True
+    except Exception:
+        return True
+
+async def _redis_delete(redis_client: Any, key: str) -> None:
+    if redis_client is None:
+        return
+    try:
+        deleter = getattr(redis_client, 'delete', None)
+        if deleter is not None:
+            await deleter(key)
+    except Exception:
+        pass
+
 
 async def enqueue_insight_event(payload: dict[str, Any], redis_client: Any = None) -> bool:
     """Non-blocking publish of a lightweight insight trigger onto the worker queue."""
@@ -481,6 +502,7 @@ async def evaluate_rule(
                                  status='acl_denied', severity='none', summary='未通过审核的文件仅创建者或审核员可洞察', tokens=0, now=now)
 
     day_start = shanghai_day_start_utc(now)
+    await db.execute(select(Tenant.id).where(Tenant.id == rule.tenant_id).with_for_update())
     rule_runs_today = int(await db.scalar(select(func.count(InsightRun.id)).where(
         InsightRun.tenant_id == rule.tenant_id, InsightRun.rule_id == rule.id, InsightRun.created_at >= day_start,
     )) or 0)
@@ -535,14 +557,24 @@ async def evaluate_rule(
 
     cooldown = max(0, int(rule.cooldown_minutes or 0))
     cd_key = f'insight:cd:{rule.tenant_id}:{rule.id}:{asset.id}'
-    if trigger_source != 'manual_test' and cooldown > 0 and await _redis_exists(redis_client, cd_key):
-        return await _finish_run(db, rule, trigger_source=trigger_source, asset_id=asset.id, drawer_id=drawer.id,
-                                 status='silent', severity='none', summary='冷却期内去重，跳过重复模型核查', tokens=0, now=now)
-    await _redis_set(redis_client, cd_key, '1', cooldown * 60)
+    cd_claimed = False
+    if trigger_source != 'manual_test' and cooldown > 0:
+        if await _redis_exists(redis_client, cd_key):
+            return await _finish_run(db, rule, trigger_source=trigger_source, asset_id=asset.id, drawer_id=drawer.id,
+                                     status='silent', severity='none', summary='冷却期内去重，跳过重复模型核查', tokens=0, now=now)
+        cd_claimed = await _redis_claim_nx(redis_client, cd_key, '1', cooldown * 60)
+        if cd_claimed is False:
+            return await _finish_run(db, rule, trigger_source=trigger_source, asset_id=asset.id, drawer_id=drawer.id,
+                                     status='silent', severity='none', summary='冷却期内去重，跳过重复模型核查', tokens=0, now=now)
 
     system_prompt, user_prompt = build_finding_prompt(rule, excerpt)
     caller = llm_caller or _call_insight_model
-    raw_text = await caller(db, mount, privacy_mode=drawer.ai_privacy_mode, system_prompt=system_prompt, user_prompt=user_prompt)
+    try:
+        raw_text = await caller(db, mount, privacy_mode=drawer.ai_privacy_mode, system_prompt=system_prompt, user_prompt=user_prompt)
+    except Exception:
+        if cd_claimed:
+            await _redis_delete(redis_client, cd_key)
+        raise
     tokens = estimate_tokens(system_prompt + user_prompt + (raw_text or '')) if raw_text else estimate_tokens(system_prompt + user_prompt)
     parsed = parse_finding_json(raw_text)
     if parsed is None:

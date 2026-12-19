@@ -1,4 +1,5 @@
 import difflib, uuid; from datetime import datetime, timezone; from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession; from app.models.asset import AssetNode, AssetVersion, Collection
 from app.models.drawer import Drawer; from app.models.org import User
 from app.models.wiki_and_ai import DocumentChunk, WikiCitation, WikiPage, WikiRevision
@@ -36,15 +37,19 @@ async def _refresh_wiki_chunks(db: AsyncSession, page: WikiPage, ai_privacy_mode
     await db.flush()
 
 async def _upsert_wiki_page_revision(db: AsyncSession, *, drawer: Drawer, collection_id: uuid.UUID | None, slug: str, title: str, page_type: str, new_md: str, change_summary: str, author_user_id: uuid.UUID | None, via_agent_id: uuid.UUID | None, is_ai_generated: bool, force_candidate: bool=False, citation_asset: tuple[AssetNode, AssetVersion] | None=None, citation_excerpt: str='') -> tuple[WikiPage, WikiRevision]:
-    page = (await db.execute(select(WikiPage).where(WikiPage.drawer_id == drawer.id, WikiPage.slug == slug))).scalar_one_or_none()
+    page = (await db.execute(select(WikiPage).where(WikiPage.drawer_id == drawer.id, WikiPage.slug == slug).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
     if page is None:
-        page = WikiPage(drawer_id=drawer.id, collection_id=collection_id, slug=slug, title=title, page_type=page_type, content_md='', locked_by_human=False)
-        db.add(page); await db.flush()
+        try:
+            async with db.begin_nested():
+                page = WikiPage(drawer_id=drawer.id, collection_id=collection_id, slug=slug, title=title, page_type=page_type, content_md='', locked_by_human=False)
+                db.add(page); await db.flush()
+        except IntegrityError:
+            page = (await db.execute(select(WikiPage).where(WikiPage.drawer_id == drawer.id, WikiPage.slug == slug).with_for_update().execution_options(populate_existing=True))).scalar_one()
     max_rev = (await db.execute(select(WikiRevision.revision_num).where(WikiRevision.wiki_page_id == page.id).order_by(WikiRevision.revision_num.desc()).limit(1))).scalar_one_or_none()
     next_rev_num = (max_rev or 0) + 1
     is_candidate = force_candidate or (is_ai_generated and (page.locked_by_human or drawer.publish_policy == 'pre_audit'))
     status_str = 'candidate_pending' if is_candidate else 'committed'; diff_patch = _compute_diff(page.content_md, new_md)
-    rev = WikiRevision(wiki_page_id=page.id, revision_num=next_rev_num, author_user_id=author_user_id, via_agent_id=via_agent_id, is_ai_generated=is_ai_generated, content_md=new_md, diff_patch=diff_patch, change_summary=change_summary, status=status_str)
+    rev = WikiRevision(wiki_page_id=page.id, revision_num=next_rev_num, base_revision_id=page.current_revision_id, author_user_id=author_user_id, via_agent_id=via_agent_id, is_ai_generated=is_ai_generated, content_md=new_md, diff_patch=diff_patch, change_summary=change_summary, status=status_str)
     db.add(rev); await db.flush()
     if citation_asset is not None:
         asset_node, asset_ver = citation_asset
@@ -86,6 +91,7 @@ async def compile_wiki_for_asset(db: AsyncSession, *, drawer: Drawer, collection
     return (page, rev)
 
 async def human_edit_wiki_page(db: AsyncSession, *, page: WikiPage, drawer: Drawer, user_id: uuid.UUID, content_md: str, locked_by_human: bool | None=None, change_summary: str='人工编辑更新知识页') -> WikiRevision:
+    page = (await db.execute(select(WikiPage).where(WikiPage.id == page.id).with_for_update().execution_options(populate_existing=True))).scalar_one()
     if locked_by_human is not None:
         page.locked_by_human = locked_by_human
     _, rev = await _upsert_wiki_page_revision(db, drawer=drawer, collection_id=page.collection_id, slug=page.slug, title=page.title, page_type=page.page_type, new_md=content_md, change_summary=change_summary, author_user_id=user_id, via_agent_id=None, is_ai_generated=False, force_candidate=False)
@@ -93,7 +99,11 @@ async def human_edit_wiki_page(db: AsyncSession, *, page: WikiPage, drawer: Draw
     return rev
 
 async def decide_wiki_candidate(db: AsyncSession, *, revision: WikiRevision, page: WikiPage, drawer: Drawer, decider_user_id: uuid.UUID, decision: str, auth_mode: str='web_session', agent_token_id: uuid.UUID | None=None, delegation_grant_id: uuid.UUID | None=None) -> WikiRevision:
+    if revision.status != 'candidate_pending':
+        raise ValueError('candidate_not_pending')
     if decision == 'approve':
+        if revision.base_revision_id is not None and page.current_revision_id != revision.base_revision_id:
+            raise ValueError('stale_candidate')
         revision.status = 'committed'; page.content_md = revision.content_md; page.current_revision_id = revision.id
         await _refresh_wiki_chunks(db, page, drawer.ai_privacy_mode)
     else:

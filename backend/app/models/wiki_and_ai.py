@@ -1,6 +1,6 @@
 import uuid; from datetime import datetime, timezone
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID; from sqlalchemy.orm import Mapped, mapped_column; from app.db.base import Base
 from app.models.tenant import TenantScopedMixin
 
@@ -68,9 +68,11 @@ class WikiPage(TenantScopedMixin, Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
 class WikiRevision(TenantScopedMixin, Base):
-    __tablename__ = 'wiki_revisions'; id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    __tablename__ = 'wiki_revisions'; __table_args__ = (UniqueConstraint('wiki_page_id', 'revision_num', name='uq_wiki_revision_page_num'),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     wiki_page_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey('wiki_pages.id', ondelete='CASCADE'), nullable=False, index=True)
     revision_num: Mapped[int] = mapped_column(Integer, nullable=False)
+    base_revision_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     author_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey('users.id'), nullable=True)
     via_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     is_ai_generated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -89,7 +91,11 @@ class WikiCitation(TenantScopedMixin, Base):
     excerpt: Mapped[str] = mapped_column(Text, nullable=False, default='')
 
 class DocumentChunk(TenantScopedMixin, Base):
-    __tablename__ = 'document_chunks'; id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    __tablename__ = 'document_chunks'; __table_args__ = (
+        Index('uq_document_chunk_asset_idx', 'asset_version_id', 'chunk_index', unique=True, postgresql_where=text('asset_version_id IS NOT NULL AND wiki_page_id IS NULL')),
+        Index('uq_document_chunk_wiki_idx', 'wiki_page_id', 'chunk_index', unique=True, postgresql_where=text('wiki_page_id IS NOT NULL')),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     drawer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey('drawers.id', ondelete='CASCADE'), nullable=False, index=True)
     collection_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey('collections.id', ondelete='SET NULL'), nullable=True, index=True)
     asset_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey('asset_nodes.id', ondelete='CASCADE'), nullable=True, index=True)

@@ -1,15 +1,19 @@
-import asyncio, hashlib, hmac, json, smtplib, uuid; from datetime import datetime, timezone; from email.message import EmailMessage
+import asyncio, hashlib, hmac, json, logging, smtplib, uuid; from datetime import datetime, timezone; from email.message import EmailMessage; from urllib.parse import urlsplit, urlunsplit
 from functools import lru_cache; from typing import Any; import anyio, httpx
 from redis.asyncio import ConnectionPool, Redis
-from sqlalchemy import or_, select; from sqlalchemy.ext.asyncio import AsyncSession; from app.core.config import get_settings
+from sqlalchemy import event as sa_event, or_, select; from sqlalchemy.ext.asyncio import AsyncSession; from sqlalchemy.orm import Session; from app.core.config import get_settings
+from app.core.net_guard import validate_host_resolution
 from app.core.redaction import redact_text; from app.core.tenant import get_current_tenant_id
 from app.models.asset import AssetNode, AssetShare, AssetVersion, OriginRecord
 from app.models.audit import EventDelivery, NotificationSubscription, UserNotificationEndpoint, UserNotificationPreference
 from app.models.drawer import Drawer, DrawerGrant; from app.models.org import SubAdminScope, User, UserGroupMember
 from app.models.steward import ChannelBinding
-from app.services.permission_service import resolve_asset_access, resolve_collection_access
+from app.services.permission_service import resolve_asset_access, resolve_collection_access, resolve_drawer_access
 from app.services.push_throttle_service import decide_and_enqueue_push
 NOTIFY_QUEUE_KEY = 'drawer:notify_queue'
+POST_COMMIT_KEY = 'drawerhub_post_commit_effects'
+logger = logging.getLogger(__name__)
+SMTP_ALLOWED_PORTS = frozenset({25, 465, 587})
 NOTIFY_MODES = frozenset({'silent', 'members', 'groups', 'members_and_groups'})
 
 @lru_cache
@@ -22,13 +26,26 @@ def get_redis_client() -> Redis:
 def _send_email_sync(cfg: dict[str, Any], subject: str, body_text: str) -> None:
     msg = EmailMessage(); msg['Subject'] = subject; msg['From'] = cfg.get('from_email', 'noreply@drawer-hub.local')
     msg['To'] = cfg['to_email']; msg.set_content(body_text); host = cfg['smtp_host']; port = int(cfg.get('smtp_port', 587))
+    if port not in SMTP_ALLOWED_PORTS:
+        raise ValueError('smtp port not allowed')
     use_tls = bool(cfg.get('use_tls', True))
-    with smtplib.SMTP(host, port, timeout=10) as server:
-        if use_tls:
+    smtp_cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
+    with smtp_cls(host, port, timeout=10) as server:
+        if use_tls and port != 465:
             server.starttls()
         if cfg.get('username') and cfg.get('password'):
             server.login(cfg['username'], cfg['password'])
         server.send_message(msg)
+
+async def _resolve_pinned_target(url: str) -> tuple[str, dict[str, str], dict[str, Any]]:
+    parts = urlsplit(url); host = parts.hostname or ''; port = parts.port or (443 if parts.scheme == 'https' else 80)
+    ips = await validate_host_resolution(host, port, allow_private=False)
+    if not ips:
+        return (url, {}, {})
+    ip_host = f'[{ips[0]}]' if ':' in ips[0] else ips[0]
+    netloc = f'{ip_host}:{parts.port}' if parts.port else ip_host
+    pinned = urlunsplit((parts.scheme, netloc, parts.path or '/', parts.query, ''))
+    return (pinned, {'Host': parts.netloc.rsplit('@', 1)[-1]}, {'sni_hostname': host})
 
 async def _dispatch_to_endpoint(endpoint: UserNotificationEndpoint, payload: dict[str, Any]) -> tuple[str, str]:
     cfg = endpoint.target_config_json or {}
@@ -37,38 +54,78 @@ async def _dispatch_to_endpoint(endpoint: UserNotificationEndpoint, payload: dic
             url = cfg.get('url')
             if not url:
                 return ('failed', 'missing webhook url')
-            body_bytes = json.dumps(payload, ensure_ascii=False).encode('utf-8'); headers = {'Content-Type': 'application/json'}
+            target_url, pin_headers, extensions = await _resolve_pinned_target(str(url))
+            body_bytes = json.dumps(payload, ensure_ascii=False).encode('utf-8'); headers = {'Content-Type': 'application/json', **pin_headers}
             secret = cfg.get('secret')
             if secret:
                 sig = hmac.new(str(secret).encode('utf-8'), body_bytes, hashlib.sha256).hexdigest()
                 headers['X-DrawerHub-Signature'] = f'sha256={sig}'
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                r = await client.post(url, content=body_bytes, headers=headers)
+            async with httpx.AsyncClient(timeout=8.0, trust_env=False, follow_redirects=False) as client:
+                r = await client.post(target_url, content=body_bytes, headers=headers, extensions=extensions)
                 return ('delivered' if 200 <= r.status_code < 300 else 'failed', f'HTTP {r.status_code}')
         if endpoint.channel_type == 'feishu_bot':
             url = cfg.get('webhook_url')
             if not url:
                 return ('failed', 'missing feishu webhook_url')
+            target_url, pin_headers, extensions = await _resolve_pinned_target(str(url))
             text = f"【企业抽屉协同通知】{payload.get('summary', '')}\n事件: {payload.get('event_type')}"
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                r = await client.post(url, json={'msg_type': 'text', 'content': {'text': text}})
+            async with httpx.AsyncClient(timeout=8.0, trust_env=False, follow_redirects=False) as client:
+                r = await client.post(target_url, json={'msg_type': 'text', 'content': {'text': text}}, headers=pin_headers or None, extensions=extensions)
                 return ('delivered' if 200 <= r.status_code < 300 else 'failed', f'HTTP {r.status_code}')
         if endpoint.channel_type == 'email':
             if not cfg.get('smtp_host') or not cfg.get('to_email'):
                 return ('failed', 'incomplete smtp config')
+            port = int(cfg.get('smtp_port', 587))
+            if port not in SMTP_ALLOWED_PORTS:
+                return ('failed', 'smtp port not allowed')
+            await validate_host_resolution(str(cfg.get('smtp_host')), port, allow_private=True)
             await anyio.to_thread.run_sync(_send_email_sync, cfg, f"[DrawerHub] {payload.get('event_type')}", payload.get('summary', ''))
             return ('delivered', 'sent')
         return ('skipped', 'unknown channel')
     except Exception as exc:
         return ('failed', redact_text(str(exc))[:200])
 
+async def _recipient_still_allowed(db: AsyncSession, *, tenant_id: uuid.UUID, recipient_user_id: uuid.UUID, payload: dict[str, Any]) -> bool:
+    recipient = await db.scalar(select(User).where(User.tenant_id == tenant_id, User.id == recipient_user_id, User.status == 'active'))
+    if recipient is None:
+        return False
+    raw_drawer = payload.get('drawer_id')
+    if not raw_drawer:
+        return True
+    try:
+        drawer_id = uuid.UUID(str(raw_drawer))
+    except ValueError:
+        return False
+    drawer = await db.scalar(select(Drawer).where(Drawer.tenant_id == tenant_id, Drawer.id == drawer_id, Drawer.status == 'active'))
+    if drawer is None:
+        return False
+    context = payload.get('context') if isinstance(payload.get('context'), dict) else {}
+    raw_asset = context.get('asset_id')
+    if raw_asset:
+        try:
+            asset_id = uuid.UUID(str(raw_asset))
+        except ValueError:
+            return False
+        asset = await db.scalar(select(AssetNode).where(AssetNode.tenant_id == tenant_id, AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)))
+        if asset is None or asset.drawer_id != drawer.id:
+            return False
+        acc = await resolve_asset_access(db, recipient, drawer, asset)
+        return acc.allows('view_meta')
+    acc = await resolve_drawer_access(db, recipient, drawer)
+    return acc.allows('view_meta')
+
 async def process_notification_delivery(db: AsyncSession, *, delivery_id: uuid.UUID, endpoint_id: uuid.UUID, payload: dict[str, Any]) -> dict[str, str]:
     """Executed asynchronously by worker.py so slow Webhook/Feishu/SMTP calls never block API latency."""
     tenant_id = get_current_tenant_id()
-    delivery = (await db.execute(select(EventDelivery).where(EventDelivery.tenant_id == tenant_id, EventDelivery.id == delivery_id))).scalar_one_or_none()
+    delivery = (await db.execute(select(EventDelivery).where(EventDelivery.tenant_id == tenant_id, EventDelivery.id == delivery_id).with_for_update())).scalar_one_or_none()
     endpoint = (await db.execute(select(UserNotificationEndpoint).where(UserNotificationEndpoint.tenant_id == tenant_id, UserNotificationEndpoint.id == endpoint_id))).scalar_one_or_none()
-    if delivery is None or endpoint is None or (not endpoint.is_enabled):
+    if delivery is None:
         return {'status': 'skipped'}
+    if delivery.delivery_status == 'delivered':
+        return {'status': 'skipped', 'detail': 'already_delivered'}
+    if endpoint is None or (not endpoint.is_enabled) or not (await _recipient_still_allowed(db, tenant_id=tenant_id, recipient_user_id=delivery.recipient_user_id, payload=payload)):
+        delivery.delivery_status = 'skipped'; await db.commit()
+        return {'status': 'skipped', 'detail': 'endpoint_or_acl_revoked'}
     status_str, detail = await _dispatch_to_endpoint(endpoint, payload); delivery.retry_count += 1; delivery.delivery_status = status_str
     if status_str == 'delivered':
         delivery.delivered_at = datetime.now(timezone.utc)
@@ -80,8 +137,56 @@ async def process_notification_delivery(db: AsyncSession, *, delivery_id: uuid.U
             await r.rpush(NOTIFY_QUEUE_KEY, json.dumps({'tenant_id': str(tenant_id), 'delivery_id': str(delivery_id), 'endpoint_id': str(endpoint_id), 'payload': payload}))
             await r.aclose()
         except Exception:
-            pass
+            logger.exception('Failed to requeue notification delivery %s', delivery_id)
     return {'status': status_str, 'detail': detail}
+
+async def _run_event_side_effects(*, tenant_id: str, sse_messages: list[tuple[str, str]], queued_external: list[tuple[str, str]], dm_candidates: list[tuple[str, int, Any]], group_bindings: list[tuple[str, int, str, Any, bool]], payload: dict[str, Any], now_iso: str) -> None:
+    redis_conn = None
+    try:
+        redis_conn = get_redis_client()
+        for channel_key, raw_msg in sse_messages:
+            await redis_conn.publish(channel_key, raw_msg)
+        for delivery_id, endpoint_id in queued_external:
+            await redis_conn.rpush(NOTIFY_QUEUE_KEY, json.dumps({'tenant_id': tenant_id, 'delivery_id': delivery_id, 'endpoint_id': endpoint_id, 'payload': payload}, ensure_ascii=False))
+        now_dt = datetime.fromisoformat(now_iso)
+        for uid, window_minutes, quiet_hours in dm_candidates:
+            decision = await decide_and_enqueue_push(redis_conn, tenant_id=uuid.UUID(tenant_id), scope='user_feishu_dm', target_id=uid, item=payload, window_minutes=window_minutes, overflow_policy='coalesce_digest', quiet_hours=quiet_hours, urgent_bypass=True, now=now_dt)
+            if decision == 'send_now':
+                await redis_conn.rpush(NOTIFY_QUEUE_KEY, json.dumps({'kind': 'feishu_dm_immediate', 'tenant_id': tenant_id, 'user_id': uid, 'payload': payload}, ensure_ascii=False))
+        for binding_id, window_minutes, overflow_policy, quiet_hours, urgent_bypass in group_bindings:
+            decision = await decide_and_enqueue_push(redis_conn, tenant_id=uuid.UUID(tenant_id), scope='group', target_id=binding_id, item=payload, window_minutes=window_minutes, overflow_policy=overflow_policy, quiet_hours=quiet_hours, urgent_bypass=urgent_bypass, now=now_dt)
+            if decision == 'send_now':
+                await redis_conn.rpush(NOTIFY_QUEUE_KEY, json.dumps({'kind': 'group_immediate', 'tenant_id': tenant_id, 'binding_id': binding_id, 'payload': payload}, ensure_ascii=False))
+    except Exception:
+        logger.exception('Post-commit event side effects failed (DB rows already committed)')
+    finally:
+        if redis_conn is not None:
+            try:
+                await redis_conn.aclose()
+            except Exception:
+                pass
+
+async def _run_post_commit_effects(effects: list[tuple[Any, dict[str, Any]]]) -> None:
+    for fn, kwargs in effects:
+        try:
+            await fn(**kwargs)
+        except Exception:
+            logger.exception('Post-commit effect failed: %s', getattr(fn, '__name__', fn))
+
+@sa_event.listens_for(Session, 'after_commit')
+def _fire_post_commit_effects(session: Session) -> None:
+    effects = session.info.pop(POST_COMMIT_KEY, None)
+    if not effects:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(_run_post_commit_effects(effects))
+    except RuntimeError:
+        logger.warning('No running loop to dispatch %d post-commit effect(s)', len(effects))
+
+@sa_event.listens_for(Session, 'after_rollback')
+def _clear_post_commit_effects(session: Session) -> None:
+    session.info.pop(POST_COMMIT_KEY, None)
 
 async def publish_event(db: AsyncSession, *, event_type: str, summary: str, recipient_user_ids: list[uuid.UUID], drawer_id: uuid.UUID | None=None, context: dict[str, Any] | None=None, suggested_actions: list[dict[str, Any]] | None=None, urgency: str='normal', notify_mode: str='members') -> str:
     """Persist EventDelivery rows, publish over Redis SSE immediately, and route external/DM/group pushes through throttle."""
@@ -141,45 +246,20 @@ async def publish_event(db: AsyncSession, *, event_type: str, summary: str, reci
             drawer_key = str(drawer_id)
             group_bindings = [b for b in candidates if drawer_key in {str(x) for x in (b.bound_drawer_ids_json or [])}]
     await db.flush()
-    try:
-        redis_conn = get_redis_client()
-        for channel_key, raw_msg in sse_messages:
-            await redis_conn.publish(channel_key, raw_msg)
-        for ext_deliv, ep in queued_external:
-            await redis_conn.rpush(NOTIFY_QUEUE_KEY, json.dumps({'tenant_id': str(tenant_id), 'delivery_id': str(ext_deliv.id), 'endpoint_id': str(ep.id), 'payload': payload}, ensure_ascii=False))
-        for uid, pref in dm_candidates:
-            decision = await decide_and_enqueue_push(
-                redis_conn,
-                tenant_id=tenant_id,
-                scope='user_feishu_dm',
-                target_id=str(uid),
-                item=payload,
-                window_minutes=pref.throttle_window_minutes,
-                overflow_policy='coalesce_digest',
-                quiet_hours=pref.quiet_hours_json,
-                urgent_bypass=True,
-                now=now,
-            )
-            if decision == 'send_now':
-                await redis_conn.rpush(NOTIFY_QUEUE_KEY, json.dumps({'kind': 'feishu_dm_immediate', 'tenant_id': str(tenant_id), 'user_id': str(uid), 'payload': payload}, ensure_ascii=False))
-        for binding in group_bindings:
-            decision = await decide_and_enqueue_push(
-                redis_conn,
-                tenant_id=tenant_id,
-                scope='group',
-                target_id=str(binding.id),
-                item=payload,
-                window_minutes=binding.throttle_window_minutes,
-                overflow_policy=binding.overflow_policy,
-                quiet_hours=binding.quiet_hours_json,
-                urgent_bypass=binding.urgent_bypass,
-                now=now,
-            )
-            if decision == 'send_now':
-                await redis_conn.rpush(NOTIFY_QUEUE_KEY, json.dumps({'kind': 'group_immediate', 'tenant_id': str(tenant_id), 'binding_id': str(binding.id), 'payload': payload}, ensure_ascii=False))
-        await redis_conn.aclose()
-    except Exception:
-        pass
+    effect_kwargs = {
+        'tenant_id': str(tenant_id),
+        'sse_messages': sse_messages,
+        'queued_external': [(str(ext_deliv.id), str(ep.id)) for ext_deliv, ep in queued_external],
+        'dm_candidates': [(str(uid), int(pref.throttle_window_minutes or 0), pref.quiet_hours_json) for uid, pref in dm_candidates],
+        'group_bindings': [(str(b.id), int(b.throttle_window_minutes or 0), b.overflow_policy, b.quiet_hours_json, bool(b.urgent_bypass)) for b in group_bindings],
+        'payload': payload,
+        'now_iso': now.isoformat(),
+    }
+    info = getattr(db, 'info', None)
+    if isinstance(info, dict):
+        info.setdefault(POST_COMMIT_KEY, []).append((_run_event_side_effects, effect_kwargs))
+    else:
+        await _run_event_side_effects(**effect_kwargs)
     return event_id
 
 async def resolve_drawer_approver_ids(db: AsyncSession, drawer_id: uuid.UUID, owner_user_id: uuid.UUID, drawer_type: str) -> list[uuid.UUID]:

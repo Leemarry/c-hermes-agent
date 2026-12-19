@@ -261,7 +261,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
               </div>
             )}
           </Card>
-          <InsightRulesPanel token={token} mountId={mountId} accessibleDrawers={accessibleDrawers} compact />
+          <InsightRulesPanel token={token} mountId={mountId} accessibleDrawers={accessibleDrawers} compact readOnly={!data.is_owner} />
         </div>
       )}
 

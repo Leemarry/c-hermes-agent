@@ -82,8 +82,8 @@ def is_in_quiet_hours(quiet_hours: dict[str, Any] | None, now: datetime | None =
     return cur >= start_min or cur < end_min
 
 
-def compute_fingerprint(event_type: str, drawer_id: str | None, summary: str) -> str:
-    raw = f"{event_type}|{drawer_id or ''}|{(summary or '').strip()[:160]}"
+def compute_fingerprint(event_type: str, drawer_id: str | None, summary: str, asset_id: str | None = None) -> str:
+    raw = f"{event_type}|{drawer_id or ''}|{asset_id or ''}|{(summary or '').strip()[:160]}"
     return hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]
 
 
@@ -121,17 +121,18 @@ async def decide_and_enqueue_push(
     policy = overflow_policy if overflow_policy in OVERFLOW_POLICIES else 'coalesce_digest'
     urgency = str(item.get('urgency') or 'normal')
     is_urgent = urgency in ('high', 'critical')
-    fingerprint = compute_fingerprint(str(item.get('event_type') or ''), item.get('drawer_id'), str(item.get('summary') or ''))
+    ctx = item.get('context') if isinstance(item.get('context'), dict) else {}
+    fingerprint = compute_fingerprint(str(item.get('event_type') or ''), item.get('drawer_id'), str(item.get('summary') or ''), str(ctx.get('asset_id') or ''))
+    if urgent_bypass and is_urgent:
+        return 'send_now'
     if dedup_window_seconds > 0 and not item.get('bypass_dedup'):
         first_seen = await redis.set(_dedup_key(tenant_id, scope, target_id, fingerprint), '1', nx=True, ex=dedup_window_seconds)
         if not first_seen:
             return 'suppressed_dedup'
-    if is_in_quiet_hours(quiet_hours, now) and not (urgent_bypass and is_urgent):
+    if is_in_quiet_hours(quiet_hours, now):
         await redis.rpush(_buffer_key(tenant_id, scope, target_id), json.dumps(item, ensure_ascii=False))
         await redis.sadd(_targets_key(tenant_id), f'{scope}:{target_id}')
         return 'deferred_quiet'
-    if urgent_bypass and is_urgent:
-        return 'send_now'
     win_min = max(0, min(int(window_minutes or 0), 1440))
     if win_min == 0 or policy == 'allow_all':
         return 'send_now'
@@ -375,6 +376,14 @@ async def deliver_group_items(
     return ('delivered' if ok else 'failed', detail)
 
 
+FLUSH_BUFFER_LUA = """
+if redis.call('exists', KEYS[2]) == 1 then return {} end
+local items = redis.call('lrange', KEYS[1], 0, -1)
+redis.call('del', KEYS[1])
+redis.call('srem', KEYS[3], ARGV[1])
+return items
+"""
+
 async def flush_due_buffers(db: AsyncSession, *, now: datetime | None = None, redis_client: Any = None) -> dict[str, int]:
     """Flush buffered push items whose cooldown window expired and quiet hours ended."""
     stats = {'delivered': 0, 'suppressed': 0, 'failed': 0}
@@ -407,9 +416,21 @@ async def flush_due_buffers(db: AsyncSession, *, now: datetime | None = None, re
         if is_in_quiet_hours(quiet_hours, now_utc):
             continue
         bkey = _buffer_key(tenant_id, scope, target_id)
-        raw_items = await redis_client.lrange(bkey, 0, -1)
-        await redis_client.delete(bkey)
-        await redis_client.srem(_targets_key(tenant_id), entry)
+        ckey = _cooldown_key(tenant_id, scope, target_id)
+        raw_items = None
+        eval_fn = getattr(redis_client, 'eval', None)
+        if eval_fn is not None:
+            try:
+                raw_items = await eval_fn(FLUSH_BUFFER_LUA, 3, bkey, ckey, _targets_key(tenant_id), entry)
+            except (AttributeError, NotImplementedError):
+                raw_items = None
+            except Exception:
+                logger.exception('Atomic push buffer pop unavailable for %s; leaving buffer untouched', entry)
+                continue
+        if raw_items is None:
+            raw_items = await redis_client.lrange(bkey, 0, -1)
+            await redis_client.delete(bkey)
+            await redis_client.srem(_targets_key(tenant_id), entry)
         items: list[dict[str, Any]] = []
         for raw in raw_items or []:
             try:
@@ -420,12 +441,25 @@ async def flush_due_buffers(db: AsyncSession, *, now: datetime | None = None, re
                 continue
         if not items:
             continue
-        if scope == 'group':
-            status_str, _ = await deliver_group_items(db, tenant_id=tenant_id, binding_id=tid, items=items, coalesced=len(items) > 1)
-        elif scope == 'user_feishu_dm':
-            status_str, _ = await deliver_feishu_dm_items(db, tenant_id=tenant_id, user_id=tid, items=items, coalesced=len(items) > 1)
-        else:
+        try:
+            if scope == 'group':
+                status_str, _ = await deliver_group_items(db, tenant_id=tenant_id, binding_id=tid, items=items, coalesced=len(items) > 1)
+            elif scope == 'user_feishu_dm':
+                status_str, _ = await deliver_feishu_dm_items(db, tenant_id=tenant_id, user_id=tid, items=items, coalesced=len(items) > 1)
+            else:
+                continue
+        except Exception:
+            logger.exception('Push flush delivery failed for %s; requeueing %d item(s)', entry, len(items))
+            for raw in raw_items or []:
+                await redis_client.rpush(bkey, raw)
+            await redis_client.sadd(_targets_key(tenant_id), entry)
+            await redis_client.set(ckey, '1', ex=60)
             continue
+        if status_str == 'failed':
+            for raw in raw_items or []:
+                await redis_client.rpush(bkey, raw)
+            await redis_client.sadd(_targets_key(tenant_id), entry)
+            await redis_client.set(ckey, '1', ex=60)
         stats[status_str] = stats.get(status_str, 0) + 1
     if any(stats.values()):
         await db.commit()

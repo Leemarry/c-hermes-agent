@@ -6,7 +6,7 @@ from app.models.wiki_and_ai import AgentDelegationGrant, AgentToken; from app.se
 ALL_CAPABILITIES = ('view_meta', 'preview', 'download', 'upload', 'edit_own', 'edit_any', 'manage_collection', 'invite_member', 'kick_member', 'approve_access', 'manage_quota')
 ROLE_RANK: dict[str, int] = {'viewer_preview': 1, 'viewer_download': 2, 'editor': 3, 'maintainer': 4, 'owner': 5}
 ROLE_CAPABILITIES: dict[str, set[str]] = {'viewer_preview': {'view_meta', 'preview'}, 'viewer_download': {'view_meta', 'preview', 'download'}, 'editor': {'view_meta', 'preview', 'download', 'upload', 'edit_own', 'manage_collection'}, 'maintainer': {'view_meta', 'preview', 'download', 'upload', 'edit_own', 'edit_any', 'manage_collection', 'invite_member', 'kick_member', 'approve_access'}, 'owner': set(ALL_CAPABILITIES)}
-AGENT_CAPABILITY_SCOPES = [{'scope_key': 'kb:search', 'label': '检索我有权限的知识库与文件目录', 'risk': 'low', 'default_enabled': False}, {'scope_key': 'file:read', 'label': '读取文件摘要、Wiki 页与血缘溯源', 'risk': 'low', 'default_enabled': False}, {'scope_key': 'file:download_url', 'label': '获取原文件下载链接或导出内容', 'risk': 'medium', 'default_enabled': False}, {'scope_key': 'file:upload_personal', 'label': '上传文件至个人/协同抽屉并管理分类', 'risk': 'medium', 'default_enabled': False}, {'scope_key': 'file:submit_public', 'label': '向公司公共大抽屉投递或推送新版文件', 'risk': 'medium', 'default_enabled': False}, {'scope_key': 'drawer:create_collab', 'label': '从个人配额划拨空间并创建协同抽屉', 'risk': 'high', 'default_enabled': False}, {'scope_key': 'access:approve_owned', 'label': '代我审批他人加入我名下抽屉（如1G协同空间）的申请', 'risk': 'high', 'default_enabled': False}, {'scope_key': 'member:manage_owned', 'label': '代我邀请成员或踢除我名下协同抽屉成员', 'risk': 'high', 'default_enabled': False}, {'scope_key': 'governance:approve_access', 'label': '[监管专属] 代我审批公共大抽屉的访问申请', 'risk': 'high', 'default_enabled': False}, {'scope_key': 'governance:approve_content', 'label': '[监管专属] 代我审批公共大抽屉的入库投稿', 'risk': 'high', 'default_enabled': False}, {'scope_key': 'file:delete', 'label': '[极高危] 软删除文件或解散协同抽屉', 'risk': 'critical', 'default_enabled': False}]
+AGENT_CAPABILITY_SCOPES = [{'scope_key': 'kb:search', 'label': '检索我有权限的知识库与文件目录', 'risk': 'low', 'default_enabled': False}, {'scope_key': 'file:read', 'label': '读取文件摘要、Wiki 页与血缘溯源', 'risk': 'low', 'default_enabled': False}, {'scope_key': 'file:download_url', 'label': '获取原文件下载链接或导出内容', 'risk': 'medium', 'default_enabled': False}, {'scope_key': 'file:share', 'label': '创建或撤回单文件点对点分享', 'risk': 'high', 'default_enabled': False}, {'scope_key': 'file:upload_personal', 'label': '上传文件至个人/协同抽屉并管理分类', 'risk': 'medium', 'default_enabled': False}, {'scope_key': 'file:submit_public', 'label': '向公司公共大抽屉投递或推送新版文件', 'risk': 'medium', 'default_enabled': False}, {'scope_key': 'drawer:create_collab', 'label': '从个人配额划拨空间并创建协同抽屉', 'risk': 'high', 'default_enabled': False}, {'scope_key': 'access:approve_owned', 'label': '代我审批他人加入我名下抽屉（如1G协同空间）的申请', 'risk': 'high', 'default_enabled': False}, {'scope_key': 'member:manage_owned', 'label': '代我邀请成员或踢除我名下协同抽屉成员', 'risk': 'high', 'default_enabled': False}, {'scope_key': 'governance:approve_access', 'label': '[监管专属] 代我审批公共大抽屉的访问申请', 'risk': 'high', 'default_enabled': False}, {'scope_key': 'governance:approve_content', 'label': '[监管专属] 代我审批公共大抽屉的入库投稿', 'risk': 'high', 'default_enabled': False}, {'scope_key': 'file:delete', 'label': '[极高危] 软删除文件或解散协同抽屉', 'risk': 'critical', 'default_enabled': False}]
 
 @dataclass
 class AuthPrincipal:
@@ -87,7 +87,7 @@ async def resolve_drawer_access(db: AsyncSession, user: User, drawer: Drawer) ->
     pairs = await get_user_subject_pairs(db, user); now = _now()
     grants = (await db.execute(select(DrawerGrant).where(DrawerGrant.tenant_id == tenant_id, DrawerGrant.drawer_id == drawer.id, _subject_filter(DrawerGrant, pairs), or_(DrawerGrant.expires_at.is_(None), DrawerGrant.expires_at > now)))).scalars().all()
     best_role: str | None = None; merged_caps: set[str] = set()
-    if drawer.visibility_mode == 'org_open' and drawer.join_policy == 'auto_join':
+    if drawer.drawer_type != 'personal' and drawer.visibility_mode == 'org_open' and drawer.join_policy == 'auto_join':
         best_role = 'viewer_download'; merged_caps |= ROLE_CAPABILITIES['viewer_download']
     for grant in grants:
         if best_role is None or ROLE_RANK.get(grant.role, 0) > ROLE_RANK.get(best_role, 0):
@@ -126,18 +126,22 @@ async def resolve_asset_access(db: AsyncSession, user: User, drawer: Drawer, ass
     """Resolve access to a specific asset, including single-file point-to-point AssetShare."""
     if asset.tenant_id != user.tenant_id or drawer.tenant_id != user.tenant_id:
         return ResolvedCapabilities(has_access=False)
+    if asset.is_deleted:
+        return ResolvedCapabilities(has_access=False)
     col_access = await resolve_collection_access(db, user, drawer, asset.collection_id)
     if col_access.has_access:
         if asset.publish_status != 'published' and asset.created_by != user.id and (not col_access.allows('approve_access')):
             return ResolvedCapabilities(has_access=False)
         return col_access
+    if asset.is_deleted:
+        return ResolvedCapabilities(has_access=False)
     now = _now()
-    share = (await db.execute(select(AssetShare).where(AssetShare.tenant_id == user.tenant_id, AssetShare.asset_id == asset.id, AssetShare.target_user_id == user.id, or_(AssetShare.expires_at.is_(None), AssetShare.expires_at > now)))).scalar_one_or_none()
-    if share is not None and asset.publish_status == 'published':
+    shares = (await db.execute(select(AssetShare).where(AssetShare.tenant_id == user.tenant_id, AssetShare.asset_id == asset.id, AssetShare.target_user_id == user.id, or_(AssetShare.expires_at.is_(None), AssetShare.expires_at > now)))).scalars().all()
+    if shares and asset.publish_status == 'published':
         caps = {'view_meta', 'preview'}
-        if share.allow_download:
+        if any(sh.allow_download for sh in shares):
             caps.add('download')
-        return ResolvedCapabilities(has_access=True, effective_role='viewer_download' if share.allow_download else 'viewer_preview', capabilities=caps)
+        return ResolvedCapabilities(has_access=True, effective_role='viewer_download' if 'download' in caps else 'viewer_preview', capabilities=caps)
     return ResolvedCapabilities(has_access=False)
 
 def delegation_drawers(grant: AgentDelegationGrant | None) -> set[uuid.UUID] | None:

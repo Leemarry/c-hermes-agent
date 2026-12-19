@@ -225,7 +225,7 @@ setPreviewImgLoaded(false);
 if (asset.mime_type.startsWith("text/") || asset.mime_type === "application/json" || asset.title.endsWith(".md")) {
 setPreviewTextLoading(true);
 try {
-const res = await fetch(api.assetContentUrl(token, asset.id, false));
+const res = await fetch(api.assetPreviewUrl(asset));
 if (!res.ok) throw new Error(`HTTP ${res.status}`);
 setPreviewText((await res.text()).slice(0, 50_000));
 } catch { setPreviewText("文本预览加载失败，请稍后重试"); } finally { setPreviewTextLoading(false); }
@@ -587,7 +587,7 @@ className="ui-input-sm w-auto"
 <div key={a.id} className="ui-lift group oh r3 b b2 s50">
 <div onClick={() => void openPreview(a)} className="relative f h-36 cp ic jc oh s1">
 {a.has_thumbnail ? (
-<img src={api.assetThumbUrl(token, a.id)} alt={a.title} className="h-full wf object-cover tt duration-300 group-hover:scale-[1.04]" />
+<img src={api.assetThumbUrl(a)} alt={a.title} className="h-full wf object-cover tt duration-300 group-hover:scale-[1.04]" />
 ) : (
 <FileText className="h-10 w-10 c4 tt duration-300 group-hover:scale-110" />
 )}
@@ -627,7 +627,7 @@ return (
 <div className="f min-w-0 ic g3">
 <div className="f h-10 w-10 s0 ic jc oh r2 s1">
 {a.has_thumbnail ? (
-<img src={api.assetThumbUrl(token, a.id)} alt={a.title} className="h-full wf object-cover" />
+<img src={api.assetThumbUrl(a)} alt={a.title} className="h-full wf object-cover" />
 ) : a.mime_type.startsWith("image/") ? <ImageIcon className="h-5 w-5 text-blue-500" /> : <FileText className="h-5 w-5 c5" />}
 </div>
 <div className="min-w-0">
@@ -703,7 +703,7 @@ onChange={(e) => void handleReclassifyAsset(a, e.target.value)} className="ui-in
 )}
 <Button size="xs" variant="outline" icon={<Eye className="h3 w3" />} onClick={() => void openPreview(a)}>预览</Button>
 {a.can_download ? (
-<a href={api.assetContentUrl(token, a.id, true)} className={btnClass("outline", "xs")}><Download className="h3 w3" /> 下载</a>
+<a href={api.assetDownloadUrl(a) || undefined} target="_blank" rel="noreferrer" className={btnClass("outline", "xs")}><Download className="h3 w3" /> 下载</a>
 ) : (
 <span className="r1 s1 p2 py-1 t1 c4">禁下载</span>
 )}
@@ -891,6 +891,18 @@ className={cn("f wf ic jb g2 r2 p3 y2 tl tm ta d1 active:scale-[0.99]", selected
 </div>
 </Card>
 )}
+{(wikiDetail.backlinks?.length || 0) > 0 && (
+<Card className="p-4">
+<h4 className="tx f6 up tw c5">反向链接（引用了本页的其他知识页）</h4>
+<div className="m2 flex flex-wrap gap-1.5">
+{(wikiDetail.backlinks || []).map((b) => (
+<button key={b.id} type="button" onClick={() => void loadWikiDetail(b.id)} className="rounded-lg border b1 s50 px-2.5 py-1 text-xs text-slate-700 transition hover:border-indigo-300 hover:text-indigo-700">
+{b.title} <code className="ml-1 text-[10px] text-slate-400">/{b.slug}</code>
+</button>
+))}
+</div>
+</Card>
+)}
 <Card className="p-4">
 <h4 className="f ic g5 tx f6 up tw c5">
 <History className="h3 w3" /> 知识页修订历史与 AI 候选对比 ({wikiDetail.revisions.length})
@@ -1009,7 +1021,7 @@ grants.map((g) => (
 <div className="space-y-4">
 <div className="relative f min-h-[240px] ic jc">
 {!previewImgLoaded && <div className="absolute inset-0 f ic jc"><Spinner className="h-6 w-6 c4" /></div>}
-<img src={api.assetContentUrl(token, previewAsset.id, false)} alt={previewAsset.title} onLoad={() => setPreviewImgLoaded(true)}
+<img src={api.assetPreviewUrl(previewAsset)} alt={previewAsset.title} onLoad={() => setPreviewImgLoaded(true)}
 className={cn("mx-auto max-h-[55vh] r2 shadow transition-opacity duration-300", previewImgLoaded ? "opacity-100" : "opacity-0")} />
 </div>
 {(previewAsset.extracted_metadata_json?.vision_description || previewAsset.extracted_metadata_json?.ocr_text || previewAsset.tags_json.length > 0) && (
@@ -1038,7 +1050,7 @@ className={cn("mx-auto max-h-[55vh] r2 shadow transition-opacity duration-300", 
 ) : previewText !== null ? (
 <pre className="ui-fade-in whitespace-pre-wrap r3 b b2 bw p-4 tx c8">{previewText}</pre>
 ) : previewAsset.mime_type === "application/pdf" ? (
-<iframe src={api.assetContentUrl(token, previewAsset.id, false)} className="h-[70vh] wf r2 b b2 bw" title={previewAsset.title} />
+<iframe src={api.assetPreviewUrl(previewAsset)} className="h-[70vh] wf r2 b b2 bw" title={previewAsset.title} />
 ) : (
 <div className="py-12 tcc tm c5">
 该格式暂不支持浏览器内嵌渲染，{previewAsset.can_download ? "请点击下载原文件查看。" : "当前角色为仅预览权限。"}

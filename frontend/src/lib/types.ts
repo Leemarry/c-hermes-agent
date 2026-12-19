@@ -26,6 +26,7 @@ review?: { status: string; prev_status?: string; decider_name?: string; note?: s
 };
 related_wiki_refs?: Array<{ wiki_page_id: string; title: string; slug: string; drawer_id: string; drawer_name: string; is_same_drawer: boolean }>;
 publish_status: string; has_thumbnail: boolean; can_download: boolean; created_by: string; creator_name: string; created_at: string; updated_at: string;
+preview_url?: string | null; thumbnail_url?: string | null; download_url?: string | null;
 }
 export interface PromoteCheckResult {
   status: "clear" | "identical_exists" | "origin_upgradeable" | "title_conflict";
@@ -70,11 +71,13 @@ export interface WikiPageDetail {
 id: string; drawer_id: string; collection_id: string | null; slug: string; title: string; page_type: string; content_md: string;
 locked_by_human: boolean; can_edit: boolean; updated_at: string;
 citations: Array<{ id: string; asset_id: string; asset_title: string; origin_id: string; origin_uploader_name: string; excerpt: string }>;
+backlinks?: Array<{ id: string; slug: string; title: string; updated_at: string }>;
 revisions: Array<{ id: string; revision_num: number; is_ai_generated: boolean; status: string; change_summary: string; diff_patch: string; content_md: string; created_at: string }>;
 }
 export interface SearchHit {
 hit_type: "wiki_page" | "chunk" | "asset" | "asset_share"; score: number; drawer_id: string; drawer_name: string; collection_id: string | null;
 wiki_page_id: string | null; asset_id: string | null; origin_id: string | null; origin_uploader_name?: string; title: string; excerpt: string; can_download: boolean; has_thumbnail: boolean;
+preview_url?: string | null; thumbnail_url?: string | null; download_url?: string | null;
 }
 export interface ReviewAssessment {
 content_brief: string; kb_match_level: "high" | "medium" | "low" | "duplicate" | "irrelevant"; kb_match_label: string;

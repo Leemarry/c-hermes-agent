@@ -129,24 +129,46 @@ async def run_due_digests(db: AsyncSession, now: datetime | None=None, redis_cli
     if redis is None:
         redis = get_redis_client(); own_redis = True
     sent = 0; minute_start = local_now.replace(second=0, microsecond=0).astimezone(timezone.utc)
+    async def _release_slot(key: str) -> None:
+        deleter = getattr(redis, 'delete', None)
+        if deleter is None:
+            return
+        try:
+            await deleter(key)
+        except Exception:
+            logger.warning('Failed to release digest claim %s', key)
     try:
         for user_id, (user, subscriptions) in due_by_user.items():
-            existing = await db.scalar(select(EventDelivery.id).where(EventDelivery.recipient_user_id == user_id, EventDelivery.event_type == 'digest.periodic', EventDelivery.created_at >= minute_start).limit(1))
-            if existing is not None:
-                continue
             slot_key = f'drawer:digest_scheduled:{user_id}:{local_now:%Y%m%d%H%M}'
-            try:
-                claimed = await redis.set(slot_key, '1', nx=True, ex=7200)
-            except Exception:
-                claimed = True
-            if not claimed:
-                continue
             scopes = [(sub.drawer_id, sub.collection_id) for sub in subscriptions]
-            digest = await build_user_digest(db, user, scopes, now=now_utc)
-            if digest['accessible_scopes'] <= 0:
+            claimed_slot = False
+            try:
+                existing = await db.scalar(select(EventDelivery.id).where(EventDelivery.recipient_user_id == user_id, EventDelivery.event_type == 'digest.periodic', EventDelivery.created_at >= minute_start).limit(1))
+                if existing is not None:
+                    continue
+                try:
+                    claimed = await redis.set(slot_key, '1', nx=True, ex=7200)
+                except Exception:
+                    logger.exception('Digest slot claim failed for user %s; skipping fail-closed', user_id)
+                    continue
+                if not claimed:
+                    continue
+                claimed_slot = True
+                async with db.begin_nested():
+                    digest = await build_user_digest(db, user, scopes, now=now_utc)
+                    if digest['accessible_scopes'] <= 0:
+                        await _release_slot(slot_key); claimed_slot = False
+                        continue
+                    await publish_event(db, event_type='digest.periodic', summary=digest['summary'], recipient_user_ids=[user_id], context={'count': digest['count'], 'pending_approvals_count': digest['pending_approvals_count'], 'scheduled': True}, urgency='high')
+                    sent += 1
+                claimed_slot = False
+            except Exception:
+                if claimed_slot:
+                    await _release_slot(slot_key)
+                logger.exception('Scheduled digest failed for user %s; continuing with remaining users', user_id)
                 continue
-            await publish_event(db, event_type='digest.periodic', summary=digest['summary'], recipient_user_ids=[user_id], context={'count': digest['count'], 'pending_approvals_count': digest['pending_approvals_count'], 'scheduled': True}, urgency='high')
-            await db.commit(); sent += 1
+        if sent > 0:
+            await db.commit()
     finally:
         if own_redis:
             try:

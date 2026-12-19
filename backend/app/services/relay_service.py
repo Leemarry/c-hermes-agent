@@ -103,25 +103,6 @@ async def create_relays(
     relays: list[AssetRelay] = []
     for rid in unique_recipients:
         code = await generate_short_code(db, sender.tenant_id)
-        share_id: uuid.UUID | None = None
-        if relay_mode in ('temp_share', 'dept_handoff'):
-            existing = await db.scalar(select(AssetShare).where(
-                AssetShare.tenant_id == sender.tenant_id, AssetShare.asset_id == asset.id, AssetShare.target_user_id == rid,
-            ))
-            allow_dl = relay_mode == 'dept_handoff'
-            if existing is not None:
-                existing.expires_at = expires_at
-                existing.allow_download = allow_dl
-                existing.shared_by = sender.id
-                share_id = existing.id
-            else:
-                share = AssetShare(
-                    tenant_id=sender.tenant_id, asset_id=asset.id, target_user_id=rid,
-                    allow_download=allow_dl, expires_at=expires_at, shared_by=sender.id,
-                )
-                db.add(share)
-                await db.flush()
-                share_id = share.id
         relay = AssetRelay(
             tenant_id=sender.tenant_id,
             short_code=code,
@@ -135,11 +116,18 @@ async def create_relays(
             risk_level=risk,
             recommendation_note=note,
             status='sent',
-            share_id=share_id,
+            share_id=None,
             created_at=now,
         )
         db.add(relay)
         await db.flush()
+        share = AssetShare(
+            tenant_id=sender.tenant_id, asset_id=asset.id, relay_id=relay.id, target_user_id=rid,
+            allow_download=relay_mode == 'dept_handoff', expires_at=expires_at, shared_by=sender.id,
+        )
+        db.add(share)
+        await db.flush()
+        relay.share_id = share.id
         relays.append(relay)
         await record_audit(
             db, action='relay.sent', target_type='asset_relay', tenant_id=sender.tenant_id,
@@ -181,9 +169,11 @@ async def adopt_relay(db: AsyncSession, relay: AssetRelay, recipient: User, note
         raise HTTPException(status_code=403, detail='仅接力接收人可采纳')
     if relay.status == 'retracted':
         raise HTTPException(status_code=409, detail='该接力已被发起人撤回，无法采纳')
+    if relay.status not in ('sent', 'changes_requested'):
+        raise HTTPException(status_code=409, detail=f'当前接力状态（{relay.status}）不可采纳')
     asset = await db.scalar(select(AssetNode).where(AssetNode.tenant_id == relay.tenant_id, AssetNode.id == relay.source_asset_id))
-    if asset is None:
-        raise HTTPException(status_code=404, detail='源文件不存在')
+    if asset is None or asset.is_deleted or asset.publish_status != 'published':
+        raise HTTPException(status_code=409, detail='源文件不存在、已删除或未发布，无法采纳')
     now = datetime.now(timezone.utc)
     relay.status = 'adopted'
     relay.responded_at = now
@@ -209,10 +199,14 @@ async def feedback_relay(db: AsyncSession, relay: AssetRelay, recipient: User, n
         raise HTTPException(status_code=403, detail='仅接力接收人可提出修改意见')
     if relay.status == 'retracted':
         raise HTTPException(status_code=409, detail='该接力已被发起人撤回，无法反馈')
+    if relay.status not in ('sent', 'changes_requested'):
+        raise HTTPException(status_code=409, detail=f'当前接力状态（{relay.status}）不可提交修改意见')
     clean = (note or '').strip()[:500]
     if not clean:
         raise HTTPException(status_code=400, detail='请填写修改意见（最多 500 字）')
     asset = await db.scalar(select(AssetNode).where(AssetNode.tenant_id == relay.tenant_id, AssetNode.id == relay.source_asset_id))
+    if asset is None or asset.is_deleted or asset.publish_status != 'published':
+        raise HTTPException(status_code=409, detail='源文件不存在、已删除或未发布，无法反馈')
     relay.status = 'changes_requested'
     relay.feedback_note = clean
     relay.responded_at = datetime.now(timezone.utc)
@@ -241,10 +235,11 @@ async def retract_relay(db: AsyncSession, relay: AssetRelay, actor: User, *, can
         relay.retracted_at = datetime.now(timezone.utc)
         if relay.share_id is not None:
             share = await db.scalar(select(AssetShare).where(
-                AssetShare.tenant_id == relay.tenant_id, AssetShare.id == relay.share_id,
+                AssetShare.tenant_id == relay.tenant_id, AssetShare.id == relay.share_id, AssetShare.relay_id == relay.id,
             ))
             if share is not None:
                 await db.delete(share)
+            relay.share_id = None
         await record_audit(
             db, action='relay.retracted', target_type='asset_relay', tenant_id=relay.tenant_id,
             actor_user_id=actor.id, target_id=relay.id, drawer_id=relay.source_drawer_id, origin_id=relay.origin_id,
@@ -277,14 +272,14 @@ async def forward_relay(
         raise HTTPException(status_code=403, detail='仅接力接收人可转发到本部门抽屉')
     if relay.status == 'retracted':
         raise HTTPException(status_code=409, detail='该接力已被发起人撤回，无法转发')
-    if relay.status == 'forwarded' and relay.forwarded_asset_id is not None:
+    if relay.status == 'forwarded' or relay.forwarded_asset_id is not None:
         raise HTTPException(status_code=409, detail='该接力已转发过，请直接在目标抽屉查看副本')
 
     src_node = await db.scalar(select(AssetNode).where(
         AssetNode.tenant_id == relay.tenant_id, AssetNode.id == relay.source_asset_id, AssetNode.is_deleted.is_(False),
     ))
-    if src_node is None:
-        raise HTTPException(status_code=404, detail='源文件不存在或已删除')
+    if src_node is None or src_node.publish_status != 'published':
+        raise HTTPException(status_code=409, detail='源文件不存在、已删除或未发布，无法转发')
     src_drawer = await db.scalar(select(Drawer).where(Drawer.tenant_id == relay.tenant_id, Drawer.id == src_node.drawer_id))
     if src_drawer is None:
         raise HTTPException(status_code=404, detail='来源抽屉不存在')
@@ -293,7 +288,7 @@ async def forward_relay(
         raise HTTPException(status_code=403, detail='您已无权访问源文件，无法转发（临时分享可能已过期或被撤回）')
     tgt_drawer = await db.scalar(select(Drawer).where(
         Drawer.tenant_id == relay.tenant_id, Drawer.id == target_drawer_id, Drawer.status == 'active',
-    ))
+    ).with_for_update())
     if tgt_drawer is None:
         raise HTTPException(status_code=404, detail='目标抽屉不存在')
     tgt_acc = await resolve_collection_access(db, recipient, tgt_drawer, target_collection_id)
@@ -315,7 +310,7 @@ async def forward_relay(
     inherited_meta = _build_inherited_metadata(src_node.extracted_metadata_json, target_collection_id=target_collection_id, target_col_name=tgt_col_name, source_drawer_name=src_drawer.name)
     now = datetime.now(timezone.utc)
     if match['status'] == 'origin_upgradeable':
-        target_node: AssetNode = match['node']
+        target_node: AssetNode = (await db.execute(select(AssetNode).where(AssetNode.id == match['node'].id).with_for_update().execution_options(populate_existing=True))).scalar_one()
         prev_ver: AssetVersion | None = match['version']
         await consume_quota(db, quota_pool_id=tgt_drawer.quota_pool_id, size_bytes=src_ver.size_bytes)
         prev_bytes = await read_object_bytes(prev_ver.minio_object_key) if prev_ver else None

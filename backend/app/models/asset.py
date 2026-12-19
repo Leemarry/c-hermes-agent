@@ -1,5 +1,5 @@
 import uuid; from datetime import datetime, timezone
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID; from sqlalchemy.orm import Mapped, mapped_column; from app.db.base import Base
 from app.models.tenant import TenantScopedMixin
 
@@ -65,9 +65,13 @@ class AssetVersion(TenantScopedMixin, Base):
 
 class AssetShare(TenantScopedMixin, Base):
     """Point-to-point temporary share of a single file to another employee."""
-    __tablename__ = 'asset_shares'; __table_args__ = (UniqueConstraint('asset_id', 'target_user_id', name='uq_asset_share_user'),)
+    __tablename__ = 'asset_shares'; __table_args__ = (
+        Index('uq_asset_share_user_manual', 'asset_id', 'target_user_id', unique=True, postgresql_where=text('relay_id IS NULL')),
+        Index('uq_asset_share_relay', 'relay_id', unique=True, postgresql_where=text('relay_id IS NOT NULL')),
+    )
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     asset_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey('asset_nodes.id', ondelete='CASCADE'), nullable=False, index=True)
+    relay_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     target_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     allow_download: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -8,8 +8,9 @@ from app.models.audit import EventDelivery, NotificationSubscription, UserNotifi
 from app.models.drawer import AccessRequest, Drawer; from app.models.steward import StewardMount
 from app.models.wiki_and_ai import AgentToken, WikiPage, WikiRevision; from app.schemas.steward import StewardResolveContextIn
 from app.services.audit_service import record_audit; from app.services.digest_service import build_user_digest, validate_cron
-from app.services.event_service import get_redis_client, publish_event
-from app.services.permission_service import AuthPrincipal, resolve_collection_access, resolve_drawer_access
+from app.services.event_service import SMTP_ALLOWED_PORTS, get_redis_client, publish_event
+from app.core.net_guard import validate_host_resolution
+from app.services.permission_service import AuthPrincipal, require_agent_delegation, resolve_collection_access, resolve_drawer_access
 from app.services.search_service import collection_acl_clause, compute_user_acl_filters
 from app.services.steward_service import denied, resolve_steward_context, steward_event, touch_mount
 router = APIRouter(tags=['Events & Notifications']); ENDPOINT_TYPES = {'webhook', 'feishu_bot', 'email'}
@@ -66,8 +67,19 @@ def _validate_endpoint_config(channel_type: str, cfg: dict[str, Any]) -> None:
         if not isinstance(to_email, str) or '@' not in to_email or any((ch.isspace() for ch in to_email)):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='to_email 必须为合法的接收邮箱')
         port = cfg.get('smtp_port', 587)
-        if not isinstance(port, int) or isinstance(port, bool) or (not 1 <= port <= 65535):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='smtp_port 必须为 1-65535 的端口号')
+        if not isinstance(port, int) or isinstance(port, bool) or port not in SMTP_ALLOWED_PORTS:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='smtp_port 仅支持 25 / 465 / 587')
+
+async def _validate_endpoint_dns(channel_type: str, cfg: dict[str, Any]) -> None:
+    try:
+        if channel_type == 'webhook':
+            parts = urlsplit(str(cfg.get('url') or '')); await validate_host_resolution(parts.hostname or '', parts.port or 443, allow_private=False)
+        elif channel_type == 'feishu_bot':
+            parts = urlsplit(str(cfg.get('webhook_url') or '')); await validate_host_resolution(parts.hostname or '', parts.port or 443, allow_private=False)
+        elif channel_type == 'email':
+            await validate_host_resolution(str(cfg.get('smtp_host') or ''), int(cfg.get('smtp_port', 587)), allow_private=True)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='目标主机解析到本机或内网受限地址，已拒绝')
 
 def _normalize_keywords(raw: list[str]) -> list[str]:
     normalized: list[str] = []
@@ -129,6 +141,9 @@ class NotificationPreferenceUpdate(BaseModel):
 async def stream_user_events(request: Request, principal: AuthPrincipal=Depends(get_stream_principal), db: AsyncSession=Depends(get_db)):
     """Long-lived SSE event stream for employee AI Agents (Hermes / Muse) and Web dashboards."""
     user_id = principal.user.id; context = None
+    if principal.agent_token and not principal.mount_id:
+        await require_agent_delegation(db, principal, scope_key='file:read', action='events.stream', target_type='agent_token')
+        await db.commit()
     if principal.mount_id:
         try:
             context = StewardResolveContextIn.model_validate(dict(request.query_params)); await steward_event(db, principal, context)
@@ -163,7 +178,7 @@ async def stream_user_events(request: Request, principal: AuthPrincipal=Depends(
                             pref = await db.scalar(select(UserNotificationPreference).where(UserNotificationPreference.tenant_id == principal.tenant_id, UserNotificationPreference.user_id == user_id))
                         if not active:
                             break
-                        if pref is not None and not pref.forward_to_agent:
+                        if pref is None or not pref.forward_to_agent:
                             continue
                     yield f'event: drawer_event\ndata: {data}\n\n'
                 else:
@@ -198,6 +213,7 @@ async def create_endpoint(body: EndpointCreate, principal: AuthPrincipal=Depends
     if body.channel_type not in ENDPOINT_TYPES:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='通道类型仅支持 webhook / feishu_bot / email')
     _validate_endpoint_config(body.channel_type, body.target_config_json)
+    await _validate_endpoint_dns(body.channel_type, body.target_config_json)
     ep = UserNotificationEndpoint(user_id=principal.user.id, channel_type=body.channel_type, target_config_json=body.target_config_json, is_verified=True, is_enabled=body.is_enabled)
     db.add(ep); await db.commit(); return {'id': str(ep.id), 'channel_type': ep.channel_type}
 

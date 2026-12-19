@@ -106,8 +106,16 @@ checkPromoteConflict: (t: string, assetId: string, targetDrawerId: string) =>
   get<PromoteCheckResult>(t, `/assets/${assetId}/promote-check?target_drawer_id=${encodeURIComponent(targetDrawerId)}`),
 promoteAsset: (t: string, assetId: string, payload: Record<string, unknown>) => post<Asset>(t, `/assets/${assetId}/promote`, payload),
 traceLineage: (t: string, assetId: string) => get<LineageInfo>(t, `/assets/${assetId}/lineage`),
-assetContentUrl: (t: string, assetId: string, download = false) => `${API_BASE}/assets/${assetId}/content?download=${download}&token=${enc(t)}`,
-assetThumbUrl: (t: string, assetId: string) => `${API_BASE}/assets/${assetId}/thumbnail?token=${enc(t)}`,
+assetPreviewUrl: (asset: { preview_url?: string | null }) => asset.preview_url || "",
+assetThumbUrl: (asset: { thumbnail_url?: string | null }) => asset.thumbnail_url || "",
+assetDownloadUrl: (asset: { download_url?: string | null }) => asset.download_url || "",
+downloadAsset: async (t: string, assetId: string, title: string) => {
+const resp = await fetch(`${API_BASE}/assets/${enc(assetId)}/content?download=true`, { headers: { Authorization: `Bearer ${t}` } });
+if (!resp.ok) throw new ApiError(resp.status, `下载失败 (${resp.status})`);
+const blob = await resp.blob(); const url = URL.createObjectURL(blob);
+const a = document.createElement("a"); a.href = url; a.download = title || "download"; document.body.appendChild(a); a.click(); a.remove();
+setTimeout(() => URL.revokeObjectURL(url), 1500);
+},
 listDrawerWiki: (t: string, drawerId: string) => get<WikiPageSummary[]>(t, `/drawers/${drawerId}/wiki`),
 getWikiPage: (t: string, pageId: string) => get<WikiPageDetail>(t, `/wiki/pages/${pageId}`),
 editWikiPage: (t: string, pageId: string, payload: { content_md: string; locked_by_human?: boolean; change_summary?: string }) => put<unknown>(t, `/wiki/pages/${pageId}`, payload),

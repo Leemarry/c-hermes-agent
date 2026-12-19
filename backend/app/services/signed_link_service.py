@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 from app.core.config import get_settings
 
 DEFAULT_SIGNED_LINK_TTL = 600
-VALID_LINK_KINDS = frozenset({'preview', 'thumbnail'})
+VALID_LINK_KINDS = frozenset({'preview', 'thumbnail', 'download'})
 
 
 def _signing_key() -> bytes:
@@ -37,7 +37,7 @@ def make_signed_asset_path(
     ttl = max(30, min(int(ttl_seconds), 3600))
     exp = int(now_ts if now_ts is not None else time.time()) + ttl
     sig = _sign(asset_id, user_id, kind, exp)
-    route = 'signed-thumbnail' if kind == 'thumbnail' else 'signed-preview'
+    route = 'signed-thumbnail' if kind == 'thumbnail' else ('signed-download' if kind == 'download' else 'signed-preview')
     qs = urlencode({'uid': str(user_id), 'exp': str(exp), 'sig': sig})
     return f'/api/v1/assets/{asset_id}/{route}?{qs}'
 

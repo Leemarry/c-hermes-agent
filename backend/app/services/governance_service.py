@@ -358,13 +358,20 @@ async def decide_wiki_locked(
 ) -> dict[str, Any]:
     if decision not in ('approve', 'reject'):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='decision 必须为 approve 或 reject')
-    rev = await db.scalar(select(WikiRevision).where(WikiRevision.id == revision_id).with_for_update())
+    rev_peek = await db.scalar(select(WikiRevision).where(WikiRevision.id == revision_id))
+    if rev_peek is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Wiki 候选修订不存在')
+    page = await db.scalar(select(WikiPage).where(WikiPage.id == rev_peek.wiki_page_id).with_for_update())
+    if page is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Wiki 知识页不存在')
+    rev = await db.scalar(select(WikiRevision).where(WikiRevision.id == revision_id).with_for_update().execution_options(populate_existing=True))
     if rev is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Wiki 候选修订不存在')
     if rev.status != 'candidate_pending':
         msg = await _already_handled_detail(db, rev.id, rev.status)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=msg)
-    page = await db.scalar(select(WikiPage).where(WikiPage.id == rev.wiki_page_id))
+    if decision == 'approve' and rev.base_revision_id is not None and page.current_revision_id != rev.base_revision_id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该候选修订基于旧版内容，已被后续更新覆盖，请重新编译或直接人工编辑')
     drawer = await db.scalar(select(Drawer).where(Drawer.id == page.drawer_id))
     acc = await resolve_drawer_access(db, principal.user, drawer)
     if not acc.allows('approve_access'):
@@ -378,8 +385,9 @@ async def decide_wiki_locked(
         drawer_id=drawer.id,
         target_id=rev.id,
     )
-    updated = await decide_wiki_candidate(
-        db,
+    try:
+        updated = await decide_wiki_candidate(
+            db,
         revision=rev,
         page=page,
         drawer=drawer,
@@ -387,8 +395,10 @@ async def decide_wiki_locked(
         decision=decision,
         auth_mode=principal.auth_mode,
         agent_token_id=principal.agent_token.id if principal.agent_token else None,
-        delegation_grant_id=ag_grant.id if ag_grant else None,
-    )
+            delegation_grant_id=ag_grant.id if ag_grant else None,
+        )
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该候选修订状态已变化，请刷新后重试')
     await db.commit()
     return {'revision_id': str(updated.id), 'status': updated.status, 'status_label': status_zh(updated.status)}
 
