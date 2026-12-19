@@ -788,9 +788,12 @@ test("导航与后台分区源码：五项主导航、管理员门禁与四分�
   for (const label of ["租户与组织", "模型池", "通道与日志", "审计与血缘"]) {
     assert.match(pageSource, new RegExp(`label: "${label}"`));
   }
-  assert.match(pageSource, /section === "chat" && \([\s\S]*?<ChatPanel/);
-  assert.match(pageSource, /section === "assistants" && \([\s\S]*?<AgentHubPanel/);
-  assert.match(pageSource, /section === "admin" && isAdmin/);
+  assert.match(pageSource, /function Pane\(/);
+  assert.match(pageSource, /section === "admin" \? `admin:\$\{adminTab\}`/);
+  assert.match(pageSource, /const alive = \(key: string\) =>[\s\S]*visited\.includes\(key\)/);
+  assert.match(pageSource, /<Pane active=\{section === "chat"\} mounted=\{alive\("chat"\)\}>[\s\S]*?<ChatPanel/);
+  assert.match(pageSource, /<Pane active=\{section === "assistants"\} mounted=\{alive\("assistants"\)\}>[\s\S]*?<AgentHubPanel/);
+  assert.match(pageSource, /\{isAdmin && \([\s\S]*?<Pane active=\{section === "admin"\} mounted=\{alive\("admin"\)\}>/);
   assert.match(pageSource, /<TenantOrgPanel/);
   assert.match(pageSource, /<ModelsAdminPanel token=\{token\} \/>/);
   assert.match(pageSource, /<StewardCenter/);
@@ -817,6 +820,12 @@ test("对话页与新建向导：真实站内单聊、三步文案与真实成�
     ]
   );
   assert.doesNotMatch(chatSource, /fake|模拟回复|scrollIntoView/);
+  assert.match(chatSource, /webkitSpeechRecognition/);
+  assert.match(chatSource, /aria-label=\{listening \? "停止语音输入" : "开始语音输入"\}/);
+  assert.match(chatSource, /focus-within:border-blue-500/);
+  assert.match(chatSource, /助手档案/);
+  assert.match(chatSource, /AGENTS\.md/);
+  assert.match(chatSource, /schedules\.json/);
 
   const emptyChatHtml = render(ChatPanel, { agents: [], loading: false });
   assert.match(emptyChatHtml, /还没有可用助手/);

@@ -207,16 +207,16 @@ return (
 </Card>
 <Card className="p-5 lg:col-span-2">
 <h3 className="f ic g5 f7 c9"><Users className="hx wx cb" /> 组织成员与配额概览 ({users.length})</h3>
-<div className="mt-3 max-h-80 dv ds1 oa tm">
+<div className="mt-3 max-h-80 space-y-0.5 overflow-y-auto overflow-x-hidden">
 {users.map((u) => (
-<div key={u.id} className="-mx-2 f fw ic jb g2 r2 p2 py-2.5 tc hb7">
-<div>
-<span className="f6 c9">{u.display_name}</span>
-<span className="ml-2 tx c5">@{u.username}</span>
-<span className={cn("ml-2 rf p2 y1 tx", ROLE_STYLE[u.global_role] || ROLE_STYLE.employee)}>{roleLabel(u.global_role)}</span>
+<div key={u.id} className="flex flex-wrap ic justify-between gap-x-2 gap-y-1 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-slate-50">
+<div className="flex min-w-0 items-center">
+<span className="font-semibold text-slate-900">{u.display_name}</span>
+<span className="ml-2 text-xs text-slate-500">@{u.username}</span>
+<span className={cn("ml-2 shrink-0 rounded-full px-2 py-0.5 text-xs", ROLE_STYLE[u.global_role] || ROLE_STYLE.employee)}>{roleLabel(u.global_role)}</span>
 </div>
 {u.master_quota && (
-<div className="tx c6">
+<div className="text-xs leading-5 text-slate-600">
 总额 {formatBytes(u.master_quota.quota_limit_bytes)} · 已划拨协同 {formatBytes(u.master_quota.allocated_to_children_bytes)} · 剩余 {formatBytes(u.master_quota.available_bytes)}
 </div>
 )}

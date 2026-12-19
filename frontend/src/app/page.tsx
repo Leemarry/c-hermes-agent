@@ -36,6 +36,10 @@ return (
 </div>
 );
 }
+function Pane({ active, mounted, children }: { active: boolean; mounted: boolean; children: React.ReactNode }) {
+if (!mounted) return null;
+return <div aria-hidden={!active} className={active ? "ui-pane ui-pane-active" : "hidden"}>{children}</div>;
+}
 function UserCheckList({ users, selfId, selected, onChange, tone = "blue" }: { users: User[]; selfId: string; selected: string[]; onChange: (ids: string[]) => void; tone?: "blue" | "indigo" }) {
 return (
 <div className="m1 max-h-28 space-y-0.5 oa r2 b b2 p-2">
@@ -67,6 +71,10 @@ const [loggingIn, setLoggingIn] = useState<string | null>(null);
 const [section, setSection] = useState<NavSection>("workbench");
 const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("drawer");
 const [adminTab, setAdminTab] = useState<AdminTab>("tenant_org");
+const [visited, setVisited] = useState<string[]>(["workbench", "workbench:drawer"]);
+const viewKey = section === "admin" ? `admin:${adminTab}` : section === "workbench" ? `workbench:${workbenchTab}` : section;
+const alive = (key: string) => key === section || key === viewKey || visited.includes(key);
+useEffect(() => { setVisited((prev) => (prev.includes(viewKey) ? prev : [...prev, viewKey])); }, [viewKey]);
 useEffect(() => {
 mainRef.current?.scrollTo({ top: 0, behavior: "auto" });
 }, [section]);
@@ -599,9 +607,8 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
 </div>
 </div>
 )}
-<main ref={mainRef} className="min-w-0 flex-1 overflow-auto p-3 lg:p-4 xl:p-5">
-<div key={section} className="ui-enter">
-{section === "workbench" && (
+<main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 lg:p-4 xl:p-5">
+<Pane active={section === "workbench"} mounted={alive("workbench")}>
 <div className="space-y-4">
   <PageHeader icon={Search} title="工作台" description="切换文件、图库与 LLM Wiki，或使用全库联邦检索快速定位资料。">
     <Tabs<WorkbenchTab> label="工作台视图" value={workbenchTab} onChange={setWorkbenchTab}
@@ -613,71 +620,76 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
     <StatTile label="待处理审批" value={notifSummary.pending_approvals_count} hint="点击顶部待办统一处理" tone="amber" />
     <StatTile label="未读通知" value={notifSummary.unread_count} hint="SSE 实时事件流推送" tone="green" />
   </div>
-  {workbenchTab === "search" && (
+  <Pane active={workbenchTab === "search"} mounted={alive("workbench:search")}>
     <SearchPanel token={token} accessibleDrawers={accessibleDrawers} onOpenDrawer={(id) => { setSelectedDrawerId(id); setWorkbenchTab("drawer"); setSection("workbench"); }} />
-  )}
-  {workbenchTab === "drawer" && activeDrawer && (
-    <DrawerWorkspace
-      key={`${activeDrawer.id}:${wikiJumpTarget?.drawerId === activeDrawer.id ? wikiJumpTarget.nonce : 0}`}
-      token={token}
-      currentUser={user}
-      drawer={activeDrawer}
-      allAccessibleDrawers={accessibleDrawers}
-      users={users}
-      departments={departments}
-      groups={groups}
-      eventTick={eventTick}
-      initialTab={wikiJumpTarget?.drawerId === activeDrawer.id ? "wiki" : "files"}
-      initialWikiPageId={wikiJumpTarget?.drawerId === activeDrawer.id ? wikiJumpTarget.pageId : null}
-      initialAssetId={assetJumpTarget?.drawerId === activeDrawer.id ? assetJumpTarget.assetId : null}
-      onAssetJumpHandled={() => setAssetJumpTarget(null)}
-      onJumpToWiki={(drawerId, pageId) => {
-        setWikiJumpTarget({ drawerId, pageId, nonce: Date.now() });
-        setSelectedDrawerId(drawerId);
-        setWorkbenchTab("drawer");
-        setSection("workbench");
-      }}
-      onRefreshAll={() => refreshAll()}
-    />
-  )}
-  {workbenchTab === "drawer" && !activeDrawer && (
-    <div className="ui-card p-8 text-center text-sm text-slate-500">
-      暂无可访问的抽屉。你可以等待管理员授权，或在发现可申请抽屉后提交加入申请。
-    </div>
-  )}
+  </Pane>
+  <Pane active={workbenchTab === "drawer"} mounted={alive("workbench:drawer")}>
+    {activeDrawer ? (
+      <DrawerWorkspace
+        key={`${activeDrawer.id}:${wikiJumpTarget?.drawerId === activeDrawer.id ? wikiJumpTarget.nonce : 0}`}
+        token={token}
+        currentUser={user}
+        drawer={activeDrawer}
+        allAccessibleDrawers={accessibleDrawers}
+        users={users}
+        departments={departments}
+        groups={groups}
+        eventTick={eventTick}
+        initialTab={wikiJumpTarget?.drawerId === activeDrawer.id ? "wiki" : "files"}
+        initialWikiPageId={wikiJumpTarget?.drawerId === activeDrawer.id ? wikiJumpTarget.pageId : null}
+        initialAssetId={assetJumpTarget?.drawerId === activeDrawer.id ? assetJumpTarget.assetId : null}
+        onAssetJumpHandled={() => setAssetJumpTarget(null)}
+        onJumpToWiki={(drawerId, pageId) => {
+          setWikiJumpTarget({ drawerId, pageId, nonce: Date.now() });
+          setSelectedDrawerId(drawerId);
+          setWorkbenchTab("drawer");
+          setSection("workbench");
+        }}
+        onRefreshAll={() => refreshAll()}
+      />
+    ) : (
+      <div className="ui-card p-8 text-center text-sm text-slate-500">暂无可访问的抽屉。你可以等待管理员授权，或在发现可申请抽屉后提交加入申请。</div>
+    )}
+  </Pane>
 </div>
-)}
-{section === "chat" && (
-<ChatPanel token={token} accessibleDrawers={accessibleDrawers} onGoAssistants={() => setSection("assistants")} />
-)}
-{section === "approvals" && <ApprovalsPanel token={token} eventTick={eventTick} onRefreshAll={() => refreshAll()} />}
-{section === "assistants" && (
-<AgentHubPanel token={token} currentUser={user} users={users} accessibleDrawers={accessibleDrawers} onOpenChat={() => setSection("chat")} />
-)}
-{section === "admin" && isAdmin && (
+</Pane>
+<Pane active={section === "chat"} mounted={alive("chat")}>
+  <ChatPanel token={token} accessibleDrawers={accessibleDrawers} onGoAssistants={() => setSection("assistants")} />
+</Pane>
+<Pane active={section === "approvals"} mounted={alive("approvals")}>
+  <ApprovalsPanel token={token} eventTick={eventTick} onRefreshAll={() => refreshAll()} />
+</Pane>
+<Pane active={section === "assistants"} mounted={alive("assistants")}>
+  <AgentHubPanel token={token} currentUser={user} users={users} accessibleDrawers={accessibleDrawers} onOpenChat={() => setSection("chat")} />
+</Pane>
+{isAdmin && (
+<Pane active={section === "admin"} mounted={alive("admin")}>
 <div className="space-y-4">
   <PageHeader icon={Shield} title="管理后台" description="租户与组织、模型池、通道与日志、审计与血缘。">
     <Tabs<AdminTab> label="管理后台分区" value={adminTab} onChange={setAdminTab} items={adminTabs} />
   </PageHeader>
-  {adminTab === "tenant_org" && (
+  <Pane active={adminTab === "tenant_org"} mounted={alive("admin:tenant_org")}>
     <TenantOrgPanel token={token} currentUser={user} users={users} departments={departments} groups={groups} />
-  )}
-  {adminTab === "models" && <ModelsAdminPanel token={token} />}
-  {adminTab === "channels" && user.global_role === "super_admin" && (
-    <div className="space-y-3">
-      <PageHeader icon={Plug} title="管家挂载与通道中心" description="全局通道开关、飞书群↔抽屉白名单矩阵、唯一主播报者、运行与投递日志、外部挂载导出。" />
-      <StewardCenter token={token} currentUserId={user.id} onOpenAuthorization={() => setSection("assistants")} />
-    </div>
-  )}
-  {adminTab === "channels" && user.global_role !== "super_admin" && (
-    <div className="ui-card p-5 text-sm text-slate-600">仅租户超管可管理全局通道与挂载配置；个人助手通道请在「我的助手」中配置。</div>
-  )}
-  {adminTab === "audit" && (
+  </Pane>
+  <Pane active={adminTab === "models"} mounted={alive("admin:models")}>
+    <ModelsAdminPanel token={token} />
+  </Pane>
+  <Pane active={adminTab === "channels"} mounted={alive("admin:channels")}>
+    {user.global_role === "super_admin" ? (
+      <div className="space-y-3">
+        <PageHeader icon={Plug} title="管家挂载与通道中心" description="全局通道开关、飞书群↔抽屉白名单矩阵、唯一主播报者、运行与投递日志、外部挂载导出。" />
+        <StewardCenter token={token} currentUserId={user.id} onOpenAuthorization={() => setSection("assistants")} />
+      </div>
+    ) : (
+      <div className="ui-card p-5 text-sm text-slate-600">仅租户超管可管理全局通道与挂载配置；个人助手通道请在「我的助手」中配置。</div>
+    )}
+  </Pane>
+  <Pane active={adminTab === "audit"} mounted={alive("admin:audit")}>
     <OrgAuditPanel token={token} currentUser={user} users={users} departments={departments} onRefreshAll={() => refreshAll()} />
-  )}
+  </Pane>
 </div>
+</Pane>
 )}
-</div>
 </main>
 {showCreateCollab && (
 <Modal label="从个人主空间划拨配额创建协同抽屉" className="max-w-lg r4 bw p-6" onClose={() => { if (!creatingCollab) setShowCreateCollab(false); }}>
