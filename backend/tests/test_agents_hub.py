@@ -892,6 +892,7 @@ async def test_channel_bind_feishu_state_machine_quota_and_redaction(
     second = await _wizard(client, zhang_web, name="第二助手")
     assert second.status_code == 201, second.text
     second_id = second.json()["id"]
+    before_scan = len(captured)
     second_scan = await client.post(
         f"{HUB}/{second_id}/channels/feishu/bind",
         headers=auth_headers(zhang_web),
@@ -899,6 +900,8 @@ async def test_channel_bind_feishu_state_machine_quota_and_redaction(
     )
     assert second_scan.status_code == 400
     assert "配额" in second_scan.text
+    after_scan = len(captured)
+    assert after_scan == before_scan
     async with db_session_factory() as db:
         assert (
             await db.scalar(
@@ -924,12 +927,15 @@ async def test_channel_bind_feishu_state_machine_quota_and_redaction(
         assert row.external_app_id is None
         assert row.account_label == ""
 
+    before_scan = len(captured)
     second_scan = await client.post(
         f"{HUB}/{second_id}/channels/feishu/bind",
         headers=auth_headers(zhang_web),
         json={"action": "scan"},
     )
     assert second_scan.status_code == 200
+    after_scan = len(captured)
+    assert after_scan == before_scan + 1
     async with db_session_factory() as db:
         row = await db.scalar(
             select(AgentChannelAccount).where(
