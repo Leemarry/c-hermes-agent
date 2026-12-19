@@ -22,6 +22,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 RESTRICTED_MOUNT_ENDPOINTS = {
     "mcp_streamable_http_endpoint",
     "stewards_runtime_chat",
+    "stewards_runtime_ask",
     "stream_user_events",
     "claim_delivery",
     "report_delivery",

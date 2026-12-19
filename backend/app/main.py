@@ -11,6 +11,7 @@ from app.api.routes import (
     audit,
     auth,
     channel_runtime,
+    chat,
     identity,
     drawers,
     governance,
@@ -77,6 +78,7 @@ app.include_router(models_admin.router, prefix=api_prefix)
 app.include_router(audit.router, prefix=api_prefix)
 app.include_router(stewards.router, prefix=api_prefix)
 app.include_router(channel_runtime.router, prefix=api_prefix)
+app.include_router(chat.router, prefix=api_prefix)
 app.include_router(identity.router, prefix=api_prefix)
 app.include_router(mcp.router, prefix=api_prefix)
 app.include_router(mcp.router)  # Also mount /mcp at root for standard MCP clients

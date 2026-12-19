@@ -37,6 +37,7 @@ from app.schemas.steward import (
     PersonalPersonaCreate,
     PersonalPersonaUpdate,
     RuntimeChatRequest,
+    StewardResolveContextIn,
     StewardExport,
     StewardMountOut,
     StewardMountWrite,
@@ -1204,6 +1205,87 @@ async def stewards_runtime_chat(
     if reply.tool_calls:
         message["tool_calls"] = reply.tool_calls
     return {"choices": [{"message": message}]}
+
+
+@router.post("/runtime/ask")
+async def stewards_runtime_ask(
+    response: Response,
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+    principal: AuthPrincipal = Depends(get_mount_principal),
+):
+    """High-level ACL-bounded Q&A endpoint used by mounted channel runtimes (e.g., Feishu)."""
+    from app.services.agent_chat_service import run_agent_turn
+
+    response.headers["Cache-Control"] = "no-store"
+    raw_ctx = payload.get("context")
+    raw_prompt = payload.get("prompt")
+    if not isinstance(raw_prompt, str) or not raw_prompt.strip() or len(raw_prompt) > 4000:
+        raise HTTPException(422, "问题内容不合法")
+    try:
+        ctx = StewardResolveContextIn.model_validate(raw_ctx)
+    except (ValueError, TypeError):
+        raise HTTPException(422, "通道上下文不合法") from None
+
+    access = await resolve_steward_context(db, principal, ctx)
+    mount = await db.scalar(
+        select(StewardMount)
+        .where(
+            StewardMount.tenant_id == principal.tenant_id,
+            StewardMount.id == principal.mount_id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    if mount is None or mount.status != "active":
+        raise HTTPException(403, "挂载已停用或不存在")
+    persona = await db.scalar(
+        select(AgentPersona).where(
+            AgentPersona.tenant_id == principal.tenant_id,
+            AgentPersona.id == mount.persona_id,
+        )
+    )
+    mode = access.context.mode
+    if mode == "group_mode" and "group" not in (mount.entry_modes_json or ["dm", "group"]):
+        raise HTTPException(403, "该助手已关闭群聊入口")
+    if mode != "group_mode" and "dm" not in (mount.entry_modes_json or ["dm", "group"]):
+        raise HTTPException(403, "该助手已关闭私聊入口")
+
+    turn = await run_agent_turn(
+        db,
+        user=access.user,
+        mount=mount,
+        persona=persona,
+        prompt=raw_prompt.strip(),
+        mode=mode,
+        steward_access=access,
+    )
+    await touch_mount(db, principal.mount_id)
+    await record_audit(
+        db,
+        action="steward.runtime_ask",
+        target_type="steward_mount",
+        target_id=principal.mount_id,
+        tenant_id=principal.tenant_id,
+        actor_user_id=access.user.id,
+        agent_token_id=principal.agent_token.id,
+        delegation_grant_id=turn["grant_ids"][0] if turn["grant_ids"] else None,
+        auth_mode=principal.auth_mode,
+        result="denied_delegation" if turn["status"] == "denied_consent" else "success",
+        detail_json={
+            "mode": mode,
+            "model_label": turn["model_label"],
+            "status": turn["status"],
+            "citations_count": len(turn["citations"]),
+        },
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return {
+        "content": turn["content"],
+        "citations": turn["citations"],
+        "model_label": turn["model_label"],
+        "status": turn["status"],
+    }
 
 
 def _yaml_scalar(value: str) -> str:

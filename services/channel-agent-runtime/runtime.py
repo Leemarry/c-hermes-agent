@@ -62,6 +62,67 @@ class RuntimeBridge(EventBridge):
             raise PermissionError
         return response.raise_for_status().json()
 
+    def ask_brain(
+        self,
+        context,
+        prompt: str,
+        *,
+        event_id: str,
+        hops: int = 0,
+        reply_token=None,
+    ) -> bool:
+        """Route natural-language channel questions through the hub's ACL-bounded runtime/ask proxy."""
+        if not isinstance(prompt, str) or not prompt.strip() or not isinstance(event_id, str) or not event_id:
+            return False
+        if type(hops) is not int or hops < 0:
+            return False
+        ctx, resolved = self.resolve_first(context)
+        policy = resolved["runtime"]
+        if hops >= policy["max_agent_hops"]:
+            return False
+        claim = self.post(
+            "claim",
+            {
+                "binding_id": policy["binding_id"],
+                "kind": "interaction",
+                "event_id": event_id,
+                "dedupe_key": f"interaction:{event_id}:{ctx['target_mount_id']}",
+                "summary": prompt.strip()[:120],
+            },
+        )
+        if claim.get("claimed") is not True or claim["status"] != "claimed":
+            return False
+        report = {"status": "sent"}
+        try:
+            resp = httpx.post(
+                f"{self.hub_url}/api/v1/stewards/runtime/ask",
+                json={"context": ctx, "prompt": prompt.strip()},
+                headers={"Authorization": f"Bearer {self._token}"},
+                timeout=60,
+            )
+            if resp.status_code in (401, 403):
+                raise PermissionError
+            data = resp.raise_for_status().json()
+            text = str(data.get("content") or "").strip() or "助手未返回可用内容。"
+            cites = [c.get("title") for c in (data.get("citations") or [])[:5] if c.get("title")]
+            if cites:
+                text = f"{text}\n\n参考来源：" + "、".join(cites)
+            if self.channel and hasattr(self.channel, "send_text"):
+                self.channel.send_text(text, reply_token)
+            elif self.channel:
+                self.channel.send({"items": [{"title": text[:100]}]}, reply_token)
+            elif not self.forward_to_webhook(
+                {
+                    "event": {"event_id": event_id, "event_type": "interaction", "hops": hops + 1},
+                    "digest": {"items": [{"title": text[:100]}]},
+                }
+            ):
+                raise RuntimeError
+        except Exception:  # noqa: BLE001 - report provider failures without leaking payloads
+            report = {"status": "failed", "error": "问答调用或消息发送失败"}
+        self.post(f"{claim['delivery_id']}/report", report)
+        return report["status"] == "sent"
+
     def deliver(
         self,
         context,
@@ -73,7 +134,12 @@ class RuntimeBridge(EventBridge):
         content=None,
         now=None,
         reply_token=None,
+        prompt=None,
     ):
+        if kind == "interaction" and isinstance(prompt, str) and prompt.strip():
+            return self.ask_brain(
+                context, prompt, event_id=event_id, hops=hops, reply_token=reply_token
+            )
         if (
             not isinstance(event_id, str)
             or not event_id

@@ -71,15 +71,15 @@ export function MountEditorModal({
   const selectedPersonaDisabled = Boolean(selectedPersona && isPersonaDisabled(selectedPersona));
   return (
     <Modal
-      label={editingId ? "编辑管家挂载" : "登记管家挂载"}
+      label={editingId ? "编辑助手挂载" : "新增助手挂载"}
       className="max-h-[90vh] max-w-2xl oa r4 bw p-6"
       onClose={onClose}
     >
       <form onSubmit={onSubmit} className="space-y-4">
         <div className="f ic jb">
           <div>
-            <h3 className="text-lg f7 c9">{editingId ? "编辑管家挂载" : "登记管家挂载"}</h3>
-            <p className="tx c5">Phase 1 仅管理 org_group 组织群挂载；新增默认停用、不授予任何 Capability Scope、不开放扩展槽位。</p>
+            <h3 className="text-lg f7 c9">{editingId ? "编辑助手挂载" : "新增助手挂载"}</h3>
+            <p className="tx c5">当前仅管理公司共用挂载；新增默认停用、不授予任何权限，需在网页显式确认后才生效。</p>
           </div>
           <CloseButton onClick={onClose} disabled={busy} />
         </div>
@@ -94,7 +94,7 @@ export function MountEditorModal({
               disabled={busy}
             />
           </Field>
-          <Field label="运行类型 runtime_type">
+          <Field label="运行类型">
             <Select
               aria-label="运行类型"
               value={draft.runtime_type}
@@ -111,7 +111,7 @@ export function MountEditorModal({
         </div>
         <div className="f fw ic g2 r2 b b2 s50 px-3 y2 tm c7">
           <span>挂载范围：</span>
-          <Badge tone="blue">org_group · 组织群挂载</Badge>
+          <Badge tone="blue">公司共用挂载</Badge>
           <span className="tx c5">个人托管 / 自备挂载不在本页开放。</span>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -170,7 +170,7 @@ export function MountEditorModal({
           </div>
         )}
         <div>
-          <span className="ui-label">授权范围 allowed_scopes_json（默认全部不勾选）</span>
+          <span className="ui-label">允许使用的能力范围（默认全部不勾选）</span>
           <p className="tx c5">挂载范围只能收窄，最终是否允许 AI 代操作仍取决于 Web 授权台显式勾选确认。</p>
           <div className="m2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {STEWARD_SCOPES.map((scopeKey) => {
@@ -212,7 +212,7 @@ export function MountEditorModal({
             })}
           </div>
         </div>
-        <Field label="扩展槽位 allowed_extension_slots_json（Phase 1 默认留空关闭）">
+        <Field label="扩展能力槽位（默认留空关闭）">
           <Input
             aria-label="扩展槽位"
             value={slotText}

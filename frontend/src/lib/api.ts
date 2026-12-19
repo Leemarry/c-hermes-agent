@@ -1,5 +1,5 @@
 import type {
-AccessRequest, AgentScope, AgentTokenInfo, AiModelProvider, Asset, AuditEntry, Collection, Department, Drawer, DrawerGrant,
+ChatMessage, ChatSession, AccessRequest, AgentScope, AgentTokenInfo, AiModelProvider, Asset, AuditEntry, Collection, Department, Drawer, DrawerGrant,
 EventDeliveryItem, LineageInfo, NotificationEndpoint, NotificationSubscriptionCreate, NotificationSubscriptionItem, NotificationSummary,
 PendingGovernanceData, PromoteCheckResult, SearchHit, User, UserGroup, WikiPageDetail, WikiPageSummary,
 AgentPersona, AgentPersonaCreate, AgentPersonaUpdate, ChannelBinding, ChannelBindingWrite, ChannelDeliveryLog, ChannelRuntimeStatus,
@@ -166,4 +166,9 @@ importModelJson: (t: string, payload: Record<string, unknown>) => post<AiModelPr
 testSavedModel: (t: string, id: string) => post<AiModelProvider>(t, `/admin/models/${id}/test`),
 setDefaultModel: (t: string, id: string) => post<AiModelProvider>(t, `/admin/models/${id}/set-default`),
 listAuditLogs: (t: string, limit = 100) => get<AuditEntry[]>(t, `/audit/logs?limit=${limit}`),
+listChatSessions: (t: string, mountId?: string) => get<ChatSession[]>(t, `/chat/sessions${qs({ mount_id: mountId })}`),
+createChatSession: (t: string, mountId: string, title?: string) => post<ChatSession>(t, "/chat/sessions", { mount_id: mountId, title: title || "新对话" }),
+listChatMessages: (t: string, sessionId: string) => get<ChatMessage[]>(t, `/chat/sessions/${enc(sessionId)}/messages`),
+sendChatMessage: (t: string, sessionId: string, content: string) => post<{ session_title: string; user_message: ChatMessage; assistant_message: ChatMessage; model_label: string; status: string }>(t, `/chat/sessions/${enc(sessionId)}/messages`, { content }),
+deleteChatSession: (t: string, sessionId: string) => del<void>(t, `/chat/sessions/${enc(sessionId)}`),
 };

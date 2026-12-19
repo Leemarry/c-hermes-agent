@@ -800,25 +800,31 @@ test("导航与后台分区源码：五项主导航、管理员门禁与四分�
   assert.doesNotMatch(pageSource, /new EventSource|eventStreamUrl/);
 });
 
-test("对话页与新建向导：明确待接入、三步文案与真实成功门禁", () => {
+test("对话页与新建向导：真实站内单聊、三步文案与真实成功门禁", () => {
   const chatSource = sourceOf("components", "ChatPanel.tsx");
   assert.deepEqual(
-    (chatSource.match(/api\s*\.\s*\w+/g) || []).map((match) => match.replace(/\s+/g, "")),
-    ["api.listAgentHub"]
+    Array.from(
+      new Set((chatSource.match(/api\s*\.\s*\w+/g) || []).map((match) => match.replace(/\s+/g, "")))
+    ).sort(),
+    [
+      "api.createChatSession",
+      "api.deleteChatSession",
+      "api.listAgentHub",
+      "api.listChatMessages",
+      "api.listChatSessions",
+      "api.sendChatMessage",
+    ]
   );
-  assert.doesNotMatch(chatSource, /setMessages|fake|模拟回复/);
+  assert.doesNotMatch(chatSource, /fake|模拟回复/);
 
   const emptyChatHtml = render(ChatPanel, { agents: [], loading: false });
-  assert.match(emptyChatHtml, /待接入/);
-  assert.match(emptyChatHtml, /站内单聊接口待接入/);
-  assert.match(emptyChatHtml, /不会发送消息，也不会伪造 AI 回复/);
-  assert.match(emptyChatHtml, /disabled=""/);
-  assert.match(emptyChatHtml, /站内单聊输入框（待接入）/);
-  assert.match(emptyChatHtml, /引用溯源卡片（待接入）/);
+  assert.match(emptyChatHtml, /还没有可用助手/);
+  assert.match(emptyChatHtml, /Agent 群聊/);
+  assert.match(emptyChatHtml, /二期预留/);
 
   const chatHtml = render(ChatPanel, { agents: [agentFixture()], loading: false });
   assert.match(chatHtml, /已选择【测试助手】/);
-  assert.match(chatHtml, /不会发送消息或展示假回复/);
+  assert.match(chatHtml, /引用卡片/);
   assert.match(chatHtml, /Agent 群聊/);
   assert.match(chatHtml, /二期预留/);
 

@@ -337,7 +337,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
               <Bot className="h-5 w-5 text-blue-600" /> 我的助手
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              每个助手拥有独立人设、模型、通道与授权。配置只作用于当前选中的助手，所有 AI 委托均需在 Web 页面显式确认后生效。
+              先接你自己的 Hermes / Muse（MCP），或直接使用 1 个公司主底座；预留「文档助手」「整理助手」双分工，右侧可统一创建与分发助手。所有权限需在网页显式确认后才生效。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -657,14 +657,14 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div className="text-sm font-semibold text-slate-900">飞书机器人</div>
+                    <div className="text-sm font-semibold text-slate-900">飞书机器人（群聊天窗口 · 可选）</div>
                     <div className="mt-0.5 text-xs text-slate-500">
                       {feishuAvailable
-                        ? feishuDisplay.detail || "扫码新建机器人，或关联已有机器人并查看已加入的群"
-                        : "待管理员开通：管理员完成飞书通道配置后自动开放"}
+                        ? feishuDisplay.detail || "把公司 Hermes 接进飞书群接收 @ 提问；不是绑定你自己的助手"
+                        : "未配置飞书：这只是公司 Hermes 的群聊天窗口（不是绑定个人助手），管理员配好凭证并启动服务后自动开放，不弹红错。"}
                     </div>
                   </div>
-                  {!feishuAvailable && <Badge tone="gray">待管理员开通</Badge>}
+                  {!feishuAvailable && <Badge tone="gray">未配置飞书</Badge>}
                 </div>
                 {feishuAvailable ? (
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -710,7 +710,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
               <div>
                 <h3 className="text-base font-bold text-slate-900">它能做什么</h3>
                 <p className="mt-0.5 text-sm text-slate-500">
-                  用白话勾选允许它替你做哪些事。勾选并点击确认后才会写入 AgentDelegationGrant；未勾选的一律关闭（Fail-Closed）。
+                  用白话勾选允许它替你做哪些事。勾选并点击确认后才生效；未勾选的一律关闭。
                 </p>
               </div>
               <Badge tone={enabledCount > 0 ? "green" : "gray"}>已启用 {enabledCount} 项能力</Badge>
@@ -823,12 +823,38 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
             </div>
           </Card>
 
+          <Card className="border-blue-200 bg-blue-50/40 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                  接入我自己的 Hermes / Muse（MCP JSON 片段）
+                  <Badge tone="green">后端已就绪</Badge>
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  你自己小服务器或电脑上的 Hermes / Muse，复制下方配置粘到 MCP 插件设置即可按当前勾选范围接入；密钥原文不在页面回显。
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                icon={copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                onClick={() => void handleCopyMcp()}
+              >
+                {copied ? "已复制" : "复制 JSON"}
+              </Button>
+            </div>
+            <pre className="mt-3 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-slate-100">{mcpSnippet}</pre>
+            <p className="mt-2 text-xs text-slate-500">
+              提示：现阶段公司只需 1 个主 Hermes 底座；后续如需拆成「文档助手（文档类）」与「整理助手（整理类）」或统一分发给部门员工，可点右上角「新建助手」保留扩展。
+            </p>
+          </Card>
+
           <Card className="p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-base font-bold text-slate-900">高级设置</h3>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  底层权限矩阵、MCP JSON 片段、飞书个人 OAuth 绑定、通知偏好、Webhook/SMTP 与投递日志默认折叠，展开后可见。
+                  底层权限矩阵、员工分配、飞书个人身份绑定、通知偏好、Webhook/SMTP 与投递日志默认折叠，展开后可见。
                 </p>
               </div>
               <Button
@@ -844,32 +870,19 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
 
             {advancedOpen && (
               <div className="mt-4 space-y-5">
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h4 className="text-sm font-bold text-slate-900">MCP JSON 片段（同源 URL）</h4>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        供 Hermes / Muse 或其他兼容 MCP 客户端使用当前助手专用令牌接入；令牌原文不在页面回显。
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      icon={copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-                      onClick={() => void handleCopyMcp()}
-                    >
-                      {copied ? "已复制" : "复制 JSON"}
-                    </Button>
-                  </div>
-                  <pre className="mt-3 overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-slate-100">{mcpSnippet}</pre>
-                </div>
 
                 <div className="rounded-xl border border-slate-200 p-4">
                   <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900">
                     <Users className="h-4 w-4 text-blue-600" /> 员工分配（仅租户超管）
                   </h4>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    当前助手：{selectedAgent.name} · 运行时：{selectedAgent.runtime_type} · 挂载范围：{selectedAgent.mount_scope}
+                    当前助手：{selectedAgent.name} · 类型：
+                    {selectedAgent.runtime_type === "hermes"
+                      ? "Hermes 外部接入"
+                      : selectedAgent.runtime_type === "muse"
+                        ? "Muse 外部接入"
+                        : "公司内置助手"}
+                    {" · "}范围：{selectedAgent.mount_scope === "org_group" ? "公司共用" : "个人专属"}
                   </p>
                   {isSuperAdmin && (
                     <div className="mt-3 flex flex-wrap items-end gap-2">

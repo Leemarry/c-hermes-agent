@@ -508,16 +508,16 @@ export function StewardCenterView({
                   <Bot className="hx wx cb" /> 管家挂载
                 </h3>
                 <p className="tx c5">
-                  Phase 1 仅管理 org_group 挂载与本人专用 Token；导出配置包通过环境变量 {DRAWER_AGENT_TOKEN_ENV} 引用 Token，不保存或展示原始 Token。
+                  当前仅管理公司共用挂载；导出配置包通过环境变量 {DRAWER_AGENT_TOKEN_ENV} 引用专用密钥，不保存或展示密钥原文。
                 </p>
               </div>
               <Button variant="primary" icon={<Plus className="h3 w3" />} onClick={onOpenCreateMount} disabled={busy !== null}>
-                登记管家挂载
+                新增助手挂载
               </Button>
             </div>
             {mounts.length === 0 ? (
               <EmptyState icon={Bot}>
-                <p className="tm">暂无管家挂载，点击右上角「登记管家挂载」创建（默认停用、无授权）。</p>
+                <p className="tm">暂无助手挂载，点击右上角「新增助手挂载」创建（默认停用、无授权）。</p>
               </EmptyState>
             ) : (
               <div className="mt-3 space-y-3">
@@ -723,7 +723,7 @@ export function StewardCenterView({
                       <span>实时播报：{binding.realtime_broadcast_enabled ? "开启" : "关闭"}</span>
                       <span>定时简报：{binding.cron_digest_expr || "未设置"}</span>
                       <span>归档：{binding.allow_ingest_files ? "允许" : "关闭"}</span>
-                      <span>归属：{binding.owner_mode === "external_steward" ? "外部管家" : "自研运行时"}</span>
+                      <span>归属：{binding.owner_mode === "external_steward" ? "外部接入（Hermes / Muse）" : "公司内置助手"}</span>
                     </div>
                   </div>
                 ))}

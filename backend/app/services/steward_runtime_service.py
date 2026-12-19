@@ -46,6 +46,8 @@ class RuntimeModelConfig:
     max_tokens: int | None = None
     top_p: float | None = None
     source: str = ""
+    is_local_private: bool = False
+    display_name: str = ""
 
 
 @dataclass
@@ -202,6 +204,15 @@ async def resolve_runtime_model(
         source = "tenant_default"
     else:
         source = "none"
+    if override_base is not None:
+        # Private override endpoint must explicitly declare local privacy.
+        is_local = override.get("is_local_private") is True
+    elif "is_local_private" in override:
+        is_local = override.get("is_local_private") is True
+    else:
+        is_local = bool(getattr(provider, "is_local_private", False))
+    ov_name = _override_value(override, "model_name")
+    display_name = str(ov_name or getattr(provider, "display_name", None) or model_id)
     return RuntimeModelConfig(
         model_id=model_id,
         base_url=base_url,
@@ -211,6 +222,8 @@ async def resolve_runtime_model(
         max_tokens=max_tokens,
         top_p=top_p,
         source=source,
+        is_local_private=is_local,
+        display_name=display_name,
     )
 
 

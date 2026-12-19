@@ -149,7 +149,7 @@ export function ChannelRuntimePanel({
               <Activity className="hx wx cb" /> 通道运行与投递日志
             </h3>
             <p className="tx c5">
-              总开关 <code className="fm">{RUNTIME_SWITCH_ENV}</code> 默认关闭；关闭时自研运行时不启动、零外部连接与推送。投递记录由唯一主播报与幂等 claim 产生，仅展示纯文本摘要，不包含任何密钥或原始消息正文。
+              总开关 <code className="fm">{RUNTIME_SWITCH_ENV}</code> 默认关闭；关闭时不启动通道服务、不连接外部平台。投递记录仅展示纯文本摘要，不包含任何密钥或原始消息正文。
             </p>
           </div>
           <Button
@@ -194,10 +194,10 @@ export function ChannelRuntimePanel({
               </div>
             </div>
             <div className="r2 b b2 p-3">
-              <div className="t1 c5">自研运行时启用绑定</div>
+              <div className="t1 c5">公司内置通道启用数</div>
               <div className="m1 f ic g2">
                 <span className="f7 tabular-nums c9">{status.active_bindings}</span>
-                <span className="t1 c5">个 owner_mode=self_runtime 的启用绑定</span>
+                <span className="t1 c5">个已启用的群绑定</span>
               </div>
             </div>
           </div>

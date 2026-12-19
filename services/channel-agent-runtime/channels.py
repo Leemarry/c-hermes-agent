@@ -101,9 +101,17 @@ class Feishu(Channel):
             if len(keys) != 1 or keys[0] not in text:
                 return
             text = text.replace(keys[0], "")
-        if text.strip() in ("简报", "/digest"):
+        cleaned = text.strip()
+        if cleaned in ("简报", "/digest"):
             deliver(
                 self.ctx | {"sender_external_id": uid}, "interaction", msg.message_id
+            )
+        elif cleaned:
+            deliver(
+                self.ctx | {"sender_external_id": uid},
+                "interaction",
+                msg.message_id,
+                prompt=cleaned,
             )
 
     def listen(self, deliver):
@@ -119,6 +127,26 @@ class Feishu(Channel):
         lark.ws.Client(
             self.opts["app_id"], self.opts["app_secret"], event_handler=handler
         ).start()
+
+    def send_text(self, text, reply_token=None):
+        auth = request(
+            self.base + "/auth/v3/tenant_access_token/internal",
+            {key: self.opts[key] for key in ("app_id", "app_secret")},
+        )
+        group = self.ctx["platform"] == "feishu_group"
+        data = request(
+            self.base
+            + "/im/v1/messages?receive_id_type="
+            + ("chat_id" if group else "open_id"),
+            {
+                "receive_id": self.chat if group else self.sender,
+                "msg_type": "text",
+                "content": json.dumps({"text": str(text)[:4000]}, ensure_ascii=False),
+            },
+            {"Authorization": "Bearer " + auth["tenant_access_token"]},
+        )
+        if data.get("code") != 0:
+            raise RuntimeError
 
     def send(self, digest, reply_token=None):
         auth = request(

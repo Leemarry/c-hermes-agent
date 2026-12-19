@@ -451,3 +451,30 @@ export interface AgentHubAssignmentWrite {
   user_id: string;
   role?: AgentHubAssignmentRole;
 }
+
+export interface ChatCitation {
+  title: string;
+  drawer_id: string;
+  drawer_name: string;
+  hit_type: string;
+  asset_id: string | null;
+  wiki_page_id: string | null;
+  excerpt: string;
+}
+
+export interface ChatSession {
+  id: string;
+  mount_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  citations: ChatCitation[];
+  tool_calls: Array<Record<string, unknown>>;
+  created_at: string;
+}
