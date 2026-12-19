@@ -1,5 +1,5 @@
 export interface QuotaSummary { pool_id: string; pool_type: string; quota_limit_bytes: number; allocated_to_children_bytes: number; used_bytes: number; available_bytes: number }
-export interface User { id: string; username: string; email: string; display_name: string; department_id: string | null; global_role: "super_admin" | "sub_admin" | "auditor" | "employee"; status: string; created_at: string; master_quota: QuotaSummary | null }
+export interface User { id: string; username: string; email: string; display_name: string; department_id: string | null; global_role: "super_admin" | "tenant_admin" | "sub_admin" | "auditor" | "employee"; status: string; created_at: string; master_quota: QuotaSummary | null }
 export interface Department { id: string; name: string; parent_id: string | null; sort_order: number }
 export interface UserGroup { id: string; name: string; description: string; member_user_ids: string[] }
 export interface Drawer {
@@ -306,4 +306,148 @@ export interface ModelPreset {
   base_url: string;
   api_protocol: "openai_chat" | "openai_responses";
   model_id: string;
+}
+
+export type AgentRolePreset = "default" | "pm" | "developer" | "designer" | "analyst" | "research" | "custom";
+export type AgentHubChannelStatus = "unconfigured" | "pending" | "connected" | "error";
+export type AgentHubModelSource = "mount_provider" | "mount_override" | "tenant_default" | "none";
+export type AgentHubAssignmentRole = "member" | "owner" | "admin";
+
+export interface AgentHubModelSummary {
+  provider_id: string | null;
+  provider_key: string | null;
+  display_name: string | null;
+  base_url: string | null;
+  api_protocol: string | null;
+  model_id: string | null;
+  model_name: string | null;
+  capability_slot: string | null;
+  supports_vision: boolean | null;
+  is_local_private: boolean | null;
+  is_default: boolean | null;
+  source: AgentHubModelSource;
+  parameters: {
+    temperature?: number;
+    max_tokens?: number;
+    top_p?: number;
+    [key: string]: unknown;
+  };
+  has_api_key: boolean;
+  api_key_masked: string | null;
+  model_override_json: Record<string, unknown>;
+}
+
+export interface AgentHubChannel {
+  id: string;
+  mount_id: string;
+  platform: string;
+  account_label: string;
+  status: AgentHubChannelStatus;
+  external_app_id: string | null;
+  has_credentials: boolean;
+  last_heartbeat_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentHubAssignment {
+  id: string;
+  mount_id: string;
+  user_id: string;
+  role: AgentHubAssignmentRole;
+  assigned_by: string;
+  created_at: string;
+}
+
+export interface AgentHubDelegationGrant {
+  id: string;
+  scope_key: string;
+  constraint_json: Record<string, unknown>;
+  require_passphrase: boolean;
+  is_enabled: boolean;
+  confirmed_in_web_at: string;
+}
+
+export interface AgentHubItem {
+  id: string;
+  mount_id: string;
+  name: string;
+  mount_scope: MountScope;
+  runtime_type: RuntimeType;
+  status: string;
+  owner_user_id: string | null;
+  persona_id: string;
+  persona: AgentPersona | null;
+  skills: string[];
+  service_agent_token_id: string;
+  agent_token_id: string;
+  model_provider_id: string | null;
+  model_override_json: Record<string, unknown>;
+  has_api_key: boolean;
+  api_key_masked: string | null;
+  model: AgentHubModelSummary;
+  model_id: string | null;
+  base_url: string | null;
+  api_protocol: string | null;
+  entry_modes_json: Array<"dm" | "group">;
+  available_entry_modes: Array<"dm" | "group">;
+  allowed_scopes_json: StewardScope[];
+  allowed_extension_slots_json: string[];
+  last_heartbeat_at: string | null;
+  channels: AgentHubChannel[];
+  channel_accounts: AgentHubChannel[];
+  channel_status: Record<string, string>;
+  assignments: AgentHubAssignment[];
+  delegation_grants: AgentHubDelegationGrant[];
+}
+
+export interface AgentHubWizardGrant {
+  scope_key: string;
+  constraint_json?: Record<string, unknown>;
+  require_passphrase?: boolean;
+  drawer_ids?: string[];
+}
+
+export interface AgentHubWizardRequest {
+  name: string;
+  mount_scope?: MountScope;
+  runtime_type?: RuntimeType;
+  persona_id?: string;
+  persona_name?: string;
+  avatar?: string;
+  role_preset?: AgentRolePreset;
+  system_prompt?: string;
+  bound_skill_ids_json?: string[];
+  preferred_model_id?: string | null;
+  default_drawer_ids_json?: string[];
+  allowed_extension_slots_json?: string[];
+  model_provider_id?: string | null;
+  model_override_json?: Record<string, unknown>;
+  entry_modes_json?: Array<"dm" | "group">;
+  allowed_scopes_json?: StewardScope[];
+  delegation_grants?: AgentHubWizardGrant[];
+  confirmed_in_web?: boolean;
+  token_name?: string;
+  token_agent_type?: "hermes" | "muse" | "custom";
+  token_expires_days?: number;
+  status?: "active" | "disabled";
+}
+
+export interface AgentHubModelUpdate {
+  model_provider_id?: string | null;
+  model_override_json?: Record<string, unknown>;
+  model_id?: string;
+  base_url?: string;
+  api_protocol?: "openai_chat" | "openai_responses";
+  api_key?: string;
+  clear_api_key?: boolean;
+  temperature?: number;
+  max_tokens?: number;
+  top_p?: number;
+}
+
+export interface AgentHubAssignmentWrite {
+  user_id: string;
+  role?: AgentHubAssignmentRole;
 }

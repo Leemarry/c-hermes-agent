@@ -1,21 +1,25 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
 import {
-Bell, Bot, Building2, Check, ClipboardCheck, Cpu, Eye, EyeOff, FolderLock, HardDrive, Lock, LogOut, Plug, Plus, RefreshCw,
+Bell, Bot, Building2, Check, ClipboardCheck, Cpu, Eye, EyeOff, FolderLock, HardDrive, Lock, LogOut, MessageSquare, Plug, Plus, RefreshCw,
 Search, Shield, User as UserIcon, Users,
 } from "lucide-react";
-import { AgentsConsole } from "@/components/AgentsConsole";
+import { AgentHubPanel } from "@/components/AgentHubPanel";
 import { ApprovalsPanel, OrgAuditPanel } from "@/components/ApprovalsAndAuditPanel";
+import { ChatPanel } from "@/components/ChatPanel";
 import { DrawerWorkspace } from "@/components/DrawerWorkspace";
 import { parseDrawerLink } from "@/components/drawerLink";
 import { ModelsAdminPanel } from "@/components/ModelsAdminPanel";
 import { SearchPanel } from "@/components/SearchPanel";
 import { StewardCenter } from "@/components/StewardCenter";
+import { TenantOrgPanel } from "@/components/TenantOrgPanel";
 import { Badge, Button, CloseButton, Field, Input, Modal, Select, Skeleton, Spinner, Textarea, cn, useToast, type IconType } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
 import { eventTypeLabel, roleLabel } from "@/lib/displayLabels";
 import type { Department, Drawer, NotificationInboxItem, NotificationSummary, User, UserGroup } from "@/lib/types";
-type NavSection = "search" | "drawer" | "approvals" | "agents" | "stewards" | "models" | "audit";
+type NavSection = "workbench" | "chat" | "approvals" | "assistants" | "admin";
+type WorkbenchTab = "drawer" | "search";
+type AdminTab = "tenant_org" | "models" | "channels" | "audit";
 const DEMO_ACCOUNTS = [
 { label: "总监管 (admin)", username: "admin", password: "Admin@123456", badge: "全局配置 + 公共终审" },
 { label: "分监管 (subadmin)", username: "subadmin", password: "SubAdmin@123", badge: "公共大抽屉初审/治理" },
@@ -69,7 +73,9 @@ const [password, setPassword] = useState("");
 const [showPassword, setShowPassword] = useState(false);
 const [loginError, setLoginError] = useState<string | null>(null);
 const [loggingIn, setLoggingIn] = useState<string | null>(null);
-const [section, setSection] = useState<NavSection>("drawer");
+const [section, setSection] = useState<NavSection>("workbench");
+const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("drawer");
+const [adminTab, setAdminTab] = useState<AdminTab>("tenant_org");
 const [accessibleDrawers, setAccessibleDrawers] = useState<Drawer[]>([]);
 const [discoverableDrawers, setDiscoverableDrawers] = useState<Drawer[]>([]);
 const [selectedDrawerId, setSelectedDrawerId] = useState<string | null>(null);
@@ -146,7 +152,8 @@ if (url.searchParams.has("asset_id") || url.searchParams.has("wiki_page_id")) {
   for (const key of ["drawer_id", "tab", "asset_id", "wiki_page_id"]) url.searchParams.delete(key);
   window.history.replaceState(window.history.state, "", url);
   if (target) {
-    setSection("drawer");
+    setSection("workbench");
+    setWorkbenchTab("drawer");
     setSelectedDrawerId(target.drawerId);
     if (target.pageId) setWikiJumpTarget({ drawerId: target.drawerId, pageId: target.pageId, nonce: Date.now() });
     if (target.assetId) setAssetJumpTarget({ drawerId: target.drawerId, assetId: target.assetId });
@@ -267,7 +274,9 @@ setPassword("");
 setShowPassword(false);
 setLoginError(null);
 setBootError(null);
-setSection("drawer");
+setSection("workbench");
+setWorkbenchTab("drawer");
+setAdminTab("tenant_org");
 };
 const handleCreateCollab = async (e: React.FormEvent) => {
 e.preventDefault();
@@ -286,7 +295,8 @@ setSelectedInvitees([]);
 toast.success(`已从您的个人空间划拨 ${carveMb} MB 创建协同抽屉【${created.name}】`);
 await refreshAll();
 setSelectedDrawerId(created.id);
-setSection("drawer");
+setSection("workbench");
+setWorkbenchTab("drawer");
 } catch (err) {
 toast.error((err as Error).message || "创建协同抽屉失败");
 } finally {
@@ -330,7 +340,8 @@ setPubMembers([]);
 toast.success(`已创建公司/部门项目大抽屉【${created.name}】`);
 await refreshAll();
 setSelectedDrawerId(created.id);
-setSection("drawer");
+setSection("workbench");
+setWorkbenchTab("drawer");
 } catch (err) {
 toast.error((err as Error).message || "创建公共大抽屉失败");
 } finally {
@@ -352,8 +363,9 @@ const targetDrawerId = item.payload_json?.drawer_id;
 if (et === "access.request_created" || et === "governance.candidate_pending") setSection("approvals");
 else if (targetDrawerId && accessibleDrawers.some((d) => d.id === targetDrawerId)) {
 setSelectedDrawerId(targetDrawerId);
-setSection("drawer");
-} else setSection("agents");
+setWorkbenchTab("drawer");
+setSection("workbench");
+} else setSection("assistants");
 };
 const handleMarkAllRead = async () => {
 if (!token) return;
@@ -429,18 +441,24 @@ const personalDrawers = accessibleDrawers.filter((d) => d.drawer_type === "perso
 const collabDrawers = accessibleDrawers.filter((d) => d.drawer_type === "collab");
 const publicDrawers = accessibleDrawers.filter((d) => d.drawer_type === "company_public" || d.drawer_type === "department");
 const activeDrawer = accessibleDrawers.find((d) => d.id === selectedDrawerId) || null;
+const isAdmin = user.global_role === "super_admin" || user.global_role === "tenant_admin";
 const navItems: Array<{ key: NavSection; label: string; icon: IconType }> = [
-{ key: "search", label: "全库联邦检索", icon: Search },
-{ key: "approvals", label: "待办审批与入库监管", icon: ClipboardCheck },
-{ key: "agents", label: "AI 授权与推送台", icon: Bot },
-...(user.global_role === "super_admin" ? [{ key: "stewards" as NavSection, label: "管家挂载与通道中心", icon: Plug }] : []),
-...(user.global_role === "super_admin" ? [{ key: "models" as NavSection, label: "AI 模型底座", icon: Cpu }] : []),
-{ key: "audit", label: "审计账本与组织", icon: Shield },
+{ key: "workbench", label: "工作台", icon: Search },
+{ key: "chat", label: "对话", icon: MessageSquare },
+{ key: "approvals", label: "待办", icon: ClipboardCheck },
+{ key: "assistants", label: "我的助手", icon: Bot },
+...(isAdmin ? [{ key: "admin" as NavSection, label: "管理后台", icon: Shield }] : []),
+];
+const adminTabs: Array<{ key: AdminTab; label: string }> = [
+{ key: "tenant_org", label: "租户与组织" },
+{ key: "models", label: "模型池" },
+{ key: "channels", label: "通道与日志" },
+{ key: "audit", label: "审计与血缘" },
 ];
 const drawerBtn = (d: Drawer, Icon: IconType, iconCls: string) => {
-const active = section === "drawer" && selectedDrawerId === d.id;
+const active = section === "workbench" && workbenchTab === "drawer" && selectedDrawerId === d.id;
 return (
-<button key={d.id} type="button" onClick={() => { setSelectedDrawerId(d.id); setSection("drawer"); }} className={sideItemCls(active)}>
+<button key={d.id} type="button" onClick={() => { setSelectedDrawerId(d.id); setWorkbenchTab("drawer"); setSection("workbench"); }} className={sideItemCls(active)}>
 <Indicator active={active} />
 <Icon className={cn("hx wx s0 tt d2 group-hover:scale-110", iconCls)} />
 <span className="truncate">{d.name}</span>
@@ -499,6 +517,7 @@ return (
 );
 })}
 </div>
+{section === "workbench" && (
 <div className="ui-scroll-dark f1 space-y-4 oa p-3 tm">
 <div>
 <div className="p2 t1 f6 up tw c5">我的私有抽屉</div>
@@ -545,6 +564,7 @@ className="group f wf ic jb g2 r2 b border-slate-800 p3 y2 tl tx c3 ta d1 hover:
 </div>
 )}
 </div>
+)}
 </aside>
 <main className="f1 oa p-5 lg:p-7">
 <div className="relative mb-4 f fw ic jb g2 r3 b b2 bw px-4 py-2.5 ss">
@@ -604,37 +624,102 @@ className={cn("f wf is gap-2.5 p2 py-2.5 tl tx tc hb0", !item.is_read && "bg-blu
 </div>
 </div>
 <div key={section} className="ui-enter">
-{section === "search" && <SearchPanel token={token} accessibleDrawers={accessibleDrawers} onOpenDrawer={(id) => { setSelectedDrawerId(id); setSection("drawer"); }} />}
-{section === "drawer" && activeDrawer && (
-<DrawerWorkspace
-  key={`${activeDrawer.id}:${wikiJumpTarget?.drawerId === activeDrawer.id ? wikiJumpTarget.nonce : 0}`}
-  token={token}
-  currentUser={user}
-  drawer={activeDrawer}
-  allAccessibleDrawers={accessibleDrawers}
-  users={users}
-  departments={departments}
-  groups={groups}
-  eventTick={eventTick}
-  initialTab={wikiJumpTarget?.drawerId === activeDrawer.id ? "wiki" : "files"}
-  initialWikiPageId={wikiJumpTarget?.drawerId === activeDrawer.id ? wikiJumpTarget.pageId : null}
-  initialAssetId={assetJumpTarget?.drawerId === activeDrawer.id ? assetJumpTarget.assetId : null}
-  onAssetJumpHandled={() => setAssetJumpTarget(null)}
-  onJumpToWiki={(drawerId, pageId) => {
-    setWikiJumpTarget({ drawerId, pageId, nonce: Date.now() });
-    setSelectedDrawerId(drawerId);
-    setSection("drawer");
-  }}
-  onRefreshAll={() => refreshAll()}
-/>
+{section === "workbench" && (
+<div className="space-y-4">
+  <div className="ui-card flex flex-wrap items-center justify-between gap-3 p-4">
+    <div>
+      <h2 className="text-lg font-bold text-slate-900">工作台</h2>
+      <p className="mt-0.5 text-sm text-slate-500">左上角抽屉树可切换文件、图库与 LLM Wiki，也可以切换到全库联邦检索。</p>
+    </div>
+    <div role="tablist" aria-label="工作台视图" className="flex gap-1 rounded-xl bg-slate-100 p-1">
+      <button type="button" role="tab" aria-selected={workbenchTab === "drawer"} onClick={() => setWorkbenchTab("drawer")}
+        className={cn("rounded-lg px-3 py-1.5 text-sm font-semibold transition", workbenchTab === "drawer" ? "bg-white text-blue-700 shadow-sm" : "text-slate-600 hover:text-slate-900")}>
+        抽屉与知识库
+      </button>
+      <button type="button" role="tab" aria-selected={workbenchTab === "search"} onClick={() => setWorkbenchTab("search")}
+        className={cn("rounded-lg px-3 py-1.5 text-sm font-semibold transition", workbenchTab === "search" ? "bg-white text-blue-700 shadow-sm" : "text-slate-600 hover:text-slate-900")}>
+        全库联邦检索
+      </button>
+    </div>
+  </div>
+  {workbenchTab === "search" && (
+    <SearchPanel token={token} accessibleDrawers={accessibleDrawers} onOpenDrawer={(id) => { setSelectedDrawerId(id); setWorkbenchTab("drawer"); setSection("workbench"); }} />
+  )}
+  {workbenchTab === "drawer" && activeDrawer && (
+    <DrawerWorkspace
+      key={`${activeDrawer.id}:${wikiJumpTarget?.drawerId === activeDrawer.id ? wikiJumpTarget.nonce : 0}`}
+      token={token}
+      currentUser={user}
+      drawer={activeDrawer}
+      allAccessibleDrawers={accessibleDrawers}
+      users={users}
+      departments={departments}
+      groups={groups}
+      eventTick={eventTick}
+      initialTab={wikiJumpTarget?.drawerId === activeDrawer.id ? "wiki" : "files"}
+      initialWikiPageId={wikiJumpTarget?.drawerId === activeDrawer.id ? wikiJumpTarget.pageId : null}
+      initialAssetId={assetJumpTarget?.drawerId === activeDrawer.id ? assetJumpTarget.assetId : null}
+      onAssetJumpHandled={() => setAssetJumpTarget(null)}
+      onJumpToWiki={(drawerId, pageId) => {
+        setWikiJumpTarget({ drawerId, pageId, nonce: Date.now() });
+        setSelectedDrawerId(drawerId);
+        setWorkbenchTab("drawer");
+        setSection("workbench");
+      }}
+      onRefreshAll={() => refreshAll()}
+    />
+  )}
+  {workbenchTab === "drawer" && !activeDrawer && (
+    <div className="ui-card p-8 text-center text-sm text-slate-500">
+      暂无可访问的抽屉。你可以等待管理员授权，或在发现可申请抽屉后提交加入申请。
+    </div>
+  )}
+</div>
+)}
+{section === "chat" && (
+<ChatPanel token={token} onGoAssistants={() => setSection("assistants")} />
 )}
 {section === "approvals" && <ApprovalsPanel token={token} eventTick={eventTick} onRefreshAll={() => refreshAll()} />}
-{section === "agents" && <AgentsConsole token={token} />}
-{section === "stewards" && user.global_role === "super_admin" && (
-<StewardCenter token={token} currentUserId={user.id} onOpenAuthorization={() => setSection("agents")} />
+{section === "assistants" && (
+<AgentHubPanel token={token} currentUser={user} users={users} accessibleDrawers={accessibleDrawers} onOpenChat={() => setSection("chat")} />
 )}
-{section === "models" && user.global_role === "super_admin" && <ModelsAdminPanel token={token} />}
-{section === "audit" && <OrgAuditPanel token={token} currentUser={user} users={users} departments={departments} onRefreshAll={() => refreshAll()} />}
+{section === "admin" && isAdmin && (
+<div className="space-y-4">
+  <div className="ui-card flex flex-wrap items-center justify-between gap-3 p-4">
+    <div>
+      <h2 className="text-lg font-bold text-slate-900">管理后台</h2>
+      <p className="mt-0.5 text-sm text-slate-500">租户与组织、模型池、通道与日志、审计与血缘。</p>
+    </div>
+    <div role="tablist" aria-label="管理后台分区" className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+      {adminTabs.map((tab) => (
+        <button key={tab.key} type="button" role="tab" aria-selected={adminTab === tab.key} onClick={() => setAdminTab(tab.key)}
+          className={cn("rounded-lg px-3 py-1.5 text-sm font-semibold transition", adminTab === tab.key ? "bg-white text-blue-700 shadow-sm" : "text-slate-600 hover:text-slate-900")}>
+          {tab.label}
+        </button>
+      ))}
+    </div>
+  </div>
+  {adminTab === "tenant_org" && (
+    <TenantOrgPanel token={token} currentUser={user} users={users} departments={departments} groups={groups} />
+  )}
+  {adminTab === "models" && <ModelsAdminPanel token={token} />}
+  {adminTab === "channels" && user.global_role === "super_admin" && (
+    <div className="space-y-3">
+      <div className="ui-card p-4">
+        <h3 className="flex items-center gap-2 text-base font-bold text-slate-900"><Plug className="h-4 w-4 text-blue-600" /> 管家挂载与通道中心</h3>
+        <p className="mt-0.5 text-sm text-slate-500">全局通道开关、飞书群↔抽屉白名单矩阵、唯一主播报者、运行与投递日志、外部挂载导出。</p>
+      </div>
+      <StewardCenter token={token} currentUserId={user.id} onOpenAuthorization={() => setSection("assistants")} />
+    </div>
+  )}
+  {adminTab === "channels" && user.global_role !== "super_admin" && (
+    <div className="ui-card p-5 text-sm text-slate-600">仅租户超管可管理全局通道与挂载配置；个人助手通道请在「我的助手」中配置。</div>
+  )}
+  {adminTab === "audit" && (
+    <OrgAuditPanel token={token} currentUser={user} users={users} departments={departments} onRefreshAll={() => refreshAll()} />
+  )}
+</div>
+)}
 </div>
 </main>
 {showCreateCollab && (
