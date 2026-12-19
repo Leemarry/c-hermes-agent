@@ -813,9 +813,10 @@ test("对话页与新建向导：真实站内单聊、三步文案与真实成�
       "api.listChatMessages",
       "api.listChatSessions",
       "api.sendChatMessage",
+      "api.uploadAsset",
     ]
   );
-  assert.doesNotMatch(chatSource, /fake|模拟回复/);
+  assert.doesNotMatch(chatSource, /fake|模拟回复|scrollIntoView/);
 
   const emptyChatHtml = render(ChatPanel, { agents: [], loading: false });
   assert.match(emptyChatHtml, /还没有可用助手/);
@@ -825,6 +826,8 @@ test("对话页与新建向导：真实站内单聊、三步文案与真实成�
   const chatHtml = render(ChatPanel, { agents: [agentFixture()], loading: false });
   assert.match(chatHtml, /已选择【测试助手】/);
   assert.match(chatHtml, /引用卡片/);
+  assert.match(chatHtml, /上传文档/);
+  assert.match(chatHtml, /定时任务/);
   assert.match(chatHtml, /Agent 群聊/);
   assert.match(chatHtml, /二期预留/);
 

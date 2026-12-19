@@ -63,6 +63,7 @@ return (
 }
 export default function HomePage() {
 const toast = useToast();
+const mainRef = useRef<HTMLElement | null>(null);
 const [token, setToken] = useState<string | null>(null);
 const [user, setUser] = useState<User | null>(null);
 const [booting, setBooting] = useState(true);
@@ -76,6 +77,9 @@ const [loggingIn, setLoggingIn] = useState<string | null>(null);
 const [section, setSection] = useState<NavSection>("workbench");
 const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("drawer");
 const [adminTab, setAdminTab] = useState<AdminTab>("tenant_org");
+useEffect(() => {
+mainRef.current?.scrollTo({ top: 0, behavior: "auto" });
+}, [section]);
 const [accessibleDrawers, setAccessibleDrawers] = useState<Drawer[]>([]);
 const [discoverableDrawers, setDiscoverableDrawers] = useState<Drawer[]>([]);
 const [selectedDrawerId, setSelectedDrawerId] = useState<string | null>(null);
@@ -468,9 +472,9 @@ return (
 const quota = user.master_quota;
 const usedPct = quota && quota.quota_limit_bytes > 0 ? Math.min(100, Math.round(((quota.used_bytes + quota.allocated_to_children_bytes) / quota.quota_limit_bytes) * 100)) : 0;
 return (
-<div className="f min-h-screen flex-col lg:flex-row">
+<div className="f min-h-screen flex-col lg:h-screen lg:flex-row lg:overflow-hidden">
 {refreshing && <div className="ui-top-progress" aria-hidden="true" />}
-<aside className="ui-shell-aside f wf s0 flex-col border-b border-slate-800/70 text-slate-100 lg:w-72 lg:border-b-0 lg:border-r">
+<aside className="ui-shell-aside f wf s0 flex-col border-b border-slate-800/70 text-slate-100 lg:h-screen lg:w-72 lg:border-b-0 lg:border-r">
 <div className="border-b border-slate-800/80 p-4">
 <div className="f ic jb">
 <span className="f ic g2 f7 tracking-tight cw">
@@ -569,7 +573,7 @@ className="group f wf ic jb g2 r2 b border-slate-800 p3 y2 tl tx c3 ta d1 hover:
 </div>
 )}
 </aside>
-<main className="f1 oa p-5 lg:p-7 xl:p-8">
+<main ref={mainRef} className="min-w-0 f1 oa p-5 lg:p-7 xl:p-8">
 <div className="ui-topbar sticky top-0 z-30 mb-4 f fw ic jb g2 r3 px-4 py-2.5">
 <div className="f ic g3 tx c6">
 <span className="f ic g5 fm">
@@ -674,7 +678,7 @@ className={cn("f wf is gap-2.5 p2 py-2.5 tl tx tc hb0", !item.is_read && "bg-blu
 </div>
 )}
 {section === "chat" && (
-<ChatPanel token={token} onGoAssistants={() => setSection("assistants")} />
+<ChatPanel token={token} accessibleDrawers={accessibleDrawers} onGoAssistants={() => setSection("assistants")} />
 )}
 {section === "approvals" && <ApprovalsPanel token={token} eventTick={eventTick} onRefreshAll={() => refreshAll()} />}
 {section === "assistants" && (

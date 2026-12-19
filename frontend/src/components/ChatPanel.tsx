@@ -1,15 +1,16 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Bot, FileText, Loader2, MessageSquare, Plus, Send, Sparkles, Trash2, Users } from "lucide-react";
+import { ArrowUp, BookOpen, Bot, Clock, Cpu, FileText, FolderOpen, Loader2, MessageSquare, Plus, Sparkles, Trash2, Users, X } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Skeleton, cn } from "@/components/ui";
 import { api } from "@/lib/api";
-import type { AgentHubItem, ChatCitation, ChatMessage, ChatSession } from "@/lib/types";
+import type { AgentHubItem, ChatCitation, ChatMessage, ChatSession, Drawer } from "@/lib/types";
 import { rolePreset } from "@/components/agentHubLogic";
 
 interface ChatPanelProps {
   token?: string;
   agents?: AgentHubItem[];
   loading?: boolean;
+  accessibleDrawers?: Drawer[];
   onGoAssistants?: () => void;
   onOpenDrawer?: (drawerId: string) => void;
 }
@@ -24,7 +25,13 @@ function formatModelLabel(agent: AgentHubItem): string {
   return agent.model?.display_name || agent.model?.model_name || agent.model?.model_id || agent.model_id || "跟随租户默认模型";
 }
 
-export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = false, onGoAssistants, onOpenDrawer }: ChatPanelProps) {
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = false, accessibleDrawers, onGoAssistants, onOpenDrawer }: ChatPanelProps) {
   const [agents, setAgents] = useState<AgentHubItem[]>(agentsProp || []);
   const [loading, setLoading] = useState(loadingProp);
   const [selectedId, setSelectedId] = useState<string | null>(agentsProp?.[0]?.mount_id || null);
@@ -34,10 +41,16 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
   const [draft, setDraft] = useState("");
   const [pendingUserText, setPendingUserText] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastModelLabel, setLastModelLabel] = useState<string | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const [attachments, setAttachments] = useState<File[]>([]);
+  const [uploadDrawerId, setUploadDrawerId] = useState("");
+  const [showPromptLib, setShowPromptLib] = useState(false);
+  const [composerNotice, setComposerNotice] = useState<string | null>(null);
+  const messageListRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (agentsProp) {
@@ -77,6 +90,19 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
     () => agents.find((a) => a.mount_id === selectedId) || null,
     [agents, selectedId],
   );
+
+  const uploadDrawers = useMemo(
+    () => (accessibleDrawers || []).filter((d) => d.status === "active"),
+    [accessibleDrawers],
+  );
+
+  useEffect(() => {
+    setUploadDrawerId((cur) =>
+      cur && uploadDrawers.some((d) => d.id === cur)
+        ? cur
+        : uploadDrawers.find((d) => d.drawer_type === "personal")?.id || uploadDrawers[0]?.id || "",
+    );
+  }, [uploadDrawers]);
 
   const loadSessions = useCallback(async () => {
     if (!token || !selectedId) {
@@ -122,7 +148,9 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
   }, [token, activeSessionId]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const el = messageListRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [messages.length, pendingUserText]);
 
   const handleNewSession = async () => {
@@ -153,31 +181,84 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
     }
   };
 
+  const handlePickFiles = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.target.files || []);
+    if (picked.length > 0) {
+      setAttachments((prev) => {
+        const merged = [...prev];
+        for (const file of picked) {
+          if (merged.length >= 6) break;
+          if (!merged.some((item) => item.name === file.name && item.size === file.size)) merged.push(file);
+        }
+        return merged;
+      });
+      setComposerNotice(null);
+    }
+    event.target.value = "";
+  };
+
+  const removeAttachment = (index: number) => {
+    setAttachments((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
   const handleSend = async (rawText?: string) => {
     const content = (rawText ?? draft).trim();
-    if (!token || !selectedId || !content || sending) return;
+    const pendingFiles = attachments;
+    if (!token || !selectedId || sending || uploading) return;
+    if (!content && pendingFiles.length === 0) return;
+    if (pendingFiles.length > 0 && !uploadDrawerId) {
+      setError("请先选择附件要上传到的目标抽屉，或确认你在该抽屉有上传权限");
+      return;
+    }
     setError(null);
+    setComposerNotice(null);
     setSending(true);
     setDraft("");
-    setPendingUserText(content);
+    const visibleText = content || "请阅读我刚上传的文档并总结重点。";
+    setPendingUserText(visibleText);
+    let uploadedCount = 0;
     try {
+      let promptContent = visibleText;
+      if (pendingFiles.length > 0) {
+        setUploading(true);
+        const targetDrawer = uploadDrawers.find((d) => d.id === uploadDrawerId);
+        const uploadedNames: string[] = [];
+        for (const file of pendingFiles) {
+          await api.uploadAsset(token, uploadDrawerId, file, null, "对话附件上传");
+          uploadedCount += 1;
+          uploadedNames.push(file.name);
+        }
+        setAttachments([]);
+        setUploading(false);
+        promptContent = `${visibleText}\n\n【对话附件】已上传至抽屉「${targetDrawer?.name || "知识库"}」：${uploadedNames.join("、")}。请结合你有权限检索到的资料回答并标注来源。`;
+      }
       let sid = activeSessionId;
       if (!sid) {
-        const created = await api.createChatSession(token, selectedId, content.slice(0, 28));
+        const created = await api.createChatSession(token, selectedId, visibleText.slice(0, 28));
         setSessions((prev) => [created, ...prev]);
         setActiveSessionId(created.id);
         sid = created.id;
       }
-      const res = await api.sendChatMessage(token, sid, content);
+      const res = await api.sendChatMessage(token, sid, promptContent);
       setMessages((prev) => [...prev, res.user_message, res.assistant_message]);
       setSessions((prev) =>
         prev.map((s) => (s.id === sid ? { ...s, title: res.session_title, updated_at: res.assistant_message.created_at } : s)),
       );
       setLastModelLabel(res.model_label);
     } catch (err) {
-      setDraft(content);
-      setError(err instanceof Error ? err.message : "发送消息失败，请稍后重试");
+      if (uploadedCount === 0) {
+        setDraft(content);
+        setAttachments(pendingFiles);
+      }
+      setError(
+        err instanceof Error
+          ? err.message
+          : uploadedCount > 0
+            ? "附件已上传，但发送消息失败，请重试"
+            : "发送消息失败，请稍后重试",
+      );
     } finally {
+      setUploading(false);
       setPendingUserText(null);
       setSending(false);
     }
@@ -218,9 +299,13 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
     );
   }
 
+  const selectedModelLabel = lastModelLabel || (selectedAgent ? formatModelLabel(selectedAgent) : "跟随租户默认模型");
+  const canUpload = Boolean(token && selectedAgent && !sending && !uploading);
+  const sendDisabled = !selectedAgent || !token || sending || uploading || (!draft.trim() && attachments.length === 0);
+
   return (
-    <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
-      <Card className="flex flex-col gap-3 p-4">
+    <div className="grid min-h-[620px] gap-4 lg:h-[calc(100vh-8.5rem)] lg:grid-cols-[250px_minmax(0,1fr)]">
+      <Card className="flex min-h-0 flex-col gap-3 overflow-hidden p-4">
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
             <Bot className="h-4 w-4 text-blue-600" />
@@ -242,7 +327,7 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
             )}
           </EmptyState>
         ) : (
-          <div className="space-y-1.5">
+          <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
             {agents.map((agent) => {
               const preset = rolePreset(agent.persona?.role_preset || "default");
               const active = agent.mount_id === selectedId;
@@ -270,14 +355,14 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
         )}
 
         {selectedAgent && (
-          <div className="border-t border-slate-100 pt-3">
+          <div className="flex min-h-0 flex-1 flex-col border-t border-slate-100 pt-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-500">历史对话</span>
               <Button variant="ghost" size="sm" onClick={() => void handleNewSession()}>
                 <Plus className="h-3.5 w-3.5" /> 新建
               </Button>
             </div>
-            <div className="max-h-56 space-y-1 overflow-y-auto">
+            <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
               {sessions.length === 0 ? (
                 <p className="px-2 py-2 text-xs text-slate-400">发送第一条消息即可自动创建对话。</p>
               ) : (
@@ -320,15 +405,15 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
         </div>
       </Card>
 
-      <Card className="flex min-h-[540px] flex-col p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div>
+      <Card className="flex min-h-0 flex-col overflow-hidden p-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-5">
+          <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
               <MessageSquare className="h-4 w-4 text-blue-600" />
               {selectedAgent ? `已选择【${selectedAgent.name}】` : "站内对话"}
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              仅使用你本人权能与 Web 显式勾选授权的交集；所有问答与引用均写入不可篡改审计账本。
+            <p className="mt-0.5 truncate text-xs text-slate-500">
+              仅使用你本人权能与 Web 显式勾选授权的交集；回答自动附上引用卡片，点击即可溯源。
             </p>
           </div>
           {(lastModelLabel || selectedAgent) && (
@@ -337,50 +422,68 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
         </div>
 
         {error && (
-          <div role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+          <div role="alert" className="mx-4 mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 sm:mx-5">
             {error}
           </div>
         )}
 
-        <div className="my-3 flex-1 space-y-3 overflow-y-auto pr-1">
+        <div ref={messageListRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
           {loadingMsgs ? (
             <div className="space-y-2 py-4">
               <Skeleton className="h-10 w-2/3" />
               <Skeleton className="h-14 w-3/4" />
             </div>
           ) : messages.length === 0 && !pendingUserText ? (
-            <div className="flex h-full flex-col items-center justify-center py-8 text-center">
-              <Sparkles className="h-8 w-8 text-blue-400" />
-              <p className="mt-2 text-sm font-semibold text-slate-800">
-                {selectedAgent ? `向「${selectedAgent.name}」提问` : "请先选择或创建一个助手"}
-              </p>
-              <p className="mt-1 max-w-md text-xs text-slate-500">
-                回答自动附上抽屉文件与 LLM Wiki 引用卡片，点击即可溯源查看。
+            <div className="mx-auto flex min-h-[360px] w-full max-w-2xl flex-col justify-center py-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-500/20">
+                  <Bot className="h-6 w-6" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-widest text-blue-600">Knowledge Copilot</p>
+                  <h3 className="mt-1 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+                    {selectedAgent ? `你好，我是${selectedAgent.name}，今天想一起做些什么？` : "请先选择或创建一个助手"}
+                  </h3>
+                </div>
+              </div>
+              <p className="mt-3 text-sm leading-6 text-slate-500">
+                可以直接提问、上传文档，回答会自动附上抽屉文件与 LLM Wiki 引用卡片，点击即可溯源查看。
               </p>
               {selectedAgent && (
-                <div className="mt-4 flex flex-wrap justify-center gap-2">
-                  {QUICK_PROMPTS.map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      disabled={sending || !token}
-                      onClick={() => void handleSend(q)}
-                      className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:border-blue-300 hover:text-blue-700 disabled:opacity-50"
-                    >
-                      {q}
-                    </button>
-                  ))}
+                <div className="mt-7">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-500" /> 不知道做什么，试试最佳实践案例
+                  </p>
+                  <div className="mt-2.5 space-y-1.5">
+                    {QUICK_PROMPTS.map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        disabled={sending || !token}
+                        onClick={() => void handleSend(q)}
+                        className="group flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm text-slate-700 transition hover:bg-slate-50 hover:text-blue-700 disabled:opacity-50"
+                      >
+                        <Sparkles className="h-4 w-4 shrink-0 text-rose-400" />
+                        <span>{q}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
           ) : (
-            <>
+            <div className="space-y-4">
               {messages.map((m) => (
-                <div key={m.id} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
+                <div key={m.id} className={cn("flex items-start", m.role === "user" ? "justify-end" : "justify-start")}>
+                  {m.role === "assistant" && (
+                    <span className="mr-2 mt-0.5 hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 sm:flex">
+                      <Bot className="h-4 w-4" />
+                    </span>
+                  )}
                   <div
                     className={cn(
-                      "max-w-[82%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed",
-                      m.role === "user" ? "bg-blue-600 text-white" : "border border-slate-200 bg-slate-50 text-slate-800",
+                      "max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed",
+                      m.role === "user" ? "rounded-br-md bg-blue-600 text-white" : "rounded-bl-md border border-slate-200 bg-slate-50 text-slate-800",
                     )}
                   >
                     <p className="whitespace-pre-wrap break-words">{m.content}</p>
@@ -391,20 +494,19 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
               {pendingUserText && (
                 <>
                   <div className="flex justify-end">
-                    <div className="max-w-[82%] rounded-2xl bg-blue-600 px-3.5 py-2.5 text-sm text-white opacity-90">
+                    <div className="max-w-[85%] rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm text-white opacity-90">
                       <p className="whitespace-pre-wrap break-words">{pendingUserText}</p>
                     </div>
                   </div>
                   <div className="flex justify-start">
-                    <div className="inline-flex items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
+                    <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />
-                      正在检索授权资料并生成回复…
+                      {uploading ? "正在上传文档到抽屉…" : "正在检索授权资料并生成回复…"}
                     </div>
                   </div>
                 </>
               )}
-              <div ref={bottomRef} />
-            </>
+            </div>
           )}
         </div>
 
@@ -413,26 +515,160 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
             e.preventDefault();
             void handleSend();
           }}
-          className="flex items-end gap-2 border-t border-slate-100 pt-3"
+          className="border-t border-slate-100 bg-white px-4 pb-4 pt-3 sm:px-5"
         >
-          <textarea
-            rows={2}
-            value={draft}
-            disabled={!selectedAgent || !token || sending}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void handleSend();
-              }
-            }}
-            placeholder={selectedAgent ? `向「${selectedAgent.name}」提问（Enter 发送，Shift+Enter 换行）` : "请先在左侧选择助手"}
-            className="flex-1 resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-400 focus:outline-none disabled:bg-slate-50"
-          />
-          <Button type="submit" disabled={!selectedAgent || !token || sending || !draft.trim()}>
-            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            发送
-          </Button>
+          {composerNotice && (
+            <div className="mb-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{composerNotice}</span>
+            </div>
+          )}
+          <div className="rounded-[24px] border border-slate-200 bg-white p-2.5 shadow-[0_12px_40px_-24px_rgba(15,23,42,0.35)] transition focus-within:border-blue-300 focus-within:ring-4 focus-within:ring-blue-100/50">
+            {attachments.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-1.5 px-1 pt-1">
+                {attachments.map((file, idx) => (
+                  <span
+                    key={`${file.name}-${file.size}-${idx}`}
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 py-1 pl-2.5 pr-1.5 text-xs text-slate-700"
+                  >
+                    <FileText className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                    <span className="max-w-[180px] truncate">{file.name}</span>
+                    <span className="shrink-0 text-[10px] text-slate-400">{formatFileSize(file.size)}</span>
+                    <button
+                      type="button"
+                      aria-label={`移除 ${file.name}`}
+                      disabled={sending}
+                      onClick={() => removeAttachment(idx)}
+                      className="rounded-full p-0.5 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 disabled:opacity-50"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            {attachments.length > 0 && (
+              <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 px-2.5 py-2 text-xs text-slate-500">
+                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                <span className="shrink-0">上传到</span>
+                {uploadDrawers.length > 0 ? (
+                  <select
+                    value={uploadDrawerId}
+                    disabled={sending}
+                    onChange={(e) => setUploadDrawerId(e.target.value)}
+                    className="min-w-0 max-w-[220px] flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 outline-none focus:border-blue-400 disabled:opacity-60"
+                  >
+                    {uploadDrawers.map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-rose-600">暂无可上传的抽屉，请先申请上传权限</span>
+                )}
+                <span className="hidden text-[11px] text-slate-400 sm:inline">发送后自动入库并编译索引</span>
+              </div>
+            )}
+            <textarea
+              rows={2}
+              value={draft}
+              disabled={!selectedAgent || !token || sending}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (composerNotice) setComposerNotice(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              placeholder={selectedAgent ? `向「${selectedAgent.name}」提问，或点击 + 上传文档…` : "请先在左侧选择助手"}
+              className="min-h-[64px] w-full resize-none border-0 bg-transparent px-2 py-1 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:outline-none disabled:cursor-not-allowed"
+            />
+            {showPromptLib && (
+              <div className="mb-2 flex flex-wrap gap-1.5 border-t border-slate-100 px-1 pt-2">
+                {QUICK_PROMPTS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => {
+                      setDraft(q);
+                      setShowPromptLib(false);
+                    }}
+                    className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.json"
+                  className="hidden"
+                  onChange={handlePickFiles}
+                />
+                <button
+                  type="button"
+                  aria-label="上传文档"
+                  title="上传文档"
+                  disabled={!canUpload}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedAgent || !token}
+                  onClick={() => {
+                    setShowPromptLib((v) => !v);
+                    setComposerNotice(null);
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-45"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-500" /> 指令库
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPromptLib(false);
+                    setComposerNotice((cur) => (cur ? null : "定时任务入口已预留：后续将按当前助手保存定时规则、执行频率与配置路径。"));
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700"
+                >
+                  <Clock className="h-3.5 w-3.5 text-sky-500" /> 定时任务
+                </button>
+              </div>
+              <div className="ml-auto flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onGoAssistants}
+                  disabled={!onGoAssistants}
+                  title="前往我的助手查看或切换模型"
+                  className="hidden max-w-[200px] items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600 transition hover:border-blue-300 hover:text-blue-700 disabled:cursor-default sm:inline-flex"
+                >
+                  <Cpu className="h-3.5 w-3.5 shrink-0 text-violet-500" />
+                  <span className="truncate">{selectedAgent ? selectedModelLabel : "选择模型"}</span>
+                </button>
+                <button
+                  type="submit"
+                  aria-label="发送消息"
+                  disabled={sendDisabled}
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-600 text-white shadow-sm shadow-blue-500/25 transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
+                >
+                  {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          </div>
+          <p className="mt-2 px-2 text-[11px] text-slate-400">
+            Enter 发送，Shift + Enter 换行{attachments.length > 0 ? ` · 已添加 ${attachments.length} 个文档` : ""}
+          </p>
         </form>
       </Card>
     </div>
