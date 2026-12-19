@@ -58,13 +58,16 @@
 │       ├── cron-presets.yaml         #   早报 / 晚报 / 超时审批催办 Cron 预设
 │       └── event_bridge.py           #   SSE 实时事件 -> 外部 Agent 触发桥接器
 └── services/
-    └── channel-agent-runtime/        # 【独立开关模块】独立进程运行，默认关闭（ENABLE_CHANNEL_RUNTIME=false）
-        ├── gateway/                  #   三通道网关：飞书与飞书群（多 Bot 凭证池）/ 微信（企微+个人微信适配器）/ 邮箱（SMTP+IMAP）
-        ├── personas/                 #   多角色模板库与自动装配器（人设 Prompt + 专属 Skill 自动安装 + 头像与能力预设）
-        ├── personal_host/            #   员工个人托管 Agent 多租户宿主（按 user_id 隔离记忆/工作区/个人飞书直连）
-        ├── proactive/                #   实时事件人话播报器 + 内置 Cron 定时引擎
-        ├── agent_core/               #   自研多轮 Tool-Calling Loop / 分群分人隔离记忆 / MCP 客户端 / SKILL.md 加载器
-        └── extensions/               #   高阶能力扩展槽位（容器 Shell 沙箱 / 代码脚本 / 浏览器操控 / Skill 自演化）
+    ├── channel-agent-runtime/        # 【独立开关模块】独立进程运行，默认关闭（ENABLE_CHANNEL_RUNTIME=false）
+    │   ├── gateway/                  #   三通道网关：飞书与飞书群（多 Bot 凭证池）/ 微信（企微+个人微信适配器）/ 邮箱（SMTP+IMAP）
+    │   ├── personas/                 #   多角色模板库与自动装配器（人设 Prompt + 专属 Skill 自动安装 + 头像与能力预设）
+    │   ├── personal_host/            #   员工个人托管 Agent 多租户宿主（按 user_id 隔离记忆/工作区/个人飞书直连）
+    │   ├── proactive/                #   实时事件人话播报器 + 内置 Cron 定时引擎
+    │   ├── agent_core/               #   自研多轮 Tool-Calling Loop / 分群分人隔离记忆 / MCP 客户端 / SKILL.md 加载器
+    │   └── extensions/               #   高阶能力扩展槽位（容器 Shell 沙箱 / 代码脚本 / 浏览器操控 / Skill 自演化）
+    └── harness-agent/                # 【独立进程】原生 Harness Engines 与自研引擎的统一挂载桥（宿主需装 codexhost）
+        ├── engine.py                 #   NativeHarnessEngine / SelfLoopEngine / MCP 客户端与工具白名单
+        └── bridge.py                 #   steward_resolve_context 守卫 + probe / ask 命令行
 ```
 
 ### 模块边界与职责分层图
@@ -252,6 +255,12 @@ flowchart TB
 - **自主写代码 / 跑脚本**：按需求自动编写并运行脚本（如汇总抽屉内多份表格生成图表/Excel 并自动回传归档）；
 - **浏览器操控**：在受控无头浏览器中完成网页调研、竞品信息采集、截图取证与受权表单操作；
 - **自动改写与沉淀 Skill**：将团队高频多步工作流总结沉淀为可复用的 `SKILL.md` 草案，并在反复执行中持续迭代优化。
+
+#### 5.2.5 原生 Harness / 自研引擎统一挂载桥 (`services/harness-agent/`)
+- **一个契约两种引擎**：同一套 `StewardMount` 契约下，`ENGINE_KIND=native` 走 `codexhost delegate start --harness <id>` + `thread wait` 复用 codexhost 的 20 个原生 Harness Engines（codex / doubao / qoder-cn / workbuddy-cn / hermes 等）；`ENGINE_KIND=self` 走自带的多轮 Tool-Calling 循环（OpenAI 兼容端点 + 中枢 MCP 工具），不依赖任何外部 CLI；
+- **权限不分叉**：两条路径都在每轮先 `steward_resolve_context`，中枢拒绝即整体拒绝；工具清单只取中枢返回的 `allowed_tools`（自研循环还会对 `tools/list` 结果再过滤一次），模型调用未授权工具直接报错；
+- **零通道耦合**：本桥只负责推理与工具调用，飞书/微信/邮箱收发、Cron、去重与 claim/report 仍由 `services/channel-agent-runtime` 承担；原生引擎以 argv 数组 + `shell=False` 启动，harness ID 白名单校验，stderr 不落日志；
+- **离线可测**：`services/harness-agent/tests` 用假中枢 + 假 CLI + 假模型端点覆盖上下文校验、白名单、轮次熔断、`resolve` 失败即关闭与 `probe`/`ask` 两条端到端路径。
 
 ### 5.3 安全管控前置铁律（五重护栏）
 
