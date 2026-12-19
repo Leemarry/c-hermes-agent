@@ -146,3 +146,25 @@ async def test_model_presets_shape_order_and_no_keys(client):
     data[0]["base_url"] = "https://evil.invalid"
     second = (await client.get(PRESETS, headers=auth_headers(admin))).json()
     assert second[0]["base_url"] == "https://api.deepseek.com/v1"
+
+
+async def test_model_edit_preserves_key_only_at_same_endpoint(client, monkeypatch):
+    from app.api.routes import models_admin
+
+    admin, _ = await login_user(client, "admin", "Admin@123456")
+    headers = auth_headers(admin)
+    original = await _provider(client, admin)
+
+    async def probe(**kwargs):
+        return "ok", "connected"
+
+    monkeypatch.setattr(models_admin, "_probe_openai_endpoint", probe)
+    tested = await client.post(f"/api/v1/admin/models/{original['id']}/test", headers=headers)
+    assert tested.json()["last_test_status"] == "ok"
+    edited = await _provider(client, admin, api_key="", model_id="other")
+    assert edited["api_key_masked"] == original["api_key_masked"]
+    assert edited["last_test_status"] == "untested"
+    assert edited["last_test_message"] == ""
+    assert edited["last_tested_at"] is None
+    moved = await _provider(client, admin, api_key="", base_url="https://other.invalid/v1")
+    assert not moved["api_key_masked"]

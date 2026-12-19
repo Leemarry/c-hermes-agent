@@ -177,7 +177,12 @@ async def create_or_update_model_provider(
 
     if existing:
         existing.display_name = body.model_name
+        if existing.base_url.rstrip("/") != body.base_url.rstrip("/"):
+            existing.api_key_encrypted = ""
         existing.base_url = body.base_url
+        existing.last_test_status = "untested"
+        existing.last_test_message = ""
+        existing.last_tested_at = None
         if body.api_key and "****" not in body.api_key:
             existing.api_key_encrypted = encrypt_secret(body.api_key)
         existing.api_protocol = body.api_protocol
