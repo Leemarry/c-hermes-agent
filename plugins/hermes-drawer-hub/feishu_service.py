@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager; from pathlib import Path; from time 
 from uuid import UUID, uuid4; import httpx, qrcode; from cryptography.fernet import Fernet; from event_bridge import EventBridge
 from gateway.config import PlatformConfig; from plugins.platforms.feishu import adapter as hermes; from qrcode.image.pure import PyPNGImage
 from starlette.applications import Starlette; from starlette.responses import JSONResponse; from starlette.routing import Route
-logger = logging.getLogger(__name__); TOKEN_HASH_RE = re.compile('^[0-9a-f]{64}$'); DEFAULT_HUB_URL = 'http://localhost:8100'
+logger = logging.getLogger(__name__); TOKEN_HASH_RE = re.compile('^[0-9a-f]{64}$'); DEFAULT_HUB_URL = 'http://localhost:8100'; PAIR_RE = re.compile(r'^/bind\s+(\d{6})$')
 _FROM_ENV = object()
 
 class TokenMismatch(Exception):
@@ -51,17 +51,25 @@ class GroupBot(hermes.FeishuAdapter):
             query = query.strip()[:4000]
             if not query:
                 return
+            if is_dm:
+                matched = PAIR_RE.fullmatch(query)
+                if matched:
+                    ok, pair_msg = await asyncio.to_thread(pair_feishu_dm, self.mount, matched.group(1), sender.sender_id.open_id, message.chat_id)
+                    if self.enabled:
+                        await self.send(message.chat_id, pair_msg, reply_to=message.message_id)
+                    return
             result = await asyncio.to_thread(self.bridge.ask_runtime, context, query)
             reply_text = str(result.get('content') or '').strip()
         except PermissionError as exc:
-            logger.warning('feishu message denied platform=%s mount=%s chat=%s err=%s', platform, self.mount, message.chat_id, exc)
+            logger.warning('feishu message denied platform=%s mount=%s chat=%s sender=%s err=%s', platform, self.mount, message.chat_id, sender.sender_id.open_id, exc)
             if self.enabled:
                 hint = (
-                    f'已收到消息，但当前私聊通道尚未完成授权绑定（{exc}）。\n'
-                    f'请在管理后台「通道与日志」中为飞书私聊（chat_id: {message.chat_id}）绑定本人身份与助手，并确认 Web 授权后重试。'
+                    '已收到消息，但此飞书私聊尚未完成认领授权。\n'
+                    '• 如果你是该助手拥有者：打开网页「我的助手 → 飞书机器人」，点「生成 6 位配对码」，再把 /bind 123456 发给我即可直接对话。\n'
+                    '• 如果你是其他员工：请管理员在「管理后台 → 通道与日志」授权后再试，或新建你自己的助手。'
                     if is_dm
-                    else f'已收到消息，但当前群尚未完成授权绑定（{exc}）。\n'
-                    f'请在管理后台「通道与日志」中为该飞书群（chat_id: {message.chat_id}）绑定抽屉与本助手。'
+                    else f'已收到消息，但当前群尚未完成授权绑定（chat_id: {message.chat_id}）。\n'
+                    '请管理员在「管理后台 → 通道与日志」绑定该群与允许公开检索的抽屉白名单（群聊绝不会读取任何人的个人私有抽屉）。'
                 )
                 await self.send(message.chat_id, hint, reply_to=message.message_id)
             return
@@ -133,6 +141,23 @@ def fetch_runtime_token(mount_id: str) -> str | None:
     except (httpx.HTTPError, ValueError):
         pass
     return None
+
+def pair_feishu_dm(mount_id: str, code: str, external_user_id: str, external_chat_id: str) -> tuple[bool, str]:
+    """Consume a 6-digit pairing code through the Hub internal endpoint."""
+    try:
+        with httpx.Client(timeout=10, trust_env=False) as client:
+            resp = client.post(
+                f'{_hub_base()}/api/v1/agents/hub/internal/feishu-pair',
+                headers=_service_headers(),
+                json={'mount_id': mount_id, 'code': code, 'external_user_id': external_user_id, 'external_chat_id': external_chat_id},
+            )
+        data = resp.json() if resp.content else {}
+        if resp.status_code == 200:
+            return (True, f"配对成功！已将当前飞书私聊绑定给「{data.get('user_name') or '本人'}」的助手「{data.get('mount_name') or ''}」（当前可访问 {data.get('drawers_count', 0)} 个授权抽屉）。\n现在直接发消息就可以开始对话了。")
+        detail = data.get('detail') if isinstance(data, dict) else ''
+        return (False, str(detail or f'配对失败（HTTP {resp.status_code}），请在网页重新生成配对码后再试。'))
+    except (httpx.HTTPError, ValueError):
+        return (False, '配对请求暂时无法连接中枢，请稍后再试。')
 
 def resolve_runtime_token(mount_id: str, token_hash: str | None) -> str | None:
     """Resolve the mount's Agent Token; never use a token that belongs to a different mount."""

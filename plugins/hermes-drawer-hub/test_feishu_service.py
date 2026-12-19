@@ -115,8 +115,25 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
             await bot._handle_message_event_data(NS(event=NS(message=dm_msg, sender=sender)))
         bot.send.assert_awaited_once()
         sent_text = bot.send.await_args.args[1]
-        self.assertIn('oc_dm_2', sent_text)
-        self.assertIn('未完成授权绑定', sent_text)
+        self.assertIn('管理后台 → 通道与日志', sent_text)
+        self.assertIn('6 位配对码', sent_text)
+
+    async def test_dm_bind_code_routes_to_pairing_only_in_dm(self):
+        bot = fs.GroupBot({'app_id': 'cli_1', 'app_secret': 'hidden', 'bot_open_id': 'ou_bot', 'mount_id': self.headers['X-Mount-ID']})
+        bot.send = AsyncMock()
+        sender = NS(sender_type='user', sender_id=NS(open_id='ou_owner'))
+        dm_bind = NS(chat_type='p2p', chat_id='oc_dm_p', message_id='om_p1', message_type='text', mentions=[], content=json.dumps({'text': '/bind 123456'}))
+        with patch.object(fs, 'pair_feishu_dm', return_value=(True, '配对成功')) as pair, patch.object(fs.EventBridge, 'ask_runtime') as ask:
+            await bot._handle_message_event_data(NS(event=NS(message=dm_bind, sender=sender)))
+            pair.assert_called_once_with(self.headers['X-Mount-ID'], '123456', 'ou_owner', 'oc_dm_p')
+            ask.assert_not_called()
+            bot.send.assert_awaited_once_with('oc_dm_p', '配对成功', reply_to='om_p1')
+            mention = NS(id=NS(open_id='ou_bot'), key='@_user_1')
+            grp_bind = NS(chat_type='group', chat_id='oc_grp', message_id='om_p2', message_type='text', mentions=[mention], content=json.dumps({'text': '@_user_1 /bind 123456'}))
+            ask.return_value = {'content': 'group ok'}
+            await bot._handle_message_event_data(NS(event=NS(message=grp_bind, sender=sender)))
+            self.assertEqual(pair.call_count, 1)
+            ask.assert_called_once()
 
     async def test_group_bot_without_runtime_token_stays_silent(self):
         bot = fs.GroupBot({'app_id': 'cli_1', 'app_secret': 'hidden', 'bot_open_id': 'ou_bot', 'mount_id': self.headers['X-Mount-ID']}, runtime_token=None)

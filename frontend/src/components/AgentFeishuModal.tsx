@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, QrCode, RefreshCw } from "lucide-react";
-import { Badge, Button, CloseButton, Field, Input, Modal } from "@/components/ui";
+import { Bot, Check, Copy, KeyRound, QrCode, RefreshCw } from "lucide-react";
+import { Badge, Button, CloseButton, Field, Input, Modal, copyToClipboard } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { AgentHubItem, FeishuChat, FeishuCommand, FeishuResult } from "@/lib/types";
 
@@ -23,6 +23,10 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
   const [manual, setManual] = useState(false);
   const [unlink, setUnlink] = useState(false);
   const [filter, setFilter] = useState("");
+  const [pairCode, setPairCode] = useState<{ code: string; command: string; expires_in: number } | null>(null);
+  const [pairBusy, setPairBusy] = useState(false);
+  const [pairError, setPairError] = useState("");
+  const [pairCopied, setPairCopied] = useState(false);
   const generation = useRef(0);
   const autoHandled = useRef(false);
 
@@ -122,6 +126,28 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
   const visibleChats: FeishuChat[] = (result?.chats || []).filter((chat) =>
     `${chat.name} ${chat.chat_id}`.toLowerCase().includes(filter.trim().toLowerCase())
   );
+
+  const generatePairCode = async () => {
+    setPairBusy(true);
+    setPairError("");
+    setPairCopied(false);
+    try {
+      const data = await api.createFeishuPairCode(token, agent.mount_id);
+      setPairCode(data);
+    } catch (err) {
+      setPairError((err as Error).message || "生成配对码失败，请重试");
+    } finally {
+      setPairBusy(false);
+    }
+  };
+
+  const copyPairCmd = async () => {
+    if (!pairCode) return;
+    if (await copyToClipboard(pairCode.command)) {
+      setPairCopied(true);
+      window.setTimeout(() => setPairCopied(false), 1800);
+    }
+  };
 
   return (
     <Modal label="飞书机器人" className="max-h-[90vh] max-w-lg space-y-4 oa r4 bw p-6" onClose={close}>
@@ -290,6 +316,31 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
         </>
       ) : (
         <>
+          <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                  <KeyRound className="h-4 w-4 text-blue-600" /> 飞书私聊认领（6 位配对码）
+                </h4>
+                <p className="mt-0.5 text-[11px] text-slate-600">不用配 OAuth、不用新建 Token：生成配对码后发给机器人一次，就能直接用大模型私聊。</p>
+              </div>
+              <Button size="xs" loading={pairBusy} onClick={() => void generatePairCode()}>
+                {pairCode ? "重新生成" : "生成 6 位配对码"}
+              </Button>
+            </div>
+            {pairError && <p role="alert" className="text-[11px] text-red-600">{pairError}</p>}
+            {pairCode && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2">
+                <div>
+                  <div className="font-mono text-base font-bold tracking-wider text-slate-900">{pairCode.command}</div>
+                  <div className="text-[10px] text-slate-500">请在 5 分钟内在飞书私聊发给「{result.bot_name || agent.name}」，仅生效一次。</div>
+                </div>
+                <Button size="xs" variant="outline" icon={pairCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} onClick={() => void copyPairCmd()}>
+                  {pairCopied ? "已复制" : "复制口令"}
+                </Button>
+              </div>
+            )}
+          </div>
           <div className="f ic jb g2">
             <h4 className="f6 c9">机器人已加入的群</h4>
             <Button
@@ -303,7 +354,7 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
             </Button>
           </div>
           <p className="tx c5">
-            群↔抽屉白名单、唯一主播报者与投递日志请在管理后台「通道与日志」配置；群聊不会读取任何人的个人私有抽屉。
+            其他员工私聊或群聊回复需先在「管理后台 → 通道与日志」配置授权与抽屉白名单；群聊绝不会读取任何人的个人私有抽屉。
           </p>
           {result.chats.length > 0 && (
             <Input

@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession; from app.api.deps import require_web_session; from app.core.config import get_settings
 from app.core.redaction import redact_text; from app.core.security import decrypt_secret, encrypt_secret, generate_agent_token, mask_secret
 from app.db.session import get_db
-from app.models import AgentAssignment, AgentChannelAccount, AgentDelegationGrant, AgentPersona, AgentToken, AiModelProvider, ChannelBinding, Drawer, StewardMount, Tenant, User
+from app.models import AgentAssignment, AgentChannelAccount, AgentDelegationGrant, AgentPersona, AgentToken, AiModelProvider, ChannelBinding, Drawer, ExternalIdentityLink, StewardMount, Tenant, User
 from app.schemas.steward import Contract, EntryModes, FeishuCommand, FeishuResult, Ids, Name, Names, RuntimeType, StewardScope
 from app.services.audit_service import record_audit
 from app.services.permission_service import AGENT_CAPABILITY_SCOPES, AuthPrincipal, resolve_drawer_access
@@ -366,6 +366,110 @@ async def internal_backfill_legacy_token(request: Request, db: DB) -> dict:
     token.token_secret_encrypted = encrypt_secret(raw_token)
     await record_audit(db, action='agent_hub.legacy_token_backfill', target_type='agent_token', target_id=token.id, tenant_id=token.tenant_id, actor_user_id=token.user_id, detail_json={'mount_id': str(mount.id)}, ip_address=request.client.host if request.client else '')
     await db.commit(); return {'updated': True, 'mount_id': str(mount.id)}
+
+@router.post('/{mount_id}/feishu/pair-code')
+async def create_feishu_pair_code(mount_id: uuid.UUID, request: Request, response: Response, db: DB, principal: Web) -> dict:
+    """Create a 5-minute one-time 6-digit code so the mount owner can claim Feishu DM without OAuth."""
+    from app.services.event_service import get_redis_client
+    mount = await _get_mount(db, principal, mount_id, manage=True)
+    if mount.status != 'active':
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该助手已停用，无法生成配对码')
+    token = await db.scalar(select(AgentToken).where(AgentToken.tenant_id == principal.tenant_id, AgentToken.id == mount.service_agent_token_id))
+    if token is None or not token.is_active:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该助手的专用 Token 已失效')
+    if token.user_id != principal.user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='仅该助手拥有者本人可生成私聊配对码；其他员工请创建自己的助手或等待管理员在「管理后台 → 通道与日志」授权')
+    code = f'{secrets.randbelow(1_000_000):06d}'
+    digest = hashlib.sha256(f'{mount.id}:{code}'.encode('utf-8')).hexdigest()
+    redis = get_redis_client()
+    await redis.set(f'feishu_pair:{digest}', json.dumps({'tenant_id': str(principal.tenant_id), 'mount_id': str(mount.id), 'user_id': str(principal.user.id)}), ex=300)
+    await record_audit(db, action='agent_hub.feishu_pair_code_create', target_type='steward_mount', target_id=mount.id, tenant_id=principal.tenant_id, actor_user_id=principal.user.id, detail_json={'expires_in': 300}, ip_address=request.client.host if request.client else '')
+    await db.commit()
+    response.headers['Cache-Control'] = 'no-store'
+    return {'code': code, 'command': f'/bind {code}', 'expires_in': 300}
+
+@router.post('/internal/feishu-pair')
+async def internal_feishu_pair(request: Request, db: DB) -> dict:
+    """Internal-only: consume a 6-digit pairing code and bind the sender's Feishu DM to the owner."""
+    from app.services.event_service import get_redis_client
+    _require_feishu_service(request)
+    raw_body = await request.body()
+    if len(raw_body) > 4096:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail='请求参数不合法')
+    try:
+        body = json.loads(raw_body or b'{}')
+        mount_id = uuid.UUID(str(body.get('mount_id') or ''))
+        code = str(body.get('code') or '').strip()
+        ext_user_id = str(body.get('external_user_id') or '').strip()
+        ext_chat_id = str(body.get('external_chat_id') or '').strip()
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail='配对参数不合法') from None
+    if not code.isdigit() or len(code) != 6 or not ext_user_id or len(ext_user_id) > 255 or any(ch.isspace() for ch in ext_user_id) or not ext_chat_id or len(ext_chat_id) > 255 or any(ch.isspace() for ch in ext_chat_id):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail='配对参数格式不合法')
+    redis = get_redis_client()
+    fail_key = f'feishu_pair_fail:{mount_id}:{ext_user_id}'
+    if int(await redis.get(fail_key) or 0) >= 5:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail='错误尝试次数过多，请 5 分钟后再试')
+    digest = hashlib.sha256(f'{mount_id}:{code}'.encode('utf-8')).hexdigest()
+    raw_state = await redis.getdel(f'feishu_pair:{digest}')
+    if not raw_state:
+        fails = await redis.incr(fail_key)
+        if fails == 1:
+            await redis.expire(fail_key, 300)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='配对码无效或已过期，请在网页「我的助手 → 飞书机器人」重新生成')
+    state = json.loads(raw_state)
+    tenant_id = uuid.UUID(state['tenant_id'])
+    user_id = uuid.UUID(state['user_id'])
+    if str(mount_id) != state.get('mount_id'):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='配对码与当前助手不匹配')
+    mount = await db.scalar(select(StewardMount).where(StewardMount.id == mount_id, StewardMount.tenant_id == tenant_id, StewardMount.deleted_at.is_(None)))
+    user = await db.scalar(select(User).where(User.id == user_id, User.tenant_id == tenant_id, User.status == 'active'))
+    if mount is None or mount.status != 'active' or user is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='助手或账号已停用')
+    if 'dm' not in (mount.entry_modes_json or ['dm', 'group']):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该助手已关闭私聊入口，请先开启私聊后再配对')
+    token = await db.scalar(select(AgentToken).where(AgentToken.id == mount.service_agent_token_id, AgentToken.tenant_id == tenant_id, AgentToken.is_active.is_(True)))
+    if token is None or token.user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='助手凭证校验失败')
+    now = _now()
+    existing_link = await db.scalar(select(ExternalIdentityLink).where(ExternalIdentityLink.tenant_id == tenant_id, ExternalIdentityLink.platform == 'feishu_dm', ExternalIdentityLink.external_user_id == ext_user_id))
+    if existing_link is not None:
+        if existing_link.user_id != user.id:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该飞书账号已绑定其他用户，请先解绑后再试')
+        existing_link.verified_at = now
+        link = existing_link
+    else:
+        link = ExternalIdentityLink(tenant_id=tenant_id, user_id=user.id, platform='feishu_dm', external_user_id=ext_user_id, verified_at=now)
+        db.add(link); await db.flush()
+    assignment = await db.scalar(select(AgentAssignment).where(AgentAssignment.tenant_id == tenant_id, AgentAssignment.mount_id == mount.id, AgentAssignment.user_id == user.id))
+    if assignment is None:
+        db.add(AgentAssignment(tenant_id=tenant_id, mount_id=mount.id, user_id=user.id, role='owner'))
+    active_drawers = (await db.scalars(select(Drawer).where(Drawer.tenant_id == tenant_id, Drawer.status == 'active', Drawer.ai_privacy_mode != 'disabled'))).all()
+    accessible_ids: list[str] = []
+    for drawer in active_drawers:
+        acc = await resolve_drawer_access(db, user, drawer)
+        if acc.has_access and not acc.via_audit_ticket:
+            accessible_ids.append(str(drawer.id))
+    binding = await db.scalar(select(ChannelBinding).where(ChannelBinding.tenant_id == tenant_id, ChannelBinding.platform == 'feishu_dm', ChannelBinding.external_chat_id == ext_chat_id))
+    if binding is not None:
+        if binding.external_identity_link_id != link.id:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该飞书私聊已绑定其他身份，请联系管理员在「管理后台 → 通道与日志」处理')
+        responders = list(binding.responder_mount_ids_json or [])
+        if str(mount.id) not in responders:
+            responders.append(str(mount.id))
+        binding.responder_mount_ids_json = responders
+        binding.bound_drawer_ids_json = list(dict.fromkeys([*(binding.bound_drawer_ids_json or []), *accessible_ids]))
+        binding.enabled = True
+        if binding.primary_broadcaster_mount_id is None:
+            binding.primary_broadcaster_mount_id = mount.id
+    else:
+        owner_mode = 'self_runtime' if mount.runtime_type == 'self_runtime' else 'external_steward'
+        binding = ChannelBinding(tenant_id=tenant_id, platform='feishu_dm', external_chat_id=ext_chat_id, external_identity_link_id=link.id, display_name=f'{user.display_name} 飞书私聊'[:120], bound_drawer_ids_json=accessible_ids, owner_mode=owner_mode, primary_broadcaster_mount_id=mount.id, responder_mount_ids_json=[str(mount.id)], max_agent_hops=2, realtime_broadcast_enabled=False, allow_ingest_files=False, enabled=True)
+        db.add(binding)
+    await redis.delete(fail_key)
+    await record_audit(db, action='agent_hub.feishu_pair_confirm', target_type='steward_mount', target_id=mount.id, tenant_id=tenant_id, actor_user_id=user.id, agent_token_id=token.id, detail_json={'platform': 'feishu_dm', 'external_chat_id': ext_chat_id, 'drawers_count': len(accessible_ids)}, ip_address=request.client.host if request.client else '')
+    await db.commit()
+    return {'status': 'paired', 'user_name': user.display_name, 'mount_name': mount.name, 'drawers_count': len(accessible_ids)}
 
 @router.delete('/{mount_id}', status_code=status.HTTP_204_NO_CONTENT)
 async def delete_agent(mount_id: uuid.UUID, request: Request, db: DB, principal: Web) -> Response:

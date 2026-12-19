@@ -74,7 +74,7 @@ export function IdentityLinkPanel({
             </Button>
           ) : (
             <span role="status" className="tx c5">
-              {loading ? "正在检查飞书私聊…" : oauthEnabled === false ? "飞书私聊待管理员开通" : "暂时无法检查飞书私聊，请刷新"}
+              {loading ? "正在检查飞书私聊…" : oauthEnabled === false ? "未配 OAuth：可到「我的助手 → 飞书机器人」生成 6 位配对码认领私聊" : "暂时无法检查飞书私聊，请刷新"}
             </span>
           )}
         </div>

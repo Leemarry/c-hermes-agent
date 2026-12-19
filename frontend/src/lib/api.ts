@@ -146,6 +146,8 @@ deleteAgentPersona: (t: string, id: string) => del<void>(t, `/stewards/personas/
 listStewardMounts: (t: string) => get<StewardMount[]>(t, "/stewards/mounts"),
 manageFeishu: (t: string, id: string, body: FeishuCommand) =>
 post<FeishuResult>(t, `/stewards/mounts/${enc(id)}/feishu`, body),
+createFeishuPairCode: (t: string, id: string) =>
+post<{ code: string; command: string; expires_in: number }>(t, `/agents/hub/${enc(id)}/feishu/pair-code`),
 createStewardMount: (t: string, body: StewardMountWrite) => post<StewardMount>(t, "/stewards/mounts", body),
 updateStewardMount: (t: string, id: string, body: StewardMountWrite) => put<StewardMount>(t, `/stewards/mounts/${enc(id)}`, body),
 disableStewardMount: (t: string, id: string) => del<void>(t, `/stewards/mounts/${enc(id)}`),
