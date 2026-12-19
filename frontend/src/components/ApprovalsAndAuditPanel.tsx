@@ -194,10 +194,10 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], o
                   maxLength={1200}
                   value={promptDraft}
                   onChange={(e) => setPromptDraft(e.target.value)}
-                  placeholder="留空则使用默认规则。示例：重点看是否能补充客户案例、制度规范或品牌可用素材；随手拍/测试图/与业务无关内容给 1-2 星并建议驳回。"
+                  placeholder="留空则继承「管理后台 → 模型池 → AI 提示词模板中心」中的全局模板；仅当本抽屉有特殊标准时才填写。"
                 />
                 <div className="f fw ic jb g2">
-                  <span className="t1 c5">{activePromptDrawer.review_prompt ? "当前：已使用自定义提示词" : "当前：使用系统默认规则"} · 飞书点「AI 要点」会立即按新规则重评</span>
+                  <span className="t1 c5">{activePromptDrawer.review_prompt ? "当前：本抽屉自定义规则" : "当前：继承全局模板 / 默认规则"} · 飞书点「AI 要点」会立即按新规则重评</span>
                   <div className="f g2">
                     <Button variant="outline" size="xs" disabled={busy === `prompt-${activePromptDrawer.id}` || !activePromptDrawer.review_prompt} onClick={() => void saveReviewPrompt("")}>恢复默认</Button>
                     <Button variant="primary" size="xs" loading={busy === `prompt-${activePromptDrawer.id}`} onClick={() => void saveReviewPrompt(promptDraft)}>保存提示词</Button>
@@ -230,7 +230,7 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], o
                         {ra ? (
                           <div className="m1 v1 t1 c6">
                             {ra.content_brief && <p>内容：{ra.content_brief}</p>}
-                            <p>理由：{ra.reason}{ra.matched_refs?.length ? `（参考现有库：${ra.matched_refs.join("、")}）` : ""} · <span className="c4">{ra.criteria_source === "custom" ? "自定义规则" : "默认规则"}</span></p>
+                            <p>理由：{ra.reason}{ra.matched_refs?.length ? `（参考现有库：${ra.matched_refs.join("、")}）` : ""} · <span className="c4">{ra.criteria_source === "drawer" ? "本抽屉自定义规则" : ra.criteria_source === "tenant" ? "全局自定义模板" : "系统默认规则"}</span></p>
                           </div>
                         ) : (
                           a.ai_summary && <p className="m1 tr t1 c6">内容摘要：{a.ai_summary}</p>

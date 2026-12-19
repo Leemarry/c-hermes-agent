@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from app.services import approval_reply_service as ars
 from app.services import governance_service as gs
 from app.services import pipeline_service as ps
+from app.services import prompt_registry_service as prs
 from app.services import review_assessment_service as ras
 from app.services import signed_link_service as sls
 from app.services.permission_service import AuthPrincipal, ResolvedCapabilities
@@ -270,7 +271,7 @@ def test_assess_submission_custom_prompt_cache_invalidation_and_fallback():
         patch.object(ras, 'call_text_llm', side_effect=fake_llm),
     ):
         r1 = asyncio.run(ras.assess_submission_value(db, drawer=drawer, asset=asset, version=version, extracted_text='人像图片', collection_name='图库'))
-        assert r1['criteria_source'] == 'custom' and r1['stars'] == 1 and r1['kb_match_level'] == 'irrelevant'
+        assert r1['criteria_source'] == 'drawer' and r1['stars'] == 1 and r1['kb_match_level'] == 'irrelevant'
         assert '只收录与客户签约相关的材料' in prompts_seen[0]
         assert '华东客户签约手册' in prompts_seen[0]
         # Same prompt & version -> hits cache
@@ -337,3 +338,43 @@ def test_build_approval_card_payload_and_reviewer_narrow_update():
         res = asyncio.run(drawers_route.update_drawer(drawer.id, DrawerUpdate(review_prompt='  优先收录客户签约资料  '), principal=principal, db=db))
     assert res is fake_out
     assert drawer.wiki_schema_json == {'keep_me': True, 'review_prompt': '优先收录客户签约资料'}
+
+
+def test_prompt_registry_three_tier_precedence_and_tenant_update():
+    tid = uuid.uuid4()
+    tenant = types.SimpleNamespace(id=tid, settings_json={'other': 1})
+    drawer = types.SimpleNamespace(tenant_id=tid, wiki_schema_json={})
+
+    class _TenantDB:
+        async def execute(self, stmt):
+            return _FakeResult(row=tenant)
+
+        async def flush(self):
+            pass
+
+    tdb = _TenantDB()
+    # 1) Default fallback
+    txt, src, _ = asyncio.run(prs.resolve_prompt(tdb, 'review_assessment', drawer=drawer))
+    assert src == 'default' and '不要描写人物外貌' in txt
+    # 2) Tenant-level override via unified updater
+    item = asyncio.run(prs.update_tenant_prompt(tdb, tid, 'review_assessment', '全局审核规范：仅收录业务资料。'))
+    assert item['source'] == 'tenant' and tenant.settings_json['other'] == 1
+    txt2, src2, _ = asyncio.run(prs.resolve_prompt(tdb, 'review_assessment', drawer=drawer))
+    assert src2 == 'tenant' and txt2 == '全局审核规范：仅收录业务资料。'
+    # 3) Drawer-level override beats tenant template
+    drawer.wiki_schema_json = {'review_prompt': '本抽屉专属规则：只收合同。'}
+    txt3, src3, _ = asyncio.run(prs.resolve_prompt(tdb, 'review_assessment', drawer=drawer))
+    assert src3 == 'drawer' and txt3 == '本抽屉专属规则：只收合同。'
+    # 4) Constraint wrapping stays enforced in code for JSON prompts
+    cls_txt, cls_src, _ = asyncio.run(prs.resolve_prompt(tdb, 'asset_classify', drawer=drawer, include_constraint=True))
+    assert cls_src == 'default' and 'matched_collection_name' in cls_txt
+    # 5) Resetting tenant prompt clears key cleanly while preserving unrelated settings
+    reset_item = asyncio.run(prs.update_tenant_prompt(tdb, tid, 'review_assessment', '   '))
+    assert reset_item['source'] == 'default' and 'prompt_templates' not in tenant.settings_json
+    assert tenant.settings_json == {'other': 1}
+    # 6) Unknown key fails fast
+    with pytest.raises(KeyError):
+        asyncio.run(prs.resolve_prompt(tdb, 'nonexistent_key'))
+    # 7) image_vision default explicitly avoids verbose appearance descriptions
+    vis_spec = prs.get_prompt_spec('image_vision')
+    assert '不要冗长描写人物外貌' in vis_spec.default_text

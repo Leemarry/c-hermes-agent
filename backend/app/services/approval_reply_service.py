@@ -275,7 +275,10 @@ async def try_handle_approval_reply(
     )
     await db.commit()
     refs = assessment.get('matched_refs') or []
-    rule_label = '管理员自定义规则' if assessment.get('criteria_source') == 'custom' else '默认规则'
+    rule_label = {
+        'drawer': '本抽屉自定义规则',
+        'tenant': '全局自定义模板',
+    }.get(str(assessment.get('criteria_source') or ''), '系统默认规则')
     lines = [
         f'【入库价值评估 #{code}】《{asset.title}》',
         f"内容：{assessment.get('content_brief') or '暂无'}",

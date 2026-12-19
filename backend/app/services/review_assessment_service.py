@@ -15,13 +15,9 @@ from app.models.asset import AssetNode, AssetVersion
 from app.models.drawer import Drawer
 from app.models.wiki_and_ai import WikiPage
 from app.services.ai_client import call_text_llm
+from app.services.prompt_registry_service import get_prompt_spec, resolve_prompt
 
-DEFAULT_REVIEW_PROMPT = (
-    '判断这份资料是否值得进入本抽屉公共知识库或资产库：\n'
-    '1. 是否与本抽屉定位、现有 Wiki 知识页或已入库资产匹配，是填补空白、补充更新，还是重复/无关；\n'
-    '2. 若是图片或附件，只评估其业务用途（如制度配图、品牌素材、客户凭证、方案图示），不要描写人物外貌或衣着细节；\n'
-    '3. 测试图、随手拍、与主题无关的素材、重复提交或含敏感/外链风险的内容，应给低星并建议驳回。'
-)
+DEFAULT_REVIEW_PROMPT = get_prompt_spec('review_assessment').default_text
 
 MATCH_LABELS: dict[str, str] = {
     'high': '高度匹配',
@@ -264,7 +260,7 @@ async def assess_submission_value(
     force: bool = False,
 ) -> dict[str, Any]:
     """Evaluate a pending submission against the drawer's real KB/assets and dynamic review prompt."""
-    prompt_text, is_custom, criteria_hash = effective_review_prompt(drawer)
+    prompt_text, criteria_source, criteria_hash = await resolve_prompt(db, 'review_assessment', drawer=drawer)
     version_num = int(version.version_num) if version is not None else int(asset.current_version_num)
     meta = dict(asset.extracted_metadata_json or {})
     cached = meta.get('review_assessment')
@@ -326,7 +322,7 @@ async def assess_submission_value(
 
     result = {
         **parsed,
-        'criteria_source': 'custom' if is_custom else 'default',
+        'criteria_source': criteria_source,
         'criteria_hash': criteria_hash,
         'source': source,
         'assessed_version': version_num,

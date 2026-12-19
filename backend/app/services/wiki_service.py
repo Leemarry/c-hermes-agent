@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession; from app.models.asset import As
 from app.models.drawer import Drawer; from app.models.org import User
 from app.models.wiki_and_ai import DocumentChunk, WikiCitation, WikiPage, WikiRevision
 from app.services.ai_client import call_embedding, call_text_llm; from app.services.audit_service import record_audit
+from app.services.prompt_registry_service import resolve_prompt
 
 def _compute_diff(old_md: str, new_md: str) -> str:
     return '\n'.join(difflib.unified_diff(old_md.splitlines(), new_md.splitlines(), fromfile='prev.md', tofile='curr.md', lineterm=''))[:16000]
@@ -62,7 +63,9 @@ async def compile_wiki_for_asset(db: AsyncSession, *, drawer: Drawer, collection
     existing_page = (await db.execute(select(WikiPage).where(WikiPage.drawer_id == drawer.id, WikiPage.slug == slug))).scalar_one_or_none()
     existing_md = existing_page.content_md if existing_page else f'# {page_title}\n\n本页由抽屉知识引擎自动增量维护。\n'
     snippet = extracted_text[:2500].strip() or f'媒体/二进制文件 `{asset.title}` ({asset.mime_type})'; tags_str = ', '.join(asset.tags_json or [])
-    compiled_md = await call_text_llm(db, ai_privacy_mode=drawer.ai_privacy_mode, system_prompt='你是企业级 LLM Wiki 知识编译官。请将新摄入的原始资料增量融合进已有 Markdown 知识页：1) 保留既有有效结构并合并更新过时或冲突条目；2) 用清晰条目和表格沉淀核心事实、客户/产品/图片线索；3) 在引用处附上溯源标记 `[[asset:' + str(asset.id) + '@v' + str(version.version_num) + ']]`；4) 仅输出最终完整的 Markdown 正文。', user_prompt=f'【抽屉】{drawer.name}\n【知识页标题】{page_title}\n\n【当前已有内容】\n{existing_md[:3500]}\n\n【新上传资料】文件名: {asset.title} (v{version.version_num}), 上传人: {uploader_name}, 标签: {tags_str}\n提取内容:\n{snippet}')
+    wiki_base_prompt, _, _ = await resolve_prompt(db, 'wiki_compile', drawer=drawer)
+    wiki_system_prompt = wiki_base_prompt + '\n输出约束：在引用处附上溯源标记 `[[asset:' + str(asset.id) + '@v' + str(version.version_num) + ']]`；仅输出最终完整的 Markdown 正文。'
+    compiled_md = await call_text_llm(db, ai_privacy_mode=drawer.ai_privacy_mode, system_prompt=wiki_system_prompt, user_prompt=f'【抽屉】{drawer.name}\n【知识页标题】{page_title}\n\n【当前已有内容】\n{existing_md[:3500]}\n\n【新上传资料】文件名: {asset.title} (v{version.version_num}), 上传人: {uploader_name}, 标签: {tags_str}\n提取内容:\n{snippet}')
     if not compiled_md:
         now_str = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
         entry = f'\n### {asset.title} (v{version.version_num})\n- **上传人**：{uploader_name} | **更新时间**：{now_str} | **最源头 ID**：`{str(asset.origin_id)[:8]}`\n- **引用锚点**：`[[asset:{asset.id}@v{version.version_num}]]`\n' + (f'- **标签**：{tags_str}\n' if tags_str else '') + f"- **内容摘要**：\n\n> {snippet[:500].replace(chr(10), ' ')}\n"

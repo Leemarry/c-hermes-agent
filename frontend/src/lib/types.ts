@@ -75,8 +75,13 @@ wiki_page_id: string | null; asset_id: string | null; origin_id: string | null; 
 export interface ReviewAssessment {
 content_brief: string; kb_match_level: "high" | "medium" | "low" | "duplicate" | "irrelevant"; kb_match_label: string;
 matched_refs: string[]; recommendation: "approve" | "review" | "reject"; recommendation_label: string;
-stars: number; stars_text: string; reason: string; criteria_source?: "custom" | "default"; source?: "llm" | "rule_fallback";
+stars: number; stars_text: string; reason: string; criteria_source?: "drawer" | "tenant" | "default"; source?: "llm" | "rule_fallback";
 assessed_version?: number; assessed_at?: string;
+}
+export interface PromptTemplateItem {
+key: string; title: string; where_used: string; description: string;
+supports_drawer_override: boolean; default_text: string; custom_text: string;
+effective_text: string; source: "tenant" | "default";
 }
 export interface PendingGovernanceData {
 pending_assets: Array<{ id: string; drawer_id: string; drawer_name: string; governance_mode: string; title: string; publish_status: string; creator_name: string; can_skip_stage1?: boolean; ai_summary?: string; review_assessment?: ReviewAssessment | null; created_at: string }>;

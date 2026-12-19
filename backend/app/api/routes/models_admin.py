@@ -5,6 +5,7 @@ from app.core.redaction import redact_text, strip_sensitive_keys; from app.core.
 from app.db.session import get_db; from app.models.wiki_and_ai import AiModelProvider
 from app.schemas import AiModelProviderOut, AiModelProviderUpsert; from app.services.audit_service import record_audit
 from app.services.model_presets import get_model_presets; from app.services.permission_service import AuthPrincipal
+from app.services.prompt_registry_service import MAX_PROMPT_LEN, list_tenant_prompts, update_tenant_prompt
 router = APIRouter(prefix='/admin/models', tags=['AI Model Providers'])
 
 def _normalize_provider_key(raw_provider: str) -> str:
@@ -33,6 +34,25 @@ async def _probe_openai_endpoint(*, base_url: str, api_key: str, model_id: str, 
             body_text = redact_text(resp.text[:240]); return ('failed', f'HTTP {resp.status_code}: {body_text}')
     except Exception as exc:
         return ('failed', f'连接异常: {redact_text(str(exc)[:240])}')
+
+@router.get('/prompts')
+async def get_prompt_templates(principal: AuthPrincipal=Depends(require_super_admin), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+    return await list_tenant_prompts(db, principal.tenant_id)
+
+@router.put('/prompts/{prompt_key}')
+async def save_prompt_template(prompt_key: str, payload: dict=Body(...), principal: AuthPrincipal=Depends(require_super_admin), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+    raw_text = str(payload.get('text') or '')
+    if len(raw_text) > MAX_PROMPT_LEN:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'提示词长度不能超过 {MAX_PROMPT_LEN} 字')
+    try:
+        item = await update_tenant_prompt(db, principal.tenant_id, prompt_key, raw_text)
+    except KeyError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='提示词模板不存在')
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    await record_audit(db, action='admin.prompt_template_update', target_type='prompt_template', actor_user_id=principal.user.id, detail_json={'key': prompt_key, 'source': item['source'], 'length': len(item['custom_text'])}, ip_address=principal.ip_address)
+    await db.commit()
+    return item
 
 @router.get('/presets')
 async def list_model_presets(_: AuthPrincipal=Depends(require_super_admin), __: AuthPrincipal=Depends(require_web_session)):

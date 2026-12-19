@@ -23,6 +23,7 @@ from app.models.wiki_and_ai import DocumentChunk, WikiCitation
 from app.services.ai_client import call_embedding, call_text_llm, call_vision_vlm; from app.services.audit_service import record_audit
 from app.services.event_service import get_redis_client, publish_event, resolve_drawer_approver_ids, resolve_related_recipients
 from app.services.permission_service import resolve_collection_access; from app.services.storage_service import read_object_bytes
+from app.services.prompt_registry_service import resolve_prompt
 from app.services.review_assessment_service import assess_submission_value, build_approval_card_payload
 from app.services.wiki_service import compile_wiki_for_asset; INGEST_QUEUE_KEY = 'drawer:ingest_queue'
 VALID_KINDS = {'general', 'gallery', 'customer', 'worklog'}
@@ -172,7 +173,8 @@ async def _auto_classify_and_tag_asset(db: AsyncSession, *, drawer: Drawer, uplo
     need_tags = not bool(asset.tags_json); ai_obj: dict | None = None
     if (need_collection or need_tags) and drawer.ai_privacy_mode != 'disabled':
         existing_desc = ', '.join((f'{c.name}({c.collection_kind})' for c in collections)) or '暂无子分类'
-        raw_cls = await call_text_llm(db, ai_privacy_mode=drawer.ai_privacy_mode, system_prompt='你是企业抽屉资产自动分类与打标助手。请根据文件名、MIME类型、OCR/正文摘要和已有子分类列表：\n1) 若现有子分类贴切，在 matched_collection_name 填入已有分类的准确名称；\n2) 若都不太匹配（例如报销发票、合同法务、产品方案、资质证照等），将 matched_collection_name 设为 null，并在 new_collection_name 给出简洁中文新分类名（2-8个字）与 new_collection_kind（general|gallery|customer|worklog）；\n3) tags 返回 3 到 6 个中文关键词标签。\n严格仅返回 JSON：{"matched_collection_name": "...", "new_collection_name": null, "new_collection_kind": "general", "tags": ["标签1", "标签2"], "reason": "一句话理由"}', user_prompt=f'抽屉: {drawer.name}\n已有子分类: {existing_desc}\n文件名: {asset.title}\nMIME: {asset.mime_type}\n内容摘要:\n{extracted_text[:1200]}', max_tokens=280)
+        cls_prompt, _, _ = await resolve_prompt(db, 'asset_classify', drawer=drawer, include_constraint=True)
+        raw_cls = await call_text_llm(db, ai_privacy_mode=drawer.ai_privacy_mode, system_prompt=cls_prompt, user_prompt=f'抽屉: {drawer.name}\n已有子分类: {existing_desc}\n文件名: {asset.title}\nMIME: {asset.mime_type}\n内容摘要:\n{extracted_text[:1200]}', max_tokens=280)
         if raw_cls:
             ai_obj = _parse_classification_json(raw_cls)
     chosen_col = explicit_col; cls_mode = 'manual'; cls_reason = f'上传时已手动指定分类【{explicit_col.name}】' if explicit_col else ''
@@ -263,7 +265,8 @@ async def process_asset_ingest(db: AsyncSession, *, asset_id: uuid.UUID, version
             parts.append(f'文件名: {asset.title}'); extracted_text = '\n'.join(parts)
         else:
             vision_stats: dict = {}
-            vlm_raw = await call_vision_vlm(db, ai_privacy_mode=drawer.ai_privacy_mode, image_bytes=raw_bytes, mime_type=asset.mime_type, prompt='请分析这张图片并严格返回 JSON（不要额外解释）：{"description": "详细描述画面主体、人物/物品、背景、风格、配色和用途", "ocr_text": "逐字提取图中所有可见文字、数字、招牌、表格或截图正文，无文字则为空字符串", "tags": ["3到8个中文关键词标签"]}', compression_stats_out=vision_stats)
+            vision_prompt, _, _ = await resolve_prompt(db, 'image_vision', drawer=drawer, include_constraint=True)
+            vlm_raw = await call_vision_vlm(db, ai_privacy_mode=drawer.ai_privacy_mode, image_bytes=raw_bytes, mime_type=asset.mime_type, prompt=vision_prompt, compression_stats_out=vision_stats)
             if vision_stats:
                 meta['vision_compression'] = vision_stats
             if vlm_raw:

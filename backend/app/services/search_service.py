@@ -2,6 +2,7 @@ import json, re, uuid; from dataclasses import dataclass; from sqlalchemy import
 from sqlalchemy.ext.asyncio import AsyncSession; from app.models.asset import AssetNode, AssetShare, AssetVersion, Collection, OriginRecord
 from app.models.drawer import Drawer; from app.models.org import User; from app.models.wiki_and_ai import DocumentChunk, WikiPage
 from app.services.ai_client import call_embedding, call_text_llm
+from app.services.prompt_registry_service import resolve_prompt
 from app.services.permission_service import resolve_asset_access, resolve_collection_access, resolve_drawer_access
 
 @dataclass
@@ -23,7 +24,8 @@ async def _expand_query_terms_with_llm(db: AsyncSession, *, query: str, ai_priva
     base_terms = _tokenize_query(query)
     if ai_privacy_mode == 'disabled':
         return base_terms
-    raw = await call_text_llm(db, ai_privacy_mode=ai_privacy_mode, system_prompt='你是企业知识检索查询扩展助手。根据用户搜索词，输出 5 到 8 个最相关的中文/英文同义词、近义表达、行业别名或核心词根（用于文档、客户档案、图库画面与 OCR 检索）。严格仅输出 JSON 数组，例如：["词1", "词2"]。', user_prompt=f'用户查询：{query}', max_tokens=220)
+    expand_prompt, _, _ = await resolve_prompt(db, 'search_expand', include_constraint=True)
+    raw = await call_text_llm(db, ai_privacy_mode=ai_privacy_mode, system_prompt=expand_prompt, user_prompt=f'用户查询：{query}', max_tokens=220)
     if not raw:
         return base_terms
     fenced = re.search('```(?:json)?\\s*(\\[.*?\\])\\s*```', raw.strip(), re.DOTALL); candidate = fenced.group(1) if fenced else raw.strip()
