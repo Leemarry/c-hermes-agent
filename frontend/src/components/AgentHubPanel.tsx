@@ -7,8 +7,8 @@ import { AgentsConsole } from "@/components/AgentsConsole";
 import { AgentFeishuModal, type AgentFeishuMode } from "@/components/AgentFeishuModal";
 import { AgentWizardModal } from "@/components/AgentWizardModal";
 import {
-  CHANNEL_STATUS_LABEL, CHANNEL_STATUS_TONE, SCENARIO_CARDS, buildAgentModelUpdate, buildMcpSnippet,
-  buildScenarioGrantUpdates, canManageDelegation, channelOptions, drawerIdsFromGrants, enabledGrantScopes,
+  SCENARIO_CARDS, buildAgentModelUpdate, buildMcpSnippet,
+  buildScenarioGrantUpdates, canManageDelegation, channelOptions, channelStatusSummary, drawerIdsFromGrants, enabledGrantScopes,
   feishuChannelDisplay, findFeishuChannel, modelFormFromAgent, modelSourceLabel, rolePreset, scenarioEnabled,
   scenarioPartial, scenarioScopes, selectedScenariosFromGrants,
   type ModelFormState,
@@ -848,6 +848,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                   <div className="mt-2 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
                     {boundChannels.map((channel) => {
                       const isFeishu = channel.platform === "feishu" || channel.platform === "feishu_group" || channel.platform === "feishu_bot";
+                      const status = channelStatusSummary(channel.status);
                       return (
                         <div key={channel.id} className="flex items-center justify-between gap-3 px-3.5 py-3">
                           <div className="flex min-w-0 items-center gap-2.5">
@@ -870,9 +871,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                             </div>
                           </div>
                           <div className="flex shrink-0 items-center gap-2">
-                            <Badge tone={CHANNEL_STATUS_TONE[channel.status] || "gray"}>
-                              {CHANNEL_STATUS_LABEL[channel.status] || channel.status}
-                            </Badge>
+                            <Badge tone={status.tone}>{status.label}</Badge>
                             {isFeishu && (
                               <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "menu" })}>
                                 管理

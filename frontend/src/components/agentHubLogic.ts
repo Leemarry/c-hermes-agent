@@ -646,6 +646,10 @@ export function findFeishuChannel(agent: AgentHubItem | null | undefined) {
   );
 }
 
+export function channelStatusSummary(status: string): { label: string; tone: string } {
+  return { label: CHANNEL_STATUS_LABEL[status] || status, tone: CHANNEL_STATUS_TONE[status] || "gray" };
+}
+
 export function feishuChannelDisplay(
   agent: AgentHubItem | null | undefined,
   capabilities: SystemCapabilities | null | undefined
