@@ -32,8 +32,7 @@ body {
   .ui-input { width: 100%; border-radius: 0.625rem; border: 1px solid #dbe3ee; padding: 0.5rem 0.75rem; font-size: 0.875rem; line-height: 1.4; color: #0f172a; background: rgba(255, 255, 255, 0.92); }
   .ui-input-sm { padding: 0.375rem 0.625rem; font-size: 0.75rem; }
   .ui-label { display: block; font-size: 0.75rem; font-weight: 600; color: #475569; letter-spacing: 0.01em; }
-  .ui-shell-aside { background: radial-gradient(420px 260px at 0% 0%, rgba(37, 99, 235, 0.22), transparent 70%), linear-gradient(180deg, #0b1220 0%, #0f172a 52%, #111c33 100%); }
-  .ui-page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; border-radius: 0.875rem; border: 1px solid rgba(226, 232, 240, 0.9); background: linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.92)); padding: 0.75rem 1rem; box-shadow: var(--shadow-card); }
+    .ui-page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; border-radius: 0.875rem; border: 1px solid rgba(226, 232, 240, 0.9); background: linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.92)); padding: 0.75rem 1rem; box-shadow: var(--shadow-card); }
   .ui-page-icon { display: inline-flex; height: 2.25rem; width: 2.25rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 0.75rem; color: #fff; background: linear-gradient(135deg, #2563eb, #4f46e5); box-shadow: 0 8px 18px -10px rgba(37, 99, 235, 0.7); }
   .ui-tabs { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; border-radius: 0.875rem; border: 1px solid rgba(226, 232, 240, 0.9); background: rgba(241, 245, 249, 0.9); padding: 0.25rem; }
   .ui-tab { border-radius: 0.625rem; padding: 0.45rem 0.8rem; font-size: 0.75rem; font-weight: 600; color: #475569; transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease; }
@@ -77,8 +76,6 @@ input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:foc
 *::-webkit-scrollbar { width: 8px; height: 8px; }
 *::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
 *::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
-.ui-scroll-dark { scrollbar-color: #334155 transparent; }
-.ui-scroll-dark::-webkit-scrollbar-thumb { background: #334155; }
 
 /* Motion */
 @keyframes ui-fade-in { from { opacity: 0; } to { opacity: 1; } }

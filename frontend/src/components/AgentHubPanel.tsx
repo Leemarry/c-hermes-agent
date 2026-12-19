@@ -310,7 +310,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
             <span className="ui-page-icon h-8 w-8 rounded-xl"><Bot className="h-4 w-4" /></span>
             <div className="min-w-0">
               <h2 className="text-base font-bold tracking-tight text-slate-900">我的助手</h2>
-              <p className="truncate text-[11px] text-slate-500">
+              <p className="text-[11px] leading-4 text-slate-500">
                 管理公司助手或你自己的 Hermes / Muse（MCP）；模型与通道已收敛为左右下拉配置，所有权限需在网页显式确认后才生效。
               </p>
             </div>

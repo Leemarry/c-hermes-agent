@@ -48,6 +48,7 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
   const [attachments, setAttachments] = useState<File[]>([]);
   const [uploadDrawerId, setUploadDrawerId] = useState("");
   const [showPromptLib, setShowPromptLib] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
   const [composerNotice, setComposerNotice] = useState<string | null>(null);
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -304,8 +305,9 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
   const sendDisabled = !selectedAgent || !token || sending || uploading || (!draft.trim() && attachments.length === 0);
 
   return (
-    <div className="grid min-h-[620px] gap-3 lg:h-[calc(100vh-2rem)] lg:grid-cols-[250px_minmax(0,1fr)] xl:h-[calc(100vh-2.5rem)]">
-      <Card className="flex min-h-0 flex-col gap-3 overflow-hidden p-4">
+    <div className="flex min-h-[620px] gap-3 lg:h-[calc(100vh-2rem)] xl:h-[calc(100vh-2.5rem)]">
+      <Card className={cn("flex min-h-0 shrink-0 flex-col overflow-hidden transition-all duration-200", panelOpen ? "w-[250px] p-3 opacity-100" : "pointer-events-none w-0 border-0 p-0 opacity-0")}>
+        <div className="flex min-h-0 w-[250px] flex-1 flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
             <Bot className="h-4 w-4 text-blue-600" />
@@ -403,18 +405,20 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
             多角色同房间协作将在二期开放；当前支持一对一受权限管控的站内单聊。
           </p>
         </div>
+        </div>
       </Card>
 
-      <Card className="flex min-h-0 flex-col overflow-hidden p-0">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-5">
-          <div className="min-w-0">
-            <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <MessageSquare className="h-4 w-4 text-blue-600" />
-              {selectedAgent ? `已选择【${selectedAgent.name}】` : "站内对话"}
-            </h2>
-            <p className="mt-0.5 truncate text-xs text-slate-500">
-              仅使用你本人权能与 Web 显式勾选授权的交集；回答自动附上引用卡片，点击即可溯源。
-            </p>
+      <Card className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2.5 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <button type="button" onClick={() => setPanelOpen((v) => !v)} aria-expanded={panelOpen} title={panelOpen ? "收起助手与会话" : "展开助手与会话"}
+              className={cn("ui-press inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition", panelOpen ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900")}>
+              <MessageSquare className="h-3.5 w-3.5" /> 聊天
+            </button>
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-slate-900">{selectedAgent ? `已选择【${selectedAgent.name}】` : "站内对话"}</h2>
+              <p className="mt-0.5 text-[11px] leading-4 text-slate-500">仅使用你本人权能与 Web 显式勾选授权的交集；回答自动附上引用卡片，点击即可溯源。</p>
+            </div>
           </div>
           {(lastModelLabel || selectedAgent) && (
             <Badge tone="blue">{lastModelLabel || (selectedAgent ? formatModelLabel(selectedAgent) : "")}</Badge>

@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
 import {
-Bell, Bot, Building2, Check, ClipboardCheck, Cpu, Eye, EyeOff, FolderLock, HardDrive, Lock, LogOut, MessageSquare, Plug, Plus, RefreshCw,
+Bell, Bot, Building2, Check, ClipboardCheck, Cpu, Eye, EyeOff, FolderLock, HardDrive, Lock, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Plug, Plus, RefreshCw,
 Search, Shield, User as UserIcon, Users,
 } from "lucide-react";
 import { AgentHubPanel } from "@/components/AgentHubPanel";
@@ -34,16 +34,6 @@ return (
 <div className="f ic g2 tm c3"><Spinner /> {label}</div>
 <Skeleton className="h-1.5 w-44 bg-white/10" />
 </div>
-);
-}
-const sideItemCls = (active: boolean, blue = false) =>
-cn(
-"group relative f wf ic g2 r2 p3 y2 tl ta d1 active:scale-[0.98]",
-active ? (blue ? "bg-blue-600 cw ss shadow-blue-900/40" : "bg-slate-800 fm cw") : "c3 hover:bg-slate-900 htw"
-);
-function Indicator({ active, light = false }: { active: boolean; light?: boolean }) {
-return (
-<span className={cn("absolute left-0 top-1/2 hx w-0.5 -translate-y-1/2 rounded-r-full ta d2", light ? "bg-white/80" : "bg-blue-400", active ? "opacity-100" : "opacity-0 group-hover:opacity-50")} />
 );
 }
 function UserCheckList({ users, selfId, selected, onChange, tone = "blue" }: { users: User[]; selfId: string; selected: string[]; onChange: (ids: string[]) => void; tone?: "blue" | "indigo" }) {
@@ -122,8 +112,13 @@ const [creatingPublic, setCreatingPublic] = useState(false);
 const [sseStatus, setSseStatus] = useState<"idle" | "connected" | "reconnecting">("idle");
 const [eventTick, setEventTick] = useState(0);
 const [inboxOpen, setInboxOpen] = useState(false);
+const [railExpanded, setRailExpanded] = useState(false);
 const [notifSummary, setNotifSummary] = useState<NotificationSummary>({ unread_count: 0, pending_approvals_count: 0, items: [] });
 const refreshRef = useRef<(activeToken?: string) => Promise<void>>(async () => {});
+const toggleRail = () => setRailExpanded((v) => { const next = !v; window.localStorage.setItem("dh_rail_expanded", next ? "1" : "0"); return next; });
+useEffect(() => {
+if (window.localStorage.getItem("dh_rail_expanded") === "1") setRailExpanded(true);
+}, []);
 useEffect(() => {
 const saved = window.localStorage.getItem("dh_jwt");
 if (saved) setToken(saved);
@@ -459,159 +454,143 @@ const adminTabs: Array<{ key: AdminTab; label: string }> = [
 { key: "channels", label: "通道与日志" },
 { key: "audit", label: "审计与血缘" },
 ];
-const drawerBtn = (d: Drawer, Icon: IconType, iconCls: string) => {
+const statusText = sseStatus === "connected" ? "实时事件流已连接（秒级推送）" : sseStatus === "reconnecting" ? "实时通道重连中…" : "实时推送未连接";
+const statusShort = sseStatus === "connected" ? "实时推送已连接" : sseStatus === "reconnecting" ? "实时通道重连中…" : "实时推送未连接";
+const statusDot = sseStatus === "connected" ? "bg-emerald-500" : sseStatus === "reconnecting" ? "bg-amber-500 animate-pulse" : "bg-slate-300";
+const unread = notifSummary.unread_count;
+const pendingCount = notifSummary.pending_approvals_count;
+const openInbox = () => { setInboxOpen((v) => !v); void loadNotifSummary(); };
+const drawerBtn = (d: Drawer, Icon: IconType, tone: string) => {
 const active = section === "workbench" && workbenchTab === "drawer" && selectedDrawerId === d.id;
 return (
-<button key={d.id} type="button" onClick={() => { setSelectedDrawerId(d.id); setWorkbenchTab("drawer"); setSection("workbench"); }} className={sideItemCls(active)}>
-<Indicator active={active} />
-<Icon className={cn("hx wx s0 tt d2 group-hover:scale-110", iconCls)} />
-<span className="truncate">{d.name}</span>
+<button key={d.id} type="button" onClick={() => { setSelectedDrawerId(d.id); setWorkbenchTab("drawer"); setSection("workbench"); }}
+className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition", active ? "bg-slate-100 font-semibold text-slate-900" : "text-slate-500 hover:bg-slate-50 hover:text-slate-800")}>
+<Icon className={cn("h-3.5 w-3.5 shrink-0", tone)} /><span className="truncate">{d.name}</span>
 </button>
 );
 };
 const quota = user.master_quota;
 const usedPct = quota && quota.quota_limit_bytes > 0 ? Math.min(100, Math.round(((quota.used_bytes + quota.allocated_to_children_bytes) / quota.quota_limit_bytes) * 100)) : 0;
+const railIcon = "ui-press relative flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-60";
+const drawerGroups = [
+{ title: "我的私有抽屉", items: personalDrawers, Icon: FolderLock, tone: "text-amber-500" },
+{ title: "协同办公抽屉", items: collabDrawers, Icon: Users, tone: "text-emerald-500", empty: "可从 10G 中划出 1G 建协同", action: { label: "划空间建", title: "从个人空间划出配额新建协同抽屉", onClick: () => setShowCreateCollab(true), cls: "bg-blue-50 text-blue-600 hover:bg-blue-100" } },
+{ title: "公司公共大抽屉", items: publicDrawers, Icon: Building2, tone: "text-blue-500", action: user.global_role === "super_admin" ? { label: "建项目库", title: "以总监管权限新建公司级或部门级公共项目库", onClick: () => setShowCreatePublic(true), cls: "bg-indigo-50 text-indigo-600 hover:bg-indigo-100" } : undefined },
+];
+const shellStyle = { "--sidebar-w": railExpanded ? "232px" : "64px" } as React.CSSProperties;
+const unreadBadge = unread > 0 ? <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold leading-none text-white tabular-nums">{unread}</span> : null;
 return (
-<div className="f min-h-screen flex-col lg:h-screen lg:flex-row lg:overflow-hidden">
+<div className="flex h-screen flex-col overflow-hidden bg-[var(--bg-canvas)] lg:flex-row" style={shellStyle}>
 {refreshing && <div className="ui-top-progress" aria-hidden="true" />}
-<aside className="ui-shell-aside f wf s0 flex-col border-b border-slate-800/70 text-slate-100 lg:h-screen lg:w-72 lg:border-b-0 lg:border-r">
-<div className="border-b border-slate-800/80 p-4">
-<div className="f ic jb">
-<span className="f ic g2 f7 tracking-tight cw">
-<span className="f h-7 w-7 ic jc r2 bg-gradient-to-br from-blue-500 to-indigo-500 shadow-lg shadow-blue-950/40"><HardDrive className="hx wx" /></span>
-Drawer Wiki Hub
-</span>
-<span className="rd bg-blue-600/20 p2 y1 t1 fm text-blue-300">{roleLabel(user.global_role)}</span>
-</div>
-<div className="m2 f ic jb g1 tx c4">
-<span className="f ic gap-1.5 tr pr-2">
-<span title={sseStatus === "connected" ? "实时事件流已连接（秒级推送）" : sseStatus === "reconnecting" ? "实时通道重连中…" : "离线"}
-className={cn("h-1.5 w-1.5 s0 rf", sseStatus === "connected" ? "bg-emerald-400 animate-pulse" : sseStatus === "reconnecting" ? "bg-amber-400" : "bg-slate-600")} />
-<span className="tr">{user.display_name} (@{user.username})</span>
-</span>
-<div className="f s0 ic gap-0.5">
-<button type="button" onClick={() => { setInboxOpen((v) => !v); void loadNotifSummary(); }} title="实时消息中心" aria-label="实时消息中心"
-className="ui-press relative r1 p-1 c4 tc hover:bg-slate-800 htw">
-<Bell className="h3 w3" />
-{notifSummary.unread_count > 0 && (
-<span className="absolute -right-1 -top-1 rf bg-red-500 px-1 text-[9px] f7 leading-3 cw tabular-nums">{notifSummary.unread_count}</span>
+<aside className={cn("relative z-30 flex shrink-0 flex-col border-b border-slate-200/80 bg-white/95 text-slate-700 shadow-[1px_0_0_rgba(15,23,42,0.03)] backdrop-blur transition-[width] duration-200 lg:h-screen lg:border-b-0 lg:border-r", railExpanded ? "w-full lg:w-[232px]" : "w-full lg:w-16")}>
+<div className={cn("flex h-14 shrink-0 items-center border-b border-slate-100", railExpanded ? "justify-between gap-2 px-3" : "justify-center gap-2 px-2")}>
+{railExpanded ? (
+<>
+<div className="flex min-w-0 items-center gap-2"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25"><HardDrive className="h-4 w-4" /></span><span className="truncate text-sm font-bold tracking-tight text-slate-900">Drawer Wiki Hub</span></div>
+<button type="button" onClick={toggleRail} title="折叠侧边栏" aria-label="折叠侧边栏" className="ui-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><PanelLeftClose className="h-4 w-4" /></button>
+</>
+) : (
+<>
+<button type="button" onClick={toggleRail} title="展开侧边栏" aria-label="展开侧边栏" className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25"><PanelLeftOpen className="h-4 w-4" /></button>
+<span className="text-sm font-bold text-slate-900 lg:hidden">Drawer Wiki Hub</span>
+</>
 )}
-</button>
-<button type="button" onClick={() => void refreshAll()} disabled={refreshing} title="刷新全部数据" aria-label="刷新全部数据"
-className="ui-press r1 p-1 c4 tc hover:bg-slate-800 htw disabled:opacity-60">
-<RefreshCw className={cn("h3 w3", refreshing && "animate-spin")} />
-</button>
-<button type="button" onClick={handleLogout} className="ui-press f ic g1 r1 p1 y1 tc hover:bg-slate-800 htw">
-<LogOut className="h3 w3" /> 切换账号
-</button>
 </div>
+<div className={cn("flex min-h-0 flex-1 flex-col", railExpanded ? "gap-3 p-3" : "items-center gap-2 px-2 py-3")}>
+{railExpanded ? (
+<div className="rounded-2xl border border-slate-100 bg-slate-50/80 p-2.5">
+<div className="flex items-center gap-2">
+<span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">{user.display_name.slice(0, 1)}</span>
+<div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold text-slate-900">{user.display_name}</p><p className="truncate text-[10px] text-slate-500">@{user.username} · {roleLabel(user.global_role)}</p></div>
 </div>
 {quota && (
-<div className="mt-3 r3 s9 p-3 tx">
-<div className="f jb c3"><span>个人主配额池</span><span>{formatBytes(quota.quota_limit_bytes)}</span></div>
-<div className="m1 t1 c4">私有已用 {formatBytes(quota.used_bytes)} · 已划拨协同 {formatBytes(quota.allocated_to_children_bytes)}</div>
-<div className="m2 h-1.5 oh rf bg-slate-800" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={usedPct} aria-label="个人主配额池已使用比例">
-<div className={cn("h-full rf ta duration-500", usedPct >= 90 ? "bg-red-400" : usedPct >= 70 ? "bg-amber-400" : "bg-emerald-400")} style={{ width: `${usedPct}%` }} />
-</div>
-<div className="mt-1.5 f ic jb">
-<span className="f6 text-emerald-400">剩余可支配：{formatBytes(quota.available_bytes)}</span>
-<span className="t0 c5">{usedPct}%</span>
-</div>
+<div className="mt-2.5">
+<div className="flex items-center justify-between text-[10px] text-slate-500"><span>个人主配额池 {formatBytes(quota.quota_limit_bytes)}</span><span>{usedPct}%</span></div>
+<div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={usedPct} aria-label="个人主配额池已使用比例"><div className={cn("h-full rounded-full transition-all duration-500", usedPct >= 90 ? "bg-red-500" : usedPct >= 70 ? "bg-amber-500" : "bg-emerald-500")} style={{ width: `${usedPct}%` }} /></div>
+<div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400"><span>私有 {formatBytes(quota.used_bytes)} · 协同 {formatBytes(quota.allocated_to_children_bytes)}</span><span className="font-medium text-emerald-600">余 {formatBytes(quota.available_bytes)}</span></div>
 </div>
 )}
 </div>
-<div className="v1 border-b border-slate-800 p-3 tm">
+) : (
+<button type="button" onClick={toggleRail} title={`${user.display_name} (@{user.username}) · ${roleLabel(user.global_role)}（点击展开侧边栏）`} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">{user.display_name.slice(0, 1)}</button>
+)}
+<nav className={cn("flex w-full flex-col gap-1", !railExpanded && "items-center")} aria-label="主导航">
 {navItems.map(({ key, label, icon: Icon }) => {
 const active = section === key;
 return (
-<button key={key} type="button" onClick={() => setSection(key)} aria-current={active ? "page" : undefined} className={sideItemCls(active, true)}>
-<Indicator active={active} light />
-<Icon className="hx wx tt d2 group-hover:scale-110" />
-<span className="f1 tr">{label}</span>
-{key === "approvals" && notifSummary.pending_approvals_count > 0 && (
-<span className="rf bg-red-500 p1 y1 t0 f7 leading-none cw tabular-nums">{notifSummary.pending_approvals_count}</span>
-)}
+<button key={key} type="button" onClick={() => setSection(key)} aria-current={active ? "page" : undefined} title={railExpanded ? undefined : label}
+className={cn("ui-press relative flex items-center rounded-xl text-sm transition-colors", railExpanded ? "h-9 w-full gap-2.5 px-3" : "h-10 w-10 justify-center", active ? "bg-blue-50 font-semibold text-blue-700" : "text-slate-500 hover:bg-slate-100/80 hover:text-slate-900")}>
+<Icon className="h-4 w-4 shrink-0" />{railExpanded && <span className="flex-1 truncate text-left">{label}</span>}
+{key === "approvals" && pendingCount > 0 && <span className={railExpanded ? "rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums" : "absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold leading-none text-white"}>{pendingCount}</span>}
 </button>
 );
 })}
+</nav>
+{railExpanded && section === "workbench" && (
+<div className="min-h-0 flex-1 space-y-3 overflow-y-auto border-t border-slate-100 pt-3">
+{drawerGroups.map(({ title, items, Icon, tone, empty, action }) => (
+<div key={title}>
+<div className="flex items-center justify-between px-2 pb-1"><p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{title}</p>{action && <button type="button" onClick={action.onClick} title={action.title} className={cn("ui-press inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold", action.cls)}><Plus className="h-3 w-3" />{action.label}</button>}</div>
+<div className="space-y-0.5">{items.length === 0 && empty ? <p className="px-2 py-1.5 text-[10px] text-slate-400">{empty}</p> : items.map((d) => drawerBtn(d, Icon, tone))}</div>
 </div>
-{section === "workbench" && (
-<div className="ui-scroll-dark f1 space-y-4 oa p-3 tm">
-<div>
-<div className="p2 t1 f6 up tw c5">我的私有抽屉</div>
-<div className="m1 v1">{personalDrawers.map((d) => drawerBtn(d, FolderLock, "text-amber-400"))}</div>
-</div>
-<div>
-<div className="f ic jb p2">
-<span className="t1 f6 up tw c5">协同办公抽屉</span>
-<button type="button" onClick={() => setShowCreateCollab(true)} title="从个人空间划出配额新建协同抽屉"
-className="ui-press f ic gap-0.5 rd bg-blue-600 p1 y1 t1 cw transition hover:bg-blue-500">
-<Plus className="hy wy" /> 划空间建
-</button>
-</div>
-<div className="m1 v1">
-{collabDrawers.length === 0 ? <div className="p3 pv tx c5">可从 10G 中划出 1G 建协同</div> : collabDrawers.map((d) => drawerBtn(d, Users, "text-emerald-400"))}
-</div>
-</div>
-<div>
-<div className="f ic jb p2">
-<span className="t1 f6 up tw c5">公司公共大抽屉</span>
-{user.global_role === "super_admin" && (
-<button type="button" onClick={() => setShowCreatePublic(true)} title="以总监管权限新建公司级或部门级公共项目库"
-className="ui-press f ic gap-0.5 rd bg-indigo-600 p1 y1 t1 cw transition hover:bg-indigo-500">
-<Plus className="hy wy" /> 建项目库
-</button>
-)}
-</div>
-<div className="m1 v1">{publicDrawers.map((d) => drawerBtn(d, Building2, "text-blue-400"))}</div>
-</div>
-{discoverableDrawers.length > 0 && (
-<div>
-<div className="p2 t1 f6 up tw c5">可申请加入的抽屉</div>
-<div className="m1 v1">
-{discoverableDrawers.map((d) => (
-<button key={d.id} type="button" onClick={() => setApplyTarget(d)}
-className="group f wf ic jb g2 r2 b border-slate-800 p3 y2 tl tx c3 ta d1 hover:border-slate-700 hover:bg-slate-900 active:scale-[0.99]">
-<span className="f ic g5 tr">
-<Lock className="h3 w3 s0 text-amber-400 tt d2 group-hover:scale-110" />{d.name}
-</span>
-<span className="s0 text-blue-400 tt d2 group-hover:translate-x-0.5">申请</span>
-</button>
 ))}
-</div>
-</div>
+{discoverableDrawers.length > 0 && (
+<div><p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">可申请加入的抽屉</p><div className="space-y-0.5">
+{discoverableDrawers.map((d) => (
+<button key={d.id} type="button" onClick={() => setApplyTarget(d)} className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-100 px-2 py-1.5 text-left text-xs text-slate-600 transition hover:border-slate-200 hover:bg-slate-50"><span className="flex min-w-0 items-center gap-1.5"><Lock className="h-3.5 w-3.5 shrink-0 text-amber-500" /><span className="truncate">{d.name}</span></span><span className="shrink-0 text-[10px] font-medium text-blue-600">申请</span></button>
+))}
+</div></div>
 )}
 </div>
 )}
-</aside>
-<main ref={mainRef} className="min-w-0 f1 oa p-3 lg:p-4 xl:p-5">
-{inboxOpen && (
-<div className="ui-slide-up fixed right-4 top-4 z-50 w-[min(92vw,380px)] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl">
-<div className="f ic jb border-b b1 pb-2.5">
-<span className="tm f7 c9">与我相关的实时通知</span>
-<div className="f ic g2">
-{notifSummary.unread_count > 0 && (
-<button type="button" onClick={() => void handleMarkAllRead()} className="f ic g1 tx cb hover:underline">
-<Check className="h3 w3" /> 全部已读
+</div>
+<div className={cn("shrink-0 border-t border-slate-100", railExpanded ? "space-y-2 p-3" : "flex flex-col items-center gap-1.5 px-2 py-3")}>
+{railExpanded ? (
+<>
+<button type="button" onClick={openInbox} className="flex w-full items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-2.5 py-2 text-left transition hover:bg-slate-100">
+<span className={cn("h-2 w-2 shrink-0 rounded-full", statusDot)} /><span className="min-w-0 flex-1"><span className="block text-[11px] font-semibold text-slate-700">{statusShort}</span><span className="block text-[10px] text-slate-400">实时消息中心 · 点击查看通知</span></span>
+<span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-500"><Bell className="h-4 w-4" />{unreadBadge}</span>
 </button>
+<div className="flex items-center gap-1">
+<button type="button" onClick={() => void refreshAll()} disabled={refreshing} title="刷新全部数据" aria-label="刷新全部数据" className="ui-press flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200/80 text-[11px] font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-800 disabled:opacity-60"><RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />刷新</button>
+<button type="button" onClick={handleLogout} className="ui-press flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200/80 text-[11px] font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-800"><LogOut className="h-3.5 w-3.5" />切换账号</button>
+</div>
+</>
+) : (
+<>
+<button type="button" onClick={openInbox} title={`实时通知 · ${statusText}`} aria-label={`实时通知 · ${statusText}`} className={railIcon}><Bell className="h-4 w-4" />{unreadBadge}<span className={cn("absolute bottom-1.5 right-1.5 h-1.5 w-1.5 rounded-full ring-2 ring-white", statusDot)} /></button>
+<button type="button" onClick={() => void refreshAll()} disabled={refreshing} title="刷新全部数据" aria-label="刷新全部数据" className={railIcon}><RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} /></button>
+<button type="button" onClick={handleLogout} title="切换账号" aria-label="切换账号" className={railIcon}><LogOut className="h-4 w-4" /></button>
+</>
 )}
+</div>
+</aside>
+{inboxOpen && (
+<div className="ui-slide-up fixed left-[calc(var(--sidebar-w)+12px)] top-3 z-50 w-[min(360px,calc(100vw-5.5rem))] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl">
+<div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
+<div className="min-w-0">
+<p className="text-sm font-bold text-slate-900">实时消息中心</p>
+<p className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500"><span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", statusDot)} />{statusText}</p>
+</div>
+<div className="flex shrink-0 items-center gap-2">
+{unread > 0 && <button type="button" onClick={() => void handleMarkAllRead()} className="flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline"><Check className="h-3.5 w-3.5" />全部已读</button>}
 <CloseButton onClick={() => setInboxOpen(false)} />
 </div>
 </div>
-<div className="m2 max-h-80 dv ds1 oa">
+<div className="mt-2 max-h-80 divide-y divide-slate-100 overflow-auto">
 {notifSummary.items.length === 0 ? (
-<div className="py-8 tcc tx c4">暂无实时推送记录</div>
+<div className="py-8 text-center text-xs text-slate-400">暂无实时推送记录</div>
 ) : (
 notifSummary.items.map((item) => (
 <button key={item.id} type="button" onClick={() => void handleOpenNotificationItem(item)}
-className={cn("f wf is gap-2.5 p2 py-2.5 tl tx tc hb0", !item.is_read && "bg-blue-50/50")}>
-<span className={cn("mt-1.5 h-2 w-2 s0 rf", item.is_read ? "bg-transparent" : "bg-blue-600")} />
-<div className="min-w-0 f1">
-<div className="f ic jb g2">
+className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left text-xs text-slate-700 transition hover:bg-slate-50", !item.is_read && "bg-blue-50/50")}>
+<span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", item.is_read ? "bg-transparent" : "bg-blue-600")} />
+<div className="min-w-0 flex-1">
+<div className="flex items-center justify-between gap-2">
 <Badge tone={item.payload_json?.urgency === "high" ? "amber" : "blue"}>{eventTypeLabel(item.event_type)}</Badge>
-<span className="t0 c4">{new Date(item.created_at).toLocaleTimeString()}</span>
+<span className="text-[10px] text-slate-400">{new Date(item.created_at).toLocaleTimeString()}</span>
 </div>
-<p className="m1 lr c8">{item.payload_json?.summary || eventTypeLabel(item.event_type)}</p>
+<p className="mt-1 break-words leading-relaxed text-slate-700">{item.payload_json?.summary || eventTypeLabel(item.event_type)}</p>
 </div>
 </button>
 ))
@@ -619,6 +598,7 @@ className={cn("f wf is gap-2.5 p2 py-2.5 tl tx tc hb0", !item.is_read && "bg-blu
 </div>
 </div>
 )}
+<main ref={mainRef} className="min-w-0 flex-1 overflow-auto p-3 lg:p-4 xl:p-5">
 <div key={section} className="ui-enter">
 {section === "workbench" && (
 <div className="space-y-4">
