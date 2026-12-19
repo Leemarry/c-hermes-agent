@@ -144,7 +144,7 @@ const res = await api.runDigest(token);
 toast.success(`已触发主动简报推送：${res.summary.slice(0, 110)}`);
 await loadAll(selectedTokenId);
 });
-const apiHost = typeof window !== "undefined" ? `${window.location.protocol}//${window.location.hostname}:8100` : "http://localhost:8100";
+const apiHost = typeof window !== "undefined" ? window.location.origin : "";
 const mcpSnippet = JSON.stringify(
 {
 mcpServers: {
