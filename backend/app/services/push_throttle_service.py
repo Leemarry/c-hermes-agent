@@ -146,13 +146,15 @@ async def decide_and_enqueue_push(
     return 'buffered'
 
 
-async def _post_feishu_push(*, mount_id: uuid.UUID, chat_id: str, text: str) -> tuple[bool, str]:
+async def _post_feishu_push(*, mount_id: uuid.UUID, chat_id: str, text: str, approval_card: dict[str, Any] | None = None) -> tuple[bool, str]:
     settings = get_settings()
     if len(settings.hermes_feishu_key or '') < 32 or not settings.hermes_feishu_url:
         return (False, 'feishu_service_unconfigured')
     url = settings.hermes_feishu_url.rstrip('/') + '/internal/push'
     headers = {'Authorization': f'Bearer {settings.hermes_feishu_key}'}
-    body = {'mount_id': str(mount_id), 'chat_id': chat_id, 'text': redact_text(text)[:3200]}
+    body: dict[str, Any] = {'mount_id': str(mount_id), 'chat_id': chat_id, 'text': redact_text(text)[:3200]}
+    if approval_card:
+        body['approval_card'] = approval_card
     try:
         async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:
             resp = await client.post(url, headers=headers, json=body)
@@ -255,7 +257,12 @@ async def deliver_feishu_dm_items(
         return ('suppressed', 'acl_filtered')
 
     text = format_digest_text(allowed_items, heading='抽屉动态摘要' if coalesced else '抽屉提醒')
-    ok, detail = await _post_feishu_push(mount_id=mount.id, chat_id=binding.external_chat_id, text=text)
+    approval_card = None
+    if len(allowed_items) == 1 and isinstance(allowed_items[0].get('context'), dict):
+        maybe_card = allowed_items[0]['context'].get('approval_card')
+        if isinstance(maybe_card, dict) and maybe_card.get('short_code'):
+            approval_card = maybe_card
+    ok, detail = await _post_feishu_push(mount_id=mount.id, chat_id=binding.external_chat_id, text=text, approval_card=approval_card)
     action = 'push.coalesced' if coalesced else 'push.delivered'
     await record_audit(
         db,

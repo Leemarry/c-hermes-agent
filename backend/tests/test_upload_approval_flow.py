@@ -12,8 +12,16 @@ from fastapi import HTTPException
 
 from app.services import approval_reply_service as ars
 from app.services import governance_service as gs
+from app.services import pipeline_service as ps
 from app.services import signed_link_service as sls
 from app.services.permission_service import AuthPrincipal, ResolvedCapabilities
+
+
+def test_clean_review_summary_strips_html_and_markdown():
+    raw = '<a href="https://example.com"><img src="x" /></a> [![badge](https://img.io/b.svg)](https://ok) # 标题\n这是核心内容说明。'
+    cleaned = ps.clean_review_summary(raw, max_len=60)
+    assert '<a' not in cleaned and 'href=' not in cleaned and '![' not in cleaned
+    assert '标题 这是核心内容说明。' == cleaned
 
 
 def test_signed_asset_link_roundtrip_expiry_and_tamper():
@@ -37,6 +45,9 @@ def test_parse_approval_command_strict():
     assert ars.parse_approval_command('1') == ('1', None, '')
     assert ars.parse_approval_command('1 a1b2c3') == ('1', 'a1b2c3', '')
     assert ars.parse_approval_command('1 #a1b2c3') == ('1', 'a1b2c3', '')
+    assert ars.parse_approval_command('1 fe4fd2 通过') == ('1', 'fe4fd2', '')
+    assert ars.parse_approval_command('fe4fd2') == ('3', 'fe4fd2', '')
+    assert ars.parse_approval_command('#fe4fd2') == ('3', 'fe4fd2', '')
     assert ars.parse_approval_command('2 a1b2c3 图片模糊') == ('2', 'a1b2c3', '图片模糊')
     assert ars.parse_approval_command('2 图片模糊') == ('2', None, '图片模糊')
     assert ars.parse_approval_command('3') == ('3', None, '')
@@ -212,7 +223,9 @@ def test_sub_admin_stage1_approve_moves_to_stage2_and_group_reply_ignored():
     out = asyncio.run(ars.try_handle_approval_reply(db, prompt='1', mode='group_mode', principal=AuthPrincipal(user=subadmin), steward_access=fake_access))
     assert out is None
 
-    # DM without governance:approve_content scope must NOT execute approvals
+    # DM without governance:approve_content scope must return clear Chinese hint (NOT None/LLM fallback)
     no_scope = types.SimpleNamespace(scopes={'kb:search': {drawer.id}}, grant_ids={})
-    out2 = asyncio.run(ars.try_handle_approval_reply(db, prompt='1', mode='dm_mode', principal=AuthPrincipal(user=subadmin), steward_access=no_scope))
-    assert out2 is None
+    out2 = asyncio.run(ars.try_handle_approval_reply(db, prompt='1 fe4fd2', mode='dm_mode', principal=AuthPrincipal(user=subadmin), steward_access=no_scope))
+    assert out2 is not None
+    assert out2['status'] == 'denied_consent'
+    assert '尚未开放' in out2['content']

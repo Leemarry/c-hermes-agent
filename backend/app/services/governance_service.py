@@ -254,15 +254,32 @@ async def decide_asset_locked(
         stage2_targets = [uid for uid in set(final_reviewers) if uid != principal.user.id]
         if stage2_targets:
             short_code = approval_short_code(asset.id)
-            ai_sum = str(meta.get('vision_description') or meta.get('text_summary') or '').strip()[:140]
-            sum_line = f'\n内容摘要：{ai_sum}' if ai_sum else ''
+            tags = [str(t) for t in (asset.tags_json or []) if str(t).strip()][:4]
+            card_summary = (
+                f'图片素材（{meta.get("dimensions") or asset.mime_type}），已通过初审等待终审。'
+                if asset.mime_type.startswith('image/')
+                else f'已由「{principal.user.display_name}」初审通过，等待终审。'
+            )
             await publish_event(
                 db,
                 event_type='governance.candidate_pending',
-                summary=f'【待终审 #{short_code}】{drawer.name}：《{asset.title}》已由「{principal.user.display_name}」初审通过，等待终审。{sum_line}\n回复：1 {short_code} 通过｜2 {short_code} 理由 驳回｜3 {short_code} 详情缩略图｜4 {short_code} 全文摘要',
+                summary=f'【待终审 #{short_code}】{drawer.name}：《{asset.title}》v{asset.current_version_num}\n{card_summary}\n快捷回复：1 {short_code} 通过｜2 {short_code} 理由 驳回｜3 {short_code} 看缩略图短链｜4 {short_code} AI要点',
                 recipient_user_ids=stage2_targets,
                 drawer_id=drawer.id,
-                context={'asset_id': str(asset.id), 'short_code': short_code, 'stage': 'stage2'},
+                context={
+                    'asset_id': str(asset.id),
+                    'short_code': short_code,
+                    'stage': 'stage2',
+                    'approval_card': {
+                        'stage_label': '待终审',
+                        'short_code': short_code,
+                        'drawer_name': drawer.name,
+                        'title': f'《{asset.title}》v{asset.current_version_num}',
+                        'uploader_name': f'初审：{principal.user.display_name}',
+                        'tags': tags,
+                        'summary': card_summary,
+                    },
+                },
                 urgency='high',
             )
     elif peer_approvers:

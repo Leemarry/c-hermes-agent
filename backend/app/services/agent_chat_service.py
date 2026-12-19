@@ -1,5 +1,6 @@
 """Shared bounded tool-calling agent brain for Web chat and mounted channel runtimes."""
-from __future__ import annotations; import json, uuid; from datetime import datetime, timezone; from typing import Any
+from __future__ import annotations; import json, logging, uuid; from datetime import datetime, timezone; from typing import Any
+logger = logging.getLogger(__name__)
 from sqlalchemy import select; from sqlalchemy.ext.asyncio import AsyncSession; from app.core.redaction import redact_text
 from app.models.drawer import Drawer; from app.models.org import User; from app.models.steward import AgentPersona, StewardMount
 from app.models.wiki_and_ai import AgentDelegationGrant, WikiPage; from app.services.permission_service import delegation_drawers
@@ -286,6 +287,7 @@ async def run_agent_turn(db: AsyncSession, *, user: User, mount: StewardMount, p
             break
     except RuntimeUpstreamTimeout:
         return {'content': '该助手绑定的模型响应超时，请稍后重试或检查模型服务状态。', 'citations': citations[:8], 'tool_calls': tool_trace, 'grant_ids': grant_ids, 'model_label': model.display_name or model.model_id, 'status': 'timeout'}
-    except Exception:
+    except Exception as exc:
+        logger.warning('agent turn model error mount=%s err=%s', mount.id, type(exc).__name__)
         return {'content': '调用该助手绑定的模型失败，请检查模型地址、密钥或网络连通性。', 'citations': citations[:8], 'tool_calls': tool_trace, 'grant_ids': grant_ids, 'model_label': model.display_name or model.model_id, 'status': 'model_error'}
     return {'content': '助手未能生成有效回复，请尝试换一种问法。', 'citations': citations[:8], 'tool_calls': tool_trace, 'grant_ids': grant_ids, 'model_label': model.display_name or model.model_id, 'status': 'empty'}

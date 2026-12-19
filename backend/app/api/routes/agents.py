@@ -50,6 +50,18 @@ async def update_token_delegations(token_id: uuid.UUID, body: DelegationUpdateBa
         else:
             db.add(AgentDelegationGrant(agent_token_id=tok.id, user_id=principal.user.id, scope_key=item.scope_key, constraint_json=item.constraint_json, require_passphrase=item.require_passphrase, confirmed_in_web_at=now, is_enabled=item.is_enabled, revoked_at=None if item.is_enabled else now))
         updated_summary.append({'scope': item.scope_key, 'enabled': item.is_enabled})
+    steward_scope_set = {'kb:search', 'file:read', 'file:upload_personal', 'file:submit_public', 'access:approve_owned', 'governance:approve_access', 'governance:approve_content'}
+    from app.models.steward import StewardMount
+    linked_mounts = (await db.execute(select(StewardMount).where(StewardMount.tenant_id == principal.tenant_id, StewardMount.service_agent_token_id == tok.id, StewardMount.deleted_at.is_(None)))).scalars().all()
+    if linked_mounts:
+        enabled_now = {
+            g.scope_key
+            for g in (await db.execute(select(AgentDelegationGrant).where(AgentDelegationGrant.tenant_id == principal.tenant_id, AgentDelegationGrant.agent_token_id == tok.id, AgentDelegationGrant.is_enabled.is_(True), AgentDelegationGrant.revoked_at.is_(None)))).scalars().all()
+            if g.scope_key in steward_scope_set
+        }
+        for mount in linked_mounts:
+            preserved = [s for s in (mount.allowed_scopes_json or []) if s not in steward_scope_set]
+            mount.allowed_scopes_json = preserved + sorted(enabled_now)
     await record_audit(db, action='delegation.grant_update', target_type='agent_token', actor_user_id=principal.user.id, target_id=tok.id, detail_json={'updated': updated_summary}, ip_address=principal.ip_address)
     await db.commit(); return {'status': 'confirmed', 'token_id': str(tok.id), 'updated': updated_summary}
 

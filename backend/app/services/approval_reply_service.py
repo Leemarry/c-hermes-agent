@@ -1,4 +1,4 @@
-"""Deterministic Feishu DM 1/2/3/4 approval replies (never active in group chat)."""
+"""Deterministic Feishu DM 1/2/3/4 approval replies and card actions (never active in group chat)."""
 from __future__ import annotations
 
 import re
@@ -15,18 +15,22 @@ from app.models.org import User
 from app.services.ai_client import call_text_llm
 from app.services.governance_service import PENDING_STATUSES, approval_short_code, decide_asset_locked, status_zh
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
-from app.services.pipeline_service import extract_text_from_blob
+from app.services.pipeline_service import clean_review_summary, extract_text_from_blob
 from app.services.signed_link_service import make_signed_asset_path, make_signed_asset_url
 from app.services.steward_service import StewardAccess
 from app.services.storage_service import read_object_bytes
 
 # Anchored strictly so ordinary sentences ("帮我查3个方案") never match.
 APPROVAL_CMD_RE = re.compile(r'^([1-4])(?:\s+#?([0-9a-fA-F]{4,8}))?(?:\s+(.+))?$')
+BARE_CODE_RE = re.compile(r'^#?([0-9a-fA-F]{6})$')
 
 
 def parse_approval_command(text: str) -> tuple[str, str | None, str] | None:
-    """Parse '1', '1 a1b2c3', '2 图片模糊', '2 a1b2c3 原因', '3', '4'."""
+    """Parse '1', '1 fe4fd2', '1 fe4fd2 通过', '2 原因', '2 fe4fd2 原因', '3', '4', or bare 'fe4fd2'."""
     cleaned = (text or '').strip()
+    bare = BARE_CODE_RE.fullmatch(cleaned)
+    if bare:
+        return ('3', bare.group(1).lower(), '')
     m = APPROVAL_CMD_RE.fullmatch(cleaned)
     if not m:
         return None
@@ -35,6 +39,10 @@ def parse_approval_command(text: str) -> tuple[str, str | None, str] | None:
     rest = (m.group(3) or '').strip()
     if action == '2' and maybe_code and not rest and not all(c in '0123456789abcdef' for c in maybe_code):
         return (action, None, maybe_code)
+    if action == '1' and rest in ('通过', '同意', '批准'):
+        rest = ''
+    elif action == '2' and rest == '驳回':
+        rest = ''
     return (action, maybe_code, rest)
 
 
@@ -76,7 +84,7 @@ def _format_pending_choices(items: list[tuple[AssetNode, Drawer]]) -> str:
     for asset, drawer in items[:6]:
         code = approval_short_code(asset.id)
         lines.append(f'• #{code} [{drawer.name}] 《{asset.title}》（{status_zh(asset.publish_status)}）')
-    lines.append('示例：1 #编号 通过｜2 #编号 原因 驳回｜3 #编号 看详情缩略图｜4 #编号 AI全文摘要')
+    lines.append('示例：1 #编号｜2 #编号 原因｜3 #编号｜4 #编号')
     return '\n'.join(lines)
 
 
@@ -84,17 +92,17 @@ async def _load_asset_review_text(asset: AssetNode, version: AssetVersion | None
     meta = asset.extracted_metadata_json or {}
     summary_parts: list[str] = []
     if meta.get('vision_description'):
-        summary_parts.append(f"画面理解：{meta['vision_description']}")
+        summary_parts.append(f"画面理解：{clean_review_summary(str(meta['vision_description']), max_len=240)}")
     if meta.get('ocr_text'):
-        summary_parts.append(f"OCR 文字：{meta['ocr_text']}")
+        summary_parts.append(f"OCR 文字：{clean_review_summary(str(meta['ocr_text']), max_len=240)}")
     if meta.get('text_summary'):
-        summary_parts.append(str(meta['text_summary']))
-    ai_summary = '\n'.join(summary_parts).strip()
+        summary_parts.append(clean_review_summary(str(meta['text_summary']), max_len=240))
+    ai_summary = '\n'.join([p for p in summary_parts if p]).strip()
     doc_text = ''
     if version is not None and not asset.mime_type.startswith('image/'):
         try:
             raw = await read_object_bytes(version.minio_object_key)
-            doc_text = extract_text_from_blob(raw, asset.title, asset.mime_type).strip()
+            doc_text = clean_review_summary(extract_text_from_blob(raw, asset.title, asset.mime_type), max_len=2000)
         except Exception:
             doc_text = ''
     return (ai_summary, doc_text)
@@ -116,7 +124,14 @@ async def try_handle_approval_reply(
         return None
     action, short_code, note = parsed
     if 'governance:approve_content' not in steward_access.scopes:
-        return None
+        return {
+            'content': '当前助手尚未开放「代我审批公共抽屉投稿」权限，所以无法通过飞书处理审批。\n请打开网页「我的助手 → 它能做什么」勾选并保存授权后再试。',
+            'citations': [],
+            'tool_calls': [{'tool': 'approval_reply', 'denied': 'missing_scope'}],
+            'grant_ids': list(steward_access.grant_ids.values()),
+            'model_label': '审批快捷指令',
+            'status': 'denied_consent',
+        }
     scoped_drawers = set(steward_access.scopes.get('governance:approve_content') or set())
     pending = await _list_approvable_pending(db, principal.user, allowed_drawer_ids=scoped_drawers)
     if not pending:
@@ -173,7 +188,7 @@ async def try_handle_approval_reply(
                 db,
                 asset_id=asset.id,
                 decision=decision,
-                note=note or ('飞书私聊回复通过' if decision == 'approve' else '飞书私聊回复驳回'),
+                note=note or ('飞书私聊审批通过' if decision == 'approve' else '飞书私聊审批驳回'),
                 principal=principal,
             )
             skip_hint = '（总监管直接跳过初审完成终审）' if res.get('skipped_stage1') else ''
@@ -214,15 +229,17 @@ async def try_handle_approval_reply(
             f'文件：《{asset.title}》（v{asset.current_version_num}，{status_zh(asset.publish_status)}）',
             f"上传人：{uploader.display_name if uploader else '员工'}",
         ]
+        if asset.tags_json:
+            lines.append('标签：' + ' '.join(f'#{t}' for t in asset.tags_json[:5]))
         if ai_summary:
-            lines.append(ai_summary[:900])
+            lines.append(ai_summary[:480])
         if doc_text:
-            lines.append(f'正文预览（前 2000 字）：\n{doc_text[:2000]}')
+            lines.append(f'正文预览（前 2000 字）：\n{doc_text[:1800]}')
         if preview_url:
             lines.append(f'10 分钟内有效预览链接：\n{preview_url}')
         if media:
             lines.append('（缩略图已同步发送至当前对话）')
-        lines.append(f'\n快捷回复：1 {code} 通过｜2 {code} 原因 驳回｜4 {code} AI全文摘要')
+        lines.append(f'\n快捷回复：1 {code}｜2 {code} 原因｜4 {code}')
         return {
             'content': '\n'.join(lines)[:3400],
             'media': media,
@@ -234,19 +251,19 @@ async def try_handle_approval_reply(
         }
 
     # action == '4': AI full-content review summary
-    source_text = '\n\n'.join([p for p in [ai_summary, doc_text[:8000]] if p]).strip()
+    source_text = '\n\n'.join([p for p in [ai_summary, doc_text[:6000]] if p]).strip()
     if not source_text:
         source_text = f'文件名：{asset.title}，类型：{asset.mime_type}，暂无可提取正文。'
     summary = await call_text_llm(
         db,
         ai_privacy_mode=drawer.ai_privacy_mode,
-        system_prompt='你是企业资料审核助手。请用简洁中文总结待审文件的核心内容、涉及的关键主题/风险点，并给出供人工参考的核查建议（不要替管理员拍板）。',
-        user_prompt=f'抽屉：{drawer.name}\n文件：{asset.title}\n上传人：{uploader.display_name if uploader else "员工"}\n\n内容：\n{source_text}',
-        max_tokens=500,
+        system_prompt='你是企业资料审核助手。请用 3 条极简要点总结待审文件的核心用途、关键内容和潜在风险/敏感点（不要描写画面衣着细节，不要替管理员拍板），总字数不超过 160 字。',
+        user_prompt=f'抽屉：{drawer.name}\n文件：{asset.title}\n上传人：{uploader.display_name if uploader else "员工"}\n标签：{", ".join(asset.tags_json or [])}\n\n内容：\n{source_text}',
+        max_tokens=360,
     )
-    body = summary.strip() if summary else f'当前未配置文本模型或抽屉限制了 AI 调用，以下为原文摘录：\n{source_text[:1500]}'
+    body = clean_review_summary(summary, max_len=600) if summary else f'当前未配置文本模型或抽屉限制了 AI 调用，以下为原文摘录：\n{source_text[:800]}'
     return {
-        'content': f'【AI 全文摘要 #{code}】《{asset.title}》\n{body}\n\n快捷回复：1 {code} 通过｜2 {code} 原因 驳回',
+        'content': f'【审核要点 #{code}】《{asset.title}》\n{body}\n\n快捷回复：1 {code}｜2 {code} 原因',
         'citations': [],
         'tool_calls': [{'tool': 'approval_ai_summary', 'asset_id': str(asset.id)}],
         'grant_ids': list(steward_access.grant_ids.values()),

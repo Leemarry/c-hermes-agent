@@ -231,3 +231,29 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent, 1)
         self.assertTrue(any('im/v1/images' in u for u in seen_urls))
         self.assertTrue(any('im/v1/messages' in u for u in seen_urls))
+
+    async def test_build_approval_card_and_push_fallback(self):
+        self.assertIsNone(fs.build_approval_card({'short_code': 'bad!'}))
+        card = fs.build_approval_card({
+            'stage_label': '待初审',
+            'short_code': 'fe4fd2',
+            'drawer_name': '核心库',
+            'title': '《demo.png》v1',
+            'uploader_name': '张三',
+            'tags': ['图库'],
+            'summary': '图片 <script> @all',
+        })
+        self.assertEqual(card['header']['title']['content'], '待初审 #fe4fd2')
+        actions = card['elements'][1]['actions']
+        self.assertEqual([a['value']['cmd'] for a in actions], ['approve', 'reject', 'preview', 'summary'])
+        self.assertNotIn('<script>', json.dumps(card, ensure_ascii=False))
+        ready = await self.post('verify', app_id='cli_1', app_secret='hidden')
+        await self.post('confirm', session_id=ready['session_id'])
+        with patch.object(fs, 'send_interactive_card', new=AsyncMock(return_value=True)) as card_mock:
+            ok = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={
+                'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': 'fallback',
+                'approval_card': {'short_code': 'fe4fd2', 'title': 'demo.png'},
+            })
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.json().get('result'), 'sent_card')
+        card_mock.assert_awaited_once()

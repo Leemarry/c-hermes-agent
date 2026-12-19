@@ -9,8 +9,72 @@ from contextlib import asynccontextmanager; from pathlib import Path; from time 
 from uuid import UUID, uuid4; import httpx, qrcode; from cryptography.fernet import Fernet; from event_bridge import EventBridge
 from gateway.config import PlatformConfig; from plugins.platforms.feishu import adapter as hermes; from qrcode.image.pure import PyPNGImage
 from starlette.applications import Starlette; from starlette.responses import JSONResponse; from starlette.routing import Route
-logger = logging.getLogger(__name__); TOKEN_HASH_RE = re.compile('^[0-9a-f]{64}$'); DEFAULT_HUB_URL = 'http://localhost:8100'; PAIR_RE = re.compile(r'^/bind\s+(\d{6})$')
+logger = logging.getLogger(__name__); TOKEN_HASH_RE = re.compile('^[0-9a-f]{64}$'); DEFAULT_HUB_URL = 'http://localhost:8100'; PAIR_RE = re.compile(r'^/bind\s+(\d{6})$'); SHORT_CODE_RE = re.compile(r'^[0-9a-f]{4,8}$')
+CARD_CMD_MAP = {'approve': '1', 'reject': '2', 'preview': '3', 'summary': '4'}
 _FROM_ENV = object()
+
+def _safe_card_text(raw, limit=180) -> str:
+    return str(raw or '').replace('<', '＜').replace('>', '＞').replace('@', '＠').strip()[:limit]
+
+def build_approval_card(card: dict) -> dict | None:
+    """Build a Feishu Interactive Card JSON with 4 clickable approval buttons."""
+    code = str(card.get('short_code') or '').strip().lower()
+    if not SHORT_CODE_RE.fullmatch(code):
+        return None
+    stage = _safe_card_text(card.get('stage_label') or '待审核', 20)
+    drawer_name = _safe_card_text(card.get('drawer_name') or '', 80)
+    title = _safe_card_text(card.get('title') or '', 100)
+    uploader = _safe_card_text(card.get('uploader_name') or '', 40)
+    tags = [_safe_card_text(t, 20) for t in (card.get('tags') or [])[:4] if str(t).strip()]
+    summary = _safe_card_text(card.get('summary') or '', 140)
+    lines = [
+        f'**抽屉**：{drawer_name}',
+        f'**文件**：{title}',
+        f'**投稿人**：{uploader}',
+    ]
+    if tags:
+        lines.append('**标签**：' + ' '.join(f'#{t}' for t in tags))
+    if summary:
+        lines.append(f'**说明**：{summary}')
+    return {
+        'config': {'wide_screen_mode': True},
+        'header': {
+            'template': 'orange' if '终审' in stage else 'wathet',
+            'title': {'tag': 'plain_text', 'content': f'{stage} #{code}'},
+        },
+        'elements': [
+            {'tag': 'div', 'text': {'tag': 'lark_md', 'content': '\n'.join(lines)}},
+            {
+                'tag': 'action',
+                'actions': [
+                    {'tag': 'button', 'text': {'tag': 'plain_text', 'content': '通过'}, 'type': 'primary', 'value': {'cmd': 'approve', 'short_code': code}},
+                    {'tag': 'button', 'text': {'tag': 'plain_text', 'content': '驳回'}, 'type': 'danger', 'value': {'cmd': 'reject', 'short_code': code}},
+                    {'tag': 'button', 'text': {'tag': 'plain_text', 'content': '看缩略图 / 短链'}, 'type': 'default', 'value': {'cmd': 'preview', 'short_code': code}},
+                    {'tag': 'button', 'text': {'tag': 'plain_text', 'content': 'AI 要点'}, 'type': 'default', 'value': {'cmd': 'summary', 'short_code': code}},
+                ],
+            },
+            {'tag': 'note', 'elements': [{'tag': 'plain_text', 'content': f'也可直接回复：1 {code} 通过｜2 {code} 理由 驳回｜3 {code} 详情｜4 {code} 要点'}]},
+        ],
+    }
+
+async def send_interactive_card(credentials: dict, chat_id: str, card_payload: dict) -> bool:
+    try:
+        async with httpx.AsyncClient(base_url='https://open.feishu.cn/open-apis/', timeout=10) as client:
+            auth = await client.post('auth/v3/tenant_access_token/internal', json={key: credentials[key] for key in ('app_id', 'app_secret')})
+            token = auth.raise_for_status().json()['tenant_access_token']
+            resp = await client.post(
+                'im/v1/messages',
+                headers={'Authorization': 'Bearer ' + token},
+                params={'receive_id_type': 'chat_id'},
+                json={'receive_id': chat_id, 'msg_type': 'interactive', 'content': json.dumps(card_payload, ensure_ascii=False)},
+            )
+            body = resp.json() if resp.content else {}
+            if resp.status_code == 200 and body.get('code') == 0:
+                return True
+            logger.warning('feishu interactive card failed code=%s', body.get('code'))
+    except Exception:
+        logger.warning('feishu interactive card exception chat=%s', chat_id)
+    return False
 
 class TokenMismatch(Exception):
     """Raised when stored credentials belong to a different mount token."""
@@ -20,7 +84,7 @@ class GroupBot(hermes.FeishuAdapter):
 
     def __init__(self, credentials, runtime_token=_FROM_ENV):
         super().__init__(PlatformConfig(enabled=True, extra={'app_id': credentials['app_id'], 'app_secret': credentials['app_secret'], 'domain': 'feishu', 'connection_mode': 'websocket'}))
-        self.mount = credentials['mount_id']; self.identity = credentials['bot_open_id']; self.credentials = credentials
+        self.mount = credentials['mount_id']; self.identity = credentials['bot_open_id']; self.credentials = credentials; self._loop = None
         if runtime_token is _FROM_ENV:
             self.bridge = EventBridge.from_env()
         elif runtime_token:
@@ -31,9 +95,53 @@ class GroupBot(hermes.FeishuAdapter):
         self.enabled = True
 
     def _build_event_handler(self):
-        return hermes.EventDispatcherHandler.builder('', '').register_p2_im_message_receive_v1(self._on_message_event).build()
+        return (
+            hermes.EventDispatcherHandler.builder('', '')
+            .register_p2_im_message_receive_v1(self._on_message_event)
+            .register_p2_card_action_trigger(self._on_card_action)
+            .build()
+        )
+
+    def _on_card_action(self, data):
+        from lark_oapi.event.callback.model.p2_card_action_trigger import CallBackToast, P2CardActionTriggerResponse
+        toast_resp = P2CardActionTriggerResponse({'toast': {'type': 'info', 'content': '已收到，正在处理…'}})
+        if not self.enabled or self.bridge is None:
+            return P2CardActionTriggerResponse({'toast': {'type': 'warning', 'content': '助手当前离线，请稍后再试'}})
+        try:
+            event = data.event
+            operator_id = event.operator.open_id
+            chat_id = event.context.open_chat_id
+            val = event.action.value or {}
+            cmd = str(val.get('cmd') or '')
+            short_code = str(val.get('short_code') or '').lower()
+        except Exception:
+            return P2CardActionTriggerResponse({'toast': {'type': 'error', 'content': '卡片参数无效'}})
+        num = CARD_CMD_MAP.get(cmd)
+        if not num or not SHORT_CODE_RE.fullmatch(short_code) or not operator_id or not chat_id:
+            return P2CardActionTriggerResponse({'toast': {'type': 'error', 'content': '按钮指令无效'}})
+        prompt = f'{num} {short_code}'
+        context = {'platform': 'feishu_dm', 'external_chat_id': chat_id, 'sender_external_id': operator_id, 'target_mount_id': self.mount}
+        if self._loop is not None and not self._loop.is_closed():
+            asyncio.run_coroutine_threadsafe(self._dispatch_card_command(context, prompt, chat_id), self._loop)
+        return toast_resp
+
+    async def _dispatch_card_command(self, context: dict, prompt: str, chat_id: str):
+        try:
+            result = await asyncio.to_thread(self.bridge.ask_runtime, context, prompt)
+            reply_text = str(result.get('content') or '已处理。').replace('<', '＜').replace('>', '＞').replace('@', '＠')
+            await self.send(chat_id, reply_text[:3500])
+            media = result.get('media') if isinstance(result, dict) else None
+            if isinstance(media, list) and media:
+                await send_media_items(self.credentials, chat_id, media)
+        except PermissionError:
+            await self.send(chat_id, '无权通过卡片操作审批，请先在网页「我的助手」确认授权。')
+        except Exception:
+            logger.warning('card action dispatch failed mount=%s', self.mount)
+            await self.send(chat_id, '卡片指令处理失败，请稍后重试或直接回复编号。')
 
     async def _handle_message_event_data(self, data):
+        if self._loop is None:
+            self._loop = asyncio.get_running_loop()
         event = data.event; message, sender = (event.message, event.sender)
         chat_type = getattr(message, 'chat_type', None)
         if not self.enabled or self.bridge is None or (not message) or (not sender) or (sender.sender_type != 'user') or (not sender.sender_id) or (not sender.sender_id.open_id) or (chat_type not in ('group', 'p2p')) or (message.message_type != 'text') or (not message.chat_id) or (not message.message_id):
@@ -390,12 +498,18 @@ class FeishuBots:
                 return reply(403)
             return await connector.manage(mount, command)
 
-    async def push_message(self, mount: str, chat_id: str, text: str):
+    async def push_message(self, mount: str, chat_id: str, text: str, approval_card: dict | None = None):
         async with self._lock_for(mount):
             connector = self.connectors.get(mount)
             if connector is None or connector.bot is None or not connector.bot.enabled:
                 return reply(404, error='mount_bot_offline')
             try:
+                if connector.bot._loop is None:
+                    connector.bot._loop = asyncio.get_running_loop()
+                if isinstance(approval_card, dict):
+                    card_payload = build_approval_card(approval_card)
+                    if card_payload is not None and await send_interactive_card(connector.bot.credentials, chat_id, card_payload):
+                        return reply(200, result='sent_card')
                 safe_text = text.replace('<', '＜').replace('>', '＞').replace('@', '＠')
                 await connector.bot.send(chat_id, safe_text)
                 return reply(200, result='sent')
@@ -443,10 +557,11 @@ def create_app(home=None):
             mount = str(UUID(str(body.get('mount_id') or '')))
             chat_id = str(body.get('chat_id') or '').strip()
             text = str(body.get('text') or '').strip()
+            approval_card = body.get('approval_card') if isinstance(body.get('approval_card'), dict) else None
         except Exception:
             return reply(400)
         if not chat_id or len(chat_id) > 255 or any(ch.isspace() for ch in chat_id) or not text:
             return reply(400)
-        return await bots.push_message(mount, chat_id, text[:3500])
+        return await bots.push_message(mount, chat_id, text[:3500], approval_card=approval_card)
 
     return Starlette(routes=[Route('/manage', manage, methods=['POST']), Route('/internal/push', push, methods=['POST'])], lifespan=lifespan)
