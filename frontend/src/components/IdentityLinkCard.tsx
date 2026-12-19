@@ -1,5 +1,5 @@
 "use client";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link2, RefreshCw, ShieldAlert, Trash2, Unlink } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Modal, Skeleton, cn, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -20,6 +20,7 @@ export interface IdentityLinkPanelProps {
   error: string | null;
   busy: string | null;
   forbidden?: boolean;
+  oauthEnabled?: boolean | null;
   onStart: () => void;
   onRefresh: () => void;
   onRequestUnlink: (link: ExternalIdentityLink) => void;
@@ -31,6 +32,7 @@ export function IdentityLinkPanel({
   error,
   busy,
   forbidden = false,
+  oauthEnabled = null,
   onStart,
   onRefresh,
   onRequestUnlink,
@@ -45,7 +47,7 @@ export function IdentityLinkPanel({
             <Link2 className="hx wx cb" /> 我的通道身份绑定
           </h3>
           <p className="m1 tx c5">
-            绑定您本人的飞书身份后，飞书私聊（feishu_dm）等个人通道可据此识别「本人」并做权限校验；绑定前仍须在 Web 授权台显式确认 AI 委托范围。
+            只在用飞书私聊助手时需要绑定，方便助手识别你。接入群机器人请到助手的通道设置。绑定后仍需单独确认助手权限。
           </p>
         </div>
         <div className="f fw ic g2">
@@ -58,17 +60,23 @@ export function IdentityLinkPanel({
           >
             刷新
           </Button>
-          <Button
-            variant="primary"
-            size="md"
-            icon={<Link2 className="h3 w3" />}
-            loading={starting}
-            onClick={onStart}
-            disabled={loading || busy !== null || denied}
-            title={denied ? "当前登录会话无权管理身份绑定，请使用员工本人登录工作台" : undefined}
-          >
-            {starting ? "正在准备飞书授权…" : "一键连接我的飞书"}
-          </Button>
+          {oauthEnabled ? (
+            <Button
+              variant="primary"
+              size="md"
+              icon={<Link2 className="h3 w3" />}
+              loading={starting}
+              onClick={onStart}
+              disabled={loading || busy !== null || denied}
+              title={denied ? "当前登录会话无权管理身份绑定，请使用员工本人登录工作台" : undefined}
+            >
+              {starting ? "正在准备飞书授权…" : "一键连接我的飞书"}
+            </Button>
+          ) : (
+            <span role="status" className="tx c5">
+              {loading ? "正在检查飞书私聊…" : oauthEnabled === false ? "飞书私聊待管理员开通" : "暂时无法检查飞书私聊，请刷新"}
+            </span>
+          )}
         </div>
       </div>
 
@@ -97,9 +105,9 @@ export function IdentityLinkPanel({
           <Skeleton className="h-10 wf r2" />
         </div>
       ) : links.length === 0 ? (
-        error ? null : (
+        error || !oauthEnabled ? null : (
           <EmptyState icon={Link2}>
-            <p className="tm">尚未绑定任何外部身份；点击右上角「一键连接我的飞书」完成 OAuth 授权。</p>
+            <p className="tm">尚未绑定任何外部身份；点击右上角「一键连接我的飞书」验证本人身份。</p>
           </EmptyState>
         )
       ) : (
@@ -131,9 +139,10 @@ export function IdentityLinkPanel({
         </div>
       )}
 
-      <p className="m2 tx c5">
+      {oauthEnabled && <details className="m2 tx c5">
+        <summary>了解授权与解绑</summary>
         回调地址：<code className="fm">{FEISHU_CALLBACK_PATH}</code>；授权码仅使用一次，不保存在浏览器中。解除绑定后该外部身份立即失效且不会被他人抢占。
-      </p>
+      </details>}
     </Card>
   );
 }
@@ -141,6 +150,8 @@ export function IdentityLinkPanel({
 export function IdentityLinkCard({ token }: { token: string }) {
   const toast = useToast();
   const [links, setLinks] = useState<ExternalIdentityLink[]>([]);
+  const [oauthEnabled, setOauthEnabled] = useState<boolean | null>(null);
+  const request = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [forbidden, setForbidden] = useState(false);
@@ -150,7 +161,16 @@ export function IdentityLinkCard({ token }: { token: string }) {
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const outcome = await loadIdentityLinks(api, token);
+    const current = ++request.current;
+    const [outcome, enabled] = await Promise.all([
+      loadIdentityLinks(api, token),
+      api.systemCapabilities(token).then(
+        (caps) => typeof caps?.feishu_oauth_enabled === "boolean" ? caps.feishu_oauth_enabled : null,
+        (err) => err?.status === 503 ? false : null
+      ),
+    ]);
+    if (current !== request.current) return;
+    setOauthEnabled(enabled);
     if (outcome.ok) {
       setLinks(outcome.links);
       setError(null);
@@ -165,14 +185,19 @@ export function IdentityLinkCard({ token }: { token: string }) {
 
   useEffect(() => {
     void refresh();
+    return () => { request.current++; };
   }, [refresh]);
 
   const handleStart = async () => {
-    if (busy || forbidden) return;
+    if (busy || forbidden || !oauthEnabled || loading) return;
     setBusy("start");
     setError(null);
     try {
       const outcome = await startFeishuConnect(api, token);
+      if (outcome.unavailable) {
+        setOauthEnabled(false);
+        return;
+      }
       if (outcome.ok && outcome.authorizeUrl) {
         window.location.assign(outcome.authorizeUrl);
         return;
@@ -215,6 +240,7 @@ export function IdentityLinkCard({ token }: { token: string }) {
         error={error}
         busy={busy}
         forbidden={forbidden}
+        oauthEnabled={oauthEnabled}
         onStart={() => void handleStart()}
         onRefresh={() => void refresh()}
         onRequestUnlink={setConfirmUnlink}

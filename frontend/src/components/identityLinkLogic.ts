@@ -23,6 +23,7 @@ export interface IdentityLinksOutcome {
 }
 
 export interface StartConnectOutcome {
+  unavailable?: boolean;
   ok: boolean;
   forbidden: boolean;
   error: string | null;
@@ -150,6 +151,9 @@ export async function startFeishuConnect(
       expiresAt: result.expires_at || null,
     };
   } catch (err) {
+    if (errorStatus(err) === 503) {
+      return { ok: false, unavailable: true, forbidden: false, error: null, authorizeUrl: null, expiresAt: null };
+    }
     const message = (err as Error)?.message || "发起飞书授权失败，请稍后重试";
     return {
       ok: false,

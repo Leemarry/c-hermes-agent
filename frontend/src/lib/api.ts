@@ -4,7 +4,7 @@ EventDeliveryItem, LineageInfo, NotificationEndpoint, NotificationSubscriptionCr
 PendingGovernanceData, PromoteCheckResult, SearchHit, User, UserGroup, WikiPageDetail, WikiPageSummary,
 AgentPersona, AgentPersonaCreate, AgentPersonaUpdate, ChannelBinding, ChannelBindingWrite, ChannelDeliveryLog, ChannelRuntimeStatus,
 ExternalIdentityLink, FeishuCommand, FeishuOAuthComplete, FeishuOAuthStart, FeishuResult, StewardExport,
-StewardMount, StewardMountWrite,
+StewardMount, StewardMountWrite, SystemCapabilities, ModelPreset,
 } from "./types";
 import { openSseStream } from "./sse";
 const API_BASE = "/api/v1";
@@ -56,6 +56,8 @@ status: string; chunks_created: number; collection_id: string | null; collection
 classification_mode?: string; auto_created_collection?: boolean; tags?: string[]; wiki_compiled?: boolean; wiki_page_id: string | null;
 }
 export const api = {
+systemCapabilities: (t: string) => get<SystemCapabilities>(t, "/system/capabilities"),
+modelPresets: (t: string) => get<ModelPreset[]>(t, "/admin/models/presets"),
 login: (username: string, password: string) => post<{ access_token: string; user: User }>(null, "/auth/login", { username, password }),
 me: (t: string) => get<User>(t, "/auth/me"),
 listDepartments: (t: string) => get<Department[]>(t, "/org/departments"),
