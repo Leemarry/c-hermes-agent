@@ -19,7 +19,7 @@
 | 4 | **多租户落地深度** | v2 **一次性打好 `tenant_id` 数据底座**（新增 `tenants` 表 + 迁移 `0008` + 回填默认租户），所有查询/ACL/模型池/通道/审计强绑定 `tenant_id`；运营体验上先跑单租户，不做 SaaS 计费与自助注册门户。 |
 | 5 | **两层模型体系** | ① **租户模型池**（厂商预设向导 + 后台知识库解析/识图/向量默认槽位，支持单个多模态模型兼任文本+识图）；② **每 Agent 独立模型绑定**（可从租户池下拉自选，也支持填私有 Key 与参数覆盖；由 `harness-agent` 运行时统一读取，不再重复配环境变量）。 |
 | 6 | **权限与首期真机通道** | 租户超管统管创建/分配 Agent 与模型/通道配额；员工使用已分配 Agent（或在配额允许下自建个人 Agent）。v2 首期真机验收只打通 **飞书（独立 Bot 扫码 + 私聊/群聊）**；企微/个人微信/邮箱保留下拉与后台开关待下一批真机接入；QQ/钉钉/元宝标记“敬请期待”。 |
-| 7 | **执行协作与验收标准** | 延续 [08 文档](08-ai-team-division-strategy.md) 的 **1 强 `Lead` + 2 基础（`Backend-B` / `Frontend-B`）** 任务单模式；先对齐 Ubuntu 服务器与本地基线，所有 Docker/实库构建测试在服务器执行。验收标准：**新账号 3 分钟内完成“登录 → 配/选模型 → 建独立 Agent → 扫码接飞书 → 在 Web 单聊和飞书问抽屉资料均拿到有依据的回答”**。 |
+| 7 | **执行协作与验收标准** | 仅 Codex（Lead）和 Qoder CN 两人。Backend-B 与 Frontend-B 是 Qoder CN 分批执行的两组任务。所有开发、构建、测试在 Ubuntu 服务器执行。验收标准：**新账号 3 分钟内完成“登录 → 配/选模型 → 建独立 Agent → 扫码接飞书 → 在 Web 单聊和飞书问抽屉资料均拿到有依据的回答”**。 |
 
 ---
 
@@ -99,7 +99,10 @@
    - 未开启的能力，前端展示灰态“待管理员开通”或折叠隐藏，**严禁弹红色报错/toast**。
 2. **模型预设与统一解析**：
    - `GET /api/v1/admin/models/presets`：内置 `DeepSeek`、`腾讯云混元`、`通义千问 / Qwen-VL`、`Ollama 本地`、`自定义 OpenAI 兼容` 预设（仅模板 URL 与推荐模型名，不含 Key）；
-   - 运行时内部调用：中枢提供 `POST /api/v1/stewards/runtime/chat`（或内部代理端点 `/api/v1/stewards/runtime/completions`），鉴权复用挂载专用 `Authorization: Bearer <token>` + `steward_resolve_context`；**由中枢根据 `mount.model_provider_id` / `model_override_json` 解析模型并代发请求**。好处：`harness-agent` 不再需要重复配 `AGENT_MODEL_*` 环境变量，API Key 永不出中枢！
+   - 唯一运行时模型入口为 `POST /api/v1/stewards/runtime/chat`，仅挂载专用 Bearer 可用。请求为 `{context, messages, tools?}`。context 复用 StewardResolveContextIn 的 platform、external_chat_id、sender_external_id、target_mount_id。messages 使用 Chat Completions 消息格式，支持受限的工具往返。tools 仅允许服务端确认可用的函数。限制消息、工具数量和内容长度，拒绝额外字段、客户端指定模型、地址或密钥。
+   - 每轮重新调用 resolve_steward_context，校验当前租户、目标挂载、启停状态、分配、群聊或私聊身份、Web 授权及各工具的抽屉范围。禁止向模型传递已撤权或关闭 AI 处理的抽屉资料，工具结果须由可信来源校验。代理不授予工具执行权，执行仍走受限 MCP。
+   - 模型只从当前挂载的配置和本租户模型池解析。显式配置失效不得静默改用其他模型。私有覆盖与模型池的密钥各自独立，禁止把池密钥转发到覆盖地址。返回 `{choices:[{message:{role:"assistant",content,tool_calls?}}]}`，仅保留授权工具。未认证 401，权限不足 403，格式错误 422，无可用模型 503，上游失败 502 或超时 504。审计只记主体、挂载、模型标识及结果，响应、日志和审计不回显密钥、原始请求和上游错误正文。
+   - 连通检测、文本、视觉与工具回合按 openai_chat 或 openai_responses 统一分流，适配多轮调用与工具结果，向量维持独立 embeddings 路径。自研引擎默认经中枢，不要求重复配置 AGENT_MODEL_*。验收用隔离库和模拟上游。
    - 对外部 `native`（`codexhost`）挂载，仍保持只传上下文与 MCP 白名单，不向外泄露中枢存的模型 Key。
 3. **Agent 统一中心接口（整合 Persona + Mount + Assignment + Model + Channel）**：
    - `GET /api/v1/agents/hub`：当前员工可见的 Agent 列表（自己拥有 + 管理员分配给自己的），含人设、技能、绑定模型摘要（脱敏）、通道接入状态（已接入/未接入/待开通）、可用入口（`dm`/`group`）；
@@ -187,11 +190,12 @@
 
 | 角色 | 独占文件范围 | 核心任务清单 |
 | :--- | :--- | :--- |
-| **`Lead`** | `backend/app/models/*`, `backend/alembic/*`, `backend/app/schemas/*`, `backend/app/api/deps.py`, `backend/app/services/{permission,audit,steward,event}_service.py`, `backend/app/api/routes/{mcp,stewards(核心鉴权)}.py`, `services/harness-agent/*`, `services/channel-agent-runtime/runtime.py`, `frontend/src/lib/{types,api}.ts`, `backend/tests/*`（红线） | 1. 在鉴权依赖注入 `current_tenant_id`，全 SQL 层强带 `tenant_id`（含 `search_service` 向量召回与 `wiki_service`）；<br>2. 实现 `/api/v1/stewards/runtime/chat`（内部模型解析代理，API Key 不出中枢）与 `steward_resolve_context` 返回独立模型/通道元信息；<br>3. 打通 `channel-agent-runtime` → 大脑循环（`SelfLoopEngine`）→ 受限 MCP → 原飞书会话回复的完整闭环；<br>4. 实现 Web 单聊接口 `/api/v1/chat/*`（SSE 或同步 + 引用溯源 + 审计）；<br>5. 保持 `native` `codexhost` 桥向后兼容。 |
-| **`Backend-B`** | `backend/app/api/routes/{models_admin,agents_hub,system}.py`（新路由）、`backend/app/services/model_presets.py`、`services/channel-agent-runtime/channels.py`（飞书交互回复钩子）及对应单测 | 1. `GET /api/v1/system/capabilities`（能力布尔开关，无敏感信息）；<br>2. `GET /api/v1/admin/models/presets`（DeepSeek/混元/通义千问/Ollama/自定义预设）；<br>3. `agents_hub` CRUD：`/hub` 列表、`/hub/wizard` 原子创建（含配额检查与调 `record_audit`）、`/hub/{id}/model`、`/hub/{id}/assignments`、`/hub/{id}/channels/{platform}/bind`（复用现有飞书状态机读写 `agent_channel_accounts`）；<br>4. 单测覆盖配额上限、参数校验、脱敏返回（无明文 Key）。 |
-| **`Frontend-B`** | `frontend/src/app/page.tsx`、`frontend/src/components/**`（不改 `types.ts`/`api.ts`） | 1. 重排 5 项主导航（`工作台 / 对话 / 待办 / 我的助手 / 管理后台`）；<br>2. 实现「新建助手 3 步向导」（选角色→技能与白话授权确认→进度就绪→开启对话/接飞书）；<br>3. 实现「我的助手」主视图：顶部头像切换 + 左栏模型（预设下拉 + 独立自定义折叠） + 右栏通道（直接挂载 `FeishuBotModal` 扫码流；未开通灰态；QQ/钉钉/元宝敬请期待） + 白话授权卡片 + 折叠高级区；<br>4. 新建站内「对话」单聊视图（带 3 条推荐提问、抽屉/Wiki 引用卡片）；<br>5. 重做管理后台「模型池」预设向导，高级 JSON 折叠；<br>6. **修复 `AgentsConsole.tsx:147` `:8100` 硬编码**；屏蔽未配置 `503` 红框/红 toast；登录页加管理员发放密码提示。 |
+| **Codex（Lead）** | 契约文档、独立边界测试、集成工作树及部署 | 冻结契约、审查红线、复验、退回、合并、部署与回滚验证。 |
+| **Qoder CN（核心模块，分批交付）** | `backend/app/models/*`, `backend/alembic/*`, `backend/app/schemas/*`, `backend/app/api/deps.py`, `backend/app/services/{permission,audit,steward,event}_service.py`, `backend/app/api/routes/{mcp,stewards(核心鉴权)}.py`, `services/harness-agent/*`, `services/channel-agent-runtime/runtime.py`, `frontend/src/lib/{types,api}.ts`, 对应模块测试 | 1. 在鉴权依赖注入 `current_tenant_id`，全 SQL 层强带 `tenant_id`（含 `search_service` 向量召回与 `wiki_service`）；<br>2. 实现 `/api/v1/stewards/runtime/chat`（内部模型解析代理，API Key 不出中枢）与 `steward_resolve_context` 返回独立模型/通道元信息；<br>3. 打通 `channel-agent-runtime` → 大脑循环（`SelfLoopEngine`）→ 受限 MCP → 原飞书会话回复的完整闭环；<br>4. 实现 Web 单聊接口 `/api/v1/chat/*`（SSE 或同步 + 引用溯源 + 审计）；<br>5. 保持 `native` `codexhost` 桥向后兼容。 |
+| **Qoder CN · `Backend-B`** | `backend/app/api/routes/{models_admin,agents_hub,system}.py`（新路由）、`backend/app/services/model_presets.py`、`services/channel-agent-runtime/channels.py`（飞书交互回复钩子）及对应单测 | 1. `GET /api/v1/system/capabilities`（能力布尔开关，无敏感信息）；<br>2. `GET /api/v1/admin/models/presets`（DeepSeek/混元/通义千问/Ollama/自定义预设）；<br>3. `agents_hub` CRUD：`/hub` 列表、`/hub/wizard` 原子创建（含配额检查与调 `record_audit`）、`/hub/{id}/model`、`/hub/{id}/assignments`、`/hub/{id}/channels/{platform}/bind`（复用现有飞书状态机读写 `agent_channel_accounts`）；<br>4. 单测覆盖配额上限、参数校验、脱敏返回（无明文 Key）。 |
+| **Qoder CN · `Frontend-B`** | `frontend/src/app/page.tsx`、`frontend/src/components/**`（不改 `types.ts`/`api.ts`） | 1. 重排 5 项主导航（`工作台 / 对话 / 待办 / 我的助手 / 管理后台`）；<br>2. 实现「新建助手 3 步向导」（选角色→技能与白话授权确认→进度就绪→开启对话/接飞书）；<br>3. 实现「我的助手」主视图：顶部头像切换 + 左栏模型（预设下拉 + 独立自定义折叠） + 右栏通道（直接挂载 `FeishuBotModal` 扫码流；未开通灰态；QQ/钉钉/元宝敬请期待） + 白话授权卡片 + 折叠高级区；<br>4. 新建站内「对话」单聊视图（带 3 条推荐提问、抽屉/Wiki 引用卡片）；<br>5. 重做管理后台「模型池」预设向导，高级 JSON 折叠；<br>6. **修复 `AgentsConsole.tsx:147` `:8100` 硬编码**；屏蔽未配置 `503` 红框/红 toast；登录页加管理员发放密码提示。 |
 
-> **协作铁律**：`Backend-B` / `Frontend-B` 遇到契约字段不足、需改红线文件或存在权限歧义时，立即停下回报 `Lead`，禁止自行改写契约或绕过鉴权。
+> **协作约定**：Qoder CN 按已冻结契约在对应工作树分批提交。契约不足或权限歧义先交 Codex 定案。仅 Codex 合并和部署。
 
 ### Stage 3：审核合并与服务器联调部署（`Lead` 负责）
 
