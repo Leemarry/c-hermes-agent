@@ -7,7 +7,7 @@ import { AgentsConsole } from "@/components/AgentsConsole";
 import { AgentFeishuModal, type AgentFeishuMode } from "@/components/AgentFeishuModal";
 import { AgentWizardModal } from "@/components/AgentWizardModal";
 import {
-  SCENARIO_CARDS, buildAgentModelUpdate, buildMcpSnippet,
+  CHANNEL_STATUS_LABEL, CHANNEL_STATUS_TONE, SCENARIO_CARDS, buildAgentModelUpdate, buildMcpSnippet,
   buildScenarioGrantUpdates, canManageDelegation, channelOptions, drawerIdsFromGrants, enabledGrantScopes,
   feishuChannelDisplay, findFeishuChannel, modelFormFromAgent, modelSourceLabel, rolePreset, scenarioEnabled,
   scenarioPartial, scenarioScopes, selectedScenariosFromGrants,
@@ -163,6 +163,10 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
   const feishuDisplay = feishuChannelDisplay(selectedAgent, capabilities);
   const feishuAvailable = capabilities?.feishu_bot_qr_enabled === true;
   const feishuChannel = findFeishuChannel(selectedAgent);
+  const boundChannels = [...(selectedAgent?.channels || []), ...(selectedAgent?.channel_accounts || [])].filter(
+    (channel, index, list) => channel.status !== "unconfigured" && list.findIndex((item) => item.id === channel.id) === index
+  );
+  const feishuBound = feishuAvailable && !!feishuChannel && feishuChannel.status !== "unconfigured";
   const channelList = channelOptions(capabilities);
   const feishuAgent = feishuTarget ? agents.find((agent) => agent.id === feishuTarget.agentId) || null : null;
   const mcpSnippet = buildMcpSnippet(origin);
@@ -350,7 +354,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
   };
 
   return (
-    <div className="ui-fade-in space-y-5">
+    <div className="ui-fade-in flex min-h-[calc(100vh-8rem)] flex-col gap-5">
       <Card className="p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -411,6 +415,18 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                   </span>
                   <span className="w-full truncate text-center text-xs font-semibold text-slate-900">{agent.name}</span>
                   <span className="text-[11px] text-slate-500">{preset.label}</span>
+                  <span
+                    className={cn(
+                      "mt-1 rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                      [...(agent.channels || []), ...(agent.channel_accounts || [])].some((channel) => channel.status === "connected")
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-slate-100 text-slate-500"
+                    )}
+                  >
+                    {[...(agent.channels || []), ...(agent.channel_accounts || [])].some((channel) => channel.status === "connected")
+                      ? "已接入通道"
+                      : "未接入通道"}
+                  </span>
                 </button>
               );
             })
@@ -488,7 +504,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
           )}
 
           {activeTab === "overview" && (
-          <div className="grid gap-5 xl:grid-cols-2">
+          <div className="grid items-start gap-5 xl:grid-cols-2">
             <Card className="space-y-4 p-5">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -746,21 +762,53 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
               {selectedChannel === "feishu" ? (
                 <div
                   className={cn(
-                    "rounded-xl border p-4",
-                    feishuAvailable ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-slate-100 text-slate-600"
+                    "rounded-2xl border p-4",
+                    feishuBound
+                      ? "border-emerald-200 bg-gradient-to-br from-emerald-50/90 via-white to-white"
+                      : "border-slate-200 bg-slate-50"
                   )}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="text-sm font-semibold text-slate-900">飞书机器人（群聊天窗口 · 可选）</div>
-                      <div className="mt-0.5 text-xs text-slate-500">
-                        {!feishuAvailable
-                          ? "未配置飞书：管理员配好凭证并启动服务后自动开放，不弹红错。"
-                          : "每个助手可独立绑定自己的飞书机器人；同一个飞书账号也能同时私聊多个助手。"}
+                  {feishuBound ? (
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm shadow-emerald-900/20">
+                          <Bot className="h-5 w-5" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-emerald-700">当前绑定机器人</p>
+                          <p className="mt-0.5 truncate text-base font-bold text-slate-900">
+                            {feishuChannel!.account_label || feishuChannel!.external_app_id || "飞书机器人"}
+                          </p>
+                          <p className="mt-0.5 truncate font-mono text-xs text-slate-500">
+                            {feishuChannel!.external_app_id || "未返回 App ID"}
+                          </p>
+                        </div>
                       </div>
+                      <Badge tone={feishuDisplay.tone}>{feishuDisplay.label}</Badge>
                     </div>
-                    {!feishuAvailable && <Badge tone="gray">未配置飞书</Badge>}
-                  </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-semibold text-slate-900">飞书机器人（群聊天窗口 · 可选）</div>
+                        <div className="mt-0.5 text-xs text-slate-500">
+                          {!feishuAvailable
+                            ? "未配置飞书：管理员配好凭证并启动服务后自动开放，不弹红错。"
+                            : "每个助手可独立绑定自己的飞书机器人；同一个飞书账号也能同时私聊多个助手。"}
+                        </div>
+                      </div>
+                      {!feishuAvailable && <Badge tone="gray">未配置飞书</Badge>}
+                    </div>
+                  )}
+                  {feishuBound && (
+                    <p className="mt-2 text-xs text-slate-500">
+                      每个助手可独立绑定自己的飞书机器人；同一个飞书账号也能同时私聊多个助手。
+                    </p>
+                  )}
+                  {feishuBound && feishuChannel!.last_error && (
+                    <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700">
+                      最近错误：{feishuChannel!.last_error}
+                    </p>
+                  )}
                   {feishuAvailable ? (
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Button size="sm" disabled={!feishuAvailable} onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan" })}>
@@ -774,11 +822,8 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                       </Button>
                     </div>
                   ) : null}
-                  {feishuAvailable && feishuChannel && (
-                    <div className="mt-2 text-xs text-slate-500">
-                      当前绑定：{feishuChannel.account_label || feishuChannel.external_app_id || "飞书机器人"}
-                      {feishuChannel.last_error ? ` · 最近错误：${feishuChannel.last_error}` : ""}
-                    </div>
+                  {!feishuBound && feishuAvailable && (
+                    <p className="mt-2 text-xs text-slate-500">尚未绑定机器人：可扫码新建一个飞书机器人，或关联已有应用机器人。</p>
                   )}
                 </div>
               ) : (
@@ -789,6 +834,57 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                   {["qq", "dingtalk", "yuanbao"].includes(selectedChannel) && "该平台敬请期待，后续版本将直接在此下拉菜单中开放配置。"}
                 </div>
               )}
+
+              <div className="border-t border-slate-200 pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-slate-500">已接入通道</h4>
+                  <span className="text-[11px] text-slate-400">{boundChannels.length} 个</span>
+                </div>
+                {boundChannels.length === 0 ? (
+                  <div className="mt-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-3 text-xs text-slate-500">
+                    暂无已接入通道，绑定成功后会在这里展示。
+                  </div>
+                ) : (
+                  <div className="mt-2 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                    {boundChannels.map((channel) => {
+                      const isFeishu = channel.platform === "feishu" || channel.platform === "feishu_group" || channel.platform === "feishu_bot";
+                      return (
+                        <div key={channel.id} className="flex items-center justify-between gap-3 px-3.5 py-3">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span
+                              className={cn(
+                                "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
+                                channel.status === "connected" ? "bg-emerald-50 text-emerald-600" : "bg-amber-50 text-amber-600"
+                              )}
+                            >
+                              <Bot className="h-4 w-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-slate-900">
+                                {channel.account_label || channel.external_app_id || (isFeishu ? "飞书机器人" : channel.platform)}
+                              </p>
+                              <p className="truncate text-xs text-slate-500">
+                                {isFeishu ? "飞书机器人" : channel.platform}
+                                {channel.external_app_id ? ` · ${channel.external_app_id}` : ""}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <Badge tone={CHANNEL_STATUS_TONE[channel.status] || "gray"}>
+                              {CHANNEL_STATUS_LABEL[channel.status] || channel.status}
+                            </Badge>
+                            {isFeishu && (
+                              <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "menu" })}>
+                                管理
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
               <p className="text-xs text-slate-500">
                 群↔抽屉白名单、唯一主播报者与投递日志在「管理后台 → 通道与日志」配置；群聊不会读取任何人的个人私有抽屉。
@@ -1062,22 +1158,24 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
           )}
 
           {canManage && (
-            <Card className="flex flex-wrap items-center justify-between gap-3 border-red-200 bg-red-50/40 p-5">
-              <div className="flex items-start gap-3">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-100 text-red-600">
-                  <Trash2 className="h-4 w-4" />
-                </span>
-                <div>
-                  <h3 className="text-sm font-bold text-red-700">危险操作 · 删除助手</h3>
-                  <p className="mt-0.5 text-xs text-red-600/90">
-                    删除【{selectedAgent.name}】后，其专用 Token 立即失效、飞书机器人解绑、群聊与站内入口隐藏；历史审计与文件血缘不会被删除，操作不可恢复。
-                  </p>
+            <div className="sticky bottom-0 z-20 -mx-1 mt-auto px-1 pb-1">
+              <Card className="flex min-h-[64px] flex-wrap items-center justify-between gap-3 border-red-200 bg-red-50/95 p-4 shadow-[0_-10px_28px_-22px_rgba(15,23,42,0.45)] backdrop-blur">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-100 text-red-600">
+                    <Trash2 className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-bold text-red-700">危险操作 · 删除助手</h3>
+                    <p className="mt-0.5 text-xs text-red-600/90">
+                      删除【{selectedAgent.name}】后，其专用 Token 立即失效、飞书机器人解绑、群聊与站内入口隐藏；历史审计与文件血缘不会被删除，操作不可恢复。
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <Button variant="danger-outline" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteOpen(true)}>
-                删除助手
-              </Button>
-            </Card>
+                <Button variant="danger-outline" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteOpen(true)}>
+                  删除助手
+                </Button>
+              </Card>
+            </div>
           )}
         </>
       )}
