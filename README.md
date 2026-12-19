@@ -16,9 +16,13 @@
           │                        • 老板私聊：公司公共抽屉 + 老板自己的私有抽屉
           │                        • 飞书群聊：仅读群白名单授权的公共抽屉（绝不露任何私人抽屉）
           │
-          ├── 标准插件 / MCP ── 员工张三的 Hermes / Muse（按模板复制 1 份）
+          ├── 标准插件 / MCP ── 员工张三自建的 Hermes（可单独安装副本）
           │                        • 独立 Token + 独立记忆目录
           │                        • 只看张三有权限且在网页显式勾选开放的抽屉
+          │
+          ├── 标准 MCP ─────── 员工李四的 Muse AI（别家公司产品，非 Hermes 复制）
+          │                        • 只需粘贴 MCP 地址 + 李四独立 Token
+          │                        • 同样受网页勾选权限与审计日志约束
           │
           └── 标准插件 / MCP ── 后期：自研企业版 Harness / 文档助手 / 整理助手
                                    （同一套 MCP 接口无缝平替，底座零返工）
@@ -92,7 +96,10 @@ c-p/
 ├── scripts/                         # 维护脚本（如一键更新上游 vendor/hermes-agent 子模块）
 │   ├── update-hermes.ps1
 │   └── update-hermes.sh
-└── docs/                            # 架构设计文档（00–08，当前架构版本 v0.4）
+└── docs/                            # 架构设计文档（00–11，含口径说明、部署说明与真实截图流程图）
+    ├── 10-hermes-muse-mcp-and-migration.md  # Hermes/自研Harness/Muse/MCP 全口径 + 真实截图流程图
+    ├── 11-boss-hermes-deployment.md         # 当前公司 Hermes 与官方 Dashboard 部署运维说明
+    └── assets/mcp-flow/                     # 文档配图（真实项目截图）
 ```
 
 > 注：本地目录 `docs/v1-retrospective/`（截图与录屏素材）、`tools/`、`*.bundle`、`.env` 均已在 [.gitignore](./.gitignore) 中忽略，不会推送到 GitHub。
