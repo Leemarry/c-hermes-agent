@@ -11,13 +11,17 @@ from pydantic import (
     Field,
     SecretStr,
     StringConstraints,
+    field_validator,
     model_validator,
 )
+
+from app.core.security import decrypt_secret, mask_secret
 
 Platform = Literal["feishu_group", "wecom_group", "feishu_dm", "weixin_dm", "email"]
 GROUP_PLATFORMS = ("feishu_group", "wecom_group")
 RuntimeType = Literal["hermes", "muse", "custom", "self_runtime"]
 MountScope = Literal["org_group", "user_personal_hosted", "user_personal_byo"]
+EntryMode = Literal["dm", "group"]
 StewardScope = Literal[
     "kb:search",
     "file:read",
@@ -51,6 +55,7 @@ def _unique(values: list) -> list:
 
 Ids = Annotated[list[UUID], AfterValidator(_unique)]
 Names = Annotated[list[Name], AfterValidator(_unique)]
+EntryModes = Annotated[list[EntryMode], AfterValidator(_unique)]
 
 
 class Contract(BaseModel):
@@ -104,6 +109,9 @@ class StewardMountWrite(Contract):
     runtime_type: RuntimeType
     persona_id: UUID
     service_agent_token_id: UUID
+    model_provider_id: UUID | None = None
+    model_override_json: dict = Field(default_factory=dict)
+    entry_modes_json: EntryModes = Field(default_factory=lambda: ["dm", "group"])
     allowed_scopes_json: Annotated[list[StewardScope], AfterValidator(_unique)] = Field(
         default_factory=list
     )
@@ -121,7 +129,45 @@ class StewardMountWrite(Contract):
 
 class StewardMountOut(StewardMountWrite):
     id: UUID
+    owner_user_id: UUID | None = None
     last_heartbeat_at: datetime | None
+    has_api_key: bool = False
+    api_key_masked: str | None = None
+
+    @field_validator("model_override_json", mode="before")
+    @classmethod
+    def _sanitize_model_override(cls, value):
+        if not isinstance(value, dict):
+            return {}
+        cleaned: dict = {}
+        encrypted = value.get("api_key_encrypted") or ""
+        if value.get("api_key"):
+            encrypted = str(value["api_key"])
+        for key, item in value.items():
+            lowered = str(key).lower()
+            if lowered in {"api_key", "api_key_encrypted"}:
+                continue
+            if any(part in lowered for part in ("secret", "password", "credential", "token", "private_key")):
+                continue
+            cleaned[key] = item
+        cleaned["has_api_key"] = bool(encrypted) or bool(value.get("has_api_key"))
+        if encrypted:
+            try:
+                cleaned["api_key_masked"] = mask_secret(decrypt_secret(str(encrypted)))
+            except Exception:
+                cleaned["api_key_masked"] = "****"
+        elif value.get("api_key_masked"):
+            cleaned["api_key_masked"] = str(value["api_key_masked"])
+        return cleaned
+
+    @model_validator(mode="after")
+    def _sync_key_meta(self) -> Self:
+        override = self.model_override_json or {}
+        if override.get("has_api_key") is True:
+            self.has_api_key = True
+        if override.get("api_key_masked"):
+            self.api_key_masked = str(override["api_key_masked"])
+        return self
 
 
 class ExternalIdentityLinkCreate(Contract):

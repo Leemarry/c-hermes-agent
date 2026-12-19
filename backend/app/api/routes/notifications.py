@@ -9,10 +9,11 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_principal, get_stream_principal, require_web_session
+from app.core.tenant import tenant_scope
 from app.db.session import get_db
 from app.models.asset import AssetNode, Collection
 from app.models.audit import EventDelivery, NotificationSubscription, UserNotificationEndpoint
@@ -150,14 +151,28 @@ async def _validate_subscription_scope(
     drawer_id = body.drawer_id
     collection_id = body.collection_id
     if collection_id is not None:
-        collection = await db.get(Collection, collection_id)
+        collection = (
+            await db.execute(
+                select(Collection).where(
+                    Collection.tenant_id == principal.tenant_id,
+                    Collection.id == collection_id,
+                )
+            )
+        ).scalar_one_or_none()
         if collection is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标分类不存在或无权订阅")
         if drawer_id is not None and collection.drawer_id != drawer_id:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="分类不属于所选抽屉")
         drawer_id = collection.drawer_id
     if drawer_id is not None:
-        drawer = await db.get(Drawer, drawer_id)
+        drawer = (
+            await db.execute(
+                select(Drawer).where(
+                    Drawer.tenant_id == principal.tenant_id,
+                    Drawer.id == drawer_id,
+                )
+            )
+        ).scalar_one_or_none()
         if drawer is None or drawer.status != "active":
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标抽屉不存在或无权订阅")
         access = await resolve_drawer_access(db, principal.user, drawer)
@@ -217,6 +232,8 @@ async def stream_user_events(
     await db.commit()
 
     async def event_generator():
+        scope = tenant_scope(principal.tenant_id)
+        scope.__enter__()
         connected_payload = {
             "event_type": "system.connected",
             "auth_mode": principal.auth_mode,
@@ -248,8 +265,18 @@ async def stream_user_events(
                         # Close pre-existing personal streams if a Token is revoked or becomes mounted.
                         async with db.begin():
                             active = await db.scalar(
-                                select(AgentToken.id).outerjoin(StewardMount).where(
-                                    AgentToken.id == principal.agent_token.id, AgentToken.is_active.is_(True),
+                                select(AgentToken.id)
+                                .outerjoin(
+                                    StewardMount,
+                                    and_(
+                                        StewardMount.service_agent_token_id == AgentToken.id,
+                                        StewardMount.tenant_id == AgentToken.tenant_id,
+                                    ),
+                                )
+                                .where(
+                                    AgentToken.tenant_id == principal.tenant_id,
+                                    AgentToken.id == principal.agent_token.id,
+                                    AgentToken.is_active.is_(True),
                                     StewardMount.id.is_(None),
                                     (AgentToken.expires_at.is_(None) | (AgentToken.expires_at > func.now())),
                                 )
@@ -278,6 +305,7 @@ async def stream_user_events(
                     await redis_conn.aclose()
                 except Exception:
                     pass
+            scope.__exit__(None, None, None)
 
     return StreamingResponse(
         event_generator(),
@@ -292,7 +320,12 @@ async def list_endpoints(
     db: AsyncSession = Depends(get_db),
 ):
     rows = (
-        await db.execute(select(UserNotificationEndpoint).where(UserNotificationEndpoint.user_id == principal.user.id))
+        await db.execute(
+            select(UserNotificationEndpoint).where(
+                UserNotificationEndpoint.tenant_id == principal.tenant_id,
+                UserNotificationEndpoint.user_id == principal.user.id,
+            )
+        )
     ).scalars().all()
     return [
         {
@@ -335,6 +368,7 @@ async def delete_endpoint(
     ep = (
         await db.execute(
             select(UserNotificationEndpoint).where(
+                UserNotificationEndpoint.tenant_id == principal.tenant_id,
                 UserNotificationEndpoint.id == endpoint_id,
                 UserNotificationEndpoint.user_id == principal.user.id,
             )
@@ -351,12 +385,24 @@ async def list_subscriptions(
     db: AsyncSession = Depends(get_db),
 ):
     rows = (
-        await db.execute(select(NotificationSubscription).where(NotificationSubscription.user_id == principal.user.id))
+        await db.execute(
+            select(NotificationSubscription).where(
+                NotificationSubscription.tenant_id == principal.tenant_id,
+                NotificationSubscription.user_id == principal.user.id,
+            )
+        )
     ).scalars().all()
     drawer_ids = {r.drawer_id for r in rows if r.drawer_id is not None}
     drawer_names: dict[uuid.UUID, str] = {}
     if drawer_ids:
-        drawer_rows = (await db.execute(select(Drawer.id, Drawer.name).where(Drawer.id.in_(drawer_ids)))).all()
+        drawer_rows = (
+            await db.execute(
+                select(Drawer.id, Drawer.name).where(
+                    Drawer.tenant_id == principal.tenant_id,
+                    Drawer.id.in_(drawer_ids),
+                )
+            )
+        ).all()
         drawer_names = {did: name for did, name in drawer_rows}
     return [
         {
@@ -418,6 +464,7 @@ async def delete_subscription(
     sub = (
         await db.execute(
             select(NotificationSubscription).where(
+                NotificationSubscription.tenant_id == principal.tenant_id,
                 NotificationSubscription.id == subscription_id,
                 NotificationSubscription.user_id == principal.user.id,
             )
@@ -438,6 +485,7 @@ async def get_notification_summary(
     unread_count = (
         await db.execute(
             select(func.count(EventDelivery.id)).where(
+                EventDelivery.tenant_id == principal.tenant_id,
                 EventDelivery.recipient_user_id == principal.user.id,
                 EventDelivery.channel == "sse",
                 EventDelivery.is_read.is_(False),
@@ -449,6 +497,7 @@ async def get_notification_summary(
         await db.execute(
             select(EventDelivery)
             .where(
+                EventDelivery.tenant_id == principal.tenant_id,
                 EventDelivery.recipient_user_id == principal.user.id,
                 EventDelivery.channel == "sse",
             )
@@ -459,11 +508,17 @@ async def get_notification_summary(
 
     # Count pending access requests & governance assets/revisions actionable by this user
     pending_reqs = (
-        await db.execute(select(AccessRequest).where(AccessRequest.status.in_(["pending", "stage1_approved"])))
+        await db.execute(
+            select(AccessRequest).where(
+                AccessRequest.tenant_id == principal.tenant_id,
+                AccessRequest.status.in_(["pending", "stage1_approved"]),
+            )
+        )
     ).scalars().all()
     pending_assets = (
         await db.execute(
             select(AssetNode).where(
+                AssetNode.tenant_id == principal.tenant_id,
                 AssetNode.publish_status.in_(["pending_stage1", "pending_stage2"]),
                 AssetNode.is_deleted.is_(False),
             )
@@ -478,6 +533,8 @@ async def get_notification_summary(
                 select(func.count(WikiRevision.id))
                 .join(WikiPage, WikiPage.id == WikiRevision.wiki_page_id)
                 .where(
+                    WikiRevision.tenant_id == principal.tenant_id,
+                    WikiPage.tenant_id == principal.tenant_id,
                     WikiPage.drawer_id.in_(approvable_drawer_ids),
                     collection_acl_clause(WikiPage, acl_map),
                     WikiRevision.status == "candidate_pending",
@@ -489,7 +546,14 @@ async def get_notification_summary(
     needed_drawer_ids = {r.drawer_id for r in pending_reqs} | {a.drawer_id for a in pending_assets}
     drawers_map: dict[uuid.UUID, Drawer] = {}
     if needed_drawer_ids:
-        d_rows = (await db.execute(select(Drawer).where(Drawer.id.in_(list(needed_drawer_ids))))).scalars().all()
+        d_rows = (
+            await db.execute(
+                select(Drawer).where(
+                    Drawer.tenant_id == principal.tenant_id,
+                    Drawer.id.in_(list(needed_drawer_ids)),
+                )
+            )
+        ).scalars().all()
         drawers_map = {d.id: d for d in d_rows}
 
     approvable_drawers: dict[uuid.UUID, bool] = {}
@@ -530,6 +594,7 @@ async def mark_notifications_read(
     stmt = (
         update(EventDelivery)
         .where(
+            EventDelivery.tenant_id == principal.tenant_id,
             EventDelivery.recipient_user_id == principal.user.id,
             EventDelivery.channel == "sse",
             EventDelivery.is_read.is_(False),
@@ -553,7 +618,10 @@ async def list_my_deliveries(
     rows = (
         await db.execute(
             select(EventDelivery)
-            .where(EventDelivery.recipient_user_id == principal.user.id)
+            .where(
+                EventDelivery.tenant_id == principal.tenant_id,
+                EventDelivery.recipient_user_id == principal.user.id,
+            )
             .order_by(EventDelivery.created_at.desc())
             .limit(80)
         )

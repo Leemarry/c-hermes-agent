@@ -65,7 +65,11 @@ async def audit(db, principal, action, target):
 @router.get("/links/me", response_model=list[ExternalIdentityLinkOut])
 async def my_links(db: DB, principal: Web):
     return (
-        await db.scalars(select(Link).where(Link.user_id == principal.user.id).order_by(Link.id))
+        await db.scalars(
+            select(Link)
+            .where(Link.tenant_id == principal.tenant_id, Link.user_id == principal.user.id)
+            .order_by(Link.id)
+        )
     ).all()
 
 
@@ -74,6 +78,7 @@ async def start(db: DB, principal: Web):
     settings = configured()
     state = secrets.token_urlsafe(32)
     session = Session(
+        tenant_id=principal.tenant_id,
         user_id=principal.user.id,
         platform=PLATFORM,
         state_hash=state_hash(state),
@@ -146,6 +151,7 @@ async def complete(body: OAuthComplete, db: DB, principal: Web):
     consumed = await db.scalar(
         update(Session)
         .where(
+            Session.tenant_id == principal.tenant_id,
             Session.state_hash == state_hash(body.state),
             Session.platform == PLATFORM,
             Session.user_id == uid,
@@ -162,7 +168,13 @@ async def complete(body: OAuthComplete, db: DB, principal: Web):
     identity = await exchange_identity(settings, body.code)
     link = await db.scalar(
         insert(Link)
-        .values(user_id=uid, external_user_id=identity, platform=PLATFORM, verified_at=_now())
+        .values(
+            tenant_id=principal.tenant_id,
+            user_id=uid,
+            external_user_id=identity,
+            platform=PLATFORM,
+            verified_at=_now(),
+        )
         .on_conflict_do_update(
             constraint="uq_external_identity",
             set_={"verified_at": _now()},
@@ -179,7 +191,13 @@ async def complete(body: OAuthComplete, db: DB, principal: Web):
 @router.delete("/links/{link_id}", status_code=204)
 async def unlink(link_id: UUID, db: DB, principal: Web):
     link = await db.scalar(
-        select(Link).where(Link.id == link_id, Link.user_id == principal.user.id).with_for_update()
+        select(Link)
+        .where(
+            Link.tenant_id == principal.tenant_id,
+            Link.id == link_id,
+            Link.user_id == principal.user.id,
+        )
+        .with_for_update()
     )
     if not link:
         raise HTTPException(404, "身份绑定不存在")

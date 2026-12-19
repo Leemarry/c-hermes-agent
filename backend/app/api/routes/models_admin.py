@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_super_admin, require_web_session
+from app.core.redaction import redact_text, strip_sensitive_keys
 from app.core.security import decrypt_secret, encrypt_secret, mask_secret
 from app.db.session import get_db
 from app.models.wiki_and_ai import AiModelProvider
@@ -39,9 +40,9 @@ def _serialize_provider(p: AiModelProvider) -> AiModelProviderOut:
         is_local_private=p.is_local_private,
         is_default=p.is_default,
         last_test_status=p.last_test_status,
-        last_test_message=p.last_test_message,
+        last_test_message=redact_text(p.last_test_message or ""),
         last_tested_at=p.last_tested_at,
-        raw_config_json=p.raw_config_json or {},
+        raw_config_json=strip_sensitive_keys(p.raw_config_json or {}),
     )
 
 
@@ -79,17 +80,24 @@ async def _probe_openai_endpoint(
             elapsed_ms = int((time.perf_counter() - start) * 1000)
             if 200 <= resp.status_code < 300:
                 return "ok", f"连通成功 ({resp.status_code}, {elapsed_ms} ms)"
-            return "failed", f"HTTP {resp.status_code}: {resp.text[:240]}"
+            body_text = redact_text(resp.text[:240])
+            return "failed", f"HTTP {resp.status_code}: {body_text}"
     except Exception as exc:
-        return "failed", f"连接异常: {str(exc)[:240]}"
+        return "failed", f"连接异常: {redact_text(str(exc)[:240])}"
 
 
 @router.get("", response_model=list[AiModelProviderOut])
 async def list_model_providers(
-    _: AuthPrincipal = Depends(require_super_admin),
+    principal: AuthPrincipal = Depends(require_super_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    rows = (await db.execute(select(AiModelProvider).order_by(AiModelProvider.created_at.desc()))).scalars().all()
+    rows = (
+        await db.execute(
+            select(AiModelProvider)
+            .where(AiModelProvider.tenant_id == principal.tenant_id)
+            .order_by(AiModelProvider.created_at.desc())
+        )
+    ).scalars().all()
     return [_serialize_provider(r) for r in rows]
 
 
@@ -125,6 +133,7 @@ async def create_or_update_model_provider(
         others = (
             await db.execute(
                 select(AiModelProvider).where(
+                    AiModelProvider.tenant_id == principal.tenant_id,
                     AiModelProvider.capability_slot == body.capability_slot,
                     AiModelProvider.is_default.is_(True),
                 )
@@ -134,18 +143,28 @@ async def create_or_update_model_provider(
             o.is_default = False
 
     existing = (
-        await db.execute(select(AiModelProvider).where(AiModelProvider.provider_key == provider_key))
+        await db.execute(
+            select(AiModelProvider).where(
+                AiModelProvider.tenant_id == principal.tenant_id,
+                AiModelProvider.provider_key == provider_key,
+            )
+        )
     ).scalar_one_or_none()
 
-    raw_cfg = body.raw_config_json or {
-        "provider": provider_key,
-        "base_url": body.base_url,
-        "api_protocol": body.api_protocol,
-        "model": {"id": body.model_id, "name": body.model_name},
-        "capability_slot": body.capability_slot,
-        "supports_vision": body.supports_vision,
-        "is_local_private": body.is_local_private,
-    }
+    raw_cfg = strip_sensitive_keys(
+        body.raw_config_json
+        or {
+            "provider": provider_key,
+            "base_url": body.base_url,
+            "api_protocol": body.api_protocol,
+            "model": {"id": body.model_id, "name": body.model_name},
+            "capability_slot": body.capability_slot,
+            "supports_vision": body.supports_vision,
+            "is_local_private": body.is_local_private,
+        }
+    )
+    raw_cfg.pop("api_key", None)
+    raw_cfg.pop("api_key_encrypted", None)
 
     if existing:
         existing.display_name = body.model_name
@@ -221,11 +240,18 @@ async def import_model_json(
 @router.post("/{provider_id}/test", response_model=AiModelProviderOut)
 async def test_saved_provider(
     provider_id: uuid.UUID,
-    _: AuthPrincipal = Depends(require_super_admin),
+    principal: AuthPrincipal = Depends(require_super_admin),
     __: AuthPrincipal = Depends(require_web_session),
     db: AsyncSession = Depends(get_db),
 ):
-    row = (await db.execute(select(AiModelProvider).where(AiModelProvider.id == provider_id))).scalar_one_or_none()
+    row = (
+        await db.execute(
+            select(AiModelProvider).where(
+                AiModelProvider.tenant_id == principal.tenant_id,
+                AiModelProvider.id == provider_id,
+            )
+        )
+    ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="模型配置不存在")
     plain_key = decrypt_secret(row.api_key_encrypted) if row.api_key_encrypted else ""
@@ -236,7 +262,7 @@ async def test_saved_provider(
         capability_slot=row.capability_slot,
     )
     row.last_test_status = status_str
-    row.last_test_message = msg
+    row.last_test_message = redact_text(msg)
     row.last_tested_at = datetime.now(timezone.utc)
     await db.commit()
     return _serialize_provider(row)
@@ -249,12 +275,24 @@ async def set_default_provider(
     _: AuthPrincipal = Depends(require_web_session),
     db: AsyncSession = Depends(get_db),
 ):
-    row = (await db.execute(select(AiModelProvider).where(AiModelProvider.id == provider_id))).scalar_one_or_none()
+    row = (
+        await db.execute(
+            select(AiModelProvider).where(
+                AiModelProvider.tenant_id == principal.tenant_id,
+                AiModelProvider.id == provider_id,
+            )
+        )
+    ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="模型配置不存在")
 
     peers = (
-        await db.execute(select(AiModelProvider).where(AiModelProvider.capability_slot == row.capability_slot))
+        await db.execute(
+            select(AiModelProvider).where(
+                AiModelProvider.tenant_id == principal.tenant_id,
+                AiModelProvider.capability_slot == row.capability_slot,
+            )
+        )
     ).scalars().all()
     for p in peers:
         p.is_default = p.id == row.id

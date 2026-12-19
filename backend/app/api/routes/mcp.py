@@ -248,7 +248,9 @@ async def _dispatch_mcp_tool(
             # User role, quota and administration capabilities do not describe a bot's rights.
             rows = await db.execute(
                 select(Drawer.id, Drawer.name, Drawer.drawer_type).where(
-                    Drawer.id.in_(principal.tool_drawer_ids or set()), Drawer.status == "active"
+                    Drawer.tenant_id == principal.tenant_id,
+                    Drawer.id.in_(principal.tool_drawer_ids or set()),
+                    Drawer.status == "active",
                 ).order_by(Drawer.created_at)
             )
             return {"accessible": [dict(row) for row in rows.mappings()], "discoverable": []}
@@ -291,11 +293,23 @@ async def _dispatch_mcp_tool(
     if name == "file_upload_text_or_base64":
         drawer_id = uuid.UUID(args["drawer_id"])
         col_id = uuid.UUID(args["collection_id"]) if args.get("collection_id") else None
-        drawer = (await db.execute(select(Drawer).where(Drawer.id == drawer_id, Drawer.status == "active"))).scalar_one_or_none()
+        drawer = (
+            await db.execute(
+                select(Drawer).where(
+                    Drawer.tenant_id == principal.tenant_id,
+                    Drawer.id == drawer_id,
+                    Drawer.status == "active",
+                )
+            )
+        ).scalar_one_or_none()
         if drawer is None:
             raise HTTPException(status_code=404, detail="抽屉不存在")
         if col_id and not await db.scalar(
-            select(Collection.id).where(Collection.id == col_id, Collection.drawer_id == drawer.id)
+            select(Collection.id).where(
+                Collection.tenant_id == principal.tenant_id,
+                Collection.id == col_id,
+                Collection.drawer_id == drawer.id,
+            )
         ):
             raise denied()
         acc = await resolve_collection_access(db, principal.user, drawer, col_id)
@@ -388,10 +402,25 @@ async def _dispatch_mcp_tool(
 
     if name == "file_get_download_link":
         asset_id = uuid.UUID(args["asset_id"])
-        node = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)))).scalar_one_or_none()
+        node = (
+            await db.execute(
+                select(AssetNode).where(
+                    AssetNode.tenant_id == principal.tenant_id,
+                    AssetNode.id == asset_id,
+                    AssetNode.is_deleted.is_(False),
+                )
+            )
+        ).scalar_one_or_none()
         if node is None:
             raise HTTPException(status_code=404, detail="文件不存在")
-        drawer = (await db.execute(select(Drawer).where(Drawer.id == node.drawer_id))).scalar_one()
+        drawer = (
+            await db.execute(
+                select(Drawer).where(
+                    Drawer.tenant_id == principal.tenant_id,
+                    Drawer.id == node.drawer_id,
+                )
+            )
+        ).scalar_one()
         acc = await resolve_asset_access(db, principal.user, drawer, node)
         if not acc.allows("download"):
             raise HTTPException(status_code=403, detail="无权下载该原文件（可能受仅预览权限限制）")

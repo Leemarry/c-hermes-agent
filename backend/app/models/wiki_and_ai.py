@@ -7,19 +7,23 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.tenant import TenantScopedMixin
 
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class AiModelProvider(Base):
+class AiModelProvider(TenantScopedMixin, Base):
     """Hermes-style multi-slot OpenAI-compatible AI model configuration."""
 
     __tablename__ = "ai_model_providers"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "provider_key", name="uq_model_tenant_key"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    provider_key: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    provider_key: Mapped[str] = mapped_column(String(120), nullable=False)
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
     base_url: Mapped[str] = mapped_column(String(512), nullable=False)
     api_key_encrypted: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -41,7 +45,7 @@ class AiModelProvider(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
 
-class AgentToken(Base):
+class AgentToken(TenantScopedMixin, Base):
     __tablename__ = "agent_tokens"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -57,7 +61,7 @@ class AgentToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class AgentDelegationGrant(Base):
+class AgentDelegationGrant(TenantScopedMixin, Base):
     """Web-confirmed capability scope grants exposed to a user's AI Agent token."""
 
     __tablename__ = "agent_delegation_grants"
@@ -78,7 +82,7 @@ class AgentDelegationGrant(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class WikiPage(Base):
+class WikiPage(TenantScopedMixin, Base):
     __tablename__ = "wiki_pages"
     __table_args__ = (UniqueConstraint("drawer_id", "slug", name="uq_drawer_wiki_slug"),)
 
@@ -99,7 +103,7 @@ class WikiPage(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
 
-class WikiRevision(Base):
+class WikiRevision(TenantScopedMixin, Base):
     __tablename__ = "wiki_revisions"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -117,7 +121,7 @@ class WikiRevision(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class WikiCitation(Base):
+class WikiCitation(TenantScopedMixin, Base):
     __tablename__ = "wiki_citations"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -133,7 +137,7 @@ class WikiCitation(Base):
     excerpt: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
 
-class DocumentChunk(Base):
+class DocumentChunk(TenantScopedMixin, Base):
     __tablename__ = "document_chunks"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

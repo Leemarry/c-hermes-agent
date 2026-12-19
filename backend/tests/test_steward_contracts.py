@@ -115,7 +115,7 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
         cfg = Config()
         cfg.set_main_option("script_location", str(Path(__file__).parents[1] / "alembic"))
         scripts = ScriptDirectory.from_config(cfg)
-        revision = scripts.get_revision("0007_persona_lifecycle")
+        revision = scripts.get_revision("0008_multitenant_agents")
         steps = list(reversed(list(scripts.walk_revisions(head=revision.revision))))
         conn.execute(text("CREATE SCHEMA test_steward_ddl"))
         conn.execute(text("SET LOCAL search_path TO test_steward_ddl, public"))
@@ -126,6 +126,10 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
             "channel_bindings",
             "channel_delivery_logs",
             "external_identity_auth_sessions",
+            "agent_assignments",
+            "agent_channel_accounts",
+            "web_chat_sessions",
+            "web_chat_messages",
         }
 
         def persona_columns():
@@ -143,22 +147,11 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
             }
 
         with Operations.context(MigrationContext.configure(conn)):
+            by_revision = {step.revision: step for step in steps}
             for step in steps:
                 step.module.upgrade()
-            for table in tables:
-                cols = inspect(conn).get_columns(table, schema="test_steward_ddl")
-                assert {c["name"] for c in cols} == set(Base.metadata.tables[table].columns.keys())
-            cols = persona_columns()
-            assert cols["status"]["nullable"] is False
-            assert cols["deleted_at"]["nullable"] is True
-            assert "ck_persona_status" in persona_constraints()
-            for sql in [
-                "DELETE FROM audit_logs",
-                "UPDATE audit_logs SET result='x'",
-                "TRUNCATE audit_logs",
-            ]:
-                with pytest.raises(DBAPIError, match="append-only"), conn.begin_nested():
-                    conn.execute(text(sql))
+                if step.revision == "0007_persona_lifecycle":
+                    break
             conn.execute(
                 text("""INSERT INTO users (id,username,email,password_hash,display_name,created_at)
                 VALUES (gen_random_uuid(),'test','test@example.org','-','test',now())""")
@@ -177,20 +170,45 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
                 SELECT gen_random_uuid(),'test','org_group','hermes',p.id,t.id
                 FROM agent_personas p, agent_tokens t""")
             )
+            by_revision["0008_multitenant_agents"].module.upgrade()
+            for table in tables | {"tenants"}:
+                cols = inspect(conn).get_columns(table, schema="test_steward_ddl")
+                assert {c["name"] for c in cols} == set(Base.metadata.tables[table].columns.keys())
+            assert conn.scalar(text("SELECT id::text FROM tenants WHERE slug='default'")) == (
+                "00000000-0000-0000-0000-000000000001"
+            )
+            cols = persona_columns()
+            assert cols["status"]["nullable"] is False
+            assert cols["deleted_at"]["nullable"] is True
+            assert "ck_persona_status" in persona_constraints()
+            for sql in [
+                "DELETE FROM audit_logs",
+                "UPDATE audit_logs SET result='x'",
+                "TRUNCATE audit_logs",
+            ]:
+                with pytest.raises(DBAPIError, match="append-only"), conn.begin_nested():
+                    conn.execute(text(sql))
             assert conn.execute(
                 text("SELECT status, deleted_at FROM agent_personas")
             ).one() == ("active", None)
-            revision.module.downgrade()
+            assert conn.scalar(
+                text("SELECT tenant_id::text FROM steward_mounts")
+            ) == "00000000-0000-0000-0000-000000000001"
+            assert conn.scalar(text("SELECT count(*) FROM agent_assignments")) == 1
+            by_revision["0008_multitenant_agents"].module.downgrade()
+            assert "tenants" not in inspect(conn).get_table_names(schema="test_steward_ddl")
+            assert "agent_assignments" not in inspect(conn).get_table_names(schema="test_steward_ddl")
+            assert "status" in persona_columns()
+            by_revision["0007_persona_lifecycle"].module.downgrade()
             cols = persona_columns()
             assert "status" not in cols and "deleted_at" not in cols
             assert "ck_persona_status" not in persona_constraints()
-            revision.module.upgrade()
-            cols = persona_columns()
-            assert "status" in cols and "deleted_at" in cols
-            assert "ck_persona_status" in persona_constraints()
+            by_revision["0007_persona_lifecycle"].module.upgrade()
             assert conn.scalar(text("SELECT status FROM agent_personas")) == "active"
-            by_revision = {step.revision: step for step in steps}
+            by_revision["0008_multitenant_agents"].module.upgrade()
+            assert conn.scalar(text("SELECT count(*) FROM agent_assignments")) == 1
             for rev in (
+                "0008_multitenant_agents",
                 "0007_persona_lifecycle",
                 "0006_channel_runtime",
                 "0005_steward_mounts",
@@ -202,6 +220,7 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
                 "0005_steward_mounts",
                 "0006_channel_runtime",
                 "0007_persona_lifecycle",
+                "0008_multitenant_agents",
             ):
                 by_revision[rev].module.upgrade()
             for step in reversed(steps):

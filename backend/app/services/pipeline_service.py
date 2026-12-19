@@ -10,6 +10,7 @@ from pypdf import PdfReader
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenant import get_current_tenant_id
 from app.models.asset import AssetNode, AssetVersion, Collection
 from app.models.drawer import Drawer
 from app.models.org import User
@@ -157,7 +158,16 @@ def chunk_text(text: str, max_chars: int = 900, overlap: int = 120) -> list[str]
 async def enqueue_ingest_job(asset_id: uuid.UUID, version_id: uuid.UUID) -> None:
     try:
         r = get_redis_client()
-        await r.rpush(INGEST_QUEUE_KEY, json.dumps({"asset_id": str(asset_id), "version_id": str(version_id)}))
+        await r.rpush(
+            INGEST_QUEUE_KEY,
+            json.dumps(
+                {
+                    "tenant_id": str(get_current_tenant_id()),
+                    "asset_id": str(asset_id),
+                    "version_id": str(version_id),
+                }
+            ),
+        )
         await r.aclose()
     except Exception:
         pass
@@ -453,7 +463,12 @@ async def process_asset_ingest(
     asset.extracted_metadata_json = meta
 
     # Rebuild DocumentChunks strictly scoped to (drawer_id, collection_id)
-    await db.execute(delete(DocumentChunk).where(DocumentChunk.asset_id == asset.id))
+    await db.execute(
+        delete(DocumentChunk).where(
+            DocumentChunk.tenant_id == asset.tenant_id,
+            DocumentChunk.asset_id == asset.id,
+        )
+    )
     chunks = chunk_text(extracted_text)
     embeddings = await call_embedding(db, ai_privacy_mode=drawer.ai_privacy_mode, texts=chunks)
     for idx, c_text in enumerate(chunks):

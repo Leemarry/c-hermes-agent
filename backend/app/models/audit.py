@@ -6,13 +6,14 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.tenant import TenantScopedMixin
 
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class AuditLog(Base):
+class AuditLog(TenantScopedMixin, Base):
     """Append-only enterprise security & behavior ledger."""
 
     __tablename__ = "audit_logs"
@@ -37,7 +38,7 @@ class AuditLog(Base):
     ip_address: Mapped[str] = mapped_column(String(64), nullable=False, default="")
 
 
-class NotificationSubscription(Base):
+class NotificationSubscription(TenantScopedMixin, Base):
     __tablename__ = "notification_subscriptions"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -57,7 +58,7 @@ class NotificationSubscription(Base):
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
-class UserNotificationEndpoint(Base):
+class UserNotificationEndpoint(TenantScopedMixin, Base):
     __tablename__ = "user_notification_endpoints"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -70,7 +71,7 @@ class UserNotificationEndpoint(Base):
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
-class EventDelivery(Base):
+class EventDelivery(TenantScopedMixin, Base):
     __tablename__ = "event_deliveries"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

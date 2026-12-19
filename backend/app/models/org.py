@@ -6,28 +6,36 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.tenant import TenantScopedMixin
 
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class Department(Base):
+class Department(TenantScopedMixin, Base):
     __tablename__ = "departments"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_department_tenant_name"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    name: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
     parent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("departments.id"), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class User(Base):
+class User(TenantScopedMixin, Base):
     __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "username", name="uq_user_tenant_username"),
+        UniqueConstraint("tenant_id", "email", name="uq_user_tenant_email"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    username: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
-    email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
+    username: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
     department_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -40,17 +48,20 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class UserGroup(Base):
+class UserGroup(TenantScopedMixin, Base):
     __tablename__ = "user_groups"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_group_tenant_name"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    name: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class UserGroupMember(Base):
+class UserGroupMember(TenantScopedMixin, Base):
     __tablename__ = "user_group_members"
     __table_args__ = (UniqueConstraint("group_id", "user_id", name="uq_group_user"),)
 
@@ -64,7 +75,7 @@ class UserGroupMember(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class SubAdminScope(Base):
+class SubAdminScope(TenantScopedMixin, Base):
     __tablename__ = "sub_admin_scopes"
     __table_args__ = (UniqueConstraint("user_id", "scope_type", "target_id", name="uq_sub_admin_scope"),)
 
@@ -77,7 +88,7 @@ class SubAdminScope(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
-class AuditPenetrationTicket(Base):
+class AuditPenetrationTicket(TenantScopedMixin, Base):
     """Formal ticket enabling SuperAdmin temporary compliance inspection or offboarding handover."""
 
     __tablename__ = "audit_penetration_tickets"

@@ -8,18 +8,20 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    func,
     String,
     Text,
     UniqueConstraint,
+    func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.tenant import TenantScopedMixin
 
 
-class AgentPersona(Base):
+class AgentPersona(TenantScopedMixin, Base):
     __tablename__ = "agent_personas"
     __table_args__ = (
         CheckConstraint(
@@ -51,7 +53,7 @@ class AgentPersona(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class StewardMount(Base):
+class StewardMount(TenantScopedMixin, Base):
     __tablename__ = "steward_mounts"
     __table_args__ = (
         CheckConstraint(
@@ -75,16 +77,82 @@ class StewardMount(Base):
     service_agent_token_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("agent_tokens.id"), unique=True
     )
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True, index=True
+    )
+    model_provider_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ai_model_providers.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    model_override_json: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    entry_modes_json: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=lambda: ["dm", "group"], server_default='["dm", "group"]'
+    )
     allowed_scopes_json: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
     allowed_extension_slots_json: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
     status: Mapped[str] = mapped_column(String(16), server_default="disabled")
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class ExternalIdentityLink(Base):
+class AgentAssignment(TenantScopedMixin, Base):
+    __tablename__ = "agent_assignments"
+    __table_args__ = (
+        UniqueConstraint("mount_id", "user_id", name="uq_agent_assignment"),
+        Index("ix_agent_assignment_tenant_mount", "tenant_id", "mount_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    mount_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("steward_mounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="member", server_default="member")
+    assigned_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class AgentChannelAccount(TenantScopedMixin, Base):
+    __tablename__ = "agent_channel_accounts"
+    __table_args__ = (
+        UniqueConstraint("mount_id", "platform", name="uq_agent_channel_mount_platform"),
+        UniqueConstraint("tenant_id", "platform", "external_app_id", name="uq_agent_channel_app"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    mount_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("steward_mounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    account_label: Mapped[str] = mapped_column(String(120), nullable=False, default="", server_default="")
+    external_app_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    bot_open_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    credentials_encrypted: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="unconfigured", server_default="unconfigured"
+    )
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()"), onupdate=func.now()
+    )
+
+
+class ExternalIdentityLink(TenantScopedMixin, Base):
     __tablename__ = "external_identity_links"
     __table_args__ = (
-        UniqueConstraint("platform", "external_user_id", name="uq_external_identity"),
+        UniqueConstraint("tenant_id", "platform", "external_user_id", name="uq_external_identity"),
         CheckConstraint(
             "platform IN ('feishu_group','feishu_dm','wecom_group','weixin_dm','email')",
             name="ck_identity_platform",
@@ -98,10 +166,10 @@ class ExternalIdentityLink(Base):
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class ChannelBinding(Base):
+class ChannelBinding(TenantScopedMixin, Base):
     __tablename__ = "channel_bindings"
     __table_args__ = (
-        UniqueConstraint("platform", "external_chat_id", name="uq_channel_chat"),
+        UniqueConstraint("tenant_id", "platform", "external_chat_id", name="uq_channel_chat"),
         CheckConstraint(
             "(platform IN ('feishu_group','wecom_group') AND external_identity_link_id IS NULL) OR "
             "(platform IN ('feishu_dm','weixin_dm','email') AND external_identity_link_id IS NOT NULL)",
@@ -137,7 +205,7 @@ class ChannelBinding(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, server_default="false")
 
 
-class ChannelDeliveryLog(Base):
+class ChannelDeliveryLog(TenantScopedMixin, Base):
     __tablename__ = "channel_delivery_logs"
     __table_args__ = (
         UniqueConstraint("binding_id", "dedupe_key", name="uq_channel_delivery"),
@@ -165,7 +233,7 @@ class ChannelDeliveryLog(Base):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class ExternalIdentityAuthSession(Base):
+class ExternalIdentityAuthSession(TenantScopedMixin, Base):
     __tablename__ = "external_identity_auth_sessions"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -175,3 +243,41 @@ class ExternalIdentityAuthSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class WebChatSession(TenantScopedMixin, Base):
+    __tablename__ = "web_chat_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    mount_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("steward_mounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="新对话", server_default="新对话")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()"), onupdate=func.now()
+    )
+
+
+class WebChatMessage(TenantScopedMixin, Base):
+    __tablename__ = "web_chat_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("web_chat_sessions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    citations_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    tool_calls_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    audit_log_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )

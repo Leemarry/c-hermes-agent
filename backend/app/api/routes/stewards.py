@@ -12,8 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_principal, require_web_session
 from app.core.config import get_settings
+from app.core.security import encrypt_secret
+from app.core.tenant import get_current_tenant_id
 from app.db.session import get_db
 from app.models import (
+    AgentAssignment,
     AgentPersona,
     AgentToken,
     AiModelProvider,
@@ -54,7 +57,12 @@ def _now() -> datetime:
 
 
 async def _ensure_drawer_bindable(db: AsyncSession, principal: AuthPrincipal, drawer_id: uuid.UUID) -> Drawer:
-    drawer = await db.get(Drawer, drawer_id)
+    drawer = await db.scalar(
+        select(Drawer).where(
+            Drawer.tenant_id == principal.tenant_id,
+            Drawer.id == drawer_id,
+        )
+    )
     if drawer is None or drawer.status != "active":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标抽屉不存在或已停用")
     if drawer.drawer_type == "personal":
@@ -74,8 +82,13 @@ async def _ensure_drawer_bindable(db: AsyncSession, principal: AuthPrincipal, dr
     return drawer
 
 
-async def _ensure_org_persona(db: AsyncSession, persona_id: uuid.UUID) -> AgentPersona:
-    persona = await db.get(AgentPersona, persona_id)
+async def _ensure_org_persona(
+    db: AsyncSession, persona_id: uuid.UUID, tenant_id: uuid.UUID | None = None
+) -> AgentPersona:
+    stmt = select(AgentPersona).where(AgentPersona.id == persona_id)
+    if tenant_id is not None:
+        stmt = stmt.where(AgentPersona.tenant_id == tenant_id)
+    persona = await db.scalar(stmt)
     if persona is None or persona.deleted_at is not None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="角色不存在")
     if persona.owner_scope != "org_shared" or persona.owner_user_id is not None:
@@ -87,8 +100,14 @@ async def _ensure_org_persona(db: AsyncSession, persona_id: uuid.UUID) -> AgentP
     return persona
 
 
-async def _get_org_persona_for_update(db: AsyncSession, persona_id: uuid.UUID) -> AgentPersona:
-    persona = await db.get(AgentPersona, persona_id)
+async def _get_org_persona_for_update(
+    db: AsyncSession,
+    persona_id: uuid.UUID,
+    tenant_id: uuid.UUID | None = None,
+) -> AgentPersona:
+    stmt = select(AgentPersona).where(AgentPersona.id == persona_id)
+    stmt = stmt.where(AgentPersona.tenant_id == (tenant_id or get_current_tenant_id()))
+    persona = await db.scalar(stmt)
     if (
         persona is None
         or persona.deleted_at is not None
@@ -102,7 +121,12 @@ async def _get_org_persona_for_update(db: AsyncSession, persona_id: uuid.UUID) -
 async def _get_own_persona(
     db: AsyncSession, principal: AuthPrincipal, persona_id: uuid.UUID
 ) -> AgentPersona:
-    persona = await db.get(AgentPersona, persona_id)
+    persona = await db.scalar(
+        select(AgentPersona).where(
+            AgentPersona.tenant_id == principal.tenant_id,
+            AgentPersona.id == persona_id,
+        )
+    )
     if (
         persona is None
         or persona.deleted_at is not None
@@ -123,7 +147,12 @@ def _ensure_token_usable(token: AgentToken) -> None:
 async def _validate_own_token(
     db: AsyncSession, principal: AuthPrincipal, token_id: uuid.UUID
 ) -> AgentToken:
-    token = await db.get(AgentToken, token_id)
+    token = await db.scalar(
+        select(AgentToken).where(
+            AgentToken.tenant_id == principal.tenant_id,
+            AgentToken.id == token_id,
+        )
+    )
     if token is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent Token 不存在")
     if token.user_id != principal.user.id:
@@ -137,14 +166,24 @@ async def _validate_own_token(
 async def _ensure_org_mount_ref(
     db: AsyncSession, principal: AuthPrincipal, mount_id: uuid.UUID, label: str
 ) -> StewardMount:
-    mount = await db.get(StewardMount, mount_id)
+    mount = await db.scalar(
+        select(StewardMount).where(
+            StewardMount.tenant_id == principal.tenant_id,
+            StewardMount.id == mount_id,
+        )
+    )
     if mount is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"{label}不存在")
     if mount.mount_scope != "org_group":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=f"{label}必须是 org_group 组织群挂载"
         )
-    token = await db.get(AgentToken, mount.service_agent_token_id)
+    token = await db.scalar(
+        select(AgentToken).where(
+            AgentToken.tenant_id == principal.tenant_id,
+            AgentToken.id == mount.service_agent_token_id,
+        )
+    )
     if token is None or token.user_id != principal.user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail=f"{label}的专用 Token 不属于当前管理员"
@@ -159,6 +198,8 @@ async def _get_managed_mount(
         select(StewardMount)
         .join(AgentToken, AgentToken.id == StewardMount.service_agent_token_id)
         .where(
+            StewardMount.tenant_id == principal.tenant_id,
+            AgentToken.tenant_id == principal.tenant_id,
             StewardMount.id == mount_id,
             StewardMount.mount_scope == "org_group",
             AgentToken.user_id == principal.user.id,
@@ -169,8 +210,15 @@ async def _get_managed_mount(
     return mount
 
 
-async def _get_group_binding(db: AsyncSession, binding_id: uuid.UUID) -> ChannelBinding:
-    binding = await db.get(ChannelBinding, binding_id)
+async def _get_group_binding(
+    db: AsyncSession, principal: AuthPrincipal, binding_id: uuid.UUID
+) -> ChannelBinding:
+    binding = await db.scalar(
+        select(ChannelBinding).where(
+            ChannelBinding.tenant_id == principal.tenant_id,
+            ChannelBinding.id == binding_id,
+        )
+    )
     if binding is None or binding.platform not in GROUP_PLATFORMS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="群通道绑定不存在")
     return binding
@@ -190,7 +238,12 @@ async def _validate_persona_refs(
     body: AgentPersonaCreate | AgentPersonaUpdate | PersonalPersonaCreate | PersonalPersonaUpdate,
 ) -> None:
     if body.preferred_model_id is not None:
-        model = await db.get(AiModelProvider, body.preferred_model_id)
+        model = await db.scalar(
+            select(AiModelProvider.id).where(
+                AiModelProvider.tenant_id == principal.tenant_id,
+                AiModelProvider.id == body.preferred_model_id,
+            )
+        )
         if model is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="模型槽位不存在")
     for drawer_id in body.default_drawer_ids_json:
@@ -252,13 +305,44 @@ async def _validate_binding_write(
             )
 
 
+async def _validate_mount_model_refs(
+    db: AsyncSession, principal: AuthPrincipal, body: StewardMountWrite
+) -> None:
+    if body.model_provider_id is not None:
+        provider = await db.scalar(
+            select(AiModelProvider.id).where(
+                AiModelProvider.tenant_id == principal.tenant_id,
+                AiModelProvider.id == body.model_provider_id,
+            )
+        )
+        if provider is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="模型配置不存在")
+
+
+def _prepare_model_override(raw: dict | None, existing: dict | None = None) -> dict:
+    data = dict(raw or {})
+    plain_key = data.pop("api_key", None)
+    data.pop("api_key_encrypted", None)
+    allowed = {"model_id", "base_url", "api_protocol", "temperature", "max_tokens", "top_p"}
+    cleaned = {key: value for key, value in data.items() if key in allowed}
+    encrypted = (existing or {}).get("api_key_encrypted", "")
+    if isinstance(plain_key, str) and plain_key.strip():
+        encrypted = encrypt_secret(plain_key.strip())
+    if encrypted:
+        cleaned["api_key_encrypted"] = encrypted
+    return cleaned
+
+
 async def _ensure_runtime_compatible_bindings(
     db: AsyncSession, mount_id: uuid.UUID, runtime_type: str
 ) -> None:
     self_runtime = runtime_type == "self_runtime"
     bindings = (
         await db.scalars(
-            select(ChannelBinding).where(ChannelBinding.platform.in_(GROUP_PLATFORMS))
+            select(ChannelBinding).where(
+                ChannelBinding.platform.in_(GROUP_PLATFORMS),
+                ChannelBinding.tenant_id == get_current_tenant_id(),
+            )
         )
     ).all()
     for binding in bindings:
@@ -282,6 +366,7 @@ async def list_personas(
         await db.scalars(
             select(AgentPersona)
             .where(
+                AgentPersona.tenant_id == principal.tenant_id,
                 AgentPersona.owner_scope == "org_shared",
                 AgentPersona.owner_user_id.is_(None),
                 AgentPersona.deleted_at.is_(None),
@@ -340,7 +425,7 @@ async def update_persona(
     db: AsyncSession = Depends(get_db),
 ):
     _require_super_admin(principal)
-    persona = await _get_org_persona_for_update(db, persona_id)
+    persona = await _get_org_persona_for_update(db, persona_id, principal.tenant_id)
     await _validate_persona_refs(db, principal, body)
     _apply_persona_content(persona, body)
     persona.status = body.status
@@ -364,7 +449,7 @@ async def delete_persona(
     db: AsyncSession = Depends(get_db),
 ):
     _require_super_admin(principal)
-    persona = await _get_org_persona_for_update(db, persona_id)
+    persona = await _get_org_persona_for_update(db, persona_id, principal.tenant_id)
     persona.status = "disabled"
     persona.deleted_at = _now()
     await record_audit(
@@ -388,6 +473,7 @@ async def list_my_personas(
         await db.scalars(
             select(AgentPersona)
             .where(
+                AgentPersona.tenant_id == principal.tenant_id,
                 AgentPersona.owner_scope == "user_personal",
                 AgentPersona.owner_user_id == principal.user.id,
                 AgentPersona.deleted_at.is_(None),
@@ -484,10 +570,21 @@ async def list_authorized_personas(
                 status_code=status.HTTP_403_FORBIDDEN, detail="挂载角色授权不可用"
             )
         now = _now()
+        assignment_id = await db.scalar(
+            select(AgentAssignment.id).where(
+                AgentAssignment.tenant_id == principal.tenant_id,
+                AgentAssignment.mount_id == principal.mount_id,
+                AgentAssignment.user_id == principal.user.id,
+            )
+        )
+        if assignment_id is None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Agent 尚未分配给当前员工")
         persona = await db.scalar(
             select(AgentPersona)
             .join(StewardMount, StewardMount.persona_id == AgentPersona.id)
             .where(
+                AgentPersona.tenant_id == principal.tenant_id,
+                StewardMount.tenant_id == principal.tenant_id,
                 StewardMount.id == principal.mount_id,
                 StewardMount.status == "active",
                 StewardMount.service_agent_token_id == principal.agent_token.id,
@@ -521,6 +618,7 @@ async def list_authorized_personas(
         await db.scalars(
             select(AgentPersona)
             .where(
+                AgentPersona.tenant_id == principal.tenant_id,
                 AgentPersona.status == "active",
                 AgentPersona.deleted_at.is_(None),
                 or_(
@@ -551,6 +649,8 @@ async def list_mounts(
             select(StewardMount)
             .join(AgentToken, AgentToken.id == StewardMount.service_agent_token_id)
             .where(
+                StewardMount.tenant_id == principal.tenant_id,
+                AgentToken.tenant_id == principal.tenant_id,
                 StewardMount.mount_scope == "org_group",
                 AgentToken.user_id == principal.user.id,
             )
@@ -571,11 +671,13 @@ async def create_mount(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="本接口仅管理 org_group 组织群挂载"
         )
-    await _ensure_org_persona(db, body.persona_id)
+    await _ensure_org_persona(db, body.persona_id, principal.tenant_id)
     await _validate_own_token(db, principal, body.service_agent_token_id)
+    await _validate_mount_model_refs(db, principal, body)
     taken = await db.scalar(
         select(StewardMount.id).where(
-            StewardMount.service_agent_token_id == body.service_agent_token_id
+            StewardMount.tenant_id == principal.tenant_id,
+            StewardMount.service_agent_token_id == body.service_agent_token_id,
         )
     )
     if taken is not None:
@@ -588,12 +690,26 @@ async def create_mount(
         runtime_type=body.runtime_type,
         persona_id=body.persona_id,
         service_agent_token_id=body.service_agent_token_id,
+        owner_user_id=None,
+        model_provider_id=body.model_provider_id,
+        model_override_json=_prepare_model_override(body.model_override_json),
+        entry_modes_json=list(body.entry_modes_json),
         allowed_scopes_json=list(body.allowed_scopes_json),
         allowed_extension_slots_json=list(body.allowed_extension_slots_json),
         status=body.status,
     )
     db.add(mount)
     await _flush_or_conflict(db, "该专用 Token 已绑定其他管家挂载")
+    db.add(
+        AgentAssignment(
+            tenant_id=principal.tenant_id,
+            mount_id=mount.id,
+            user_id=principal.user.id,
+            role="owner",
+            assigned_by=principal.user.id,
+        )
+    )
+    await db.flush()
     await record_audit(
         db,
         action="steward.mount_create",
@@ -633,7 +749,12 @@ async def update_mount(
             status_code=status.HTTP_400_BAD_REQUEST, detail="PUT 不得更换挂载绑定的专用 Token"
         )
     if body.status == "active":
-        token = await db.get(AgentToken, mount.service_agent_token_id)
+        token = await db.scalar(
+            select(AgentToken).where(
+                AgentToken.tenant_id == principal.tenant_id,
+                AgentToken.id == mount.service_agent_token_id,
+            )
+        )
         if token is None or token.user_id != principal.user.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="只能使用本人签发的专用 Agent Token"
@@ -641,10 +762,16 @@ async def update_mount(
         _ensure_token_usable(token)
     if body.runtime_type != mount.runtime_type:
         await _ensure_runtime_compatible_bindings(db, mount.id, body.runtime_type)
-    await _ensure_org_persona(db, body.persona_id)
+    await _ensure_org_persona(db, body.persona_id, principal.tenant_id)
+    await _validate_mount_model_refs(db, principal, body)
     mount.name = body.name
     mount.runtime_type = body.runtime_type
     mount.persona_id = body.persona_id
+    mount.model_provider_id = body.model_provider_id
+    mount.model_override_json = _prepare_model_override(
+        body.model_override_json, mount.model_override_json
+    )
+    mount.entry_modes_json = list(body.entry_modes_json)
     mount.allowed_scopes_json = list(body.allowed_scopes_json)
     mount.allowed_extension_slots_json = list(body.allowed_extension_slots_json)
     mount.status = body.status
@@ -705,7 +832,12 @@ async def manage_feishu(
         raise HTTPException(422, "请检查飞书操作、应用凭据或扫码会话") from None
     if mount.runtime_type != "hermes" and command.action not in ("status", "unlink"):
         raise HTTPException(400, "请使用 Hermes 组织群挂载")
-    token = await db.get(AgentToken, mount.service_agent_token_id)
+    token = await db.scalar(
+        select(AgentToken).where(
+            AgentToken.tenant_id == principal.tenant_id,
+            AgentToken.id == mount.service_agent_token_id,
+        )
+    )
     if command.action not in ("status", "unlink", "cancel"):
         _ensure_token_usable(token)
     config = get_settings()
@@ -717,7 +849,7 @@ async def manage_feishu(
     headers = {
         "Authorization": f"Bearer {config.hermes_feishu_key}",
         "X-Mount-ID": str(mount_id),
-        "X-Token-Hash": token.token_hash,
+        "X-Token-Hash": token.token_hash if token else "",
     }
     # Release the database connection while waiting for the external platform.
     actor_id = principal.user.id
@@ -743,7 +875,7 @@ async def manage_feishu(
     if command.action not in ("status", "poll"):
         await record_audit(
             db, action=f"steward.feishu_{command.action}", target_type="steward_mount",
-            actor_user_id=actor_id, target_id=mount_id, detail_json={"state": output.state},
+            actor_user_id=actor_id, target_id=mount_id, detail_json={"feishu_state": output.state},
         )
         await db.commit()
     response.headers["Cache-Control"] = "no-store"
@@ -762,7 +894,12 @@ async def export_mount(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="仅 Hermes 或 Muse 挂载支持导出配置包"
         )
-    persona = await db.get(AgentPersona, mount.persona_id)
+    persona = await db.scalar(
+        select(AgentPersona).where(
+            AgentPersona.tenant_id == principal.tenant_id,
+            AgentPersona.id == mount.persona_id,
+        )
+    )
     if persona is None or persona.status != "active" or persona.deleted_at is not None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -771,7 +908,10 @@ async def export_mount(
     all_group_bindings = (
         await db.scalars(
             select(ChannelBinding)
-            .where(ChannelBinding.platform.in_(GROUP_PLATFORMS))
+            .where(
+                ChannelBinding.tenant_id == principal.tenant_id,
+                ChannelBinding.platform.in_(GROUP_PLATFORMS),
+            )
             .order_by(ChannelBinding.platform, ChannelBinding.external_chat_id)
         )
     ).all()
@@ -804,7 +944,10 @@ async def list_bindings(
     rows = (
         await db.scalars(
             select(ChannelBinding)
-            .where(ChannelBinding.platform.in_(GROUP_PLATFORMS))
+            .where(
+                ChannelBinding.tenant_id == principal.tenant_id,
+                ChannelBinding.platform.in_(GROUP_PLATFORMS),
+            )
             .order_by(ChannelBinding.platform, ChannelBinding.external_chat_id)
         )
     ).all()
@@ -821,6 +964,7 @@ async def create_binding(
     await _validate_binding_write(db, principal, body)
     existing = await db.scalar(
         select(ChannelBinding.id).where(
+            ChannelBinding.tenant_id == principal.tenant_id,
             ChannelBinding.platform == body.platform,
             ChannelBinding.external_chat_id == body.external_chat_id,
         )
@@ -878,10 +1022,11 @@ async def update_binding(
     db: AsyncSession = Depends(get_db),
 ):
     _require_super_admin(principal)
-    binding = await _get_group_binding(db, binding_id)
+    binding = await _get_group_binding(db, principal, binding_id)
     await _validate_binding_write(db, principal, body)
     duplicate = await db.scalar(
         select(ChannelBinding.id).where(
+            ChannelBinding.tenant_id == principal.tenant_id,
             ChannelBinding.platform == body.platform,
             ChannelBinding.external_chat_id == body.external_chat_id,
             ChannelBinding.id != binding.id,
@@ -935,7 +1080,7 @@ async def disable_binding(
     db: AsyncSession = Depends(get_db),
 ):
     _require_super_admin(principal)
-    binding = await _get_group_binding(db, binding_id)
+    binding = await _get_group_binding(db, principal, binding_id)
     binding.enabled = False
     await record_audit(
         db,

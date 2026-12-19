@@ -65,7 +65,14 @@ Runtime = Annotated[AuthPrincipal, Depends(runtime_principal)]
 
 
 async def authorize(db, principal, binding_id, kind):
-    binding = await db.get(ChannelBinding, binding_id, with_for_update={"read": True})
+    binding = await db.scalar(
+        select(ChannelBinding)
+        .where(
+            ChannelBinding.tenant_id == principal.tenant_id,
+            ChannelBinding.id == binding_id,
+        )
+        .with_for_update(read=True)
+    )
     if binding is None:
         raise HTTPException(404, "通道不存在")
     if binding.owner_mode != "self_runtime" or not binding.enabled:
@@ -81,8 +88,13 @@ async def authorize(db, principal, binding_id, kind):
         raise denied()
     sender = "runtime"
     if binding.external_identity_link_id:
-        link = await db.get(
-            ExternalIdentityLink, binding.external_identity_link_id, with_for_update={"read": True}
+        link = await db.scalar(
+            select(ExternalIdentityLink)
+            .where(
+                ExternalIdentityLink.tenant_id == principal.tenant_id,
+                ExternalIdentityLink.id == binding.external_identity_link_id,
+            )
+            .with_for_update(read=True)
         )
         if not link or not link.verified_at:
             raise denied()
@@ -130,6 +142,7 @@ async def claim_delivery(body: Claim, db: DB, principal: Runtime):
         insert(ChannelDeliveryLog)
         .values(
             **body.model_dump(),
+            tenant_id=principal.tenant_id,
             mount_id=principal.mount_id,
             platform=binding.platform,
             external_chat_id=binding.external_chat_id,
@@ -143,6 +156,7 @@ async def claim_delivery(body: Claim, db: DB, principal: Runtime):
     else:
         log = await db.scalar(
             select(ChannelDeliveryLog).where(
+                ChannelDeliveryLog.tenant_id == principal.tenant_id,
                 ChannelDeliveryLog.binding_id == binding.id,
                 ChannelDeliveryLog.dedupe_key == body.dedupe_key,
             )
@@ -157,7 +171,9 @@ async def report_delivery(delivery_id: UUID, body: Report, db: DB, principal: Ru
     log = await db.scalar(
         select(ChannelDeliveryLog)
         .where(
-            ChannelDeliveryLog.id == delivery_id, ChannelDeliveryLog.mount_id == principal.mount_id
+            ChannelDeliveryLog.tenant_id == principal.tenant_id,
+            ChannelDeliveryLog.id == delivery_id,
+            ChannelDeliveryLog.mount_id == principal.mount_id,
         )
         .with_for_update()
     )
@@ -177,7 +193,7 @@ async def deliveries(
     db: DB, principal: Web, binding_id: UUID | None = None, limit: int = Query(50, ge=1, le=200)
 ):
     _require_super_admin(principal)
-    stmt = select(ChannelDeliveryLog)
+    stmt = select(ChannelDeliveryLog).where(ChannelDeliveryLog.tenant_id == principal.tenant_id)
     if binding_id:
         stmt = stmt.where(ChannelDeliveryLog.binding_id == binding_id)
     return (
@@ -195,7 +211,11 @@ async def runtime_status(db: DB, principal: Web):
     count = await db.scalar(
         select(func.count())
         .select_from(ChannelBinding)
-        .where(ChannelBinding.enabled.is_(True), ChannelBinding.owner_mode == "self_runtime")
+        .where(
+            ChannelBinding.tenant_id == principal.tenant_id,
+            ChannelBinding.enabled.is_(True),
+            ChannelBinding.owner_mode == "self_runtime",
+        )
     )
     return dict(
         enabled=get_settings().enable_channel_runtime,

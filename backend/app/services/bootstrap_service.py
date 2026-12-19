@@ -3,9 +3,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.security import hash_password
+from app.core.tenant import DEFAULT_TENANT_ID, DEFAULT_TENANT_SLUG, tenant_scope
 from app.models.asset import Collection
 from app.models.drawer import Drawer, QuotaPool
 from app.models.org import Department, SubAdminScope, User
+from app.models.tenant import Tenant
 from app.services.quota_service import provision_user_master_pool
 
 
@@ -81,118 +83,145 @@ async def _ensure_demo_user(
     return user
 
 
-async def bootstrap_initial_data(db: AsyncSession, *, seed_demo_users: bool = True) -> None:
-    """Idempotent startup seed for departments, SuperAdmin, public drawers, and 3 demo role accounts."""
-    settings = get_settings()
-
-    dept_names = ["管理部", "产品与设计部", "市场与销售部", "研发部"]
-    depts: dict[str, Department] = {}
-    for idx, name in enumerate(dept_names):
-        existing_dept = (await db.execute(select(Department).where(Department.name == name))).scalar_one_or_none()
-        if existing_dept is None:
-            existing_dept = Department(name=name, sort_order=idx)
-            db.add(existing_dept)
-            await db.flush()
-        depts[name] = existing_dept
-
-    admin_user = await _ensure_demo_user(
-        db,
-        username=settings.bootstrap_admin_username,
-        email=settings.bootstrap_admin_email,
-        password=settings.bootstrap_admin_password,
-        display_name=settings.bootstrap_admin_display_name,
-        department_id=depts["管理部"].id,
-        global_role="super_admin",
-    )
-
-    # Ensure org_public pool and initial public drawers exist
-    org_pool = (
-        await db.execute(select(QuotaPool).where(QuotaPool.pool_type == "org_public", QuotaPool.status == "active").limit(1))
-    ).scalar_one_or_none()
-    if org_pool is None:
-        org_pool = QuotaPool(
-            pool_type="org_public",
-            owner_user_id=admin_user.id,
-            quota_limit_bytes=settings.org_public_quota_bytes,
-            allocated_to_children_bytes=0,
-            used_bytes=0,
+async def ensure_default_tenant(db: AsyncSession) -> Tenant:
+    tenant = (
+        await db.execute(
+            select(Tenant).where(
+                (Tenant.id == DEFAULT_TENANT_ID) | (Tenant.slug == DEFAULT_TENANT_SLUG)
+            )
+        )
+    ).scalars().first()
+    if tenant is None:
+        tenant = Tenant(
+            id=DEFAULT_TENANT_ID,
+            slug=DEFAULT_TENANT_SLUG,
+            name="默认租户",
             status="active",
+            max_agents=50,
+            max_channel_accounts=20,
+            allow_employee_create_agent=True,
+            allow_private_model_key=True,
+            settings_json={},
         )
-        db.add(org_pool)
+        db.add(tenant)
         await db.flush()
+    return tenant
 
-    open_public = (
-        await db.execute(select(Drawer).where(Drawer.name == "公司公共图库与制度库").limit(1))
-    ).scalar_one_or_none()
-    if open_public is None:
-        open_public = Drawer(
-            name="公司公共图库与制度库",
-            description="全员免申请直看大抽屉，用于沉淀公司品牌视觉图库、通用模板与制度公告。",
-            drawer_type="company_public",
-            owner_user_id=admin_user.id,
-            quota_pool_id=org_pool.id,
-            visibility_mode="org_open",
-            join_policy="auto_join",
-            governance_mode="single_tier",
-            publish_policy="post_audit",
-            ai_privacy_mode="cloud_allowed",
-        )
-        db.add(open_public)
-        await db.flush()
-        await create_default_collections(db, open_public.id)
 
-    vip_public = (
-        await db.execute(select(Drawer).where(Drawer.name == "核心客户资源大抽屉").limit(1))
-    ).scalar_one_or_none()
-    if vip_public is None:
-        vip_public = Drawer(
-            name="核心客户资源大抽屉",
-            description="受控公共大抽屉：员工可发现并申请访问，需经分监管/总监管审核（支持监管通过自己的 AI 对话批复）。",
-            drawer_type="company_public",
-            owner_user_id=admin_user.id,
-            quota_pool_id=org_pool.id,
-            visibility_mode="discoverable",
-            join_policy="approval_required",
-            governance_mode="two_tier",
-            publish_policy="pre_audit",
-            ai_privacy_mode="cloud_allowed",
-        )
-        db.add(vip_public)
-        await db.flush()
-        await create_default_collections(db, vip_public.id)
+async def bootstrap_initial_data(db: AsyncSession, *, seed_demo_users: bool = True) -> None:
+    """Idempotent startup seed for the default tenant, departments, SuperAdmin, public drawers, and demo accounts."""
+    settings = get_settings()
+    with tenant_scope(DEFAULT_TENANT_ID):
+        await ensure_default_tenant(db)
 
-    if seed_demo_users:
-        sub_admin = await _ensure_demo_user(
+        dept_names = ["管理部", "产品与设计部", "市场与销售部", "研发部"]
+        depts: dict[str, Department] = {}
+        for idx, name in enumerate(dept_names):
+            existing_dept = (await db.execute(select(Department).where(Department.name == name))).scalar_one_or_none()
+            if existing_dept is None:
+                existing_dept = Department(name=name, sort_order=idx)
+                db.add(existing_dept)
+                await db.flush()
+            depts[name] = existing_dept
+
+        admin_user = await _ensure_demo_user(
             db,
-            username="subadmin",
-            email="subadmin@company.local",
-            password="SubAdmin@123",
-            display_name="李分管（分监管）",
-            department_id=depts["产品与设计部"].id,
-            global_role="sub_admin",
+            username=settings.bootstrap_admin_username,
+            email=settings.bootstrap_admin_email,
+            password=settings.bootstrap_admin_password,
+            display_name=settings.bootstrap_admin_display_name,
+            department_id=depts["管理部"].id,
+            global_role="super_admin",
         )
-        # Assign sub_admin to govern both public big drawers
-        for pub_drawer in (open_public, vip_public):
-            has_scope = (
-                await db.execute(
-                    select(SubAdminScope).where(
-                        SubAdminScope.user_id == sub_admin.id,
-                        SubAdminScope.scope_type == "drawer",
-                        SubAdminScope.target_id == pub_drawer.id,
+
+        # Ensure org_public pool and initial public drawers exist
+        org_pool = (
+            await db.execute(select(QuotaPool).where(QuotaPool.pool_type == "org_public", QuotaPool.status == "active").limit(1))
+        ).scalar_one_or_none()
+        if org_pool is None:
+            org_pool = QuotaPool(
+                pool_type="org_public",
+                owner_user_id=admin_user.id,
+                quota_limit_bytes=settings.org_public_quota_bytes,
+                allocated_to_children_bytes=0,
+                used_bytes=0,
+                status="active",
+            )
+            db.add(org_pool)
+            await db.flush()
+
+        open_public = (
+            await db.execute(select(Drawer).where(Drawer.name == "公司公共图库与制度库").limit(1))
+        ).scalar_one_or_none()
+        if open_public is None:
+            open_public = Drawer(
+                name="公司公共图库与制度库",
+                description="全员免申请直看大抽屉，用于沉淀公司品牌视觉图库、通用模板与制度公告。",
+                drawer_type="company_public",
+                owner_user_id=admin_user.id,
+                quota_pool_id=org_pool.id,
+                visibility_mode="org_open",
+                join_policy="auto_join",
+                governance_mode="single_tier",
+                publish_policy="post_audit",
+                ai_privacy_mode="cloud_allowed",
+            )
+            db.add(open_public)
+            await db.flush()
+            await create_default_collections(db, open_public.id)
+
+        vip_public = (
+            await db.execute(select(Drawer).where(Drawer.name == "核心客户资源大抽屉").limit(1))
+        ).scalar_one_or_none()
+        if vip_public is None:
+            vip_public = Drawer(
+                name="核心客户资源大抽屉",
+                description="受控公共大抽屉：员工可发现并申请访问，需经分监管/总监管审核（支持监管通过自己的 AI 对话批复）。",
+                drawer_type="company_public",
+                owner_user_id=admin_user.id,
+                quota_pool_id=org_pool.id,
+                visibility_mode="discoverable",
+                join_policy="approval_required",
+                governance_mode="two_tier",
+                publish_policy="pre_audit",
+                ai_privacy_mode="cloud_allowed",
+            )
+            db.add(vip_public)
+            await db.flush()
+            await create_default_collections(db, vip_public.id)
+
+        if seed_demo_users:
+            sub_admin = await _ensure_demo_user(
+                db,
+                username="subadmin",
+                email="subadmin@company.local",
+                password="SubAdmin@123",
+                display_name="李分管（分监管）",
+                department_id=depts["产品与设计部"].id,
+                global_role="sub_admin",
+            )
+            # Assign sub_admin to govern both public big drawers
+            for pub_drawer in (open_public, vip_public):
+                has_scope = (
+                    await db.execute(
+                        select(SubAdminScope).where(
+                            SubAdminScope.user_id == sub_admin.id,
+                            SubAdminScope.scope_type == "drawer",
+                            SubAdminScope.target_id == pub_drawer.id,
+                        )
                     )
-                )
-            ).scalar_one_or_none()
-            if has_scope is None:
-                db.add(SubAdminScope(user_id=sub_admin.id, scope_type="drawer", target_id=pub_drawer.id))
+                ).scalar_one_or_none()
+                if has_scope is None:
+                    db.add(SubAdminScope(user_id=sub_admin.id, scope_type="drawer", target_id=pub_drawer.id))
 
-        await _ensure_demo_user(
-            db,
-            username="zhangsan",
-            email="zhangsan@company.local",
-            password="User@123456",
-            display_name="张三（员工）",
-            department_id=depts["市场与销售部"].id,
-            global_role="employee",
-        )
+            await _ensure_demo_user(
+                db,
+                username="zhangsan",
+                email="zhangsan@company.local",
+                password="User@123456",
+                display_name="张三（员工）",
+                department_id=depts["市场与销售部"].id,
+                global_role="employee",
+            )
 
-    await db.commit()
+        await db.commit()

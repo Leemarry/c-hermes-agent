@@ -105,12 +105,14 @@ async def count_pending_approvals(
     wiki_clause = collection_acl_clause(WikiPage, acl_map)
     request_count = await db.scalar(
         select(func.count(AccessRequest.id)).where(
+            AccessRequest.tenant_id == user.tenant_id,
             AccessRequest.drawer_id.in_(approvable),
             AccessRequest.status.in_(["pending", "stage1_approved"]),
         )
     )
     asset_count = await db.scalar(
         select(func.count(AssetNode.id)).where(
+            AssetNode.tenant_id == user.tenant_id,
             AssetNode.drawer_id.in_(approvable),
             asset_clause,
             AssetNode.is_deleted.is_(False),
@@ -121,6 +123,8 @@ async def count_pending_approvals(
         select(func.count(WikiRevision.id))
         .join(WikiPage, WikiPage.id == WikiRevision.wiki_page_id)
         .where(
+            WikiRevision.tenant_id == user.tenant_id,
+            WikiPage.tenant_id == user.tenant_id,
             WikiPage.drawer_id.in_(approvable),
             wiki_clause,
             WikiRevision.status == "candidate_pending",
@@ -151,7 +155,12 @@ async def build_user_digest(
         if drawer_id is not None and drawer_id not in scope_acl:
             continue
         if collection_id is not None:
-            collection = await db.get(Collection, collection_id)
+            collection = await db.scalar(
+                select(Collection).where(
+                    Collection.tenant_id == user.tenant_id,
+                    Collection.id == collection_id,
+                )
+            )
             if collection is None:
                 continue
             scoped = scope_acl.get(collection.drawer_id)
@@ -213,6 +222,7 @@ async def run_due_digests(
             select(NotificationSubscription, User)
             .join(User, User.id == NotificationSubscription.user_id)
             .where(
+                NotificationSubscription.tenant_id == User.tenant_id,
                 NotificationSubscription.is_enabled.is_(True),
                 NotificationSubscription.digest_cron.is_not(None),
                 User.status == "active",

@@ -14,6 +14,7 @@ from app.api.routes.steward_tools import (
 )
 from app.models import (
     AccessRequest,
+    AgentAssignment,
     AgentPersona,
     AgentToken,
     AssetNode,
@@ -105,6 +106,14 @@ async def _setup_access(
         )
         db.add(mount)
         await db.flush()
+        db.add(
+            AgentAssignment(
+                mount_id=mount.id,
+                user_id=uid,
+                role="owner",
+                assigned_by=uid,
+            )
+        )
         link = None
         if not group:
             link = ExternalIdentityLink(
