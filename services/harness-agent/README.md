@@ -5,9 +5,9 @@
 | 引擎 | `ENGINE_KIND` | 实际执行者 | 适合 |
 | --- | --- | --- | --- |
 | 原生 Harness | `native` | `codexhost delegate start --harness <id>` + `thread wait`（20 个原生引擎：codex / doubao / qoder-cn / workbuddy-cn / hermes / claude 系…） | 复用现成引擎的模型、工具与 Skill，零改造 |
-| 自研引擎 | `self` | 本模块自带的多轮 Tool-Calling 循环（OpenAI 兼容端点 + 中枢 MCP 工具） | 不依赖外部 CLI，可用企业自有模型槽位 |
+| 自研引擎 | `self` | 本模块自带的多轮 Tool-Calling 循环（模型调用经中枢 `/api/v1/stewards/runtime/chat` 代理 + 中枢 MCP 工具） | 不依赖外部 CLI，复用中枢租户模型池与挂载独立模型配置 |
 
-两条路径共用同一套安全约束：**每轮先 `steward_resolve_context`，中枢拒绝就整体拒绝；工具白名单只取中枢返回的 `allowed_tools`；Token 只放在 `Authorization` 头**。
+两条路径共用同一套安全约束：**每轮先 `steward_resolve_context`，中枢拒绝就整体拒绝；工具白名单只取中枢返回的 `allowed_tools`；Token 只放在 `Authorization` 头**。自研引擎只把四个受信上下文、消息与工具定义发给中枢运行时接口，不读取也不重复配置 `AGENT_MODEL_*`，模型与密钥由中枢解析且不回显。
 
 ## 运行
 
@@ -37,17 +37,18 @@ python bridge.py ask --text "总结本群最近三天的上新"
 | `HARNESS_CLI` | 否 | 默认 `codexhost`；可写绝对路径或多段命令（非 shell 拼接） |
 | `HARNESS_CWD` | 否 | 子线程工作目录 |
 | `HARNESS_TIMEOUT_SECONDS` / `HARNESS_WAIT_MS` | 否 | 单次调用超时 / `thread wait` 上限 |
-| `AGENT_MODEL_BASE_URL` | self 必填 | OpenAI 兼容端点，仅 HTTPS 或回环 HTTP |
-| `AGENT_MODEL_ID` / `AGENT_MODEL_API_KEY` | self 必填 / 可选 | 模型标识与密钥 |
-| `AGENT_MAX_ROUNDS` | 否 | 工具轮次 1–8，默认 4 |
-| `AGENT_PERSONA` | 否 | 角色人设附加到系统提示 |
+| `AGENT_MAX_ROUNDS` | 否 | self 工具轮次 1–8，默认 4 |
+| `AGENT_PERSONA` | 否 | self 角色人设附加到系统提示 |
+| `AGENT_RUNTIME_TIMEOUT_SECONDS` | 否 | self 调中枢运行时的单次 HTTP 超时，默认 60 |
 
 ## 安全边界
 
 - 四个上下文字段必须一次来自可信适配器；本桥不做身份猜测，也绝不接受模型生成的会话。
 - `resolve` 返回的 `mode`、`drawer_ids`、`allowed_tools` 任一缺失即抛错退出，不降级、不回退通用 REST。
 - 原生引擎以 argv 数组调用，`shell=False`；harness ID 走白名单 + 正则双校验。
-- 自研循环把 `tools/list` 结果再按 `allowed_tools` 过滤一遍，模型调用未授权工具直接报错。
+- 自研循环只向中枢运行时发送四个受信上下文、Chat 消息和按 `allowed_tools` 过滤后的工具定义；模型、密钥和地址由中枢解析，本模块不接收也不打印。
+- 自研循环把 `tools/list` 结果再按 `allowed_tools` 过滤一遍，模型调用未授权工具直接报错；中枢错误响应只报状态类别，不回显响应正文或 Token。
+- 原生引擎以 argv 数组调用，`shell=False`；harness ID 走白名单 + 正则双校验。
 - 引擎 stderr 不复制到异常/日志（可能含设备码或内部地址），只报退出码；错误串不含 Token。
 
 ## 测试
@@ -56,7 +57,7 @@ python bridge.py ask --text "总结本群最近三天的上新"
 python -m pytest services/harness-agent/tests -q     # 离线：假中枢 + 假 CLI + 假模型端点
 ```
 
-覆盖：上下文字段校验、HTTPS/回环地址、harness 白名单与 argv 组装、原生引擎超时错误脱敏、自研循环工具过滤/未授权拒绝/轮次熔断、`resolve` 失败即关闭、`probe` 与 `ask` 两条端到端路径。
+覆盖：上下文字段校验、HTTPS/回环地址、harness 白名单与 argv 组装、原生引擎超时错误脱敏、自研循环经中枢运行时工具过滤/未授权拒绝/轮次熔断/错误脱敏、`resolve` 失败即关闭、`probe` 与 `ask` 两条端到端路径，以及 `native` 不触发运行时调用。
 
 ## 已知边界
 

@@ -1,8 +1,8 @@
 """Offline tests for the harness steward bridge.
 
 No real hub, no real codexhost process and no real model provider is contacted:
-a loopback HTTP server plays the hub MCP endpoint, a throwaway script plays the
-native CLI, and a second loopback server plays an OpenAI-compatible provider.
+a loopback HTTP server plays the hub MCP and runtime-chat endpoints, and a
+throwaway script plays the native CLI.
 """
 
 import json
@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(HERE)]
 
 import bridge
+import engine as engine_module
 from bridge import HarnessBridge, load_context
 from engine import (
     EngineError,
@@ -56,20 +57,13 @@ TOOLS = [
 ]
 
 
-def mcp_result(payload):
-    return {
-        "jsonrpc": "2.0",
-        "id": payload.get("id"),
-        "result": {
-            "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
-            "isError": False,
-        },
-    }
-
-
 class HubHandler(BaseHTTPRequestHandler):
     resolved = RESOLVED
     error: dict | None = None
+    runtime_calls: ClassVar[list] = []
+    mcp_calls: ClassVar[list] = []
+    runtime_script = None
+    runtime_status = 200
 
     def log_message(self, *args):  # silence test output
         return
@@ -83,10 +77,17 @@ class HubHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_POST(self):
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
+        path = self.path.split("?", 1)[0]
+        if path == "/api/v1/stewards/runtime/chat":
+            self._handle_runtime(payload)
+            return
+        if path != "/api/v1/mcp":
+            self._send({"detail": "not found"}, 404)
+            return
         if self.headers.get("Authorization") != f"Bearer {TOKEN}":
             self._send({"error": {"code": -32001, "message": "unauthorized"}}, 401)
             return
-        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
         method = payload.get("method")
         if method == "initialize":
             self._send(
@@ -104,6 +105,7 @@ class HubHandler(BaseHTTPRequestHandler):
             self._send({"jsonrpc": "2.0", "id": payload.get("id"), "result": {"tools": tools}})
             return
         params = payload.get("params") or {}
+        HubHandler.mcp_calls.append({"method": method, "params": params})
         name = params.get("name")
         if self.error is not None and name == "steward_resolve_context":
             self._send(
@@ -159,21 +161,27 @@ class HubHandler(BaseHTTPRequestHandler):
             }
         )
 
-
-class ModelHandler(BaseHTTPRequestHandler):
-    """First call asks for a tool, second call answers in plain text."""
-
-    calls: ClassVar[list] = []
-
-    def log_message(self, *args):
-        return
-
-    def do_POST(self):
-        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
-        ModelHandler.calls.append(payload)
-        rounds = len(ModelHandler.calls)
-        auth = self.headers.get("Authorization")
-        if rounds == 1:
+    def _handle_runtime(self, payload):
+        if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+            self._send({"detail": "unauthorized"}, 401)
+            return
+        HubHandler.runtime_calls.append(
+            {
+                "path": self.path,
+                "headers": dict(self.headers),
+                "body": payload,
+            }
+        )
+        if HubHandler.runtime_status != 200:
+            self._send({"detail": "runtime-status"}, HubHandler.runtime_status)
+            return
+        index = len(HubHandler.runtime_calls) - 1
+        script = HubHandler.runtime_script
+        if callable(script):
+            message = script(payload, index)
+        elif isinstance(script, list) and script:
+            message = script[min(index, len(script) - 1)]
+        elif index == 0:
             message = {
                 "role": "assistant",
                 "content": "",
@@ -186,17 +194,11 @@ class ModelHandler(BaseHTTPRequestHandler):
                 ],
             }
         else:
-            last_tool = payload["messages"][-1]
-            message = {
-                "role": "assistant",
-                "content": f"自研引擎回答：已读取 {last_tool['content'][:40]}（鉴权 {auth}）",
-            }
-        raw = json.dumps({"choices": [{"message": message}]}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        self.wfile.write(raw)
+            messages = payload.get("messages") or []
+            last_tool = messages[-1] if messages else {}
+            content = str(last_tool.get("content") or "")
+            message = {"role": "assistant", "content": f"自研引擎回答：已读取 {content[:40]}"}
+        self._send({"choices": [{"message": message}]})
 
 
 def serve(handler):
@@ -210,15 +212,11 @@ def serve(handler):
 def hub():
     HubHandler.resolved = dict(RESOLVED)
     HubHandler.error = None
+    HubHandler.runtime_calls = []
+    HubHandler.mcp_calls = []
+    HubHandler.runtime_script = None
+    HubHandler.runtime_status = 200
     server, url = serve(HubHandler)
-    yield url
-    server.shutdown()
-
-
-@pytest.fixture()
-def model():
-    ModelHandler.calls = []
-    server, url = serve(ModelHandler)
     yield url
     server.shutdown()
 
@@ -254,16 +252,19 @@ def native_cli(tmp_path):
     return fake_cli(tmp_path)
 
 
-def loop_engine(model_url, hub_url, *, tools=("drawer_list_accessible", "drawer_recent_digest")):
+def loop_engine(
+    hub_url,
+    *,
+    tools=("drawer_list_accessible", "drawer_recent_digest"),
+    context=None,
+    max_rounds=2,
+):
     client = MCPClient(hub_url, TOKEN)
     return SelfLoopEngine(
         client,
-        CONTEXT,
+        context or CONTEXT,
         tools,
-        base_url=model_url,
-        api_key="sk-test",
-        model="demo-model",
-        max_rounds=2,
+        max_rounds=max_rounds,
     )
 
 
@@ -329,35 +330,89 @@ def test_native_engine_reports_timeout_without_leaking_stderr(tmp_path):
     assert TOKEN not in str(info.value)
 
 
-def test_self_loop_uses_only_resolved_tools(hub, model):
-    loop = loop_engine(model, hub)
+def test_self_loop_uses_hub_runtime_and_only_resolved_tools(hub):
+    loop = loop_engine(hub)
     answer = loop.ask("看看最近有什么")
     assert answer.startswith("自研引擎回答")
-    sent_tools = [item["function"]["name"] for item in ModelHandler.calls[0]["tools"]]
-    assert set(sent_tools) <= set(RESOLVED["allowed_tools"])
-    assert ModelHandler.calls[0]["messages"][-1]["content"] == "看看最近有什么"
+    calls = HubHandler.runtime_calls
+    assert len(calls) == 2
+    for call in calls:
+        assert call["path"] == "/api/v1/stewards/runtime/chat"
+        assert call["headers"].get("Authorization") == f"Bearer {TOKEN}"
+        body = call["body"]
+        assert set(body) == {"context", "messages", "tools"}
+        assert body["context"] == CONTEXT
+        serialized = json.dumps(body, ensure_ascii=False)
+        assert TOKEN not in serialized
+        for forbidden in ("model", "base_url", "api_key", "tool_choice"):
+            assert forbidden not in serialized
+    first_body = calls[0]["body"]
+    sent_tools = {item["function"]["name"] for item in first_body["tools"]}
+    assert sent_tools <= set(RESOLVED["allowed_tools"])
+    assert first_body["messages"][-1] == {"role": "user", "content": "看看最近有什么"}
+    second_messages = calls[1]["body"]["messages"]
+    assert second_messages[-2]["role"] == "assistant"
+    assert second_messages[-2]["tool_calls"][0]["id"] == "call-1"
+    assert second_messages[-1]["role"] == "tool"
+    assert second_messages[-1]["tool_call_id"] == "call-1"
+    assert "drawer_list_accessible" in second_messages[-1]["content"]
+    tool_calls = [
+        call
+        for call in HubHandler.mcp_calls
+        if call["method"] == "tools/call"
+        and call["params"].get("name") == "drawer_list_accessible"
+    ]
+    assert len(tool_calls) == 1
+    assert TOKEN not in answer
 
 
-def test_self_loop_refuses_a_tool_the_hub_never_authorized(hub, model):
-    loop = loop_engine(model, hub, tools=("drawer_recent_digest",))
-    sent_tools = set()
-    original = loop._complete
+def test_self_engine_filters_context_fields_and_requires_valid_context(hub):
+    loop = loop_engine(
+        hub,
+        context={**CONTEXT, "user_id": "forged-user", "drawer_id": "forged-drawer"},
+    )
+    loop.ask("q")
+    assert HubHandler.runtime_calls[0]["body"]["context"] == CONTEXT
+    with pytest.raises(EngineError, match="运行时上下文"):
+        loop_engine(hub, context={**CONTEXT, "platform": ""})
+    with pytest.raises(EngineError, match="运行时上下文"):
+        loop_engine(hub, context={k: v for k, v in CONTEXT.items() if k != "platform"})
 
-    def capture(messages, tools):
-        sent_tools.update(item["function"]["name"] for item in tools)
-        return original(messages, tools)
 
-    loop._complete = capture
+def test_self_loop_refuses_a_tool_the_hub_never_authorized(hub):
+    HubHandler.runtime_script = [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call-x",
+                    "type": "function",
+                    "function": {"name": "drawer_recent_digest", "arguments": "{}"},
+                }
+            ],
+        }
+    ]
+    loop = loop_engine(hub, tools=("drawer_list_accessible",))
     with pytest.raises(EngineError, match="未授权工具"):
         loop.ask("q")
-    assert sent_tools == {"drawer_recent_digest"}
+    sent_tools = {
+        item["function"]["name"]
+        for item in HubHandler.runtime_calls[0]["body"]["tools"]
+    }
+    assert sent_tools == {"drawer_list_accessible"}
+    executed = [
+        call
+        for call in HubHandler.mcp_calls
+        if call["method"] == "tools/call"
+        and call["params"].get("name") == "drawer_recent_digest"
+    ]
+    assert executed == []
 
 
-def test_self_loop_stops_at_round_cap(hub, model):
-    loop = loop_engine(model, hub, tools=("drawer_list_accessible",))
-
-    def always_tools(messages, tools):
-        return {
+def test_self_loop_stops_at_round_cap(hub):
+    HubHandler.runtime_script = [
+        {
             "role": "assistant",
             "content": "",
             "tool_calls": [
@@ -368,10 +423,45 @@ def test_self_loop_stops_at_round_cap(hub, model):
                 }
             ],
         }
-
-    loop._complete = always_tools
+    ]
+    loop = loop_engine(hub, tools=("drawer_list_accessible",), max_rounds=2)
     with pytest.raises(EngineError, match="轮次"):
         loop.ask("q")
+    assert len(HubHandler.runtime_calls) == 2
+
+
+def test_self_runtime_errors_are_sanitized_and_do_not_leak_token(hub):
+    loop = loop_engine(hub)
+    for status, message in (
+        (401, "认证失败"),
+        (403, "拒绝"),
+        (422, "格式"),
+        (503, "暂无可用模型"),
+        (502, "HTTP 502"),
+    ):
+        HubHandler.runtime_status = status
+        with pytest.raises(EngineError, match=message) as exc:
+            loop.ask("q")
+        assert TOKEN not in str(exc.value)
+        assert "runtime-status" not in str(exc.value)
+
+
+def test_self_runtime_timeout_is_sanitized(hub):
+    client = MCPClient(hub, TOKEN)
+
+    def timeout_post(*args, **kwargs):
+        raise engine_module.httpx.ReadTimeout("timeout-secret")
+
+    loop = SelfLoopEngine(
+        client,
+        CONTEXT,
+        ("drawer_list_accessible",),
+        post=timeout_post,
+    )
+    with pytest.raises(EngineError, match="超时") as exc:
+        loop.ask("q")
+    assert TOKEN not in str(exc.value)
+    assert "timeout-secret" not in str(exc.value)
 
 
 def test_bridge_probe_is_fail_closed(hub, native_cli, monkeypatch):
@@ -388,11 +478,27 @@ def test_bridge_probe_is_fail_closed(hub, native_cli, monkeypatch):
     assert info["mode"] == "group_mode"
     assert info["allowed_tools"] == RESOLVED["allowed_tools"]
     assert info["engine"] == "native:codex"
+    assert HubHandler.runtime_calls == []
 
     HubHandler.error = {"text": "[拒绝] 该上下文没有可用抽屉"}
     with pytest.raises(MCPError) as info:
         HarnessBridge.from_env(base).resolve()
     assert TOKEN not in str(info.value)
+
+
+def test_self_bridge_probe_uses_hub_without_model_env(hub):
+    info = HarnessBridge.from_env(
+        {
+            "DRAWER_HUB_URL": hub,
+            "DRAWER_AGENT_TOKEN": TOKEN,
+            "STEWARD_CONTEXT_JSON": json.dumps(CONTEXT),
+            "ENGINE_KIND": "self",
+        }
+    ).probe()
+    assert info["engine"] == "self:hub"
+    assert info["engine_ready"] is True
+    assert info["drawers"] == 1
+    assert HubHandler.runtime_calls == []
 
 
 def test_bridge_rejects_context_without_drawers(hub):
@@ -408,21 +514,26 @@ def test_bridge_rejects_context_without_drawers(hub):
         ).resolve()
 
 
-def test_bridge_ask_runs_native_and_self_end_to_end(hub, model, native_cli, capsys, monkeypatch):
+def test_bridge_ask_runs_native_and_self_end_to_end(hub, native_cli, capsys, monkeypatch):
     for key, value in {
         "DRAWER_HUB_URL": hub,
         "DRAWER_AGENT_TOKEN": TOKEN,
         "STEWARD_CONTEXT_JSON": json.dumps(CONTEXT),
         "ENGINE_KIND": "self",
-        "AGENT_MODEL_BASE_URL": model,
-        "AGENT_MODEL_ID": "demo-model",
-        "AGENT_MODEL_API_KEY": "sk-test",
         "AGENT_MAX_ROUNDS": "2",
+        "AGENT_MODEL_BASE_URL": "http://127.0.0.1:1/v1",
+        "AGENT_MODEL_ID": "legacy-ignored",
+        "AGENT_MODEL_API_KEY": "sk-legacy-ignored",
     }.items():
         monkeypatch.setenv(key, value)
 
     assert bridge.main(["ask", "--text", "看看最近有什么"]) == 0
-    assert "自研引擎回答" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "自研引擎回答" in output
+    assert len(HubHandler.runtime_calls) == 2
+    serialized = json.dumps(HubHandler.runtime_calls, ensure_ascii=False)
+    assert "legacy-ignored" not in serialized
+    assert "sk-legacy-ignored" not in serialized
 
     monkeypatch.setenv("ENGINE_KIND", "native")
     monkeypatch.setenv("HARNESS_ENGINE", "codex")
@@ -433,3 +544,4 @@ def test_bridge_ask_runs_native_and_self_end_to_end(hub, model, native_cli, caps
     assert probe["engine"] == "native:codex"
     assert probe["engine_ready"] is True
     assert probe["drawers"] == 1
+    assert len(HubHandler.runtime_calls) == 2

@@ -12,6 +12,7 @@ Usage::
 
 Environment: ``DRAWER_HUB_URL``, ``DRAWER_AGENT_TOKEN``, ``STEWARD_CONTEXT_JSON``,
 ``ENGINE_KIND=native|self`` plus the engine-specific keys documented in README.md.
+``self`` routes model calls through the hub runtime proxy by default.
 """
 
 from __future__ import annotations
@@ -93,7 +94,7 @@ class HarnessBridge:
 
     @property
     def hub_url(self) -> str:
-        return self.client.url.removesuffix("/api/v1/mcp")
+        return self.client.hub_url
 
     def resolve(self) -> dict[str, Any]:
         """Fail closed: no mode, no drawers or no tools means no work."""

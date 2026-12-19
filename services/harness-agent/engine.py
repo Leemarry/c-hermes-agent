@@ -4,9 +4,10 @@ Two drivers answer the same ``ask(prompt) -> str`` contract:
 
 * ``NativeHarnessEngine`` runs one of the codexhost native harness engines
   (``codexhost delegate start`` + ``codexhost thread wait``).
-* ``SelfLoopEngine`` is our own multi-round Tool-Calling loop that talks to an
-  OpenAI-compatible endpoint and only calls the MCP tools the hub resolved for
-  the current steward context.
+* ``SelfLoopEngine`` is our own multi-round Tool-Calling loop. Model calls go
+  through the hub proxy ``POST /api/v1/stewards/runtime/chat`` with the mount
+  token and context, and only call the MCP tools the hub resolved for the
+  current steward context.
 
 Neither driver may widen its own permissions: the loop calls ``tools/list`` with
 ``params._meta.steward`` and refuses any tool outside ``allowed_tools``.
@@ -54,6 +55,13 @@ NATIVE_HARNESSES = frozenset(
 HARNESS_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 MAX_LOOP_ROUNDS_CAP = 8
+RUNTIME_CHAT_PATH = "/api/v1/stewards/runtime/chat"
+RUNTIME_CONTEXT_FIELDS = (
+    "platform",
+    "external_chat_id",
+    "sender_external_id",
+    "target_mount_id",
+)
 
 
 class EngineError(RuntimeError):
@@ -293,6 +301,14 @@ class MCPClient:
         self.timeout = timeout
         self._post = post or httpx.post
 
+    @property
+    def hub_url(self) -> str:
+        return self.url.removesuffix("/api/v1/mcp")
+
+    @property
+    def runtime_chat_url(self) -> str:
+        return f"{self.hub_url}{RUNTIME_CHAT_PATH}"
+
     def __repr__(self) -> str:
         return f"MCPClient(url={self.url!r})"
 
@@ -376,7 +392,7 @@ def openai_tools(tools: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 
 class SelfLoopEngine:
-    """Our own multi-round Tool-Calling loop on an OpenAI-compatible endpoint."""
+    """Our own multi-round Tool-Calling loop routed through the hub runtime proxy."""
 
     def __init__(
         self,
@@ -384,34 +400,42 @@ class SelfLoopEngine:
         context: Mapping[str, Any],
         allowed_tools: Sequence[str],
         *,
-        base_url: str,
-        api_key: str,
-        model: str,
         persona: str = "",
         max_rounds: int = 4,
         timeout: float = 60.0,
+        post: Callable[..., Any] | None = None,
     ) -> None:
-        self.name = f"self:{model or 'loop'}"
+        self.name = "self:hub"
         self.client = client
-        self.context = dict(context)
+        runtime_context: dict[str, str] = {}
+        for field in RUNTIME_CONTEXT_FIELDS:
+            value = context.get(field)
+            if (
+                not isinstance(value, str)
+                or not value
+                or len(value) > 255
+                or any(ch.isspace() for ch in value)
+            ):
+                raise EngineError(f"运行时上下文缺少合法字段 {field}")
+            runtime_context[field] = value
+        self.context = runtime_context
+        self.runtime_url = client.runtime_chat_url
         self.allowed_tools = tuple(allowed_tools)
-        self.base_url = secure_base_url(base_url)
-        self._api_key = api_key
-        self.model = model.strip()
-        if not self.model:
-            raise EngineError("模型标识不能为空")
         self.persona = persona.strip()
         rounds = int(max_rounds)
         if rounds < 1 or rounds > MAX_LOOP_ROUNDS_CAP:
             raise EngineError("工具调用轮次上限必须在 1–8 之间")
         self.max_rounds = rounds
-        self.timeout = timeout
+        if float(timeout) <= 0:
+            raise EngineError("运行时超时时间必须大于 0")
+        self.timeout = float(timeout)
+        self._post = post
 
     def __repr__(self) -> str:
-        return f"SelfLoopEngine(model={self.model!r}, rounds={self.max_rounds})"
+        return f"SelfLoopEngine(route='hub', rounds={self.max_rounds})"
 
     def available(self) -> bool:
-        return bool(self.model)
+        return bool(self.runtime_url)
 
     def _tools(self) -> list[dict[str, Any]]:
         listed = self.client.list_tools(self.context)
@@ -420,34 +444,45 @@ class SelfLoopEngine:
     def _complete(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
     ) -> dict[str, Any]:
-        body: dict[str, Any] = {"model": self.model, "messages": messages}
+        body: dict[str, Any] = {"context": dict(self.context), "messages": messages}
         if tools:
             body["tools"] = tools
-            body["tool_choice"] = "auto"
-        headers = {"Content-Type": "application/json"}
-        if self._api_key:
-            headers["Authorization"] = f"Bearer {self._api_key}"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.client._token}",
+        }
+        post = self._post or httpx.post
         try:
-            response = httpx.post(
-                f"{self.base_url}/chat/completions",
+            response = post(
+                self.runtime_url,
                 json=body,
                 headers=headers,
                 timeout=self.timeout,
             )
+        except httpx.TimeoutException as exc:
+            raise EngineError("中枢模型请求超时") from exc
         except httpx.HTTPError as exc:
-            raise EngineError("无法连接模型服务") from exc
+            raise EngineError("无法连接中枢运行时") from exc
+        if response.status_code == 401:
+            raise EngineError("中枢运行时认证失败")
+        if response.status_code == 403:
+            raise EngineError("中枢拒绝当前运行时上下文或授权")
+        if response.status_code == 422:
+            raise EngineError("中枢运行时请求格式不合法")
+        if response.status_code == 503:
+            raise EngineError("当前挂载暂无可用模型")
         if response.status_code >= 400:
-            raise EngineError(f"模型服务返回 HTTP {response.status_code}")
+            raise EngineError(f"中枢模型服务返回 HTTP {response.status_code}")
         try:
             payload = response.json()
         except ValueError as exc:
-            raise EngineError("模型响应不是合法 JSON") from exc
+            raise EngineError("中枢模型响应不是合法 JSON") from exc
         choices = payload.get("choices") if isinstance(payload, dict) else None
         if not isinstance(choices, list) or not choices:
-            raise EngineError("模型响应缺少 choices")
+            raise EngineError("中枢模型响应缺少 choices")
         message = (choices[0] or {}).get("message")
         if not isinstance(message, dict):
-            raise EngineError("模型响应缺少 message")
+            raise EngineError("中枢模型响应缺少 message")
         return message
 
     def ask(self, prompt: str) -> str:
@@ -534,12 +569,9 @@ def build_engine(
             client,
             context,
             allowed_tools,
-            base_url=(env.get("AGENT_MODEL_BASE_URL") or "").strip(),
-            api_key=(env.get("AGENT_MODEL_API_KEY") or "").strip(),
-            model=(env.get("AGENT_MODEL_ID") or "").strip(),
             persona=(env.get("AGENT_PERSONA") or "").strip(),
             max_rounds=int(env.get("AGENT_MAX_ROUNDS") or 4),
-            timeout=float(env.get("AGENT_MODEL_TIMEOUT_SECONDS") or 60),
+            timeout=float(env.get("AGENT_RUNTIME_TIMEOUT_SECONDS") or 60),
         )
     raise EngineError("ENGINE_KIND 必须是 native 或 self")
 
