@@ -1,5 +1,7 @@
 export interface QuotaSummary { pool_id: string; pool_type: string; quota_limit_bytes: number; allocated_to_children_bytes: number; used_bytes: number; available_bytes: number }
-export interface User { id: string; username: string; email: string; display_name: string; department_id: string | null; global_role: "super_admin" | "tenant_admin" | "sub_admin" | "auditor" | "employee"; status: string; created_at: string; master_quota: QuotaSummary | null }
+export interface User { id: string; username: string; email: string; display_name: string; department_id: string | null; global_role: "super_admin" | "tenant_admin" | "sub_admin" | "auditor" | "employee"; status: string; created_at: string; master_quota: QuotaSummary | null; permissions?: string[] }
+export interface PermissionMeta { key: string; label: string; desc: string; group: string; redline_locked: boolean; super_admin_only: boolean }
+export interface RbacConfig { catalog: PermissionMeta[]; roles: Record<string, string[]>; groups: Record<string, string[]>; non_delegatable_keys: string[] }
 export interface Department { id: string; name: string; parent_id: string | null; sort_order: number }
 export interface UserGroup { id: string; name: string; description: string; member_user_ids: string[] }
 export interface Drawer {
@@ -39,6 +41,8 @@ origin_id: string; origin_filename: string; origin_uploader_id: string; origin_u
 origin_channel: string; origin_sha256: string; origin_created_at: string;
 ancestry_chain: Array<{ asset_id: string; title: string; drawer_id: string; drawer_name: string; derivation_type: string; version_num: number; actor_name: string; created_at: string }>;
 versions: Array<{ id: string; version_num: number; blob_sha256: string; size_bytes: number; editor_user_id: string; editor_name: string; via_agent_id: string | null; commit_message: string; diff_summary: string; diff_patch: string; created_at: string }>;
+downstream_nodes?: Array<{ asset_id: string; title: string; drawer_id: string; drawer_name: string; derivation_type: string; version_num: number; publish_status: string | null; actor_name: string; created_at: string | null; can_view: boolean }>;
+relays?: AssetRelayInfo[];
 }
 export interface AccessRequest {
 id: string; drawer_id: string; drawer_name: string; applicant_user_id: string; applicant_name: string; requested_role: string;
@@ -515,4 +519,76 @@ export interface ChatMessage {
   citations: ChatCitation[];
   tool_calls: Array<Record<string, unknown>>;
   created_at: string;
+}
+
+export type SkillPackageStatus = "draft" | "pending_review" | "published" | "rejected" | "archived";
+export interface SkillPackageSkill { id: string; title: string; content_md: string }
+export interface SkillPatrolTemplate { name: string; trigger_type: "event" | "cron"; event_types_json?: string[]; cron_expr?: string | null; keywords_json?: string[]; prompt_instruction?: string; severity_threshold?: string; skip_if_empty?: boolean; cooldown_minutes?: number; daily_max_runs?: number }
+export interface SkillPackage {
+  id: string; slug: string; name: string; category: string; summary: string; source_mount_id: string | null;
+  author_user_id: string; author_name: string; role_preset: string; role_md_template: string;
+  skills_json: SkillPackageSkill[]; quick_prompts_json: string[]; patrol_templates_json: SkillPatrolTemplate[];
+  recommended_model_slot: string; redaction_report_json: Record<string, unknown>;
+  status: SkillPackageStatus; reviewer_user_id: string | null; review_note: string; version_num: number; clone_count: number;
+  tags_json: string[]; created_at: string; updated_at: string; published_at: string | null;
+}
+export interface SkillFinding { type: string; excerpt: string; line: number }
+export interface DistillDraft {
+  name: string; category: string; summary: string; role_preset: string; role_md_template: string;
+  skills_json: SkillPackageSkill[]; quick_prompts_json: string[]; patrol_templates_json: SkillPatrolTemplate[];
+  recommended_model_slot: string; tags_json: string[];
+}
+export interface DistillPreviewResult { draft: DistillDraft; stripped_fields: string[]; findings: SkillFinding[]; has_blocking_secret: boolean; source_mount_id: string }
+export interface SkillCloneResult { mount_id: string; package_id: string; assistant_name: string; clone_count: number; draft_rule_ids: string[]; next_steps: string[] }
+
+export type InsightTriggerType = "event" | "cron";
+export type InsightRunStatus = "silent" | "alerted" | "budget_capped" | "acl_denied" | "skipped_privacy" | "error";
+export interface InsightRule {
+  id: string; owner_user_id: string; mount_id: string; name: string; trigger_type: InsightTriggerType;
+  event_types_json: string[]; cron_expr: string | null; drawer_ids_json: string[]; keywords_json: string[];
+  prompt_instruction: string; skill_id: string | null; severity_threshold: "info" | "warning" | "high"; skip_if_empty: boolean;
+  notify_channels_json: string[]; target_group_binding_id: string | null; cooldown_minutes: number; daily_max_runs: number;
+  is_enabled: boolean; last_run_at: string | null; last_finding_at: string | null; last_run_status: string;
+  today_runs: number; today_cap: number; created_at: string; updated_at: string;
+}
+export interface InsightRun {
+  id: string; rule_id: string; mount_id: string; owner_user_id: string; trigger_source: "event" | "cron" | "manual_test";
+  asset_id: string | null; drawer_id: string | null; status: InsightRunStatus; severity: "none" | "info" | "warning" | "high";
+  finding_summary: string; estimated_tokens: number; created_at: string;
+}
+export interface InsightRunList { items: InsightRun[]; runs: InsightRun[]; today_used: number; today_cap: number; limit: number }
+
+export type RelayStatus = "sent" | "adopted" | "changes_requested" | "forwarded" | "retracted";
+export type RelayMode = "temp_share" | "public_promote" | "dept_handoff";
+export interface AssetRelayInfo {
+  id: string; short_code: string; source_asset_id: string; source_version_num: number; origin_id: string;
+  source_drawer_id: string; source_drawer_name: string; source_asset_title: string; can_view_source: boolean;
+  sender_user_id: string; sender_name: string; recipient_user_id: string; recipient_name: string;
+  target_drawer_id: string | null; forwarded_asset_id: string | null; relay_mode: RelayMode; risk_level: "low" | "medium" | "high";
+  recommendation_note: string; status: RelayStatus; feedback_note: string; share_id: string | null;
+  created_at: string; responded_at: string | null; retracted_at: string | null;
+}
+
+export interface WorkstationSkill { id: string; title: string; source: "builtin" | "cloned" | "custom"; adapter_status: string }
+export interface WorkstationRuleItem {
+  id: string; name: string; trigger_type: InsightTriggerType; cron_expr: string | null; is_enabled: boolean;
+  last_run_at: string | null; last_finding_at: string | null; last_run_status: string; last_finding_summary: string;
+  today_runs: number; today_cap: number; next_run_estimate: string | null; severity_threshold: string;
+  prompt_instruction?: string; drawer_ids_json?: string[];
+}
+export interface WorkstationMemory { id: string; text: string; source: "user" | "assistant"; created_at: string }
+export interface WorkstationDutyLog { id: string; action: string; action_label: string; result: string; result_level: "success" | "denied"; occurred_at: string; auth_mode: string; drawer_id: string | null; drawer_name: string | null; detail: Record<string, unknown> }
+export interface WorkstationData {
+  mount_id: string; is_owner: boolean;
+  identity: {
+    mount_id: string; name: string; mount_scope: string; runtime_type: string; status: string; last_heartbeat_at: string | null;
+    feishu_status: { status: string; app_id_masked: string | null; last_heartbeat_at: string | null };
+    role_preset: string; avatar: string; role_md_summary: string; model_label: string; model_source: string; isolation_level: string;
+    authorized_drawers: Array<{ id: string; name: string; drawer_type: string; role: string | null }>;
+    harness_adapter: { version: string; runtime_type: string; adapter_status: string };
+  };
+  skills: WorkstationSkill[];
+  schedules: { rules: WorkstationRuleItem[]; channel_cron_digests: Array<{ id: string; platform: string; display_name: string; enabled: boolean; cron_digest_expr: string | null; next_run_estimate: string | null }> };
+  memories: { restricted: boolean; items: WorkstationMemory[]; external_memory_status: string; note?: string };
+  duty_logs: { logs: WorkstationDutyLog[]; today_insight_runs: number; today_estimated_usage: number };
 }

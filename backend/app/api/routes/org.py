@@ -1,10 +1,11 @@
 import uuid; from datetime import datetime, timedelta, timezone; from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select; from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_principal, require_super_admin
+from sqlalchemy import delete, select; from sqlalchemy.ext.asyncio import AsyncSession
+from app.api.deps import get_current_principal, require_permission, require_super_admin, require_web_session
 from app.api.routes.auth import build_user_out; from app.core.security import hash_password; from app.db.session import get_db
 from app.models.drawer import QuotaPool
 from app.models.org import AuditPenetrationTicket, Department, SubAdminScope, User, UserGroup, UserGroupMember
-from app.schemas import DepartmentCreate, DepartmentOut, PenetrationTicketCreate, PenetrationTicketOut, QuotaSummary, UserCreate, UserGroupCreate, UserGroupOut, UserOut
+from app.schemas import DepartmentCreate, DepartmentOut, GroupMembersPayload, PenetrationTicketCreate, PenetrationTicketOut, QuotaSummary, RbacPermissionsPayload, UserCreate, UserGroupCreate, UserGroupOut, UserOut
+from app.services.admin_rbac_service import get_rbac_config, update_group_template, update_role_template
 from app.services.audit_service import record_audit; from app.services.bootstrap_service import provision_personal_drawer_for_user
 from app.services.permission_service import AuthPrincipal; from app.services.quota_service import available_pool_bytes
 router = APIRouter(prefix='/org', tags=['Organization'])
@@ -15,7 +16,7 @@ async def list_departments(_: AuthPrincipal=Depends(get_current_principal), db: 
     return [DepartmentOut(id=d.id, name=d.name, parent_id=d.parent_id, sort_order=d.sort_order) for d in rows]
 
 @router.post('/departments', response_model=DepartmentOut, status_code=status.HTTP_201_CREATED)
-async def create_department(body: DepartmentCreate, principal: AuthPrincipal=Depends(require_super_admin), db: AsyncSession=Depends(get_db)):
+async def create_department(body: DepartmentCreate, principal: AuthPrincipal=Depends(require_permission('admin.org.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
     existing = (await db.execute(select(Department).where(Department.name == body.name))).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='部门名称已存在')
@@ -38,12 +39,14 @@ async def list_users(_: AuthPrincipal=Depends(get_current_principal), db: AsyncS
     return out
 
 @router.post('/users', response_model=UserOut, status_code=status.HTTP_201_CREATED)
-async def create_user(body: UserCreate, principal: AuthPrincipal=Depends(require_super_admin), db: AsyncSession=Depends(get_db)):
+async def create_user(body: UserCreate, principal: AuthPrincipal=Depends(require_permission('admin.org.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
     dup = (await db.execute(select(User).where((User.username == body.username) | (User.email == body.email)))).scalar_one_or_none()
     if dup:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='用户名或邮箱已存在')
     if body.global_role not in ('super_admin', 'sub_admin', 'auditor', 'employee'):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='非法的全局角色')
+    if body.global_role == 'super_admin' and principal.user.global_role != 'super_admin':
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='安全红线：仅总监管可创建或提权总监管账号')
     user = User(username=body.username, email=body.email, password_hash=hash_password(body.password), display_name=body.display_name, department_id=body.department_id, global_role=body.global_role, status='active')
     db.add(user); await db.flush(); quota_bytes = int(body.quota_limit_gb * 1024 * 1024 * 1024)
     await provision_personal_drawer_for_user(db, user, quota_bytes=quota_bytes)
@@ -62,21 +65,41 @@ async def list_groups(_: AuthPrincipal=Depends(get_current_principal), db: Async
     return [UserGroupOut(id=g.id, name=g.name, description=g.description, member_user_ids=members_by_group.get(g.id, [])) for g in groups]
 
 @router.post('/groups', response_model=UserGroupOut, status_code=status.HTTP_201_CREATED)
-async def create_group(body: UserGroupCreate, principal: AuthPrincipal=Depends(require_super_admin), db: AsyncSession=Depends(get_db)):
+async def create_group(body: UserGroupCreate, principal: AuthPrincipal=Depends(require_permission('admin.org.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
     existing = (await db.execute(select(UserGroup).where(UserGroup.name == body.name))).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='用户组名称已存在')
     grp = UserGroup(name=body.name, description=body.description, created_by=principal.user.id); db.add(grp); await db.flush()
     for uid in set(body.member_user_ids):
         db.add(UserGroupMember(group_id=grp.id, user_id=uid))
+    await record_audit(db, action='org.group_create', target_type='user_group', actor_user_id=principal.user.id, target_id=grp.id, detail_json={'name': grp.name, 'member_count': len(set(body.member_user_ids))}, ip_address=principal.ip_address)
     await db.commit()
     return UserGroupOut(id=grp.id, name=grp.name, description=grp.description, member_user_ids=list(set(body.member_user_ids)))
 
+@router.put('/groups/{group_id}/members', response_model=UserGroupOut)
+async def update_group_members(group_id: uuid.UUID, body: GroupMembersPayload, principal: AuthPrincipal=Depends(require_permission('admin.org.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+    grp = await db.scalar(select(UserGroup).where(UserGroup.tenant_id == principal.tenant_id, UserGroup.id == group_id).with_for_update())
+    if grp is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='用户组不存在')
+    wanted = set(body.member_user_ids)
+    if wanted:
+        valid_ids = set((await db.execute(select(User.id).where(User.tenant_id == principal.tenant_id, User.id.in_(list(wanted))))).scalars().all())
+        if valid_ids != wanted:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='成员列表包含不存在或跨租户用户')
+    await db.execute(delete(UserGroupMember).where(UserGroupMember.tenant_id == principal.tenant_id, UserGroupMember.group_id == group_id))
+    for uid in wanted:
+        db.add(UserGroupMember(tenant_id=principal.tenant_id, group_id=group_id, user_id=uid))
+    await record_audit(db, action='org.group_members_update', target_type='user_group', actor_user_id=principal.user.id, target_id=group_id, detail_json={'member_count': len(wanted), 'member_user_ids': sorted(str(x) for x in wanted)}, ip_address=principal.ip_address)
+    await db.commit()
+    return UserGroupOut(id=grp.id, name=grp.name, description=grp.description, member_user_ids=sorted(wanted, key=str))
+
 @router.post('/sub-admins/{user_id}/drawers/{drawer_id}', status_code=status.HTTP_204_NO_CONTENT)
-async def assign_sub_admin_drawer(user_id: uuid.UUID, drawer_id: uuid.UUID, principal: AuthPrincipal=Depends(require_super_admin), db: AsyncSession=Depends(get_db)):
+async def assign_sub_admin_drawer(user_id: uuid.UUID, drawer_id: uuid.UUID, principal: AuthPrincipal=Depends(require_permission('admin.org.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
     target_user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if target_user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='用户不存在')
+    if target_user.global_role == 'super_admin':
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='不可通过分监管分配接口修改总监管账号')
     if target_user.global_role == 'employee':
         target_user.global_role = 'sub_admin'
     exists = (await db.execute(select(SubAdminScope).where(SubAdminScope.user_id == user_id, SubAdminScope.scope_type == 'drawer', SubAdminScope.target_id == drawer_id))).scalar_one_or_none()
@@ -86,7 +109,7 @@ async def assign_sub_admin_drawer(user_id: uuid.UUID, drawer_id: uuid.UUID, prin
     await db.commit()
 
 @router.post('/penetration-tickets', response_model=PenetrationTicketOut, status_code=status.HTTP_201_CREATED)
-async def create_penetration_ticket(body: PenetrationTicketCreate, principal: AuthPrincipal=Depends(require_super_admin), db: AsyncSession=Depends(get_db)):
+async def create_penetration_ticket(body: PenetrationTicketCreate, principal: AuthPrincipal=Depends(require_super_admin), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
     """Explicit compliance/offboarding ticket allowing SuperAdmin audited inspection of private/collab drawers."""
     if not body.target_user_id and (not body.target_drawer_id):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='必须指定目标用户或目标抽屉')
@@ -96,3 +119,15 @@ async def create_penetration_ticket(body: PenetrationTicketCreate, principal: Au
     await record_audit(db, action='compliance.penetration_ticket_created', target_type='audit_ticket', actor_user_id=principal.user.id, target_id=ticket.id, drawer_id=body.target_drawer_id, detail_json={'target_user_id': str(body.target_user_id) if body.target_user_id else None, 'reason': body.reason}, ip_address=principal.ip_address)
     await db.commit()
     return PenetrationTicketOut(id=ticket.id, target_user_id=ticket.target_user_id, target_drawer_id=ticket.target_drawer_id, ticket_type=ticket.ticket_type, reason=ticket.reason, status=ticket.status, expires_at=ticket.expires_at, created_at=ticket.created_at)
+
+@router.get('/rbac')
+async def read_rbac_config(principal: AuthPrincipal=Depends(require_permission('admin.rbac.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+    return await get_rbac_config(db, principal.tenant_id)
+
+@router.put('/rbac/roles/{role_name}')
+async def write_role_rbac(role_name: str, body: RbacPermissionsPayload, principal: AuthPrincipal=Depends(require_permission('admin.rbac.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+    return await update_role_template(db, principal.tenant_id, role_name, body.permissions, principal)
+
+@router.put('/rbac/groups/{group_id}')
+async def write_group_rbac(group_id: uuid.UUID, body: RbacPermissionsPayload, principal: AuthPrincipal=Depends(require_permission('admin.rbac.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+    return await update_group_template(db, principal.tenant_id, group_id, body.permissions, principal)

@@ -10,7 +10,8 @@ from uuid import UUID, uuid4; import httpx, qrcode; from cryptography.fernet imp
 from gateway.config import PlatformConfig; from plugins.platforms.feishu import adapter as hermes; from qrcode.image.pure import PyPNGImage
 from starlette.applications import Starlette; from starlette.responses import JSONResponse; from starlette.routing import Route
 logger = logging.getLogger(__name__); TOKEN_HASH_RE = re.compile('^[0-9a-f]{64}$'); DEFAULT_HUB_URL = 'http://localhost:8100'; PAIR_RE = re.compile(r'^/bind\s+(\d{6})$'); SHORT_CODE_RE = re.compile(r'^[0-9a-f]{4,8}$')
-CARD_CMD_MAP = {'approve': '1', 'reject': '2', 'preview': '3', 'summary': '4'}
+CARD_CMD_MAP = {'approve': '1', 'reject': '2', 'preview': '3', 'summary': '4', 'relay_adopt': '采纳', 'relay_feedback': '意见', 'relay_preview': '预览'}
+RELAY_SHORT_CODE_RE = re.compile('^r[0-9a-f]{5}$')
 _FROM_ENV = object()
 
 def _safe_card_text(raw, limit=180) -> str:
@@ -78,6 +79,52 @@ def build_approval_card(card: dict) -> dict | None:
         ],
     }
 
+def build_relay_card(card: dict) -> dict | None:
+    """Build a Feishu Interactive Card JSON for cross-department relay (independent card_type)."""
+    code = str(card.get('short_code') or '').strip().lower()
+    if card.get('card_type', 'relay') != 'relay' or not RELAY_SHORT_CODE_RE.fullmatch(code):
+        return None
+    sender = _safe_card_text(card.get('sender_name') or '同事', 40)
+    source_drawer = _safe_card_text(card.get('source_drawer_name') or '[受隐私保护抽屉]', 80)
+    title = _safe_card_text(card.get('title') or '', 100)
+    version_num = card.get('version_num')
+    version_label = f'v{int(version_num)}' if isinstance(version_num, int) and version_num > 0 else ''
+    risk = str(card.get('risk_level') or 'low')
+    risk_label = _safe_card_text(card.get('risk_label') or {'high': '高风险', 'medium': '中风险', 'low': '低风险'}.get(risk, '低风险'), 12)
+    note = _safe_card_text(card.get('recommendation_note') or '', 160)
+    origin_summary = _safe_card_text(card.get('origin_summary') or '', 120)
+    lines = [
+        f'**发起人**：{sender}',
+        f'**来源**：{source_drawer}',
+        f'**文件**：{title}{("（" + version_label + "）") if version_label else ""}',
+        f'**风险等级**：{risk_label}',
+    ]
+    if note:
+        lines.append(f'**推荐语**：{note}')
+    if origin_summary:
+        lines.append(f'**来源血缘**：{origin_summary}')
+    template = 'red' if risk == 'high' else ('orange' if risk == 'medium' else 'green')
+    header_title = f'跨部门接力 #{code} · {risk_label}'
+    return {
+        'config': {'wide_screen_mode': True},
+        'header': {
+            'template': template,
+            'title': {'tag': 'plain_text', 'content': header_title},
+        },
+        'elements': [
+            {'tag': 'div', 'text': {'tag': 'lark_md', 'content': '\n'.join(lines)}},
+            {
+                'tag': 'action',
+                'actions': [
+                    {'tag': 'button', 'text': {'tag': 'plain_text', 'content': '已采纳'}, 'type': 'primary', 'value': {'cmd': 'relay_adopt', 'short_code': code}},
+                    {'tag': 'button', 'text': {'tag': 'plain_text', 'content': '提修改意见'}, 'type': 'default', 'value': {'cmd': 'relay_feedback', 'short_code': code}},
+                    {'tag': 'button', 'text': {'tag': 'plain_text', 'content': '看预览短链'}, 'type': 'default', 'value': {'cmd': 'relay_preview', 'short_code': code}},
+                ],
+            },
+            {'tag': 'note', 'elements': [{'tag': 'plain_text', 'content': f'回复：采纳 {code}｜意见 {code} 修改意见｜预览 {code}；网页工作台可转发本部门抽屉'}]},
+        ],
+    }
+
 async def send_interactive_card(credentials: dict, chat_id: str, card_payload: dict) -> bool:
     try:
         async with httpx.AsyncClient(base_url='https://open.feishu.cn/open-apis/', timeout=10) as client:
@@ -138,7 +185,8 @@ class GroupBot(hermes.FeishuAdapter):
         except Exception:
             return P2CardActionTriggerResponse({'toast': {'type': 'error', 'content': '卡片参数无效'}})
         num = CARD_CMD_MAP.get(cmd)
-        if not num or not SHORT_CODE_RE.fullmatch(short_code) or not operator_id or not chat_id:
+        code_ok = bool(SHORT_CODE_RE.fullmatch(short_code)) or (cmd.startswith('relay_') and bool(RELAY_SHORT_CODE_RE.fullmatch(short_code)))
+        if not num or not code_ok or not operator_id or not chat_id:
             return P2CardActionTriggerResponse({'toast': {'type': 'error', 'content': '按钮指令无效'}})
         prompt = f'{num} {short_code}'
         context = {'platform': 'feishu_dm', 'external_chat_id': chat_id, 'sender_external_id': operator_id, 'target_mount_id': self.mount}
@@ -519,7 +567,7 @@ class FeishuBots:
                 return reply(403)
             return await connector.manage(mount, command)
 
-    async def push_message(self, mount: str, chat_id: str, text: str, approval_card: dict | None = None):
+    async def push_message(self, mount: str, chat_id: str, text: str, approval_card: dict | None = None, relay_card: dict | None = None):
         async with self._lock_for(mount):
             connector = self.connectors.get(mount)
             if connector is None or connector.bot is None or not connector.bot.enabled:
@@ -527,10 +575,13 @@ class FeishuBots:
             try:
                 if connector.bot._loop is None:
                     connector.bot._loop = asyncio.get_running_loop()
+                card_payload = None
                 if isinstance(approval_card, dict):
                     card_payload = build_approval_card(approval_card)
-                    if card_payload is not None and await send_interactive_card(connector.bot.credentials, chat_id, card_payload):
-                        return reply(200, result='sent_card')
+                elif isinstance(relay_card, dict):
+                    card_payload = build_relay_card(relay_card)
+                if card_payload is not None and await send_interactive_card(connector.bot.credentials, chat_id, card_payload):
+                    return reply(200, result='sent_card')
                 safe_text = text.replace('<', '＜').replace('>', '＞').replace('@', '＠')
                 await connector.bot.send(chat_id, safe_text)
                 return reply(200, result='sent')
@@ -579,10 +630,11 @@ def create_app(home=None):
             chat_id = str(body.get('chat_id') or '').strip()
             text = str(body.get('text') or '').strip()
             approval_card = body.get('approval_card') if isinstance(body.get('approval_card'), dict) else None
+            relay_card = body.get('relay_card') if isinstance(body.get('relay_card'), dict) else None
         except Exception:
             return reply(400)
         if not chat_id or len(chat_id) > 255 or any(ch.isspace() for ch in chat_id) or not text:
             return reply(400)
-        return await bots.push_message(mount, chat_id, text[:3500], approval_card=approval_card)
+        return await bots.push_message(mount, chat_id, text[:3500], approval_card=approval_card, relay_card=relay_card)
 
     return Starlette(routes=[Route('/manage', manage, methods=['POST']), Route('/internal/push', push, methods=['POST'])], lifespan=lifespan)

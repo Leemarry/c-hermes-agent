@@ -330,6 +330,12 @@ async def decide_asset_locked(
             meta['published_notified_version'] = asset.current_version_num
             asset.extracted_metadata_json = meta
 
+    if asset.publish_status == 'retracted':
+        try:
+            from app.services.relay_service import notify_downstream_change
+            await notify_downstream_change(db, asset, 'retracted', principal.user)
+        except Exception:
+            pass
     await db.commit()
     return {
         'asset_id': str(asset.id),

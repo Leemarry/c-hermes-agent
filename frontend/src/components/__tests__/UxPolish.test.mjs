@@ -63,12 +63,16 @@ test("审批与组织体验：新建员工不预填弱默认密码、审批枚�
     path.join(srcRoot, "src", "components", "ApprovalsAndAuditPanel.tsx"),
     "utf8"
   );
-  assert.doesNotMatch(panel, /Pass@123456/);
-  assert.match(panel, /const \[password, setPassword\] = useState\(""\);/);
-  assert.match(panel, /autoComplete=\{type === "password" \? "new-password" : undefined\}/);
-  assert.match(panel, /minLength=\{type === "password" \? 6 : undefined\}/);
+  const org = fs.readFileSync(
+    path.join(srcRoot, "src", "components", "TenantOrgPanel.tsx"),
+    "utf8"
+  );
+  assert.doesNotMatch(panel + org, /Pass@123456/);
+  assert.match(org, /const \[password, setPassword\] = useState\(""\);/);
+  assert.match(org, /autoComplete=\{type === "password" \? "new-password" : undefined\}/);
+  assert.match(org, /minLength=\{type === "password" \? 6 : undefined\}/);
   assert.match(panel, /statusLabel\(res\.status\)/);
   assert.match(panel, /accessRoleLabel\(r\.requested_role\)/);
   assert.match(panel, /governanceModeLabel\(a\.governance_mode\)/);
-  assert.match(panel, /roleLabel\(u\.global_role\)/);
+  assert.match(org, /roleLabel\(u\.global_role\)|roleLabel\(item\.global_role\)/);
 });

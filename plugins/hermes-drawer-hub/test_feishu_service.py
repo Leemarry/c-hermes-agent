@@ -269,3 +269,43 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ok.status_code, 200)
         self.assertEqual(ok.json().get('result'), 'sent_card')
         card_mock.assert_awaited_once()
+
+    async def test_build_relay_card_and_push(self):
+        self.assertIsNone(fs.build_relay_card({'short_code': 'bad!'}))
+        self.assertIsNone(fs.build_relay_card({'card_type': 'other', 'short_code': 'r3a9f1'}))
+        card = fs.build_relay_card({
+            'card_type': 'relay',
+            'short_code': 'r3a9f1',
+            'sender_name': '张三 <script>',
+            'source_drawer_name': '法务部抽屉 @all',
+            'title': '《报价单》<img src=x>',
+            'version_num': 2,
+            'risk_level': 'high',
+            'recommendation_note': '请查收 @all',
+            'origin_summary': '最初上传人：李四',
+        })
+        self.assertIsNotNone(card)
+        self.assertEqual(card['header']['template'], 'red')
+        self.assertIn('跨部门接力 #r3a9f1', card['header']['title']['content'])
+        md = card['elements'][0]['text']['content']
+        self.assertIn('**发起人**', md)
+        self.assertIn('**风险等级**：高风险', md)
+        self.assertIn('报价单', md)
+        dumped = json.dumps(card, ensure_ascii=False)
+        self.assertNotIn('<script>', dumped)
+        self.assertNotIn('<img', dumped)
+        self.assertNotIn('@all', dumped)
+        actions = card['elements'][1]['actions']
+        self.assertEqual([a['value']['cmd'] for a in actions], ['relay_adopt', 'relay_feedback', 'relay_preview'])
+        self.assertTrue(all(a['value']['short_code'] == 'r3a9f1' for a in actions))
+        self.assertEqual(fs.build_relay_card({'short_code': 'r3a9f1', 'risk_level': 'low'})['header']['template'], 'green')
+        ready = await self.post('verify', app_id='cli_1', app_secret='hidden')
+        await self.post('confirm', session_id=ready['session_id'])
+        with patch.object(fs, 'send_interactive_card', new=AsyncMock(return_value=True)) as card_mock:
+            ok = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={
+                'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': 'fallback',
+                'relay_card': {'card_type': 'relay', 'short_code': 'r3a9f1', 'title': '报价单.pdf', 'risk_level': 'medium'},
+            })
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.json().get('result'), 'sent_card')
+        card_mock.assert_awaited_once()

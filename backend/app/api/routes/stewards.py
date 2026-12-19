@@ -2,7 +2,7 @@
 import json, uuid; from datetime import datetime, timezone; import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status; from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession; from app.api.deps import get_current_principal, get_mount_principal, require_web_session
+from sqlalchemy.ext.asyncio import AsyncSession; from app.api.deps import get_current_principal, get_mount_principal, require_permission, require_web_session
 from app.core.config import get_settings; from app.core.security import encrypt_secret; from app.core.tenant import get_current_tenant_id
 from app.db.session import get_db
 from app.models import AgentAssignment, AgentPersona, AgentToken, AiModelProvider, ChannelBinding, Drawer, StewardMount
@@ -340,14 +340,13 @@ async def export_mount(mount_id: uuid.UUID, principal: AuthPrincipal=Depends(req
     await db.commit(); return StewardExport(mount_id=mount.id, runtime_type=mount.runtime_type, files=files)
 
 @router.get('/bindings', response_model=list[ChannelBindingOut])
-async def list_bindings(principal: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
-    _require_super_admin(principal)
+async def list_bindings(principal: AuthPrincipal=Depends(require_web_session), _: AuthPrincipal=Depends(require_permission('admin.channels.manage')), db: AsyncSession=Depends(get_db)):
     rows = (await db.scalars(select(ChannelBinding).where(ChannelBinding.tenant_id == principal.tenant_id, ChannelBinding.platform.in_(GROUP_PLATFORMS)).order_by(ChannelBinding.platform, ChannelBinding.external_chat_id))).all()
     return [ChannelBindingOut.model_validate(row) for row in rows]
 
 @router.post('/bindings', response_model=ChannelBindingOut, status_code=status.HTTP_201_CREATED)
-async def create_binding(body: ChannelBindingWrite, principal: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
-    _require_super_admin(principal); await _validate_binding_write(db, principal, body)
+async def create_binding(body: ChannelBindingWrite, principal: AuthPrincipal=Depends(require_web_session), _: AuthPrincipal=Depends(require_permission('admin.channels.manage')), db: AsyncSession=Depends(get_db)):
+    await _validate_binding_write(db, principal, body)
     existing = await db.scalar(select(ChannelBinding.id).where(ChannelBinding.tenant_id == principal.tenant_id, ChannelBinding.platform == body.platform, ChannelBinding.external_chat_id == body.external_chat_id))
     if existing is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该平台的群聊已存在通道绑定')
@@ -357,8 +356,8 @@ async def create_binding(body: ChannelBindingWrite, principal: AuthPrincipal=Dep
     await db.commit(); return ChannelBindingOut.model_validate(binding)
 
 @router.put('/bindings/{binding_id}', response_model=ChannelBindingOut)
-async def update_binding(binding_id: uuid.UUID, body: ChannelBindingWrite, principal: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
-    _require_super_admin(principal); binding = await _get_group_binding(db, principal, binding_id)
+async def update_binding(binding_id: uuid.UUID, body: ChannelBindingWrite, principal: AuthPrincipal=Depends(require_web_session), _: AuthPrincipal=Depends(require_permission('admin.channels.manage')), db: AsyncSession=Depends(get_db)):
+    binding = await _get_group_binding(db, principal, binding_id)
     await _validate_binding_write(db, principal, body)
     duplicate = await db.scalar(select(ChannelBinding.id).where(ChannelBinding.tenant_id == principal.tenant_id, ChannelBinding.platform == body.platform, ChannelBinding.external_chat_id == body.external_chat_id, ChannelBinding.id != binding.id))
     if duplicate is not None:
@@ -375,8 +374,8 @@ async def update_binding(binding_id: uuid.UUID, body: ChannelBindingWrite, princ
     await db.commit(); return ChannelBindingOut.model_validate(binding)
 
 @router.delete('/bindings/{binding_id}', status_code=status.HTTP_204_NO_CONTENT)
-async def disable_binding(binding_id: uuid.UUID, principal: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
-    _require_super_admin(principal); binding = await _get_group_binding(db, principal, binding_id); binding.enabled = False
+async def disable_binding(binding_id: uuid.UUID, principal: AuthPrincipal=Depends(require_web_session), _: AuthPrincipal=Depends(require_permission('admin.channels.manage')), db: AsyncSession=Depends(get_db)):
+    binding = await _get_group_binding(db, principal, binding_id); binding.enabled = False
     await record_audit(db, action='steward.binding_disable', target_type='channel_binding', actor_user_id=principal.user.id, target_id=binding.id, detail_json={'platform': binding.platform, 'external_chat_id': binding.external_chat_id}, ip_address=principal.ip_address)
     await db.commit()
 
@@ -461,6 +460,12 @@ async def stewards_runtime_ask(response: Response, payload: dict, db: AsyncSessi
         tool_drawer_ids=set(access.context.tool_drawer_ids.get('governance_decide_content', [])) if access.context.tool_drawer_ids else set(),
         tenant_id=principal.tenant_id,
     )
+    from app.services.relay_reply_service import try_handle_relay_reply
+    relay_turn = await try_handle_relay_reply(db, prompt=raw_prompt.strip(), mode=mode, principal=reply_principal)
+    if relay_turn is not None:
+        await touch_mount(db, principal.mount_id)
+        await db.commit()
+        return {'content': relay_turn['content'], 'citations': relay_turn['citations'], 'media': relay_turn.get('media') or [], 'model_label': relay_turn['model_label'], 'status': relay_turn['status']}
     approval_turn = await try_handle_approval_reply(
         db,
         prompt=raw_prompt.strip(),

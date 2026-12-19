@@ -780,13 +780,14 @@ test("导航与后台分区源码：五项主导航、管理员门禁与四分�
   ]);
 
   const pageSource = sourceOf("app", "page.tsx");
-  assert.match(pageSource, /const isAdmin = user\.global_role === "super_admin" \|\| user\.global_role === "tenant_admin";/);
+  assert.match(pageSource, /const isAdmin = canViewAdminPanel\(user\) \|\| user\.global_role === "super_admin";/);
   for (const label of ["工作台", "对话", "待办", "我的助手"]) {
     assert.match(pageSource, new RegExp(`label: "${label}"`));
   }
   assert.match(pageSource, /\.\.\.\(isAdmin \? \[\{ key: "admin" as NavSection, label: "管理后台"/);
-  for (const label of ["租户与组织", "模型池", "通道与日志", "审计与血缘"]) {
-    assert.match(pageSource, new RegExp(`label: "${label}"`));
+  assert.match(pageSource, /const adminTabs = visibleAdminTabs\(user\);/);
+  for (const component of ["<PromptTemplatesCard", "<RbacPermissionsCard", "<TenantOrgPanel", "<ModelsAdminPanel", "<StewardCenter", "<OrgAuditPanel"]) {
+    assert.ok(pageSource.includes(component), `page should mount ${component}`);
   }
   assert.match(pageSource, /function Pane\(/);
   assert.match(pageSource, /section === "admin" \? `admin:\$\{adminTab\}`/);

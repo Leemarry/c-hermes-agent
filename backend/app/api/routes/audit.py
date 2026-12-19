@@ -13,7 +13,9 @@ async def list_audit_logs(drawer_id: uuid.UUID | None=Query(default=None), origi
         stmt = stmt.where(AuditLog.origin_id == origin_id)
     if action:
         stmt = stmt.where(AuditLog.action.ilike(f'%{action}%'))
-    if principal.user.global_role in ('super_admin', 'auditor'):
+    from app.services.admin_rbac_service import resolve_user_permissions
+    perms = set(await resolve_user_permissions(db, principal.user))
+    if 'admin.audit.view' in perms:
         pass
     elif principal.user.global_role == 'sub_admin':
         scoped = (await db.execute(select(SubAdminScope.target_id).where(SubAdminScope.tenant_id == principal.tenant_id, SubAdminScope.user_id == principal.user.id, SubAdminScope.scope_type == 'drawer'))).scalars().all()

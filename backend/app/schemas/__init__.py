@@ -8,7 +8,13 @@ class QuotaSummary(BaseModel):
 
 class UserOut(BaseModel):
     id: uuid.UUID; username: str; email: str; display_name: str; department_id: uuid.UUID | None; global_role: str; status: str
-    created_at: datetime; master_quota: QuotaSummary | None = None
+    created_at: datetime; master_quota: QuotaSummary | None = None; permissions: list[str] = Field(default_factory=list)
+
+class RbacPermissionsPayload(BaseModel):
+    permissions: list[str] = Field(default_factory=list)
+
+class GroupMembersPayload(BaseModel):
+    member_user_ids: list[uuid.UUID] = Field(default_factory=list)
 
 class TokenResponse(BaseModel):
     access_token: str; token_type: str = 'bearer'; user: UserOut
@@ -115,6 +121,8 @@ class LineageOut(BaseModel):
     origin_id: uuid.UUID; origin_filename: str; origin_uploader_id: uuid.UUID; origin_uploader_name: str; origin_drawer_id: uuid.UUID
     origin_drawer_name: str; origin_channel: str; origin_sha256: str; origin_created_at: datetime; ancestry_chain: list[dict[str, Any]]
     versions: list[AssetVersionOut]
+    downstream_nodes: list[dict[str, Any]] = Field(default_factory=list)
+    relays: list[dict[str, Any]] = Field(default_factory=list)
 
 class AgentTokenCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120); agent_type: str = 'hermes'

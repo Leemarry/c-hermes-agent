@@ -1,6 +1,6 @@
 import time, uuid; from datetime import datetime, timezone; import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException, status; from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession; from app.api.deps import require_super_admin, require_web_session
+from sqlalchemy.ext.asyncio import AsyncSession; from app.api.deps import require_permission, require_web_session
 from app.core.redaction import redact_text, strip_sensitive_keys; from app.core.security import decrypt_secret, encrypt_secret, mask_secret
 from app.db.session import get_db; from app.models.wiki_and_ai import AiModelProvider
 from app.schemas import AiModelProviderOut, AiModelProviderUpsert; from app.services.audit_service import record_audit
@@ -36,11 +36,11 @@ async def _probe_openai_endpoint(*, base_url: str, api_key: str, model_id: str, 
         return ('failed', f'连接异常: {redact_text(str(exc)[:240])}')
 
 @router.get('/prompts')
-async def get_prompt_templates(principal: AuthPrincipal=Depends(require_super_admin), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+async def get_prompt_templates(principal: AuthPrincipal=Depends(require_permission('admin.prompts.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
     return await list_tenant_prompts(db, principal.tenant_id)
 
 @router.put('/prompts/{prompt_key}')
-async def save_prompt_template(prompt_key: str, payload: dict=Body(...), principal: AuthPrincipal=Depends(require_super_admin), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+async def save_prompt_template(prompt_key: str, payload: dict=Body(...), principal: AuthPrincipal=Depends(require_permission('admin.prompts.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
     raw_text = str(payload.get('text') or '')
     if len(raw_text) > MAX_PROMPT_LEN:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'提示词长度不能超过 {MAX_PROMPT_LEN} 字')
@@ -55,22 +55,22 @@ async def save_prompt_template(prompt_key: str, payload: dict=Body(...), princip
     return item
 
 @router.get('/presets')
-async def list_model_presets(_: AuthPrincipal=Depends(require_super_admin), __: AuthPrincipal=Depends(require_web_session)):
+async def list_model_presets(_: AuthPrincipal=Depends(require_permission('admin.models.manage')), __: AuthPrincipal=Depends(require_web_session)):
     return get_model_presets()
 
 @router.get('', response_model=list[AiModelProviderOut])
-async def list_model_providers(principal: AuthPrincipal=Depends(require_super_admin), db: AsyncSession=Depends(get_db)):
+async def list_model_providers(principal: AuthPrincipal=Depends(require_permission('admin.models.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
     rows = (await db.execute(select(AiModelProvider).where(AiModelProvider.tenant_id == principal.tenant_id).order_by(AiModelProvider.created_at.desc()))).scalars().all()
     return [_serialize_provider(r) for r in rows]
 
 @router.post('/test-connection')
-async def test_connection_inline(body: AiModelProviderUpsert, _: AuthPrincipal=Depends(require_super_admin), __: AuthPrincipal=Depends(require_web_session)):
+async def test_connection_inline(body: AiModelProviderUpsert, _: AuthPrincipal=Depends(require_permission('admin.models.manage')), __: AuthPrincipal=Depends(require_web_session)):
     """Hermes-style pre-save connectivity probe."""
     status_str, msg = await _probe_openai_endpoint(base_url=body.base_url, api_key=body.api_key, model_id=body.model_id, capability_slot=body.capability_slot, api_protocol=body.api_protocol)
     return {'status': status_str, 'message': msg}
 
 @router.post('', response_model=AiModelProviderOut, status_code=status.HTTP_201_CREATED)
-async def create_or_update_model_provider(body: AiModelProviderUpsert, principal: AuthPrincipal=Depends(require_super_admin), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+async def create_or_update_model_provider(body: AiModelProviderUpsert, principal: AuthPrincipal=Depends(require_permission('admin.models.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
     if body.capability_slot not in ('text_llm', 'vision_vlm', 'embedding'):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='capability_slot 仅支持 text_llm / vision_vlm / embedding')
     provider_key = _normalize_provider_key(body.provider)
@@ -101,14 +101,14 @@ async def create_or_update_model_provider(body: AiModelProviderUpsert, principal
     await db.commit(); return _serialize_provider(row)
 
 @router.post('/import-json', response_model=AiModelProviderOut, status_code=status.HTTP_201_CREATED)
-async def import_model_json(payload: dict=Body(...), principal: AuthPrincipal=Depends(require_super_admin), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+async def import_model_json(payload: dict=Body(...), principal: AuthPrincipal=Depends(require_permission('admin.models.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
     """Support pasting Hermes-style JSON directly."""
     model_obj = payload.get('model') or {}
     upsert = AiModelProviderUpsert(provider=str(payload.get('provider') or 'custom_openai'), base_url=str(payload.get('base_url') or ''), api_key=str(payload.get('api_key') or ''), api_protocol=str(payload.get('api_protocol') or payload.get('protocol') or 'openai_chat'), model_id=str(payload.get('model_id') or model_obj.get('id') or ''), model_name=str(payload.get('model_name') or model_obj.get('name') or payload.get('model_id') or 'Model'), capability_slot=str(payload.get('capability_slot') or 'text_llm'), supports_vision=bool(payload.get('supports_vision', True)), is_local_private=bool(payload.get('is_local_private', False)), is_default=bool(payload.get('is_default', False)), raw_config_json=payload)
     return await create_or_update_model_provider(upsert, principal, principal, db)
 
 @router.post('/{provider_id}/test', response_model=AiModelProviderOut)
-async def test_saved_provider(provider_id: uuid.UUID, principal: AuthPrincipal=Depends(require_super_admin), __: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+async def test_saved_provider(provider_id: uuid.UUID, principal: AuthPrincipal=Depends(require_permission('admin.models.manage')), __: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
     row = (await db.execute(select(AiModelProvider).where(AiModelProvider.tenant_id == principal.tenant_id, AiModelProvider.id == provider_id))).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='模型配置不存在')
@@ -118,7 +118,7 @@ async def test_saved_provider(provider_id: uuid.UUID, principal: AuthPrincipal=D
     await db.commit(); return _serialize_provider(row)
 
 @router.post('/{provider_id}/set-default', response_model=AiModelProviderOut)
-async def set_default_provider(provider_id: uuid.UUID, principal: AuthPrincipal=Depends(require_super_admin), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+async def set_default_provider(provider_id: uuid.UUID, principal: AuthPrincipal=Depends(require_permission('admin.models.manage')), _: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
     row = (await db.execute(select(AiModelProvider).where(AiModelProvider.tenant_id == principal.tenant_id, AiModelProvider.id == provider_id))).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='模型配置不存在')

@@ -1,8 +1,8 @@
 from datetime import datetime; from typing import Annotated, Literal, get_args; from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query; from pydantic import Field, StringConstraints
 from sqlalchemy import func, select; from sqlalchemy.dialects.postgresql import insert; from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_principal, require_web_session
-from app.api.routes.stewards import _now, _require_super_admin
+from app.api.deps import get_current_principal, require_permission, require_web_session
+from app.api.routes.stewards import _now
 from app.core.config import get_settings; from app.db.session import get_db
 from app.models import ChannelBinding, ChannelDeliveryLog, ExternalIdentityLink
 from app.schemas.steward import Contract, Platform, StewardResolveContextIn; from app.services.audit_service import record_audit
@@ -82,14 +82,13 @@ async def report_delivery(delivery_id: UUID, body: Report, db: DB, principal: Ru
     return dict(delivery_id=log.id, status=log.status, delivered_at=log.delivered_at)
 
 @router.get('/stewards/deliveries', response_model=list[DeliveryOut])
-async def deliveries(db: DB, principal: Web, binding_id: UUID | None=None, limit: int=Query(50, ge=1, le=200)):
-    _require_super_admin(principal); stmt = select(ChannelDeliveryLog).where(ChannelDeliveryLog.tenant_id == principal.tenant_id)
+async def deliveries(db: DB, principal: Web, _: AuthPrincipal=Depends(require_permission('admin.channels.manage')), binding_id: UUID | None=None, limit: int=Query(50, ge=1, le=200)):
+    stmt = select(ChannelDeliveryLog).where(ChannelDeliveryLog.tenant_id == principal.tenant_id)
     if binding_id:
         stmt = stmt.where(ChannelDeliveryLog.binding_id == binding_id)
     return (await db.scalars(stmt.order_by(ChannelDeliveryLog.created_at.desc(), ChannelDeliveryLog.id.desc()).limit(limit))).all()
 
 @router.get('/stewards/channel-runtime')
-async def runtime_status(db: DB, principal: Web):
-    _require_super_admin(principal)
+async def runtime_status(db: DB, principal: Web, _: AuthPrincipal=Depends(require_permission('admin.channels.manage'))):
     count = await db.scalar(select(func.count()).select_from(ChannelBinding).where(ChannelBinding.tenant_id == principal.tenant_id, ChannelBinding.enabled.is_(True), ChannelBinding.owner_mode == 'self_runtime'))
     return dict(enabled=get_settings().enable_channel_runtime, platforms=get_args(Platform), active_bindings=count)

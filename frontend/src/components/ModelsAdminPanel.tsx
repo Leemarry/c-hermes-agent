@@ -4,7 +4,6 @@ import { Activity, CheckCircle2, Cpu, Eye, EyeOff, Star, XCircle } from "lucide-
 import { Badge, Button, Card, Field, Input, Select, Skeleton, Textarea, cn, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { presetFields, providerKey } from "./modelPresetLogic";
-import { PromptTemplatesCard } from "./PromptTemplatesCard";
 import type { AiModelProvider, ModelPreset } from "@/lib/types";
 interface Props {
 token: string;
@@ -351,7 +350,6 @@ model.id: {p.model_id} · {p.base_url} · Key: {p.api_key_masked || "未设置"}
 )}
 </div>
 </Card>
-<PromptTemplatesCard token={token} />
 </div>
 );
 }

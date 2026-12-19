@@ -10,6 +10,9 @@ import { ChatPanel } from "@/components/ChatPanel";
 import { DrawerWorkspace } from "@/components/DrawerWorkspace";
 import { parseDrawerLink } from "@/components/drawerLink";
 import { ModelsAdminPanel } from "@/components/ModelsAdminPanel";
+import { PromptTemplatesCard } from "@/components/PromptTemplatesCard";
+import { RbacPermissionsCard } from "@/components/RbacPermissionsCard";
+import { canViewAdminPanel, resolveAdminTab, visibleAdminTabs } from "@/components/rbacLogic";
 import { NotificationPreferencesCard } from "@/components/NotificationPreferencesCard";
 import { SearchPanel } from "@/components/SearchPanel";
 import { StewardCenter } from "@/components/StewardCenter";
@@ -20,7 +23,7 @@ import { eventTypeLabel, roleLabel } from "@/lib/displayLabels";
 import type { Department, Drawer, FeishuChat, NotificationInboxItem, NotificationSummary, User, UserGroup } from "@/lib/types";
 type NavSection = "workbench" | "chat" | "approvals" | "assistants" | "admin";
 type WorkbenchTab = "drawer" | "search";
-type AdminTab = "tenant_org" | "models" | "channels" | "audit";
+type AdminTab = "tenant_org" | "prompts" | "models" | "channels" | "audit";
 const DEMO_ACCOUNTS = [
 { label: "总监管 (admin)", username: "admin", password: "Admin@123456", badge: "全局配置 + 公共终审" },
 { label: "分监管 (subadmin)", username: "subadmin", password: "SubAdmin@123", badge: "公共大抽屉初审/治理" },
@@ -451,7 +454,9 @@ const personalDrawers = accessibleDrawers.filter((d) => d.drawer_type === "perso
 const collabDrawers = accessibleDrawers.filter((d) => d.drawer_type === "collab");
 const publicDrawers = accessibleDrawers.filter((d) => d.drawer_type === "company_public" || d.drawer_type === "department");
 const activeDrawer = accessibleDrawers.find((d) => d.id === selectedDrawerId) || null;
-const isAdmin = user.global_role === "super_admin" || user.global_role === "tenant_admin";
+const perms = new Set(user.permissions || []);
+const can = (k: string) => user.global_role === "super_admin" || perms.has(k);
+const isAdmin = canViewAdminPanel(user) || user.global_role === "super_admin";
 const navItems: Array<{ key: NavSection; label: string; icon: IconType }> = [
 { key: "workbench", label: "工作台", icon: Search },
 { key: "chat", label: "对话", icon: MessageSquare },
@@ -459,12 +464,8 @@ const navItems: Array<{ key: NavSection; label: string; icon: IconType }> = [
 { key: "assistants", label: "我的助手", icon: Bot },
 ...(isAdmin ? [{ key: "admin" as NavSection, label: "管理后台", icon: Shield }] : []),
 ];
-const adminTabs: Array<{ key: AdminTab; label: string }> = [
-{ key: "tenant_org", label: "租户与组织" },
-{ key: "models", label: "模型池" },
-{ key: "channels", label: "通道与日志" },
-{ key: "audit", label: "审计与血缘" },
-];
+const adminTabs = visibleAdminTabs(user);
+const activeAdminTab = resolveAdminTab(user, adminTab) as AdminTab;
 const statusText = sseStatus === "connected" ? "实时事件流已连接（秒级推送）" : sseStatus === "reconnecting" ? "实时通道重连中…" : "实时推送未连接";
 const statusShort = sseStatus === "connected" ? "实时推送已连接" : sseStatus === "reconnecting" ? "实时通道重连中…" : "实时推送未连接";
 const statusDot = sseStatus === "connected" ? "bg-emerald-500" : sseStatus === "reconnecting" ? "bg-amber-500 animate-pulse" : "bg-slate-300";
@@ -673,7 +674,7 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
   <ChatPanel token={token} accessibleDrawers={accessibleDrawers} onGoAssistants={() => setSection("assistants")} />
 </Pane>
 <Pane active={section === "approvals"} mounted={alive("approvals")}>
-  <ApprovalsPanel token={token} eventTick={eventTick} accessibleDrawers={accessibleDrawers} onRefreshAll={() => refreshAll()} />
+  <ApprovalsPanel token={token} eventTick={eventTick} accessibleDrawers={accessibleDrawers} currentUser={user} onRefreshAll={() => refreshAll()} />
 </Pane>
 <Pane active={section === "assistants"} mounted={alive("assistants")}>
   <AgentHubPanel
@@ -692,17 +693,27 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
 {isAdmin && (
 <Pane active={section === "admin"} mounted={alive("admin")}>
 <div className="space-y-4">
-  <PageHeader icon={Shield} title="管理后台" description="租户与组织、模型池、通道与日志、审计与血缘。">
-    <Tabs<AdminTab> label="管理后台分区" value={adminTab} onChange={setAdminTab} items={adminTabs} />
+  <PageHeader icon={Shield} title="管理后台" description="按角色与菜单权限动态展示：租户与组织、提示词模板、模型池、通道与日志、审计与血缘。">
+    {adminTabs.length > 0 && <Tabs<AdminTab> label="管理后台分区" value={activeAdminTab} onChange={setAdminTab} items={adminTabs} />}
   </PageHeader>
-  <Pane active={adminTab === "tenant_org"} mounted={alive("admin:tenant_org")}>
-    <TenantOrgPanel token={token} currentUser={user} users={users} departments={departments} groups={groups} onRefreshAll={() => refreshAll()} />
+  {adminTabs.length === 0 ? (
+    <div className="ui-card p-6 text-sm text-slate-500">当前角色拥有「进入管理后台」权限，但尚未勾选任何管理子标签。请联系总监管在「角色与菜单权限」中授权。</div>
+  ) : (
+  <>
+  <Pane active={activeAdminTab === "tenant_org"} mounted={alive("admin:tenant_org")}>
+    <div className="space-y-5">
+      <TenantOrgPanel token={token} currentUser={user} users={users} departments={departments} groups={groups} onRefreshAll={() => refreshAll()} canManageOrg={can("admin.org.manage")} />
+      {can("admin.rbac.manage") && <RbacPermissionsCard token={token} users={users} groups={groups} onRefreshAll={() => refreshAll()} />}
+    </div>
   </Pane>
-  <Pane active={adminTab === "models"} mounted={alive("admin:models")}>
+  <Pane active={activeAdminTab === "prompts"} mounted={alive("admin:prompts")}>
+    <PromptTemplatesCard token={token} />
+  </Pane>
+  <Pane active={activeAdminTab === "models"} mounted={alive("admin:models")}>
     <ModelsAdminPanel token={token} />
   </Pane>
-  <Pane active={adminTab === "channels"} mounted={alive("admin:channels")}>
-    {user.global_role === "super_admin" ? (
+  <Pane active={activeAdminTab === "channels"} mounted={alive("admin:channels")}>
+    {can("admin.channels.manage") ? (
       <div className="space-y-3">
         <PageHeader icon={Plug} title="管家挂载与通道中心" description="全局通道开关、飞书群↔抽屉白名单矩阵、唯一主播报者、运行与投递日志、外部挂载导出。" />
         <StewardCenter
@@ -714,12 +725,14 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
         />
       </div>
     ) : (
-      <div className="ui-card p-5 text-sm text-slate-600">仅租户超管可管理全局通道与挂载配置；个人助手通道请在「我的助手」中配置。</div>
+      <div className="ui-card p-5 text-sm text-slate-600">需要「通道与群白名单配置」权限才能管理全局通道。</div>
     )}
   </Pane>
-  <Pane active={adminTab === "audit"} mounted={alive("admin:audit")}>
+  <Pane active={activeAdminTab === "audit"} mounted={alive("admin:audit")}>
     <OrgAuditPanel token={token} currentUser={user} users={users} departments={departments} onRefreshAll={() => refreshAll()} />
   </Pane>
+  </>
+  )}
 </div>
 </Pane>
 )}

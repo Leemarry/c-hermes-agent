@@ -1,9 +1,11 @@
 "use client";
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  AlertTriangle, Bot, Check, ChevronDown, ChevronUp, Copy, KeyRound, Plus, RefreshCw, Save, ShieldCheck, Sparkles, Trash2, Users,
+  AlertTriangle, Bot, Check, ChevronDown, ChevronUp, Copy, IdCard, KeyRound, Library, Plus, RefreshCw, Save, ShieldCheck, Sparkles, Trash2, Users,
 } from "lucide-react";
 import { AgentsConsole } from "@/components/AgentsConsole";
+import { AgentWorkstationPanel } from "@/components/AgentWorkstationPanel";
+import { SkillLibraryPanel } from "@/components/SkillLibraryPanel";
 import { AgentFeishuModal, type AgentFeishuMode } from "@/components/AgentFeishuModal";
 import { AgentWizardModal } from "@/components/AgentWizardModal";
 import {
@@ -30,7 +32,7 @@ interface AgentHubPanelProps {
   onOpenChat?: () => void;
   onConfigureGroup?: (chat: FeishuChat, mountId: string) => void;
 }
-type HubTab = "overview" | "permissions" | "external" | "advanced";
+type HubTab = "overview" | "permissions" | "skills" | "workstation" | "external" | "advanced";
 const ROLE_OPTIONS: AgentHubAssignmentRole[] = ["member", "owner", "admin"];
 const ASSIGNMENT_ROLE_LABEL: Record<string, string> = { member: "成员", owner: "拥有者", admin: "管理员" };
 const MODE_BTN = "rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-60";
@@ -63,6 +65,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
   const [grantError, setGrantError] = useState("");
   const [savingGrants, setSavingGrants] = useState(false);
   const [activeTab, setActiveTab] = useState<HubTab>("overview");
+  const [distillMountId, setDistillMountId] = useState<string | null>(null);
   const [fineGrainedOpen, setFineGrainedOpen] = useState(false);
   const [origin, setOrigin] = useState("");
   const [copied, setCopied] = useState(false);
@@ -299,6 +302,8 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
   const tabs: Array<{ id: HubTab; label: string }> = [
     { id: "overview", label: "模型与通道" },
     { id: "permissions", label: `【${selectedName || ""}】权限` },
+    { id: "skills", label: "技能与模板库" },
+    { id: "workstation", label: "白盒工位" },
     { id: "external", label: "外部接入 / 克隆 (MCP)" },
     { id: "advanced", label: "分配与通知" },
   ];
@@ -383,7 +388,11 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                 </button>
               ))}
             </div>
-            <span className="px-1 text-[11px] text-slate-400">当前配置仅作用于【{selectedAgent.name}】，不影响其他助手</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button size="xs" variant="outline" icon={<IdCard className="h-3.5 w-3.5" />} onClick={() => setActiveTab("workstation")}>查看工位</Button>
+              <Button size="xs" variant="outline" icon={<Library className="h-3.5 w-3.5" />} onClick={() => { setDistillMountId(selectedAgent.mount_id); setActiveTab("skills"); }}>蒸馏为模板</Button>
+              <span className="px-1 text-[11px] text-slate-400">当前配置仅作用于【{selectedAgent.name}】，不影响其他助手</span>
+            </div>
           </div>
 
           {loadError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">{loadError}</p>}
@@ -681,6 +690,27 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                   )}
                 </div>
               </Card>
+            )}
+
+            {activeTab === "skills" && (
+              <SkillLibraryPanel
+                token={token}
+                currentUser={currentUser}
+                agents={agents}
+                initialDistillMountId={distillMountId}
+                onCloned={() => { setDistillMountId(null); void loadHub(selectedAgent.id, true); }}
+              />
+            )}
+
+            {activeTab === "workstation" && (
+              <AgentWorkstationPanel
+                token={token}
+                mountId={selectedAgent.mount_id}
+                currentUser={currentUser}
+                accessibleDrawers={accessibleDrawers}
+                onBack={() => setActiveTab("overview")}
+                onDistill={() => { setDistillMountId(selectedAgent.mount_id); setActiveTab("skills"); }}
+              />
             )}
 
             {activeTab === "external" && (

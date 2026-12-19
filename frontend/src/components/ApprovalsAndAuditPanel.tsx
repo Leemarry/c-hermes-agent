@@ -1,12 +1,13 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import { BookOpen, Check, ClipboardList, FileCheck, History, Inbox, ShieldCheck, SlidersHorizontal } from "lucide-react";
-import { Badge, Button, Card, EmptyState, Skeleton, Tabs, useBusy, useToast } from "@/components/ui";
+import { BookOpen, Check, ClipboardList, FileCheck, Forward, History, Inbox, Library, RefreshCw, Send, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Badge, Button, Card, EmptyState, Input, Select, Skeleton, Tabs, useBusy, useToast } from "@/components/ui";
+import { can } from "@/components/rbacLogic";
 import { api } from "@/lib/api";
 import { accessRoleLabel, governanceModeLabel, statusLabel } from "@/lib/displayLabels";
-import type { AccessRequest, AuditEntry, Department, Drawer, GovernanceHistoryItem, PendingGovernanceData, User } from "@/lib/types";
+import type { AccessRequest, AssetRelayInfo, AuditEntry, Department, Drawer, GovernanceHistoryItem, PendingGovernanceData, SkillPackage, User } from "@/lib/types";
 
-interface ApprovalsProps { token: string; eventTick?: number; accessibleDrawers?: Drawer[]; onRefreshAll: () => Promise<void>; }
+interface ApprovalsProps { token: string; eventTick?: number; accessibleDrawers?: Drawer[]; currentUser?: User; users?: User[]; onRefreshAll: () => Promise<void>; }
 interface OrgAuditProps { token: string; currentUser?: User; users?: User[]; departments?: Department[]; onRefreshAll?: () => Promise<void>; }
 type ApprovalView = "pending" | "history";
 
@@ -20,7 +21,7 @@ const StatusBadge = ({ status }: { status: string }) => (
 const AUTH_MODE_LABEL: Record<string, string> = { web_session: "Web 本人", agent_token: "AI 代理", system_worker: "后台任务", signed_link: "短时链接" };
 const DIFF_CLS = "m2 max-h-32 oa rd s9 p-2 t1 ce3";
 
-export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], onRefreshAll }: ApprovalsProps) {
+export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], currentUser, onRefreshAll }: ApprovalsProps) {
   const toast = useToast();
   const { busy, run } = useBusy("审批操作失败");
   const [view, setView] = useState<ApprovalView>("pending");
@@ -35,6 +36,19 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], o
   );
   const [promptDrawerId, setPromptDrawerId] = useState("");
   const [promptDraft, setPromptDraft] = useState("");
+  const [pendingSkills, setPendingSkills] = useState<SkillPackage[]>([]);
+  const [relayInbox, setRelayInbox] = useState<AssetRelayInfo[]>([]);
+  const [relaySent, setRelaySent] = useState<AssetRelayInfo[]>([]);
+  const [relayBusy, setRelayBusy] = useState<string | null>(null);
+  const [relayNote, setRelayNote] = useState<Record<string, string>>({});
+  const [relayTarget, setRelayTarget] = useState<Record<string, string>>({});
+  const [relayLoading, setRelayLoading] = useState(false);
+  const canReviewSkill = currentUser ? can(currentUser, "skill.library.review") : false;
+  const forwardDrawers = accessibleDrawers.filter((d) => d.capabilities.includes("upload"));
+  const RELAY_STATUS: Record<string, { label: string; tone: string }> = {
+    sent: { label: "待处理", tone: "amber" }, adopted: { label: "已采纳", tone: "green" }, changes_requested: { label: "已提修改意见", tone: "orange" },
+    forwarded: { label: "已转发", tone: "blue" }, retracted: { label: "已撤回", tone: "gray" },
+  };
   const activePromptDrawer = configurableDrawers.find((d) => d.id === promptDrawerId) || configurableDrawers[0] || null;
   useEffect(() => {
     if (activePromptDrawer) {
@@ -59,6 +73,51 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], o
       setRequests(reqs);
       setGovData(gov);
     } catch (err) { toast.error((err as Error).message || "加载待审批事项失败"); } finally { setLoading(false); }
+    void loadExtras();
+  };
+
+  const loadExtras = async () => {
+    setRelayLoading(true);
+    try {
+      const [inboxRes, sentRes, skillRes] = await Promise.all([
+        api.listRelayInbox(token).catch(() => [] as AssetRelayInfo[]),
+        api.listRelaySent(token).catch(() => [] as AssetRelayInfo[]),
+        canReviewSkill ? api.listSkillPackages(token, { status: "pending_review" }).catch(() => [] as SkillPackage[]) : Promise.resolve([] as SkillPackage[]),
+      ]);
+      setRelayInbox(Array.isArray(inboxRes) ? inboxRes : []);
+      setRelaySent(Array.isArray(sentRes) ? sentRes : []);
+      setPendingSkills(Array.isArray(skillRes) ? skillRes : []);
+    } finally { setRelayLoading(false); }
+  };
+
+  const reviewSkill = (pkg: SkillPackage, decision: "approve" | "reject" | "archive") =>
+    run(`skill-${pkg.id}-${decision}`, async () => {
+      await api.reviewSkillPackage(token, pkg.id, decision, decision === "approve" ? "Web 审核通过并上架" : decision === "reject" ? "Web 审核驳回" : "Web 下架");
+      toast.success(decision === "approve" ? `已通过并上架《${pkg.name}》` : decision === "reject" ? `已驳回《${pkg.name}》` : `已下架《${pkg.name}》`);
+      await load(true);
+    });
+
+  const relayAction = (relay: AssetRelayInfo, kind: "adopt" | "feedback" | "forward" | "retract") => {
+    if (relayBusy) return;
+    const key = `${relay.id}-${kind}`;
+    const note = (relayNote[relay.id] || "").trim();
+    const target = relayTarget[relay.id] || "";
+    if (kind === "feedback" && !note) { toast.error("请填写修改意见后再提交"); return; }
+    if (kind === "forward" && !target) { toast.error("请先选择转发到哪个本部门/个人抽屉"); return; }
+    setRelayBusy(key);
+    void (async () => {
+      try {
+        if (kind === "adopt") await api.adoptRelay(token, relay.id, note);
+        else if (kind === "feedback") await api.feedbackRelay(token, relay.id, note);
+        else if (kind === "forward") await api.forwardRelay(token, relay.id, target);
+        else await api.retractRelay(token, relay.id);
+        toast.success(kind === "adopt" ? "已采纳该接力文件" : kind === "feedback" ? "已向发送人反馈修改意见" : kind === "forward" ? "已转发到目标抽屉并保留最源头血缘" : "已撤回接力，限时分享立即失效");
+        setRelayNote((prev) => ({ ...prev, [relay.id]: "" }));
+        await loadExtras();
+        await onRefreshAll();
+      } catch (err) { toast.error((err as Error).message || "接力操作失败"); }
+      finally { setRelayBusy(null); }
+    })();
   };
 
   const loadHistory = async () => {
@@ -102,6 +161,8 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], o
     });
 
   const governanceTotal = govData.pending_assets.length + govData.pending_wiki_revisions.length;
+  const activeRelays = relayInbox.filter((r) => r.status === "sent" || r.status === "changes_requested").length;
+  const pendingTotal = requests.length + governanceTotal + pendingSkills.length + activeRelays;
   const pair = (keyPrefix: string, onDecide: (d: "approve" | "reject") => void, labels: [string, string], icon?: React.ReactNode, size: "xs" | "sm" = "sm") => {
     const [apKey, rjKey] = [`${keyPrefix}-approve`, `${keyPrefix}-reject`];
     return (
@@ -120,7 +181,7 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], o
           value={view}
           onChange={setView}
           items={[
-            { key: "pending", label: `待处理审批 (${requests.length + governanceTotal})` },
+            { key: "pending", label: `待处理审批 (${pendingTotal})` },
             { key: "history", label: "已处理记录" },
           ]}
         />
@@ -260,6 +321,124 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], o
                   ))}
                 </>
               )}
+            </div>
+          </Card>
+
+          {canReviewSkill && (
+            <Card className="p-6">
+              <div className="f fw ic jb g2">
+                <div>
+                  <h3 className="f ic g2 text-base f7 c9"><Library className="h-5 w-5 text-purple-600" /> 技能库待审核投稿 ({pendingSkills.length})</h3>
+                  <p className="m1 tx c5">审核通过后全员可在「技能与模板库」一键克隆；来源助手密钥已阻断剥离，克隆从零继承权限与凭证。</p>
+                </div>
+                <Button variant="outline" size="xs" icon={<RefreshCw className="h-3 w-3" />} loading={relayLoading} onClick={() => void loadExtras()}>刷新</Button>
+              </div>
+              <div className="m3 space-y-2">
+                {pendingSkills.length === 0 ? <EmptyState icon={Library}><p className="text-xs text-slate-500">暂无待审核技能包</p></EmptyState> : pendingSkills.map((pkg) => (
+                  <div key={pkg.id} className="rounded-xl border border-slate-200 p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-semibold text-slate-900">{pkg.name}</span>
+                          <Badge tone="purple">{pkg.category}</Badge>
+                          <Badge tone="gray">v{pkg.version_num}</Badge>
+                          <span className="text-[11px] text-slate-400">作者：{pkg.author_name || pkg.author_user_id.slice(0, 8)}</span>
+                        </div>
+                        <p className="mt-1 text-xs text-slate-600">{pkg.summary || "（无摘要）"}</p>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          技能 {pkg.skills_json?.length || 0} 个 · 快捷语 {pkg.quick_prompts_json?.length || 0} 条 · 巡检模板 {pkg.patrol_templates_json?.length || 0} 个
+                          {Array.isArray(pkg.redaction_report_json?.stripped_fields) && (pkg.redaction_report_json.stripped_fields as string[]).length > 0
+                            ? ` · 已剥离：${(pkg.redaction_report_json.stripped_fields as string[]).join("、")}` : ""}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap gap-1.5">
+                        <Button variant="success" size="xs" icon={<Check className="h-3 w-3" />} loading={busy === `skill-${pkg.id}-approve`} onClick={() => void reviewSkill(pkg, "approve")}>通过上架</Button>
+                        <Button variant="danger-outline" size="xs" loading={busy === `skill-${pkg.id}-reject`} onClick={() => void reviewSkill(pkg, "reject")}>驳回</Button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          <Card className="p-6">
+            <div className="f fw ic jb g2">
+              <div>
+                <h3 className="f ic g2 text-base f7 c9"><Send className="h-5 w-5 text-blue-600" /> 跨部门接力收件箱 ({relayInbox.length})</h3>
+                <p className="m1 tx c5">可在此采纳、提修改意见或转发到本部门抽屉（完整保留最源头血缘）；飞书私聊回复「采纳/意见/预览 rxxxxx」同样生效。</p>
+              </div>
+              <Button variant="outline" size="xs" icon={<RefreshCw className="h-3 w-3" />} loading={relayLoading} onClick={() => void loadExtras()}>刷新</Button>
+            </div>
+            <div className="m3 space-y-2">
+              {relayInbox.length === 0 ? <EmptyState icon={Inbox}><p className="text-xs text-slate-500">暂无接力推荐</p></EmptyState> : relayInbox.map((relay) => {
+                const meta = RELAY_STATUS[relay.status] || { label: relay.status, tone: "gray" };
+                const actionable = relay.status === "sent" || relay.status === "changes_requested";
+                return (
+                  <div key={relay.id} className="rounded-xl border border-slate-200 p-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">#{relay.short_code}</span>
+                          <span className="text-sm font-semibold text-slate-900">{relay.source_asset_title}</span>
+                          <Badge tone={meta.tone}>{meta.label}</Badge>
+                          <Badge tone={relay.risk_level === "high" ? "red" : relay.risk_level === "medium" ? "amber" : "green"}>风险：{relay.risk_level}</Badge>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          {relay.sender_name} 推荐自【{relay.source_drawer_name}】v{relay.source_version_num} · 方式 {relay.relay_mode} · {new Date(relay.created_at).toLocaleString()}
+                        </p>
+                        {relay.recommendation_note && <p className="mt-1 rounded-lg bg-blue-50 px-2 py-1 text-xs text-blue-800">推荐语：{relay.recommendation_note}</p>}
+                        {relay.feedback_note && <p className="mt-1 text-[11px] text-amber-700">我的意见：{relay.feedback_note}</p>}
+                      </div>
+                    </div>
+                    {actionable && (
+                      <div className="mt-2 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <Input className="ui-input-sm" placeholder="可选备注 / 修改意见" value={relayNote[relay.id] || ""} onChange={(event) => setRelayNote((prev) => ({ ...prev, [relay.id]: event.target.value }))} />
+                          <Select className="ui-input-sm min-w-0" value={relayTarget[relay.id] || ""} onChange={(event) => setRelayTarget((prev) => ({ ...prev, [relay.id]: event.target.value }))}>
+                            <option value="">选择转发目标抽屉（本部门/个人）</option>
+                            {forwardDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                          </Select>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <Button size="xs" icon={<Check className="h-3 w-3" />} loading={relayBusy === `${relay.id}-adopt`} onClick={() => relayAction(relay, "adopt")}>采纳</Button>
+                          <Button size="xs" variant="outline" icon={<Sparkles className="h-3 w-3" />} loading={relayBusy === `${relay.id}-feedback`} onClick={() => relayAction(relay, "feedback")}>提交修改意见</Button>
+                          <Button size="xs" variant="outline" icon={<Forward className="h-3 w-3" />} loading={relayBusy === `${relay.id}-forward`} onClick={() => relayAction(relay, "forward")}>转发到目标抽屉</Button>
+                        </div>
+                      </div>
+                    )}
+                    {relay.status === "forwarded" && <p className="mt-1 text-[11px] text-emerald-700">已转发到目标抽屉并保留最源头血缘与 Origin 记录。</p>}
+                    {relay.status === "retracted" && <p className="mt-1 text-[11px] text-slate-500">发送人已撤回，限时分享已失效。</p>}
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+
+          <Card className="p-6">
+            <div className="f fw ic jb g2">
+              <h3 className="f ic g2 text-base f7 c9"><Forward className="h-5 w-5 text-indigo-600" /> 我发出的接力 ({relaySent.length})</h3>
+              <Button variant="outline" size="xs" icon={<RefreshCw className="h-3 w-3" />} loading={relayLoading} onClick={() => void loadExtras()}>刷新</Button>
+            </div>
+            <div className="m3 space-y-2">
+              {relaySent.length === 0 ? <EmptyState icon={Send}><p className="text-xs text-slate-500">还没有发出过接力推荐</p></EmptyState> : relaySent.map((relay) => {
+                const meta = RELAY_STATUS[relay.status] || { label: relay.status, tone: "gray" };
+                return (
+                  <div key={relay.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">#{relay.short_code}</span>
+                        <span className="truncate text-sm font-semibold text-slate-900">{relay.source_asset_title}</span>
+                        <Badge tone={meta.tone}>{meta.label}</Badge>
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-500">发给 {relay.recipient_name} · {new Date(relay.created_at).toLocaleString()}{relay.feedback_note ? ` · 对方意见：${relay.feedback_note}` : ""}</p>
+                    </div>
+                    {relay.status !== "retracted" && (
+                      <Button size="xs" variant="danger-outline" loading={relayBusy === `${relay.id}-retract`} onClick={() => relayAction(relay, "retract")}>撤回</Button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </Card>
         </>

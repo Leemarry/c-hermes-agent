@@ -6,7 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession; from app.core.security import d
 from app.core.tenant import DEFAULT_TENANT_ID, tenant_scope; from app.db.session import get_db; from app.models.org import User
 from app.models.steward import AgentAssignment, AgentPersona, StewardMount; from app.models.tenant import Tenant
 from app.models.wiki_and_ai import AgentToken; from app.services.audit_service import record_audit
-from app.services.permission_service import AuthPrincipal; bearer_scheme = HTTPBearer(auto_error=False)
+from app.services.permission_service import AuthPrincipal
+from sqlalchemy.ext.asyncio import AsyncSession as _RbacAsyncSession
+bearer_scheme = HTTPBearer(auto_error=False)
 RESTRICTED_MOUNT_ENDPOINTS = {'mcp_streamable_http_endpoint', 'stewards_runtime_chat', 'stewards_runtime_ask', 'stream_user_events', 'claim_delivery', 'report_delivery', 'list_authorized_personas'}
 
 def _client_ip(request: Request) -> str:
@@ -117,3 +119,17 @@ def require_admin_or_sub_admin(principal: AuthPrincipal=Depends(get_current_prin
     if principal.user.global_role not in ('super_admin', 'sub_admin'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='需要分监管或总监管权限')
     return principal
+
+
+def require_permission(perm_key: str):
+    """Dependency factory resolving RBAC feature permissions for Web sessions and Agent Tokens."""
+    async def _checker(request: Request, principal: AuthPrincipal=Depends(get_current_principal), db: _RbacAsyncSession=Depends(get_db)) -> AuthPrincipal:
+        from app.services.admin_rbac_service import PERMISSION_LABELS, resolve_user_permissions
+        perms = await resolve_user_permissions(db, principal.user)
+        if perm_key not in perms:
+            label = PERMISSION_LABELS.get(perm_key, perm_key)
+            await record_audit(db, action='auth.permission_denied', target_type='permission', tenant_id=principal.tenant_id, actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id if principal.agent_token else None, result='denied_permission', detail_json={'missing_permission': perm_key, 'required_label': label, 'endpoint': request.url.path}, ip_address=principal.ip_address)
+            await db.commit()
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f'权限不足：缺少「{label}」({perm_key}) 功能权限，请联系总监管在角色与菜单权限中授权。')
+        return principal
+    return _checker

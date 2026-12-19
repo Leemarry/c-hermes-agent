@@ -12,7 +12,11 @@ async def build_user_out(db: AsyncSession, user: User) -> UserOut:
     quota_summary = None
     if pool:
         quota_summary = QuotaSummary(pool_id=pool.id, pool_type=pool.pool_type, quota_limit_bytes=pool.quota_limit_bytes, allocated_to_children_bytes=pool.allocated_to_children_bytes, used_bytes=pool.used_bytes, available_bytes=available_pool_bytes(pool))
-    return UserOut(id=user.id, username=user.username, email=user.email, display_name=user.display_name, department_id=user.department_id, global_role=user.global_role, status=user.status, created_at=user.created_at, master_quota=quota_summary)
+    return UserOut(id=user.id, username=user.username, email=user.email, display_name=user.display_name, department_id=user.department_id, global_role=user.global_role, status=user.status, created_at=user.created_at, master_quota=quota_summary, permissions=await _permissions_for(db, user))
+
+async def _permissions_for(db: AsyncSession, user: User) -> list[str]:
+    from app.services.admin_rbac_service import resolve_user_permissions
+    return await resolve_user_permissions(db, user)
 
 @router.post('/login', response_model=TokenResponse)
 async def login(body: LoginRequest, request: Request, db: AsyncSession=Depends(get_db)):

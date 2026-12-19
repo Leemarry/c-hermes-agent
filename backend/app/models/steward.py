@@ -28,6 +28,7 @@ class StewardMount(TenantScopedMixin, Base):
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('users.id'), nullable=True, index=True)
     model_provider_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('ai_model_providers.id', ondelete='SET NULL'), nullable=True, index=True)
     model_override_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default='{}')
+    workstation_notes_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default='[]')
     entry_modes_json: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=lambda: ['dm', 'group'], server_default='["dm", "group"]')
     allowed_scopes_json: Mapped[list[str]] = mapped_column(JSONB, server_default='[]')
     allowed_extension_slots_json: Mapped[list[str]] = mapped_column(JSONB, server_default='[]')

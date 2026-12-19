@@ -30,3 +30,6 @@ frontend/tsconfig.tsbuildinfo
 # Local media / retrospective artifacts (not for public repo)
 docs/v1-retrospective/
 tools/
+
+# Python packaging artifacts
+*.egg-info/

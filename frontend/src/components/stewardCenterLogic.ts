@@ -395,12 +395,19 @@ export async function loadStewardData(
   currentUserId: string
 ): Promise<LoadOutcome> {
   try {
+    const optionalOrgData = <T,>(promise: Promise<T[]>): Promise<T[]> =>
+      promise.catch((err: unknown) => {
+        const status = (err as { status?: number })?.status;
+        const message = String((err as Error)?.message || "");
+        if (status === 403 || message.includes("403")) return [];
+        throw err;
+      });
     const [drawerResponse, tokens, scopeResponse, personas, mounts, bindings] = await Promise.all([
       apiClient.listDrawers(token),
       apiClient.listAgentTokens(token),
       apiClient.listAgentScopes(token),
-      apiClient.listAgentPersonas(token),
-      apiClient.listStewardMounts(token),
+      optionalOrgData(apiClient.listAgentPersonas(token)),
+      optionalOrgData(apiClient.listStewardMounts(token)),
       apiClient.listChannelBindings(token),
     ]);
     return {

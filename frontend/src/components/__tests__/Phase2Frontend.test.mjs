@@ -823,7 +823,7 @@ test("未开通飞书私聊时保留解绑和刷新，隐藏授权入口与技�
   const offline = render(IdentityLinkPanel, {
     links: [identityLinkFixture()], loading: false, error: null, busy: null, oauthEnabled: false,
   });
-  assert.match(offline, /待管理员开通/);
+  assert.match(offline, /未配 OAuth/);
   assert.match(offline, /解除绑定/);
   assert.match(offline, /刷新/);
   assert.doesNotMatch(offline, /一键连接我的飞书|回调地址|role="alert"/);

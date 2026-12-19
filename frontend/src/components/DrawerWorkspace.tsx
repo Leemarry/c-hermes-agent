@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
 Archive, Bell, BellOff, BookOpen, Check, Download, Edit3, Eye, FileText, FolderPlus, GitBranch, GitCommit, Grid, History,
-Image as ImageIcon, List, Lock, RotateCcw, Search, Share2, Shield, Sparkles, Trash2, Unlock, Upload, UserMinus, UserPlus,
+Image as ImageIcon, List, Lock, RotateCcw, Search, Send, Share2, Shield, Sparkles, Trash2, Unlock, Upload, UserMinus, UserPlus,
 } from "lucide-react";
 import { Badge, Button, Card, CloseButton, Field, Input, Modal, Progress, Select, Skeleton, Spinner, Textarea, btnClass, cn, useBusy, useToast } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
@@ -23,6 +23,8 @@ cloud_allowed: ["AI 隐私: 允许云端模型", "sky"], local_only: ["AI 隐私
 const REV_STATUS: Record<string, [string, string]> = { committed: ["已合入", "green"], candidate_pending: ["待审候选", "amber"], rejected: ["已驳回", "red"] };
 const CODE_BLOCK_CLS = "max-h-36 oa rd s9 p-2 t1 ce3";
 const MODAL_CLS = "max-w-md r4 bw p-6";
+const RELAY_STATUS_TEXT: Record<string, string> = { sent: "待处理", adopted: "已采纳", changes_requested: "已提修改意见", forwarded: "已转发", retracted: "已撤回" };
+const RELAY_MODE_LABEL: Record<string, string> = { temp_share: "限时共享（查看/下载受控）", dept_handoff: "部门交接（可下载留存）", public_promote: "推荐入公共库" };
 export function DrawerWorkspace({ token, currentUser, drawer, allAccessibleDrawers, users, departments, groups, eventTick = 0, initialTab = "files", initialWikiPageId = null, initialAssetId, onAssetJumpHandled, onJumpToWiki, onRefreshAll }: Props) {
 const pendingJump = useRef({ assetId: initialAssetId, pageId: initialWikiPageId });
 const toast = useToast();
@@ -71,6 +73,12 @@ const [promoteCheck, setPromoteCheck] = useState<PromoteCheckResult | null>(null
 const [promoteStrategy, setPromoteStrategy] = useState<"smart" | "merge_version" | "keep_both" | "reclassify_if_identical">("smart");
 const [promoteMsg, setPromoteMsg] = useState("从协同/私有抽屉推送至目标抽屉");
 const [confirmDissolve, setConfirmDissolve] = useState(false);
+const [relayTarget, setRelayTarget] = useState<Asset | null>(null);
+const [relayUserIds, setRelayUserIds] = useState<string[]>([]);
+const [relayMode, setRelayMode] = useState<"temp_share" | "dept_handoff" | "public_promote">("temp_share");
+const [relayNoteText, setRelayNoteText] = useState("");
+const [relayExpires, setRelayExpires] = useState("7");
+const [relayRiskConfirm, setRelayRiskConfirm] = useState(false);
 const [newColName, setNewColName] = useState("");
 const [newColKind, setNewColKind] = useState<"general" | "gallery" | "customer" | "worklog">("general");
 const [subjectType, setSubjectType] = useState<"user" | "department" | "group">("user");
@@ -287,6 +295,28 @@ setPromoteTarget(null);
 await loadWorkspace(true);
 await onRefreshAll();
 });
+const openRelayModal = (asset: Asset) => {
+setRelayTarget(asset);
+setRelayUserIds([]);
+setRelayMode("temp_share");
+setRelayNoteText("");
+setRelayExpires("7");
+setRelayRiskConfirm(false);
+};
+const handleRelaySubmit = () => {
+if (!relayTarget) return;
+if (relayUserIds.length === 0) { toast.info("请至少选择一位接收同事"); return; }
+if (drawer.drawer_type === "personal" && !relayRiskConfirm) { toast.info("个人私有抽屉接力属于高风险操作，请先确认风险提示"); return; }
+void runBusy("relay", async () => {
+const res = await api.createRelay(token, {
+  asset_id: relayTarget.id, recipient_user_ids: relayUserIds, relay_mode: relayMode,
+  recommendation_note: relayNoteText.trim(), expires_days: Number(relayExpires) || 7, confirm_risk: relayRiskConfirm,
+});
+toast.success(`已向 ${res.count} 位同事发出接力推荐（短码 #${res.items[0]?.short_code || ""}），对方可在待办/飞书卡片采纳、反馈或转发`);
+setRelayTarget(null);
+await onRefreshAll();
+});
+};
 const handleCreateCollection = (e: React.FormEvent) => {
 e.preventDefault();
 if (!newColName.trim()) return toast.info("请输入新分类名称");
@@ -692,6 +722,7 @@ a.related_wiki_refs?.some((r) => r.is_same_drawer)
 </>
 )}
 {a.can_download && <Button size="xs" variant="primary-soft" icon={<Share2 className="h3 w3" />} onClick={() => openPromoteModal(a)}>投递到大抽屉</Button>}
+{a.can_download && <Button size="xs" variant="outline" icon={<Send className="h3 w3" />} onClick={() => openRelayModal(a)}>接力推荐</Button>}
 <Button size="xs" variant="indigo-soft" loading={lineageAssetId === a.id} icon={<GitBranch className="h3 w3" />} onClick={() => void openLineage(a.id)}>追寻最源头</Button>
 </div>
 </div>
@@ -1051,6 +1082,37 @@ className={cn("mx-auto max-h-[55vh] r2 shadow transition-opacity duration-300", 
 </div>
 ))}
 </div>
+{(lineageData.downstream_nodes?.length || 0) > 0 && (
+<>
+<h5 className="mt-5 tm f6 c8">向下流转与接力状态（同源下游分支）</h5>
+<div className="m2 v2">
+{(lineageData.downstream_nodes || []).map((node) => (
+<div key={node.asset_id} className="f ic g3 r2 b b2 p-2.5 tx">
+<div className="flex-1">
+<div className="f6 c9">{node.drawer_name} / {node.title} {!node.can_view && <Badge tone="amber">受隐私保护</Badge>}</div>
+<div className="text-slate-500">操作人：{node.actor_name} · 类型：{node.derivation_type} · v{node.version_num}{node.publish_status ? ` · ${node.publish_status}` : ""}</div>
+</div>
+</div>
+))}
+</div>
+</>
+)}
+{(lineageData.relays?.length || 0) > 0 && (
+<>
+<h5 className="mt-5 tm f6 c8">接力推荐记录</h5>
+<div className="m2 v2">
+{(lineageData.relays || []).map((relay) => (
+<div key={relay.id} className="f ic g3 r2 b b2 p-2.5 tx">
+<span className="f h-6 w-6 ic jc rf s9 f7 cw">#</span>
+<div className="flex-1">
+<div className="f6 c9">#{relay.short_code} · {relay.source_asset_title} <Badge tone={relay.status === "adopted" || relay.status === "forwarded" ? "green" : relay.status === "retracted" ? "gray" : "amber"}>{RELAY_STATUS_TEXT[relay.status] || relay.status}</Badge></div>
+<div className="text-slate-500">{relay.sender_name} → {relay.recipient_name} · 风险 {relay.risk_level} · {new Date(relay.created_at).toLocaleString()}</div>
+</div>
+</div>
+))}
+</div>
+</>
+)}
 <h5 className="mt-5 tm f6 c8">版本 Commit 与改动 Diff</h5>
 <div className="m2 v2">
 {lineageData.versions.map((v) => (
@@ -1150,6 +1212,49 @@ onClick={() => void handlePromoteSubmit()}
   ? "确认同源合并升版"
   : "确认投递"}
 </Button>
+</div>
+</Modal>
+)}
+{relayTarget && (
+<Modal label="接力推荐" onClose={() => { if (busy !== "relay") setRelayTarget(null); }} className="max-h-[90vh] max-w-lg overflow-y-auto rounded-2xl bg-white p-6">
+<div className="flex items-center justify-between">
+<h4 className="text-base font-bold text-slate-900">接力推荐《{relayTarget.title}》</h4>
+<CloseButton onClick={() => setRelayTarget(null)} disabled={busy === "relay"} label="关闭接力推荐" />
+</div>
+<p className="mt-1 text-xs text-slate-500">发送后生成唯一短码与限时分享，接收人可采纳、反馈修改意见或一键转发到本部门抽屉；转发始终保留最源头 Origin 血缘。</p>
+{drawer.drawer_type === "personal" && (
+<div className="mt-2 rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
+<b>高风险提醒：</b>当前是个人私有抽屉。推荐给他人会创建限时访问分享，请确认文件不含敏感信息；撤回后分享立即失效。
+<label className="mt-1.5 flex items-center gap-1.5 font-semibold"><input type="checkbox" checked={relayRiskConfirm} onChange={(e) => setRelayRiskConfirm(e.target.checked)} /> 我已确认风险并授权本次接力</label>
+</div>
+)}
+<div className="mt-3 space-y-3">
+<Field label={`选择接收人（${relayUserIds.length} 人已选）`}>
+<div className="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2">
+{users.filter((u) => u.id !== currentUser.id && u.status !== "disabled").length === 0 ? <p className="text-xs text-slate-500">暂无可选同事</p> : users.filter((u) => u.id !== currentUser.id && u.status !== "disabled").map((u) => (
+<label key={u.id} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-xs text-slate-700 hover:bg-slate-50">
+<input type="checkbox" checked={relayUserIds.includes(u.id)} onChange={(e) => setRelayUserIds((prev) => e.target.checked ? Array.from(new Set([...prev, u.id])) : prev.filter((x) => x !== u.id))} />
+<span className="truncate">{u.display_name} (@{u.username})</span>
+</label>
+))}
+</div>
+</Field>
+<div className="grid gap-2 sm:grid-cols-2">
+<Field label="接力方式">
+<Select className="ui-input-sm" value={relayMode} onChange={(e) => setRelayMode(e.target.value as "temp_share" | "dept_handoff" | "public_promote")} disabled={busy === "relay"}>
+<option value="temp_share">{RELAY_MODE_LABEL.temp_share}</option>
+<option value="dept_handoff">{RELAY_MODE_LABEL.dept_handoff}</option>
+<option value="public_promote">{RELAY_MODE_LABEL.public_promote}</option>
+</Select>
+</Field>
+<Field label="限时有效天数（1–90）">
+<Input className="ui-input-sm" type="number" min={1} max={90} value={relayExpires} onChange={(e) => setRelayExpires(e.target.value)} disabled={busy === "relay"} />
+</Field>
+</div>
+<Field label="推荐语（可选，最多 500 字）">
+<Textarea className="ui-input-sm min-h-[64px] w-full" maxLength={500} value={relayNoteText} onChange={(e) => setRelayNoteText(e.target.value)} placeholder="说明为什么推荐给对方，例如：请查收最新报价，重点看付款条款。" disabled={busy === "relay"} />
+</Field>
+<Button className="w-full" size="md" loading={busy === "relay"} icon={<Send className="h-4 w-4" />} disabled={relayUserIds.length === 0 || (drawer.drawer_type === "personal" && !relayRiskConfirm)} onClick={() => handleRelaySubmit()}>确认发出接力推荐</Button>
 </div>
 </Modal>
 )}

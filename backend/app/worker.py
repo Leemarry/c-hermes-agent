@@ -4,6 +4,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 from sqlalchemy import select; from app.core.config import get_settings; from app.core.tenant import DEFAULT_TENANT_ID, tenant_scope
 from app.db.session import AsyncSessionLocal; from app.models.tenant import Tenant; from app.services.digest_service import run_due_digests
 from app.services.event_service import NOTIFY_QUEUE_KEY, process_notification_delivery
+from app.services.insight_service import INSIGHT_QUEUE_KEY, handle_insight_event, run_due_patrol_rules
 from app.services.pipeline_service import INGEST_QUEUE_KEY, process_asset_ingest
 from app.services.push_throttle_service import deliver_feishu_dm_items, deliver_group_items, flush_due_buffers
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [worker] %(levelname)s %(message)s')
@@ -28,6 +29,10 @@ async def run_worker_loop() -> None:
                                     async with AsyncSessionLocal() as db:
                                         sent = await run_due_digests(db, now=now, redis_client=redis_conn)
                                         flushed = await flush_due_buffers(db, now=now, redis_client=redis_conn)
+                                        patrol_runs = await run_due_patrol_rules(db, now=now, redis_client=redis_conn)
+                                        await db.commit()
+                                if patrol_runs:
+                                    logger.info('Executed %d patrol insight run(s) for tenant %s slot %s', len(patrol_runs), tenant_id, slot)
                                 if sent:
                                     logger.info('Dispatched %d scheduled digest(s) for tenant %s slot %s', sent, tenant_id, slot)
                                 if any(flushed.values()):
@@ -36,7 +41,7 @@ async def run_worker_loop() -> None:
                                 logger.exception('Scheduled digest tick failed for tenant %s: %s', tenant_id, exc)
                     except Exception as exc:
                         logger.exception('Scheduled digest tick failed: %s', exc)
-                item = await redis_conn.blpop([NOTIFY_QUEUE_KEY, INGEST_QUEUE_KEY], timeout=2)
+                item = await redis_conn.blpop([NOTIFY_QUEUE_KEY, INSIGHT_QUEUE_KEY, INGEST_QUEUE_KEY], timeout=2)
                 if not item:
                     continue
                 queue_key, raw = item; job = json.loads(raw)
@@ -59,6 +64,12 @@ async def run_worker_loop() -> None:
                             async with AsyncSessionLocal() as db:
                                 res = await process_notification_delivery(db, delivery_id=deliv_id, endpoint_id=ep_id, payload=job.get('payload') or {})
                             logger.info('Dispatched notification delivery=%s -> %s', deliv_id, res)
+                    elif queue_key == INSIGHT_QUEUE_KEY:
+                        logger.info('Processing insight event %s drawer=%s asset=%s', job.get('event_type'), job.get('drawer_id'), job.get('asset_id'))
+                        async with AsyncSessionLocal() as db:
+                            runs = await handle_insight_event(db, job, redis_client=redis_conn)
+                            await db.commit()
+                        logger.info('Completed insight event -> %d run(s)', len(runs))
                     else:
                         asset_id = uuid.UUID(job['asset_id']); version_id = uuid.UUID(job['version_id'])
                         logger.info('Processing ingest job asset=%s version=%s', asset_id, version_id)

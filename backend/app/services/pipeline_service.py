@@ -368,6 +368,19 @@ async def process_asset_ingest(db: AsyncSession, *, asset_id: uuid.UUID, version
             meta['published_notified_version'] = version.version_num
             asset.extracted_metadata_json = meta
     await db.commit()
+    try:
+        from app.services.insight_service import enqueue_insight_event
+        insight_events: list[str] = []
+        if asset.publish_status == 'published':
+            insight_events.append('asset.new_version' if version.version_num > 1 else 'asset.uploaded')
+            if wiki_page is not None:
+                insight_events.append('drawer.file_published')
+        if dup_peers and asset.publish_status == 'published':
+            insight_events.append('alert.conflict_detected')
+        for ev_type in list(dict.fromkeys(insight_events)):
+            await enqueue_insight_event({'tenant_id': str(asset.tenant_id), 'event_type': ev_type, 'drawer_id': str(drawer.id), 'asset_id': str(asset.id)})
+    except Exception:
+        pass
     return {'status': 'processed', 'chunks_created': len(chunks), 'collection_id': str(asset.collection_id) if asset.collection_id else None, 'collection_name': collection.name if collection else None, 'classification_mode': meta['classification']['mode'], 'auto_created_collection': meta['classification']['mode'] in ('ai_created', 'rule_created'), 'tags': list(asset.tags_json or []), 'vision_compression': meta.get('vision_compression'), 'wiki_compiled': bool(wiki_page), 'wiki_page_id': str(wiki_page.id) if wiki_page else None, 'wiki_revision_status': wiki_rev.status if wiki_rev else None}
 
 async def compile_drawer_pending_wiki(db: AsyncSession, *, drawer: Drawer, user: User, force_all: bool=False, max_assets: int=25) -> dict:

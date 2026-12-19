@@ -1,7 +1,7 @@
 import difflib, json, mimetypes, uuid; from datetime import datetime, timedelta, timezone; from pathlib import PurePosixPath
 from urllib.parse import quote; from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response; from sqlalchemy import delete, select; from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_principal; from app.db.session import get_db
+from app.api.deps import get_current_principal, require_web_session; from app.db.session import get_db
 from app.models.asset import AssetNode, AssetShare, AssetVersion, Collection, OriginRecord, PromotionRequest
 from app.models.drawer import Drawer; from app.models.org import User
 from app.models.wiki_and_ai import DocumentChunk, WikiCitation, WikiPage, WikiRevision
@@ -170,7 +170,14 @@ async def upload_new_version(asset_id: uuid.UUID, file: UploadFile=File(...), co
         node.extracted_metadata_json = meta
         await db.execute(delete(DocumentChunk).where(DocumentChunk.tenant_id == node.tenant_id, DocumentChunk.asset_id == node.id))
     await record_audit(db, action='asset.new_version', target_type='asset', actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id if principal.agent_token else None, delegation_grant_id=ag_grant.id if ag_grant else None, target_id=node.id, drawer_id=drawer.id, origin_id=node.origin_id, detail_json={'version_num': new_ver_num, 'commit_message': commit_message, 'diff_summary': diff_summary, 'publish_status': node.publish_status}, ip_address=principal.ip_address)
-    await db.commit(); await enqueue_ingest_job(node.id, new_ver.id)
+    await db.commit()
+    try:
+        from app.services.relay_service import notify_downstream_change
+        if await notify_downstream_change(db, node, 'new_version', principal.user):
+            await db.commit()
+    except Exception:
+        pass
+    await enqueue_ingest_job(node.id, new_ver.id)
     return await _serialize_asset(db, node, new_ver, acc.allows('download'))
 
 @router.delete('/assets/{asset_id}')
@@ -191,6 +198,12 @@ async def delete_asset_draft(asset_id: uuid.UUID, principal: AuthPrincipal=Depen
         await release_quota(db, quota_pool_id=drawer.quota_pool_id, size_bytes=total_bytes)
     await record_audit(db, action='asset.delete_draft', target_type='asset', actor_user_id=principal.user.id, auth_mode=principal.auth_mode, target_id=node.id, drawer_id=drawer.id, origin_id=node.origin_id, detail_json={'title': node.title, 'publish_status': node.publish_status, 'released_bytes': total_bytes}, ip_address=principal.ip_address)
     await db.commit()
+    try:
+        from app.services.relay_service import notify_downstream_change
+        if await notify_downstream_change(db, node, 'deleted', principal.user):
+            await db.commit()
+    except Exception:
+        pass
     return {'status': 'deleted', 'asset_id': str(node.id), 'released_bytes': total_bytes}
 
 async def _serve_signed_asset(db: AsyncSession, *, asset_id: uuid.UUID, uid: uuid.UUID, exp: int, sig: str, kind: str) -> Response:
@@ -317,6 +330,24 @@ async def share_single_asset(asset_id: uuid.UUID, body: AssetShareCreate, princi
         db.add(AssetShare(asset_id=asset_id, target_user_id=body.target_user_id, allow_download=body.allow_download, expires_at=expires_at, shared_by=principal.user.id))
     await record_audit(db, action='asset.share_single', target_type='asset', actor_user_id=principal.user.id, target_id=node.id, drawer_id=drawer.id, origin_id=node.origin_id, detail_json={'target_user_id': str(body.target_user_id), 'allow_download': body.allow_download}, ip_address=principal.ip_address)
     await db.commit(); return {'status': 'shared'}
+
+@router.delete('/assets/{asset_id}/shares/{share_id}')
+async def revoke_asset_share(asset_id: uuid.UUID, share_id: uuid.UUID, principal: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+    share = (await db.execute(select(AssetShare).where(AssetShare.id == share_id, AssetShare.asset_id == asset_id))).scalar_one_or_none()
+    if share is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='分享记录不存在')
+    node = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)))).scalar_one_or_none()
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='文件不存在')
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == node.drawer_id))).scalar_one()
+    acc = await resolve_asset_access(db, principal.user, drawer, node)
+    if not (share.shared_by == principal.user.id or node.created_by == principal.user.id or acc.allows('invite_member') or principal.user.global_role == 'super_admin'):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='无权撤回该单文件分享')
+    target_uid = share.target_user_id
+    await db.delete(share)
+    await record_audit(db, action='asset.share_revoked', target_type='asset', actor_user_id=principal.user.id, auth_mode=principal.auth_mode, target_id=node.id, drawer_id=drawer.id, origin_id=node.origin_id, detail_json={'share_id': str(share_id), 'target_user_id': str(target_uid)}, ip_address=principal.ip_address)
+    await db.commit()
+    return {'status': 'revoked', 'share_id': str(share_id), 'asset_id': str(node.id)}
 
 @router.get('/assets/shared-with-me', response_model=list[AssetOut])
 async def list_shared_with_me(principal: AuthPrincipal=Depends(get_current_principal), db: AsyncSession=Depends(get_db)):
@@ -495,4 +526,13 @@ async def trace_asset_lineage(asset_id: uuid.UUID, principal: AuthPrincipal=Depe
     for v in versions_rows:
         ed = (await db.execute(select(User).where(User.id == v.editor_user_id))).scalar_one_or_none()
         versions.append(AssetVersionOut(id=v.id, version_num=v.version_num, blob_sha256=v.blob_sha256, size_bytes=v.size_bytes, editor_user_id=v.editor_user_id, editor_name=ed.display_name if ed else 'Unknown', via_agent_id=v.via_agent_id, commit_message=v.commit_message, diff_summary=v.diff_summary, diff_patch=v.diff_patch, created_at=v.created_at))
-    return LineageOut(origin_id=origin.id, origin_filename=origin.origin_filename, origin_uploader_id=origin.origin_uploader_id, origin_uploader_name=origin_user.display_name if origin_user else 'Unknown', origin_drawer_id=origin.origin_drawer_id, origin_drawer_name=origin_drawer_label, origin_channel=origin.origin_channel, origin_sha256=origin.origin_sha256, origin_created_at=origin.created_at, ancestry_chain=chain, versions=versions)
+    downstream_nodes: list[dict] = []; relays: list[dict] = []
+    try:
+        from app.services.admin_rbac_service import resolve_user_permissions
+        from app.services.relay_service import get_downstream_lineage
+        perms = await resolve_user_permissions(db, principal.user)
+        can_manage_org = principal.user.global_role == 'super_admin' or 'relay.manage_org' in perms
+        downstream_nodes, relays = await get_downstream_lineage(db, principal.user, node, can_manage_org=can_manage_org)
+    except Exception:
+        pass
+    return LineageOut(origin_id=origin.id, origin_filename=origin.origin_filename, origin_uploader_id=origin.origin_uploader_id, origin_uploader_name=origin_user.display_name if origin_user else 'Unknown', origin_drawer_id=origin.origin_drawer_id, origin_drawer_name=origin_drawer_label, origin_channel=origin.origin_channel, origin_sha256=origin.origin_sha256, origin_created_at=origin.created_at, ancestry_chain=chain, versions=versions, downstream_nodes=downstream_nodes, relays=relays)

@@ -6,7 +6,7 @@ import { api, formatBytes } from "@/lib/api";
 import { roleLabel } from "@/lib/displayLabels";
 import type { Department, SystemCapabilities, User, UserGroup } from "@/lib/types";
 
-const ROLE_OPTIONS: Array<[string, string]> = [["employee", "普通员工"], ["sub_admin", "分监管"], ["auditor", "审计员"], ["super_admin", "总监管"]];
+const ROLE_OPTIONS: Array<[string, string]> = [["employee", "普通员工"], ["sub_admin", "分监管"], ["auditor", "审计员"], ["tenant_admin", "租户管理员"], ["super_admin", "总监管"]];
 
 interface TenantOrgPanelProps {
   token: string;
@@ -15,9 +15,10 @@ interface TenantOrgPanelProps {
   departments: Department[];
   groups: UserGroup[];
   onRefreshAll?: () => Promise<void>;
+  canManageOrg?: boolean;
 }
 
-export function TenantOrgPanel({ token, currentUser, users, departments, groups, onRefreshAll }: TenantOrgPanelProps) {
+export function TenantOrgPanel({ token, currentUser, users, departments, groups, onRefreshAll, canManageOrg }: TenantOrgPanelProps) {
   const toast = useToast();
   const [capabilities, setCapabilities] = useState<SystemCapabilities | null>(null);
   const [loading, setLoading] = useState(true);
@@ -139,7 +140,7 @@ export function TenantOrgPanel({ token, currentUser, users, departments, groups,
         </div>
       </Card>
 
-      {currentUser.global_role === "super_admin" && (
+      {(canManageOrg ?? currentUser.global_role === "super_admin") && (
         <Card className="p-5">
           <form onSubmit={handleCreateUser} className="space-y-3">
             <div className="f fw ic jb gap-2">
@@ -172,7 +173,7 @@ export function TenantOrgPanel({ token, currentUser, users, departments, groups,
               </Field>
               <Field label="全局角色">
                 <Select value={role} onChange={(e) => setRole(e.target.value)} disabled={creating} className="ui-input-sm pv">
-                  {ROLE_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  {ROLE_OPTIONS.filter(([v]) => v !== "super_admin" || currentUser.global_role === "super_admin").map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </Select>
               </Field>
               <Field label="初始个人空间配额 (GB)">
