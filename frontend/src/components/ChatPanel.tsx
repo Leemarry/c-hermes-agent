@@ -304,7 +304,7 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
   const sendDisabled = !selectedAgent || !token || sending || uploading || (!draft.trim() && attachments.length === 0);
 
   return (
-    <div className="grid min-h-[620px] gap-4 lg:h-[calc(100vh-8.5rem)] lg:grid-cols-[250px_minmax(0,1fr)]">
+    <div className="grid min-h-[620px] gap-3 lg:h-[calc(100vh-2rem)] lg:grid-cols-[250px_minmax(0,1fr)] xl:h-[calc(100vh-2.5rem)]">
       <Card className="flex min-h-0 flex-col gap-3 overflow-hidden p-4">
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
@@ -434,7 +434,7 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
               <Skeleton className="h-14 w-3/4" />
             </div>
           ) : messages.length === 0 && !pendingUserText ? (
-            <div className="mx-auto flex min-h-[360px] w-full max-w-2xl flex-col justify-center py-4">
+            <div className="mx-auto flex min-h-[300px] w-full max-w-2xl flex-col justify-center py-4">
               <div className="flex items-start gap-3">
                 <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-500/20">
                   <Bot className="h-6 w-6" />

@@ -484,8 +484,19 @@ Drawer Wiki Hub
 <span className="rd bg-blue-600/20 p2 y1 t1 fm text-blue-300">{roleLabel(user.global_role)}</span>
 </div>
 <div className="m2 f ic jb g1 tx c4">
-<span className="tr pr-2">{user.display_name} (@{user.username})</span>
+<span className="f ic gap-1.5 tr pr-2">
+<span title={sseStatus === "connected" ? "实时事件流已连接（秒级推送）" : sseStatus === "reconnecting" ? "实时通道重连中…" : "离线"}
+className={cn("h-1.5 w-1.5 s0 rf", sseStatus === "connected" ? "bg-emerald-400 animate-pulse" : sseStatus === "reconnecting" ? "bg-amber-400" : "bg-slate-600")} />
+<span className="tr">{user.display_name} (@{user.username})</span>
+</span>
 <div className="f s0 ic gap-0.5">
+<button type="button" onClick={() => { setInboxOpen((v) => !v); void loadNotifSummary(); }} title="实时消息中心" aria-label="实时消息中心"
+className="ui-press relative r1 p-1 c4 tc hover:bg-slate-800 htw">
+<Bell className="h3 w3" />
+{notifSummary.unread_count > 0 && (
+<span className="absolute -right-1 -top-1 rf bg-red-500 px-1 text-[9px] f7 leading-3 cw tabular-nums">{notifSummary.unread_count}</span>
+)}
+</button>
 <button type="button" onClick={() => void refreshAll()} disabled={refreshing} title="刷新全部数据" aria-label="刷新全部数据"
 className="ui-press r1 p-1 c4 tc hover:bg-slate-800 htw disabled:opacity-60">
 <RefreshCw className={cn("h3 w3", refreshing && "animate-spin")} />
@@ -573,29 +584,9 @@ className="group f wf ic jb g2 r2 b border-slate-800 p3 y2 tl tx c3 ta d1 hover:
 </div>
 )}
 </aside>
-<main ref={mainRef} className="min-w-0 f1 oa p-5 lg:p-7 xl:p-8">
-<div className="ui-topbar sticky top-0 z-30 mb-4 f fw ic jb g2 r3 px-4 py-2.5">
-<div className="f ic g3 tx c6">
-<span className="f ic g5 fm">
-<span className={cn("h-2 w-2 rf", sseStatus === "connected" ? "bg-emerald-500 animate-pulse" : sseStatus === "reconnecting" ? "bg-amber-500" : "bg-slate-300")} />
-{sseStatus === "connected" ? "实时事件流已连接（秒级推送）" : sseStatus === "reconnecting" ? "实时通道重连中…" : "离线"}
-</span>
-{notifSummary.pending_approvals_count > 0 && (
-<button type="button" onClick={() => setSection("approvals")} className="rf br50 px-2.5 y1 tx f6 text-red-700 hover:bg-red-100">
-{notifSummary.pending_approvals_count} 项待审批 · 点击处理
-</button>
-)}
-</div>
-<div className="relative">
-<button type="button" onClick={() => { setInboxOpen((v) => !v); void loadNotifSummary(); }}
-className="ui-press f ic g5 r2 b b2 s50 p3 pv tx fm c7 hb1">
-<Bell className="h3 w3 cb" /> 实时消息中心
-{notifSummary.unread_count > 0 && (
-<span className="rf bg-red-600 p1 y1 t0 f7 leading-none cw tabular-nums">{notifSummary.unread_count}</span>
-)}
-</button>
+<main ref={mainRef} className="min-w-0 f1 oa p-3 lg:p-4 xl:p-5">
 {inboxOpen && (
-<div className="ui-slide-up absolute right-0 top-10 z-50 w-[min(92vw,420px)] rounded-2xl border border-slate-200 bg-white p-4 shadow-xl">
+<div className="ui-slide-up fixed right-4 top-4 z-50 w-[min(92vw,380px)] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xl">
 <div className="f ic jb border-b b1 pb-2.5">
 <span className="tm f7 c9">与我相关的实时通知</span>
 <div className="f ic g2">
@@ -628,8 +619,6 @@ className={cn("f wf is gap-2.5 p2 py-2.5 tl tx tc hb0", !item.is_read && "bg-blu
 </div>
 </div>
 )}
-</div>
-</div>
 <div key={section} className="ui-enter">
 {section === "workbench" && (
 <div className="space-y-4">

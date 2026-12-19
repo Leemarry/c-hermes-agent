@@ -184,8 +184,8 @@ return (
 <div className="flex min-w-0 items-center gap-3">
 {Icon && <span className="ui-page-icon"><Icon className="hx wx" /></span>}
 <div className="min-w-0">
-<h2 className="truncate text-lg font-bold tracking-tight text-slate-900">{title}</h2>
-{description && <p className="mt-0.5 text-xs leading-5 text-slate-500 sm:text-sm">{description}</p>}
+<h2 className="truncate text-base font-bold tracking-tight text-slate-900">{title}</h2>
+{description && <p className="mt-0.5 truncate text-xs leading-5 text-slate-500">{description}</p>}
 </div>
 </div>
 {children}
