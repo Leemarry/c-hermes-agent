@@ -35,26 +35,44 @@ class GroupBot(hermes.FeishuAdapter):
 
     async def _handle_message_event_data(self, data):
         event = data.event; message, sender = (event.message, event.sender)
-        if not self.enabled or self.bridge is None or (not message) or (not sender) or (sender.sender_type != 'user') or (not sender.sender_id) or (not sender.sender_id.open_id) or (message.chat_type != 'group') or (message.message_type != 'text') or (not message.chat_id) or (not message.message_id):
+        chat_type = getattr(message, 'chat_type', None)
+        if not self.enabled or self.bridge is None or (not message) or (not sender) or (sender.sender_type != 'user') or (not sender.sender_id) or (not sender.sender_id.open_id) or (chat_type not in ('group', 'p2p')) or (message.message_type != 'text') or (not message.chat_id) or (not message.message_id):
             return
+        is_dm = chat_type == 'p2p'
         keys = [m.key for m in message.mentions or [] if m.id and m.id.open_id == self.identity and m.key]
-        if not keys or self._is_duplicate(message.message_id):
+        if (not is_dm and not keys) or self._is_duplicate(message.message_id):
             return
-        context = {'platform': 'feishu_group', 'external_chat_id': message.chat_id, 'sender_external_id': sender.sender_id.open_id, 'target_mount_id': self.mount}
+        platform = 'feishu_dm' if is_dm else 'feishu_group'
+        context = {'platform': platform, 'external_chat_id': message.chat_id, 'sender_external_id': sender.sender_id.open_id, 'target_mount_id': self.mount}
         try:
             query = json.loads(message.content)['text']
             for key in keys:
                 query = query.replace(key, '')
-            query = query.strip()[:256]
+            query = query.strip()[:4000]
             if not query:
                 return
-            result = await asyncio.to_thread(self.bridge.call_authorized, context, 'kb_federated_search', {'query': query, 'limit': 3})
-            hits = result['hits'][:3]; reply = '\n\n'.join((f"《{hit['title']}》\n{hit['excerpt']}" for hit in hits))
-        except (RuntimeError, ValueError, PermissionError, KeyError, TypeError, OSError):
+            result = await asyncio.to_thread(self.bridge.ask_runtime, context, query)
+            reply_text = str(result.get('content') or '').strip()
+        except PermissionError as exc:
+            logger.warning('feishu message denied platform=%s mount=%s chat=%s err=%s', platform, self.mount, message.chat_id, exc)
+            if self.enabled:
+                hint = (
+                    f'已收到消息，但当前私聊通道尚未完成授权绑定（{exc}）。\n'
+                    f'请在管理后台「通道与日志」中为飞书私聊（chat_id: {message.chat_id}）绑定本人身份与助手，并确认 Web 授权后重试。'
+                    if is_dm
+                    else f'已收到消息，但当前群尚未完成授权绑定（{exc}）。\n'
+                    f'请在管理后台「通道与日志」中为该飞书群（chat_id: {message.chat_id}）绑定抽屉与本助手。'
+                )
+                await self.send(message.chat_id, hint, reply_to=message.message_id)
+            return
+        except (RuntimeError, ValueError, KeyError, TypeError, OSError) as exc:
+            logger.warning('feishu runtime ask failed platform=%s mount=%s err=%s', platform, self.mount, exc)
+            if self.enabled:
+                await self.send(message.chat_id, '已收到消息，但调用中枢大模型服务暂时失败，请稍后重试或检查模型池配置。', reply_to=message.message_id)
             return
         if self.enabled:
-            reply = reply.replace('<', '＜').replace('>', '＞').replace('@', '＠')
-            await self.send(message.chat_id, reply or '在本群授权的抽屉中未找到相关资料。', reply_to=message.message_id)
+            reply_text = (reply_text or '已收到消息，但当前没有生成可回复内容。').replace('<', '＜').replace('>', '＞').replace('@', '＠')
+            await self.send(message.chat_id, reply_text[:3500], reply_to=message.message_id)
 
 async def list_chats(credentials):
     async with httpx.AsyncClient(base_url='https://open.feishu.cn/open-apis/', timeout=10) as client:

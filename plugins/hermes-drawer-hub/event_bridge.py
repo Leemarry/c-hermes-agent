@@ -172,6 +172,44 @@ class EventBridge:
             raise PermissionError(f'当前上下文不允许调用 {tool}')
         return self.call_tool(tool, dict(arguments or {}), context)
 
+    def ask_runtime(self, trusted_event: Mapping[str, Any], prompt: str) -> dict[str, Any]:
+        """Call Hub's ACL-bounded LLM endpoint (/api/v1/stewards/runtime/ask) for a channel turn."""
+        context = extract_context(trusted_event)
+        text = (prompt or '').strip()[:4000]
+        if not text:
+            raise ValueError('问题内容不能为空')
+        url = f'{self.hub_url}/api/v1/stewards/runtime/ask'
+        body = json.dumps({'context': context, 'prompt': text}, ensure_ascii=False).encode('utf-8')
+        request = urllib.request.Request(
+            url,
+            data=body,
+            headers={'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': f'Bearer {self._token}'},
+            method='POST',
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=max(self._request_timeout, 60.0)) as response:
+                raw = response.read().decode('utf-8', errors='replace')
+        except urllib.error.HTTPError as exc:
+            detail = ''
+            try:
+                err_body = json.loads(exc.read().decode('utf-8', errors='replace'))
+                if isinstance(err_body, dict) and isinstance(err_body.get('detail'), str):
+                    detail = err_body['detail'][:120]
+            except (ValueError, OSError):
+                detail = ''
+            if exc.code in (401, 403):
+                raise PermissionError(detail or f'通道或身份未授权（HTTP {exc.code}）') from exc
+            raise RuntimeError(detail or f'中枢问答请求失败（HTTP {exc.code}）') from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f'无法连接中枢: {exc.reason}') from exc
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError('中枢问答响应不是合法 JSON') from exc
+        if not isinstance(parsed, dict):
+            raise RuntimeError('中枢问答响应格式无效')
+        return parsed
+
     def run_digest(self, trusted_event: Mapping[str, Any], tool: str='drawer_recent_digest', arguments: Mapping[str, Any] | None=None) -> Any:
         return self.call_authorized(trusted_event, tool, arguments)
 

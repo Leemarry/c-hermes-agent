@@ -79,21 +79,44 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((self.home / 'bot.enc').exists()); self.assertTrue(self.enc_path(self.mount_a).exists())
         self.assertEqual((await self.post('status'))['bot_name'], 'Legacy')
 
-    async def test_human_mention_only(self):
+    async def test_group_mention_and_dm_call_runtime_llm(self):
         bot = fs.GroupBot({'app_id': 'cli_1', 'app_secret': 'hidden', 'bot_open_id': 'ou_bot', 'mount_id': self.headers['X-Mount-ID']})
         bot.send = AsyncMock(); mention = NS(id=NS(open_id='ou_bot'), key='@_user_1')
-        message = NS(chat_type='group', chat_id='oc_group', message_id='om_1', message_type='text', mentions=[mention], content=json.dumps({'text': '@_user_1 oc_fake'}))
-        sender = NS(sender_type='user', sender_id=NS(open_id='ou_user')); data = NS(event=NS(message=message, sender=sender))
-        with patch.object(fs.EventBridge, 'call_authorized', return_value={'hits': [{'title': 't', 'excerpt': 'ok'}]}) as tool:
-            for key, value in [('chat_type', 'p2p'), ('mentions', []), ('message_type', 'image')]:
-                with patch.object(message, key, value):
+        group_msg = NS(chat_type='group', chat_id='oc_group', message_id='om_1', message_type='text', mentions=[mention], content=json.dumps({'text': '@_user_1 oc_fake'}))
+        sender = NS(sender_type='user', sender_id=NS(open_id='ou_user')); data = NS(event=NS(message=group_msg, sender=sender))
+        with patch.object(fs.EventBridge, 'ask_runtime', return_value={'content': '你好，我是测试助手', 'status': 'ok'}) as ask:
+            for key, value in [('mentions', []), ('message_type', 'image')]:
+                with patch.object(group_msg, key, value):
                     await bot._handle_message_event_data(data)
             with patch.object(sender, 'sender_type', 'app'):
                 await bot._handle_message_event_data(data)
-            tool.assert_not_called(); await bot._handle_message_event_data(data); await bot._handle_message_event_data(data)
-            self.assertEqual(tool.call_count, 1); self.assertEqual(tool.call_args.args[0]['external_chat_id'], 'oc_group')
-            self.assertEqual(tool.call_args.args[0]['sender_external_id'], 'ou_user')
-            self.assertEqual(tool.call_args.args[1], 'kb_federated_search'); bot.send.assert_awaited_once()
+            ask.assert_not_called()
+            await bot._handle_message_event_data(data); await bot._handle_message_event_data(data)
+            self.assertEqual(ask.call_count, 1)
+            self.assertEqual(ask.call_args.args[0]['platform'], 'feishu_group')
+            self.assertEqual(ask.call_args.args[0]['external_chat_id'], 'oc_group')
+            self.assertEqual(ask.call_args.args[0]['sender_external_id'], 'ou_user')
+            self.assertEqual(ask.call_args.args[1], 'oc_fake')
+            bot.send.assert_awaited_once_with('oc_group', '你好，我是测试助手', reply_to='om_1')
+            dm_msg = NS(chat_type='p2p', chat_id='oc_dm_1', message_id='om_dm_1', message_type='text', mentions=[], content=json.dumps({'text': '你好'}))
+            await bot._handle_message_event_data(NS(event=NS(message=dm_msg, sender=sender)))
+            self.assertEqual(ask.call_count, 2)
+            self.assertEqual(ask.call_args.args[0]['platform'], 'feishu_dm')
+            self.assertEqual(ask.call_args.args[0]['external_chat_id'], 'oc_dm_1')
+            self.assertEqual(ask.call_args.args[1], '你好')
+            self.assertEqual(bot.send.await_count, 2)
+
+    async def test_dm_permission_error_replies_hint_without_leaking_data(self):
+        bot = fs.GroupBot({'app_id': 'cli_1', 'app_secret': 'hidden', 'bot_open_id': 'ou_bot', 'mount_id': self.headers['X-Mount-ID']})
+        bot.send = AsyncMock()
+        dm_msg = NS(chat_type='p2p', chat_id='oc_dm_2', message_id='om_dm_2', message_type='text', mentions=[], content=json.dumps({'text': '你好'}))
+        sender = NS(sender_type='user', sender_id=NS(open_id='ou_user'))
+        with patch.object(fs.EventBridge, 'ask_runtime', side_effect=PermissionError('通道或身份未授权')):
+            await bot._handle_message_event_data(NS(event=NS(message=dm_msg, sender=sender)))
+        bot.send.assert_awaited_once()
+        sent_text = bot.send.await_args.args[1]
+        self.assertIn('oc_dm_2', sent_text)
+        self.assertIn('未完成授权绑定', sent_text)
 
     async def test_group_bot_without_runtime_token_stays_silent(self):
         bot = fs.GroupBot({'app_id': 'cli_1', 'app_secret': 'hidden', 'bot_open_id': 'ou_bot', 'mount_id': self.headers['X-Mount-ID']}, runtime_token=None)

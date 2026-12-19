@@ -34,6 +34,7 @@ const [activity, setActivity] = useState<AuditEntry[]>([]);
 const [endpoints, setEndpoints] = useState<NotificationEndpoint[]>([]);
 const [deliveries, setDeliveries] = useState<EventDeliveryItem[]>([]);
 const [loading, setLoading] = useState(true);
+const [loadError, setLoadError] = useState<string | null>(null);
 const [newName, setNewName] = useState("我的个人 AI 助手");
 const [newType, setNewType] = useState<"hermes" | "muse" | "custom">("hermes");
 const [mintedToken, setMintedToken] = useState<string | null>(null);
@@ -55,17 +56,30 @@ const maxBytes = tok.grants.find((g) => g.scope_key === "drawer:create_collab")?
 setMaxCarveMb(typeof maxBytes === "number" ? String(Math.round(maxBytes / (1024 * 1024))) : "1024");
 };
 const loadAll = async (preferId?: string | null) => {
+const needTokens = mode !== "notify";
+const needMatrix = mode === "all" || mode === "scopes_only";
+const needActivity = mode === "all";
+const needNotify = mode === "all" || mode === "notify";
 const [sc, tks, act, eps, dels] = await Promise.all([
-api.listAgentScopes(token), api.listAgentTokens(token), api.listAgentActivity(token),
-api.listNotificationEndpoints(token), api.listDeliveries(token),
+needMatrix ? api.listAgentScopes(token) : Promise.resolve({ scopes: [] }),
+needTokens ? api.listAgentTokens(token) : Promise.resolve([]),
+needActivity ? api.listAgentActivity(token) : Promise.resolve([]),
+needNotify ? api.listNotificationEndpoints(token) : Promise.resolve([]),
+needNotify ? api.listDeliveries(token) : Promise.resolve([]),
 ]);
-setScopes(sc.scopes);
-setTokens(tks);
-setActivity(act);
+setLoadError(null);
+if (needMatrix) setScopes(sc.scopes);
+if (needTokens) setTokens(tks);
+if (needActivity) setActivity(act);
+if (needNotify) {
 setEndpoints(eps);
 setDeliveries(dels);
+}
+if (!needTokens) return;
 const wantId = lockedTokenId || (preferId !== undefined ? preferId : selectedTokenId);
-const target = (wantId ? tks.find((t) => t.id === wantId) : undefined) || tks.find((t) => t.is_active) || tks[0];
+const target = lockedTokenId
+? tks.find((t) => t.id === lockedTokenId)
+: (wantId ? tks.find((t) => t.id === wantId) : undefined) || tks.find((t) => t.is_active) || tks[0];
 if (target) selectToken(target);
 else {
 setSelectedTokenId(null);
@@ -79,7 +93,11 @@ setLoading(true);
 try {
 await loadAll(lockedTokenId || undefined);
 } catch (err) {
-if (!cancelled) toast.error((err as Error).message || "加载 AI 授权台失败");
+if (!cancelled) {
+const msg = (err as Error).message || "加载 AI 授权台失败";
+setLoadError(msg);
+toast.error(msg);
+}
 } finally {
 if (!cancelled) setLoading(false);
 }
@@ -88,7 +106,7 @@ return () => {
 cancelled = true;
 if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
 };
-}, [lockedTokenId]);
+}, [lockedTokenId, mode]);
 const handleCopy = async (kind: "token" | "json", text: string) => {
 if (!(await copyToClipboard(text))) return toast.error("复制失败，请手动选中文本复制");
 setCopied(kind);
@@ -310,7 +328,7 @@ SSE 实时订阅端点：<code>{apiHost}/api/v1/events/stream</code>（配套技
 {(showMatrix || showNotify) && (
 <div className={cn("v5", mode === "all" ? "lg:col-span-2" : "")}>
 {showMatrix && (
-<Card className="p-5">
+<Card className={cn(mode === "scopes_only" ? "border-slate-200/70 bg-slate-50/40 p-4 shadow-none" : "p-5")}>
 <div className="f fw ic jb g2 border-b b1 pb-3">
 <div>
 <h3 className="f7 c9">
@@ -326,8 +344,14 @@ SSE 实时订阅端点：<code>{apiHost}/api/v1/events/stream</code>（配套技
 <div className="m4 v2">
 {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 wf r3" />)}
 </div>
+) : loadError ? (
+<div className="py-8 tcc tm text-red-600">{loadError}</div>
 ) : !selectedTokenId ? (
-<div className="py-10 tcc tm c4">请先在左侧新建或选择一个 Agent Token</div>
+<div className="py-8 tcc tm c4">
+{lockedTokenId
+? `当前账号无权直接管理【${lockedTokenLabel || "当前助手"}】的细粒度凭证，请由该助手拥有者在 Web 页面操作。`
+: "请先在左侧新建或选择一个 Agent Token"}
+</div>
 ) : (
 <div className="m4 v2">
 {scopes.map((s) => {

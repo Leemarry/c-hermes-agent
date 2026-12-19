@@ -411,7 +411,7 @@ return (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2.5 sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             <button type="button" onClick={() => setPanelOpen((v) => !v)} aria-expanded={panelOpen} title={panelOpen ? "收起助手与会话" : "展开助手与会话"} className={cn("ui-press inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition", panelOpen ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900")}><MessageSquare className="h-3.5 w-3.5" /> 聊天</button>
-            <div className="min-w-0"><h2 className="text-sm font-bold text-slate-900">{selectedAgent ? `已选择【${selectedAgent.name}】` : "站内对话"}</h2><p className="mt-0.5 text-[11px] leading-4 text-slate-500">仅使用你本人权能与 Web 显式勾选授权的交集；回答自动附上引用卡片，点击即可溯源。</p></div>
+            <div className="min-w-0"><h2 className="truncate text-sm font-semibold tracking-tight text-slate-900">{selectedAgent ? `已选择【${selectedAgent.name}】` : "站内对话"}</h2></div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {(lastModelLabel || selectedAgent) && <Badge tone="blue" className="hidden sm:inline-flex">{lastModelLabel || (selectedAgent ? formatModelLabel(selectedAgent) : "")}</Badge>}
@@ -451,7 +451,7 @@ return (
               {messages.map((m) => (
                 <div key={m.id} className={cn("ui-msg-in flex items-start", m.role === "user" ? "justify-end" : "justify-start")}>
                   {m.role === "assistant" && <span className="mr-2 mt-0.5 hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 sm:flex"><Bot className="h-4 w-4" /></span>}
-                  <div className={cn("max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed", m.role === "user" ? "rounded-br-md bg-blue-600 text-white" : "rounded-bl-md border border-slate-200 bg-slate-50 text-slate-800")}>
+                  <div className={cn("max-w-[80%] rounded-[20px] px-4 py-2.5 text-[14px] leading-6", m.role === "user" ? "rounded-br-md bg-[#E7F1E8] text-slate-900" : "rounded-bl-md bg-slate-100/90 text-slate-800")}>
                     <p className="whitespace-pre-wrap break-words">{m.content}</p>
                     {m.role === "assistant" && renderCitations(m.citations)}
                   </div>
@@ -469,7 +469,7 @@ return (
 
         <form onSubmit={(e) => { e.preventDefault(); void handleSend(); }} className="border-t border-slate-100 bg-white px-4 pb-4 pt-3 sm:px-5">
           {composerNotice && <div className="mb-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"><Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" /><span>{composerNotice}</span></div>}
-          <div className={cn("rounded-[26px] border-2 bg-white p-2.5 transition-[border-color,box-shadow] duration-200", listening ? "border-blue-500 shadow-[0_0_0_4px_rgba(37,99,235,0.1)]" : "border-slate-200/90 shadow-[0_8px_28px_-18px_rgba(15,23,42,0.28)] focus-within:border-blue-500 focus-within:shadow-[0_0_0_4px_rgba(37,99,235,0.1)]")}>
+          <div className={cn("rounded-[24px] border bg-white p-2.5 transition-[border-color,box-shadow] duration-200", listening ? "border-blue-400 shadow-[0_0_0_3px_rgba(37,99,235,0.1)]" : "border-slate-200/80 shadow-[0_6px_24px_-16px_rgba(15,23,42,0.18)] focus-within:border-blue-500 focus-within:shadow-[0_0_0_3px_rgba(37,99,235,0.08)]")}>
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-1.5 px-1 pt-1">
                 {attachments.map((file, idx) => (
@@ -530,13 +530,24 @@ return (
           </div>
           {dockTab === "overview" && (
             <div className="mt-4 space-y-3 text-xs">
-              <div className="space-y-2 rounded-2xl border border-slate-100 bg-slate-50/70 p-3">
-                <div className="flex items-center justify-between gap-2"><span className="text-slate-400">模型</span><span className="max-w-[160px] truncate font-medium text-slate-700">{selectedModelLabel}</span></div>
-                <div className="flex items-center justify-between"><span className="text-slate-400">角色预设</span><span className="font-medium text-slate-700">{rolePreset(selectedAgent.persona?.role_preset || "default")?.label || "自定义"}</span></div>
-                <div className="flex items-center justify-between"><span className="text-slate-400">已启用技能</span><span className="font-medium text-slate-700">{(selectedAgent.skills || []).length} 项</span></div>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setDockTab("persona")} className="ui-press flex h-24 flex-col justify-between rounded-2xl bg-rose-500 p-3 text-left text-white shadow-sm transition hover:brightness-105">
+                  <span className="text-sm font-semibold">人设</span>
+                  <span className="truncate text-[10px] text-white/80">{rolePreset(selectedAgent.persona?.role_preset || "default")?.label || "自定义"}</span>
+                </button>
+                <button type="button" onClick={() => setDockTab("schedule")} className="ui-press flex h-24 flex-col justify-between rounded-2xl bg-indigo-700 p-3 text-left text-white shadow-sm transition hover:brightness-105">
+                  <span className="text-sm font-semibold">记忆与定时</span>
+                  <span className="truncate text-[10px] text-white/80">{(selectedAgent.skills || []).length} 项技能</span>
+                </button>
               </div>
-              <div><p className="mb-1.5 text-[11px] font-semibold text-slate-500">授权范围</p><div className="flex flex-wrap gap-1.5">{(selectedAgent.allowed_scopes_json || []).length > 0 ? selectedAgent.allowed_scopes_json.slice(0, 6).map((scope) => <span key={scope} className="rounded-lg bg-blue-50 px-2 py-1 text-[10px] font-medium text-blue-700">{scope}</span>) : <span className="text-slate-400">尚未配置，请在 Web 授权台勾选确认。</span>}</div></div>
-              {onGoAssistants && <button type="button" onClick={onGoAssistants} className="ui-press w-full rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50">前往「我的助手」管理配置</button>}
+              <div className="space-y-2 rounded-2xl bg-slate-50/80 p-3">
+                <div className="flex items-center justify-between gap-2"><span className="text-slate-400">模型</span><span className="max-w-[160px] truncate font-medium text-slate-700">{selectedModelLabel}</span></div>
+                <div className="flex items-center justify-between"><span className="text-slate-400">授权范围</span><span className="font-medium text-slate-700">{(selectedAgent.allowed_scopes_json || []).length} 项</span></div>
+              </div>
+              {(selectedAgent.allowed_scopes_json || []).length > 0 && (
+                <div className="flex flex-wrap gap-1.5">{selectedAgent.allowed_scopes_json.slice(0, 6).map((scope) => <span key={scope} className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">{scope}</span>)}</div>
+              )}
+              {onGoAssistants && <button type="button" onClick={onGoAssistants} className="ui-press w-full rounded-full bg-slate-100 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-200/80">编辑助手</button>}
             </div>
           )}
           {dockTab === "schedule" && (
