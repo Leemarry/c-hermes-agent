@@ -767,11 +767,15 @@ async def update_mount(
     mount.name = body.name
     mount.runtime_type = body.runtime_type
     mount.persona_id = body.persona_id
-    mount.model_provider_id = body.model_provider_id
-    mount.model_override_json = _prepare_model_override(
-        body.model_override_json, mount.model_override_json
-    )
-    mount.entry_modes_json = list(body.entry_modes_json)
+    # Older clients omit these fields when editing a mount's name or status.
+    if "model_provider_id" in body.model_fields_set:
+        mount.model_provider_id = body.model_provider_id
+    if "model_override_json" in body.model_fields_set:
+        mount.model_override_json = _prepare_model_override(
+            body.model_override_json, mount.model_override_json
+        )
+    if "entry_modes_json" in body.model_fields_set:
+        mount.entry_modes_json = list(body.entry_modes_json)
     mount.allowed_scopes_json = list(body.allowed_scopes_json)
     mount.allowed_extension_slots_json = list(body.allowed_extension_slots_json)
     mount.status = body.status

@@ -623,3 +623,25 @@ async def test_alembic_upgrade_and_downgrade_smoke_on_isolated_database():
             async with admin_engine.connect() as conn:
                 await conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
         await admin_engine.dispose()
+
+
+async def test_legacy_mount_edit_preserves_entry_and_model_settings(client, db_session_factory):
+    token, _ = await _login(client, "admin", DEFAULT_ADMIN_PASSWORD)
+    headers = auth_headers(token)
+    setup = await _create_group_mount(
+        client, db_session_factory, headers, model_override={"model_id": "local-test"}
+    )
+    mount = setup["mount_data"]
+    path = f"/api/v1/stewards/mounts/{mount['id']}"
+    fields = ("name", "mount_scope", "runtime_type", "persona_id", "service_agent_token_id")
+    legacy = {field: mount[field] for field in fields}
+    restricted = await client.put(
+        path, headers=headers,
+        json={**legacy, "entry_modes_json": ["group"], "model_override_json": {"model_id": "local-test"}},
+    )
+    assert restricted.status_code == 200
+    legacy["name"] = "Renamed"
+    edited = await client.put(path, headers=headers, json=legacy)
+    assert edited.status_code == 200
+    assert edited.json()["entry_modes_json"] == ["group"]
+    assert edited.json()["model_override_json"]["model_id"] == "local-test"
