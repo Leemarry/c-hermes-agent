@@ -58,7 +58,7 @@
 ### 2.3 双轨推送路由器（Push Dispatcher，企业级异步解耦）
 
 因为员工的 Hermes / Muse 部署位置各不相同，且外部 Webhook/SMTP 绝不能阻塞业务请求事务，系统采用**“SSE 即时发布 + 外部通道异步队列”**：
-- **Web 浏览器 & Agent SSE 秒级直推**：核心业务事务提交的同时，事件写入 `event_deliveries`（含 `is_read` 未读状态）并毫秒级发布至 Redis Pub/Sub `user_events:{user_id}`；Web 工作台通过全局 `EventSource` 自动重连实时弹窗、更新红点角标与刷新页面；
+- **Web 浏览器 & Agent SSE 秒级直推**：核心业务事务提交的同时，事件写入 `event_deliveries`（含 `is_read` 未读状态）并毫秒级发布至 Redis Pub/Sub `user_events:{user_id}`；Web 工作台通过带 `Authorization: Bearer` 头部的流式 `fetch` 自动重连实时弹窗、更新红点角标与刷新页面（禁止把 JWT 放入 URL 查询参数，避免进入访问日志）；
 - **“与我相关”精确路由（零越权扩散）**：除审批流事件推给总监管/分监管/抽屉主外，协同抽屉改动、文件流转（`promote`）、Wiki 更新、分类调整会自动通知**当前仍有权访问该目标的抽屉成员、最源头上传人（`origin_uploader_id`）、历史版本编辑者及点对点分享接收人**（实时校验 ACL 防止越权泄露；公共全员抽屉默认仅推给订阅者/监管/贡献者避免群发噪声）；
 - **外部通道异步投递队列（`drawer:notify_queue`）**：Webhook（HMAC-SHA256）、飞书机器人与 SMTP 邮件投递由后台 `worker` 异步消费执行（带失败重试与状态回写），彻底避免慢外部网络拖垮 API 接口响应。
 

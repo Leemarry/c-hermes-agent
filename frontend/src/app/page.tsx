@@ -178,14 +178,33 @@ if (token) void refreshAll(token);
 // Persistent real-time SSE connection with automatic exponential-backoff reconnect (zero polling)
 useEffect(() => {
 if (!token) { setSseStatus("idle"); return; }
-let closed = false, es: EventSource | null = null, reconnectTimer: ReturnType<typeof setTimeout> | null = null, backoffMs = 2000;
-const connect = () => {
+let closed = false;
+let controller: AbortController | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let backoffMs = 2000;
+const scheduleReconnect = () => {
+if (closed || reconnectTimer) return;
+setSseStatus("reconnecting");
+const delay = backoffMs;
+backoffMs = Math.min(15000, Math.round(backoffMs * 1.6));
+reconnectTimer = setTimeout(() => {
+reconnectTimer = null;
+void connect();
+}, delay);
+};
+const connect = async () => {
 if (closed) return;
-es = new EventSource(api.eventStreamUrl(token));
-es.addEventListener("connected", () => { backoffMs = 2000; setSseStatus("connected"); });
-es.addEventListener("drawer_event", (ev: MessageEvent) => {
+controller = new AbortController();
 try {
-const payload = JSON.parse(ev.data) as { event_type?: string; summary?: string; urgency?: string };
+await api.streamEvents(token, controller.signal, (eventName, data) => {
+if (eventName === "connected") {
+backoffMs = 2000;
+setSseStatus("connected");
+return;
+}
+if (eventName !== "drawer_event") return;
+try {
+const payload = JSON.parse(data) as { event_type?: string; summary?: string; urgency?: string };
 const et = payload.event_type || "";
 const text = payload.summary || "收到新的实时协同动态";
 if (payload.urgency === "high" || et.startsWith("access.") || et.startsWith("governance.") || et.startsWith("alert.")) toast.info(`实时提醒：${text}`);
@@ -195,24 +214,27 @@ void loadNotifSummary(token);
 if (["access.request_decided", "drawer.member_granted", "drawer.member_revoked", "drawer.file_published", "asset.promoted"].includes(et)) void refreshRef.current(token);
 } catch { /* ignore malformed event */ }
 });
-es.onerror = () => {
-setSseStatus("reconnecting");
-if (es) es.close();
-if (!closed) {
-const delay = backoffMs;
-backoffMs = Math.min(15000, Math.round(backoffMs * 1.6));
-reconnectTimer = setTimeout(connect, delay);
+if (!closed) scheduleReconnect();
+} catch (err) {
+if (closed) return;
+if ((err as { status?: number }).status === 401) {
+window.localStorage.removeItem("dh_jwt");
+setToken(null);
+setUser(null);
+toast.error("登录已失效，请重新登录");
+return;
+}
+scheduleReconnect();
 }
 };
-};
-connect();
+void connect();
 const onVisible = () => { if (document.visibilityState === "visible") void loadNotifSummary(token); };
 document.addEventListener("visibilitychange", onVisible);
 return () => {
 closed = true;
 document.removeEventListener("visibilitychange", onVisible);
 if (reconnectTimer) clearTimeout(reconnectTimer);
-if (es) es.close();
+if (controller) controller.abort();
 };
 }, [token]);
 const doLogin = async (key: string, u: string, p: string) => {

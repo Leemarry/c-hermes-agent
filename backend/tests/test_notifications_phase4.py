@@ -520,3 +520,24 @@ async def test_phase4_digest_acl_publish_filter_pending_scope_and_scheduled_dedu
     async with db_session_factory() as db:
         sent_not_due = await run_due_digests(db, now=fixed_now + timedelta(minutes=1), redis_client=FakeRedis())
     assert sent_not_due == 0
+
+
+@pytest.mark.asyncio
+async def test_phase4_sse_rejects_query_token_and_requires_bearer_header(client):
+    zs_tok, _ = await login_user(client, "zhangsan", "User@123456")
+
+    query_only = await client.get("/api/v1/events/stream", params={"token": zs_tok})
+    assert query_only.status_code == 401, query_only.text
+    assert "Authorization" in query_only.text
+    assert zs_tok not in query_only.text
+
+    missing_header = await client.get("/api/v1/events/stream")
+    assert missing_header.status_code == 401, missing_header.text
+    assert "Authorization" in missing_header.text
+
+    # Even a valid header must not be paired with a token query parameter (prevents access-log leakage)
+    both = await client.get(
+        "/api/v1/events/stream", params={"token": zs_tok}, headers=auth_headers(zs_tok)
+    )
+    assert both.status_code == 401, both.text
+    assert "Authorization" in both.text

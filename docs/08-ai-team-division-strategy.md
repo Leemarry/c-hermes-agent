@@ -361,3 +361,24 @@ node --test frontend/src/components/__tests__/StewardCenter.test.mjs
 - 后端：`ruff check app tests` + 全量 `pytest`（独立临时 PostgreSQL/Redis，不改 TDengine）；新增测试覆盖端点脱敏与仅 Web 会话、端点 URL 校验、订阅 ACL/字段校验、Cron 匹配、到期简报 ACL 与发布态过滤、同分钟防重、待办计数范围。
 - 前端：`node --test frontend/src/components/__tests__/*.test.mjs`、`npx tsc --noEmit`、`npm run build`。
 - 部署：重建 `api`、`worker`、`web` 镜像并验证健康检查、页面可达与接口脱敏；不发送真实外部消息。
+
+## 12. SSE 凭证头部化安全整改（2026-12-19）
+
+> 范围：关闭 `GET /api/v1/events/stream` 通过 URL 查询参数传递 Token 的通道，避免完整凭证进入 Uvicorn 访问日志、反向代理日志与浏览器历史；不改变四字段挂载上下文查询参数。
+
+### 12.1 后端契约
+
+- 新增 `deps.get_stream_principal`：`GET /api/v1/events/stream` 仅接受 `Authorization: Bearer <Web JWT 或 Agent Token>` 请求头；缺少请求头或出现 `token` 查询参数一律 401（即使同时携带合法头部也拒绝），错误信息不回显凭证。
+- Web JWT、未挂载 Agent Token、已挂载 Agent Token 的既有挂载白名单、四字段上下文 `StewardResolveContextIn` 校验与逐消息 ACL 复检保持不变；其余业务路由的既有认证行为不变。
+- `agent-kit/sse_bridge.py` 与 `plugins/hermes-drawer-hub/event_bridge.py` 已使用 `Authorization` 头部与四字段查询参数，无需改动。
+
+### 12.2 前端白盒契约（Qoder CN）
+
+- 移除 `api.eventStreamUrl` 与 `new EventSource`；新增 `frontend/src/lib/sse.ts` 的 `createSseParser` 与 `openSseStream`，使用 `fetch` + `Authorization: Bearer` + `Accept: text/event-stream` + `AbortSignal` 读取流式响应并解析 `event:`/`data:` 分块。
+- 工作台 SSE 自动重连、指数退避、`connected`/`drawer_event` 处理、页面可见时刷新通知摘要保持不变；401 时清理本地会话并提示重新登录。
+- 测试：后端新增 SSE 查询参数 Token 拒绝、缺失头部拒绝、头部+查询参数混用拒绝；前端新增 SSE 分块解析、请求 URL 不含 `token=`、`Authorization` 头部与 401 错误传播断言。
+
+### 12.3 验收门禁
+
+- 后端 `ruff check app tests` + 全量 `pytest`；前端 `node --test`、`npx tsc --noEmit`、`npm run build`。
+- 重建并重启 `api`、`web`（以及同镜像 `worker`）后验证健康检查与 `/api/v1/events/stream` 认证行为；不修改 TDengine，不接真实外部通道。

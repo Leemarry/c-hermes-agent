@@ -24,16 +24,12 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
-async def get_current_principal(
+async def _resolve_principal(
     request: Request,
-    creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    db: AsyncSession = Depends(get_db),
+    token: str,
+    creds: HTTPAuthorizationCredentials | None,
+    db: AsyncSession,
 ) -> AuthPrincipal:
-    """Authenticate either a Web JWT session OR a user-bound Agent Token (`dh_ag_*`)."""
-    token = creds.credentials if creds else request.query_params.get("token")
-    if not token:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="未提供登录凭证")
-
     ip = _client_ip(request)
     if token.startswith("dh_ag_"):
         token_hash = hash_agent_token(token)
@@ -91,6 +87,37 @@ async def get_current_principal(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="账号不存在或已停用")
 
     return AuthPrincipal(user=user, auth_mode="web_session", agent_token=None, ip_address=ip)
+
+
+async def get_current_principal(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> AuthPrincipal:
+    """Authenticate either a Web JWT session OR a user-bound Agent Token (`dh_ag_*`)."""
+    token = creds.credentials if creds else request.query_params.get("token")
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="未提供登录凭证")
+    return await _resolve_principal(request, token, creds, db)
+
+
+async def get_stream_principal(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> AuthPrincipal:
+    """SSE accepts credentials only in the Authorization header, never in URL query parameters."""
+    if "token" in request.query_params:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="SSE 仅支持通过 Authorization: Bearer 请求头认证，禁止在 URL 查询参数中传递凭证",
+        )
+    if not creds or not creds.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="SSE 仅支持通过 Authorization: Bearer 请求头认证",
+        )
+    return await _resolve_principal(request, creds.credentials, creds, db)
 
 
 def require_web_session(principal: AuthPrincipal = Depends(get_current_principal)) -> AuthPrincipal:

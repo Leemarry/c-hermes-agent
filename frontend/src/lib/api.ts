@@ -6,6 +6,7 @@ AgentPersona, AgentPersonaCreate, AgentPersonaUpdate, ChannelBinding, ChannelBin
 ExternalIdentityLink, FeishuCommand, FeishuOAuthComplete, FeishuOAuthStart, FeishuResult, StewardExport,
 StewardMount, StewardMountWrite,
 } from "./types";
+import { openSseStream } from "./sse";
 const API_BASE = "/api/v1";
 export function formatBytes(bytes: number): string {
 if (!bytes || bytes <= 0) return "0 B";
@@ -114,7 +115,12 @@ markNotificationsRead: (t: string, payload: { event_ids?: string[]; mark_all?: b
 listSubscriptions: (t: string) => get<NotificationSubscriptionItem[]>(t, "/notifications/subscriptions"),
 createSubscription: (t: string, payload: NotificationSubscriptionCreate) => post<{ id: string }>(t, "/notifications/subscriptions", payload),
 deleteSubscription: (t: string, id: string) => del<void>(t, `/notifications/subscriptions/${id}`),
-eventStreamUrl: (t: string) => `${API_BASE}/events/stream?token=${enc(t)}`,
+streamEvents: (t: string, signal: AbortSignal, onEvent: (eventName: string, data: string) => void) =>
+openSseStream(`${API_BASE}/events/stream`, {
+headers: { Authorization: `Bearer ${t}`, Accept: "text/event-stream" },
+signal,
+onEvent: ({ event, data }) => onEvent(event, data),
+}),
 runDigest: (t: string) => post<{ event_id: string; summary: string }>(t, "/notifications/digest/run"),
 listAgentScopes: (t: string) => get<{ scopes: AgentScope[] }>(t, "/agents/scopes"),
 listAgentTokens: (t: string) => get<AgentTokenInfo[]>(t, "/agents/tokens"),

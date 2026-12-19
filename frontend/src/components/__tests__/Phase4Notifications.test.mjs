@@ -421,3 +421,83 @@ test("AgentsConsole 接线与通知 API 契约：脱敏摘要、中文状态、�
     globalThis.fetch = originalFetch;
   }
 });
+
+test("SSE 实时流仅使用 Authorization 头部，支持分块解析且不回显查询参数凭证", async () => {
+  const sse = require("../../lib/sse.ts");
+
+  const parse = sse.createSseParser();
+  assert.deepEqual(
+    parse('event: connected\ndata: {"ok":true}\n\n: keepalive\n\nevent: drawer_event\r\ndata: line1\r\ndata: line2\r\n\r\n'),
+    [
+      { event: "connected", data: '{"ok":true}' },
+      { event: "drawer_event", data: "line1\nline2" },
+    ]
+  );
+  const partial = sse.createSseParser();
+  assert.deepEqual(partial('event: connected\ndata: {"ok":'), []);
+  assert.deepEqual(partial("true}\n\n"), [{ event: "connected", data: '{"ok":true}' }]);
+
+  const calls = [];
+  const encoder = new TextEncoder();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url, init });
+    let sent = false;
+    return {
+      ok: true,
+      status: 200,
+      body: {
+        getReader: () => ({
+          read: async () => {
+            if (sent) return { done: true, value: undefined };
+            sent = true;
+            return {
+              done: false,
+              value: encoder.encode('event: connected\ndata: {}\n\nevent: drawer_event\ndata: {"event_type":"wiki.updated"}\n\n'),
+            };
+          },
+          releaseLock: () => {},
+        }),
+      },
+    };
+  };
+  try {
+    const events = [];
+    await apiModule.api.streamEvents("jwt-secret-token", new AbortController().signal, (eventName, data) => {
+      events.push([eventName, data]);
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "/api/v1/events/stream");
+    assert.equal(calls[0].url.includes("token="), false);
+    assert.equal(calls[0].init.method, "GET");
+    assert.equal(calls[0].init.cache, "no-store");
+    assert.equal(new Headers(calls[0].init.headers).get("Authorization"), "Bearer jwt-secret-token");
+    assert.equal(new Headers(calls[0].init.headers).get("Accept"), "text/event-stream");
+    assert.deepEqual(events, [
+      ["connected", "{}"],
+      ["drawer_event", '{"event_type":"wiki.updated"}'],
+    ]);
+
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ detail: "SSE 仅支持通过 Authorization: Bearer 请求头认证" }),
+    });
+    await assert.rejects(
+      apiModule.api.streamEvents("jwt-secret-token", new AbortController().signal, () => {}),
+      (err) => err.status === 401 && /Authorization/.test(err.message)
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const apiSource = fs.readFileSync(path.join(srcRoot, "lib", "api.ts"), "utf8");
+  const pageSource = fs.readFileSync(path.join(srcRoot, "app", "page.tsx"), "utf8");
+  const sseSource = fs.readFileSync(path.join(srcRoot, "lib", "sse.ts"), "utf8");
+  assert.doesNotMatch(apiSource, /events\/stream\?token/);
+  assert.match(apiSource, /streamEvents/);
+  assert.doesNotMatch(pageSource, /new EventSource/);
+  assert.doesNotMatch(pageSource, /eventStreamUrl/);
+  assert.match(pageSource, /api\.streamEvents\(token/);
+  assert.doesNotMatch(sseSource, /[?&]token=/);
+});

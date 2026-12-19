@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_principal, require_web_session
+from app.api.deps import get_current_principal, get_stream_principal, require_web_session
 from app.db.session import get_db
 from app.models.asset import AssetNode, Collection
 from app.models.audit import EventDelivery, NotificationSubscription, UserNotificationEndpoint
@@ -195,7 +195,7 @@ class MarkReadRequest(BaseModel):
 @router.get("/events/stream")
 async def stream_user_events(
     request: Request,
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(get_stream_principal),
     db: AsyncSession = Depends(get_db),
 ):
     """Long-lived SSE event stream for employee AI Agents (Hermes / Muse) and Web dashboards."""
