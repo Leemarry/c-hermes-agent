@@ -345,7 +345,7 @@ class FeishuBots:
             try:
                 safe_text = text.replace('<', '＜').replace('>', '＞').replace('@', '＠')
                 await connector.bot.send(chat_id, safe_text)
-                return reply(200, status='sent')
+                return reply(200, result='sent')
             except Exception:
                 logger.warning('feishu proactive push failed mount=%s', mount)
                 return reply(502, error='send_failed')
