@@ -1,18 +1,51 @@
 @import "tailwindcss";
 
-:root { --bg-canvas: #f5f7fb; --ink-primary: #0f172a; }
+:root {
+  --bg-canvas: #f3f6fb;
+  --ink-primary: #0f172a;
+  --surface: #ffffff;
+  --line: #e2e8f0;
+  --brand: #2563eb;
+  --brand-indigo: #4f46e5;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -18px rgba(15, 23, 42, 0.25);
+  --shadow-float: 0 18px 50px -20px rgba(15, 23, 42, 0.35);
+}
 html { -webkit-text-size-adjust: 100%; }
-body { background: var(--bg-canvas); color: var(--ink-primary); font-family: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 520px at 88% -8%, rgba(99, 102, 241, 0.14), transparent 62%),
+    radial-gradient(900px 460px at -8% 4%, rgba(14, 165, 233, 0.12), transparent 58%),
+    var(--bg-canvas);
+  background-attachment: fixed;
+  color: var(--ink-primary);
+  font-family: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
 ::selection { background: rgba(37, 99, 235, 0.16); }
 
 /* Reusable component classes (Tailwind utilities in @layer utilities can still override these) */
 @layer components {
-  .ui-card { border-radius: 0.75rem; border: 1px solid #e2e8f0; background: #fff; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05); }
-  .ui-input { width: 100%; border-radius: 0.5rem; border: 1px solid #e2e8f0; padding: 0.5rem 0.75rem; font-size: 0.875rem; line-height: 1.4; color: #0f172a; background: #fff; }
+  .ui-card { border-radius: 1rem; border: 1px solid rgba(226, 232, 240, 0.9); background: var(--surface); box-shadow: var(--shadow-card); transition: box-shadow 0.2s ease, border-color 0.2s ease, transform 0.2s ease; }
+  .ui-card:hover { border-color: #d5deea; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 14px 32px -22px rgba(15, 23, 42, 0.3); }
+  .ui-input { width: 100%; border-radius: 0.625rem; border: 1px solid #dbe3ee; padding: 0.5rem 0.75rem; font-size: 0.875rem; line-height: 1.4; color: #0f172a; background: rgba(255, 255, 255, 0.92); }
   .ui-input-sm { padding: 0.375rem 0.625rem; font-size: 0.75rem; }
-  .ui-label { display: block; font-size: 0.75rem; font-weight: 500; color: #475569; }
+  .ui-label { display: block; font-size: 0.75rem; font-weight: 600; color: #475569; letter-spacing: 0.01em; }
+  .ui-shell-aside { background: radial-gradient(420px 260px at 0% 0%, rgba(37, 99, 235, 0.22), transparent 70%), linear-gradient(180deg, #0b1220 0%, #0f172a 52%, #111c33 100%); }
+  .ui-topbar { border: 1px solid rgba(226, 232, 240, 0.85); background: rgba(255, 255, 255, 0.82); backdrop-filter: blur(14px); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 30px -24px rgba(15, 23, 42, 0.35); }
+  .ui-page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; border-radius: 1rem; border: 1px solid rgba(226, 232, 240, 0.9); background: linear-gradient(135deg, rgba(255, 255, 255, 0.98), rgba(248, 250, 252, 0.92)); padding: 1rem 1.125rem; box-shadow: var(--shadow-card); }
+  .ui-page-icon { display: inline-flex; height: 2.25rem; width: 2.25rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 0.75rem; color: #fff; background: linear-gradient(135deg, #2563eb, #4f46e5); box-shadow: 0 8px 18px -10px rgba(37, 99, 235, 0.7); }
+  .ui-tabs { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; border-radius: 0.875rem; border: 1px solid rgba(226, 232, 240, 0.9); background: rgba(241, 245, 249, 0.9); padding: 0.25rem; }
+  .ui-tab { border-radius: 0.625rem; padding: 0.45rem 0.8rem; font-size: 0.75rem; font-weight: 600; color: #475569; transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease; }
+  .ui-tab:hover { color: #0f172a; background: rgba(255, 255, 255, 0.55); }
+  .ui-tab-active { color: #1d4ed8; background: #fff; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 4px 10px -6px rgba(37, 99, 235, 0.35); }
+  .ui-stat { position: relative; overflow: hidden; border-radius: 0.95rem; border: 1px solid rgba(226, 232, 240, 0.9); background: linear-gradient(145deg, #fff, #f8fafc); padding: 0.9rem 1rem; box-shadow: var(--shadow-card); }
+  .ui-stat::after { content: ""; position: absolute; right: -18px; top: -18px; height: 68px; width: 68px; border-radius: 999px; background: currentColor; opacity: 0.07; }
+  .ui-auth-bg { background: radial-gradient(700px 500px at 80% 0%, rgba(59, 130, 246, 0.35), transparent 60%), radial-gradient(700px 500px at 0% 100%, rgba(99, 102, 241, 0.3), transparent 60%), linear-gradient(135deg, #0b1220, #111c33 55%, #0f172a); }
+  .ui-login-card { background: rgba(255, 255, 255, 0.97); box-shadow: 0 30px 80px -28px rgba(2, 6, 23, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.35); backdrop-filter: blur(16px); }
   .ui-btn {
-    position: relative; display: inline-flex; align-items: center; justify-content: center; border-radius: 0.5rem; font-weight: 500;
+    position: relative; display: inline-flex; align-items: center; justify-content: center; border-radius: 0.625rem; font-weight: 600;
     white-space: nowrap; text-decoration: none; user-select: none; -webkit-tap-highlight-color: transparent;
     transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease,
       transform 0.12s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.15s ease;

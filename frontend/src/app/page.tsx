@@ -13,7 +13,7 @@ import { ModelsAdminPanel } from "@/components/ModelsAdminPanel";
 import { SearchPanel } from "@/components/SearchPanel";
 import { StewardCenter } from "@/components/StewardCenter";
 import { TenantOrgPanel } from "@/components/TenantOrgPanel";
-import { Badge, Button, CloseButton, Field, Input, Modal, Select, Skeleton, Spinner, Textarea, cn, useToast, type IconType } from "@/components/ui";
+import { Badge, Button, CloseButton, Field, Input, Modal, PageHeader, Select, Skeleton, Spinner, StatTile, Tabs, Textarea, cn, useToast, type IconType } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
 import { eventTypeLabel, roleLabel } from "@/lib/displayLabels";
 import type { Department, Drawer, NotificationInboxItem, NotificationSummary, User, UserGroup } from "@/lib/types";
@@ -376,9 +376,9 @@ if (booting) return <BootScreen label="正在准备工作台…" />;
 if (token && !user && !bootError) return <BootScreen label="正在恢复工作台…" />;
 if (!token || !user) {
 return (
-<div className="f min-h-screen ic jc bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950 p-4">
+<div className="ui-auth-bg f min-h-screen ic jc p-4">
 <div className="ui-slide-up wf max-w-md space-y-4">
-<form onSubmit={(e) => { e.preventDefault(); void doLogin("form", username, password); }} className="v5 r4 bw p-8 shadow-2xl">
+<form onSubmit={(e) => { e.preventDefault(); void doLogin("form", username, password); }} className="ui-login-card v5 r4 p-8">
 <div>
 <div className="inline-flex ic g2 rf bb p3 py-1 tx f6 cb7">
 <HardDrive className="h3 w3" /> Enterprise Drawer & LLM Wiki Hub
@@ -470,10 +470,13 @@ const usedPct = quota && quota.quota_limit_bytes > 0 ? Math.min(100, Math.round(
 return (
 <div className="f min-h-screen flex-col lg:flex-row">
 {refreshing && <div className="ui-top-progress" aria-hidden="true" />}
-<aside className="f wf s0 flex-col border-b b2 bg-slate-950 text-slate-100 lg:w-72 lg:border-b-0 lg:border-r">
-<div className="border-b border-slate-800 p-4">
+<aside className="ui-shell-aside f wf s0 flex-col border-b border-slate-800/70 text-slate-100 lg:w-72 lg:border-b-0 lg:border-r">
+<div className="border-b border-slate-800/80 p-4">
 <div className="f ic jb">
-<span className="f7 tracking-tight cw">Drawer Wiki Hub</span>
+<span className="f ic g2 f7 tracking-tight cw">
+<span className="f h-7 w-7 ic jc r2 bg-gradient-to-br from-blue-500 to-indigo-500 shadow-lg shadow-blue-950/40"><HardDrive className="hx wx" /></span>
+Drawer Wiki Hub
+</span>
 <span className="rd bg-blue-600/20 p2 y1 t1 fm text-blue-300">{roleLabel(user.global_role)}</span>
 </div>
 <div className="m2 f ic jb g1 tx c4">
@@ -566,8 +569,8 @@ className="group f wf ic jb g2 r2 b border-slate-800 p3 y2 tl tx c3 ta d1 hover:
 </div>
 )}
 </aside>
-<main className="f1 oa p-5 lg:p-7">
-<div className="relative mb-4 f fw ic jb g2 r3 b b2 bw px-4 py-2.5 ss">
+<main className="f1 oa p-5 lg:p-7 xl:p-8">
+<div className="ui-topbar sticky top-0 z-30 mb-4 f fw ic jb g2 r3 px-4 py-2.5">
 <div className="f ic g3 tx c6">
 <span className="f ic g5 fm">
 <span className={cn("h-2 w-2 rf", sseStatus === "connected" ? "bg-emerald-500 animate-pulse" : sseStatus === "reconnecting" ? "bg-amber-500" : "bg-slate-300")} />
@@ -626,21 +629,15 @@ className={cn("f wf is gap-2.5 p2 py-2.5 tl tx tc hb0", !item.is_read && "bg-blu
 <div key={section} className="ui-enter">
 {section === "workbench" && (
 <div className="space-y-4">
-  <div className="ui-card flex flex-wrap items-center justify-between gap-3 p-4">
-    <div>
-      <h2 className="text-lg font-bold text-slate-900">工作台</h2>
-      <p className="mt-0.5 text-sm text-slate-500">左上角抽屉树可切换文件、图库与 LLM Wiki，也可以切换到全库联邦检索。</p>
-    </div>
-    <div role="tablist" aria-label="工作台视图" className="flex gap-1 rounded-xl bg-slate-100 p-1">
-      <button type="button" role="tab" aria-selected={workbenchTab === "drawer"} onClick={() => setWorkbenchTab("drawer")}
-        className={cn("rounded-lg px-3 py-1.5 text-sm font-semibold transition", workbenchTab === "drawer" ? "bg-white text-blue-700 shadow-sm" : "text-slate-600 hover:text-slate-900")}>
-        抽屉与知识库
-      </button>
-      <button type="button" role="tab" aria-selected={workbenchTab === "search"} onClick={() => setWorkbenchTab("search")}
-        className={cn("rounded-lg px-3 py-1.5 text-sm font-semibold transition", workbenchTab === "search" ? "bg-white text-blue-700 shadow-sm" : "text-slate-600 hover:text-slate-900")}>
-        全库联邦检索
-      </button>
-    </div>
+  <PageHeader icon={Search} title="工作台" description="切换文件、图库与 LLM Wiki，或使用全库联邦检索快速定位资料。">
+    <Tabs<WorkbenchTab> label="工作台视图" value={workbenchTab} onChange={setWorkbenchTab}
+      items={[{ key: "drawer", label: "抽屉与知识库" }, { key: "search", label: "全库联邦检索" }]} />
+  </PageHeader>
+  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <StatTile label="可访问抽屉" value={accessibleDrawers.length} hint={`个人 ${personalDrawers.length} · 协同 ${collabDrawers.length} · 公共 ${publicDrawers.length}`} />
+    <StatTile label="当前抽屉" value={activeDrawer?.name || "未选择"} hint={activeDrawer ? "可在左侧抽屉树随时切换" : "等待管理员授权或申请加入"} tone="indigo" />
+    <StatTile label="待处理审批" value={notifSummary.pending_approvals_count} hint="点击顶部待办统一处理" tone="amber" />
+    <StatTile label="未读通知" value={notifSummary.unread_count} hint="SSE 实时事件流推送" tone="green" />
   </div>
   {workbenchTab === "search" && (
     <SearchPanel token={token} accessibleDrawers={accessibleDrawers} onOpenDrawer={(id) => { setSelectedDrawerId(id); setWorkbenchTab("drawer"); setSection("workbench"); }} />
@@ -685,30 +682,16 @@ className={cn("f wf is gap-2.5 p2 py-2.5 tl tx tc hb0", !item.is_read && "bg-blu
 )}
 {section === "admin" && isAdmin && (
 <div className="space-y-4">
-  <div className="ui-card flex flex-wrap items-center justify-between gap-3 p-4">
-    <div>
-      <h2 className="text-lg font-bold text-slate-900">管理后台</h2>
-      <p className="mt-0.5 text-sm text-slate-500">租户与组织、模型池、通道与日志、审计与血缘。</p>
-    </div>
-    <div role="tablist" aria-label="管理后台分区" className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
-      {adminTabs.map((tab) => (
-        <button key={tab.key} type="button" role="tab" aria-selected={adminTab === tab.key} onClick={() => setAdminTab(tab.key)}
-          className={cn("rounded-lg px-3 py-1.5 text-sm font-semibold transition", adminTab === tab.key ? "bg-white text-blue-700 shadow-sm" : "text-slate-600 hover:text-slate-900")}>
-          {tab.label}
-        </button>
-      ))}
-    </div>
-  </div>
+  <PageHeader icon={Shield} title="管理后台" description="租户与组织、模型池、通道与日志、审计与血缘。">
+    <Tabs<AdminTab> label="管理后台分区" value={adminTab} onChange={setAdminTab} items={adminTabs} />
+  </PageHeader>
   {adminTab === "tenant_org" && (
     <TenantOrgPanel token={token} currentUser={user} users={users} departments={departments} groups={groups} />
   )}
   {adminTab === "models" && <ModelsAdminPanel token={token} />}
   {adminTab === "channels" && user.global_role === "super_admin" && (
     <div className="space-y-3">
-      <div className="ui-card p-4">
-        <h3 className="flex items-center gap-2 text-base font-bold text-slate-900"><Plug className="h-4 w-4 text-blue-600" /> 管家挂载与通道中心</h3>
-        <p className="mt-0.5 text-sm text-slate-500">全局通道开关、飞书群↔抽屉白名单矩阵、唯一主播报者、运行与投递日志、外部挂载导出。</p>
-      </div>
+      <PageHeader icon={Plug} title="管家挂载与通道中心" description="全局通道开关、飞书群↔抽屉白名单矩阵、唯一主播报者、运行与投递日志、外部挂载导出。" />
       <StewardCenter token={token} currentUserId={user.id} onOpenAuthorization={() => setSection("assistants")} />
     </div>
   )}

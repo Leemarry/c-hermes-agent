@@ -4,228 +4,117 @@ Each assistant mount owns its own encrypted credential file under ``HERMES_HOME/
 and its own Hermes/Feishu WebSocket connection. The per-mount Agent Token is resolved from the Hub
 through an internal service-key protected endpoint (never persisted in HERMES_HOME).
 """
-
-from __future__ import annotations
-
-import asyncio
-import base64
-import hashlib
-import io
-import json
-import logging
-import os
-import re
-import secrets
-from contextlib import asynccontextmanager
-from pathlib import Path
-from time import monotonic
-from urllib.parse import urlsplit
-from uuid import UUID, uuid4
-
-import httpx
-import qrcode
-from cryptography.fernet import Fernet
-from event_bridge import EventBridge
-from gateway.config import PlatformConfig
-from plugins.platforms.feishu import adapter as hermes
-from qrcode.image.pure import PyPNGImage
-from starlette.applications import Starlette
-from starlette.responses import JSONResponse
-from starlette.routing import Route
-
-logger = logging.getLogger(__name__)
-TOKEN_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
-DEFAULT_HUB_URL = "http://localhost:8100"
+from __future__ import annotations; import asyncio, base64, hashlib, io, json, logging, os, re, secrets
+from contextlib import asynccontextmanager; from pathlib import Path; from time import monotonic; from urllib.parse import urlsplit
+from uuid import UUID, uuid4; import httpx, qrcode; from cryptography.fernet import Fernet; from event_bridge import EventBridge
+from gateway.config import PlatformConfig; from plugins.platforms.feishu import adapter as hermes; from qrcode.image.pure import PyPNGImage
+from starlette.applications import Starlette; from starlette.responses import JSONResponse; from starlette.routing import Route
+logger = logging.getLogger(__name__); TOKEN_HASH_RE = re.compile('^[0-9a-f]{64}$'); DEFAULT_HUB_URL = 'http://localhost:8100'
 _FROM_ENV = object()
-
 
 class TokenMismatch(Exception):
     """Raised when stored credentials belong to a different mount token."""
-
 
 class GroupBot(hermes.FeishuAdapter):
     """Reuse Hermes WebSocket, identity, deduplication and send, with only one inbound event."""
 
     def __init__(self, credentials, runtime_token=_FROM_ENV):
-        super().__init__(
-            PlatformConfig(
-                enabled=True,
-                extra={
-                    "app_id": credentials["app_id"],
-                    "app_secret": credentials["app_secret"],
-                    "domain": "feishu",
-                    "connection_mode": "websocket",
-                },
-            )
-        )
-        self.mount = credentials["mount_id"]
-        self.identity = credentials["bot_open_id"]
+        super().__init__(PlatformConfig(enabled=True, extra={'app_id': credentials['app_id'], 'app_secret': credentials['app_secret'], 'domain': 'feishu', 'connection_mode': 'websocket'}))
+        self.mount = credentials['mount_id']; self.identity = credentials['bot_open_id']
         if runtime_token is _FROM_ENV:
             self.bridge = EventBridge.from_env()
         elif runtime_token:
-            hub_url = (os.getenv("DRAWER_HUB_URL") or DEFAULT_HUB_URL).strip() or DEFAULT_HUB_URL
+            hub_url = (os.getenv('DRAWER_HUB_URL') or DEFAULT_HUB_URL).strip() or DEFAULT_HUB_URL
             self.bridge = EventBridge(hub_url=hub_url, token=runtime_token)
         else:
-            # Without a resolved runtime token the bot may still show online, but never replies.
             self.bridge = None
         self.enabled = True
 
     def _build_event_handler(self):
-        return (
-            hermes.EventDispatcherHandler.builder("", "")
-            .register_p2_im_message_receive_v1(self._on_message_event)
-            .build()
-        )
+        return hermes.EventDispatcherHandler.builder('', '').register_p2_im_message_receive_v1(self._on_message_event).build()
 
     async def _handle_message_event_data(self, data):
-        event = data.event
-        message, sender = event.message, event.sender
-        if (
-            not self.enabled
-            or self.bridge is None
-            or not message
-            or not sender
-            or sender.sender_type != "user"
-            or not sender.sender_id
-            or not sender.sender_id.open_id
-            or message.chat_type != "group"
-            or message.message_type != "text"
-            or not message.chat_id
-            or not message.message_id
-        ):
+        event = data.event; message, sender = (event.message, event.sender)
+        if not self.enabled or self.bridge is None or (not message) or (not sender) or (sender.sender_type != 'user') or (not sender.sender_id) or (not sender.sender_id.open_id) or (message.chat_type != 'group') or (message.message_type != 'text') or (not message.chat_id) or (not message.message_id):
             return
-        keys = [
-            m.key
-            for m in message.mentions or []
-            if m.id and m.id.open_id == self.identity and m.key
-        ]
+        keys = [m.key for m in message.mentions or [] if m.id and m.id.open_id == self.identity and m.key]
         if not keys or self._is_duplicate(message.message_id):
             return
-        context = {
-            "platform": "feishu_group",
-            "external_chat_id": message.chat_id,
-            "sender_external_id": sender.sender_id.open_id,
-            "target_mount_id": self.mount,
-        }
+        context = {'platform': 'feishu_group', 'external_chat_id': message.chat_id, 'sender_external_id': sender.sender_id.open_id, 'target_mount_id': self.mount}
         try:
-            query = json.loads(message.content)["text"]
+            query = json.loads(message.content)['text']
             for key in keys:
-                query = query.replace(key, "")
+                query = query.replace(key, '')
             query = query.strip()[:256]
             if not query:
                 return
-            result = await asyncio.to_thread(
-                self.bridge.call_authorized,
-                context,
-                "kb_federated_search",
-                {"query": query, "limit": 3},
-            )
-            hits = result["hits"][:3]
-            reply = "\n\n".join(f"《{hit['title']}》\n{hit['excerpt']}" for hit in hits)
+            result = await asyncio.to_thread(self.bridge.call_authorized, context, 'kb_federated_search', {'query': query, 'limit': 3})
+            hits = result['hits'][:3]; reply = '\n\n'.join((f"《{hit['title']}》\n{hit['excerpt']}" for hit in hits))
         except (RuntimeError, ValueError, PermissionError, KeyError, TypeError, OSError):
-            # Unbound groups and revoked grants must not get a reply, even an error message.
             return
         if self.enabled:
-            # Avoid creating live Feishu mentions from untrusted document text.
-            reply = reply.replace("<", "＜").replace(">", "＞").replace("@", "＠")
-            await self.send(
-                message.chat_id,
-                reply or "在本群授权的抽屉中未找到相关资料。",
-                reply_to=message.message_id,
-            )
-
+            reply = reply.replace('<', '＜').replace('>', '＞').replace('@', '＠')
+            await self.send(message.chat_id, reply or '在本群授权的抽屉中未找到相关资料。', reply_to=message.message_id)
 
 async def list_chats(credentials):
-    async with httpx.AsyncClient(
-        base_url="https://open.feishu.cn/open-apis/", timeout=10
-    ) as client:
-        auth = await client.post(
-            "auth/v3/tenant_access_token/internal",
-            json={key: credentials[key] for key in ("app_id", "app_secret")},
-        )
-        headers = {
-            "Authorization": "Bearer " + auth.raise_for_status().json()["tenant_access_token"]
-        }
-        params = {"page_size": 100}
-        chats = {}
-        seen = set()
+    async with httpx.AsyncClient(base_url='https://open.feishu.cn/open-apis/', timeout=10) as client:
+        auth = await client.post('auth/v3/tenant_access_token/internal', json={key: credentials[key] for key in ('app_id', 'app_secret')})
+        headers = {'Authorization': 'Bearer ' + auth.raise_for_status().json()['tenant_access_token']}; params = {'page_size': 100}
+        chats = {}; seen = set()
         while True:
-            page = await client.get("im/v1/chats", headers=headers, params=params)
-            body = page.raise_for_status().json()
-            if body["code"] != 0:
+            page = await client.get('im/v1/chats', headers=headers, params=params); body = page.raise_for_status().json()
+            if body['code'] != 0:
                 raise ValueError
-            data = body["data"]
-            for chat in data.get("items") or []:
-                if chat.get("chat_mode") == "p2p" or chat.get("chat_status") in (
-                    "dissolved",
-                    "closed",
-                ):
+            data = body['data']
+            for chat in data.get('items') or []:
+                if chat.get('chat_mode') == 'p2p' or chat.get('chat_status') in ('dissolved', 'closed'):
                     continue
-                cid = chat["chat_id"]
-                chats[cid] = {"chat_id": cid, "name": chat.get("name") or cid}
-            if not data.get("has_more"):
+                cid = chat['chat_id']; chats[cid] = {'chat_id': cid, 'name': chat.get('name') or cid}
+            if not data.get('has_more'):
                 return list(chats.values())
-            cursor = data["page_token"]
+            cursor = data['page_token']
             if not cursor or cursor in seen:
                 raise ValueError
             seen.add(cursor)
-            params["page_token"] = cursor
-
+            params['page_token'] = cursor
 
 def begin_scan():
-    hermes._init_registration("feishu")
-    info = hermes._begin_registration("feishu")
-    url = urlsplit(info["qr_url"])
-    if url.scheme != "https" or url.hostname not in {"open.feishu.cn", "accounts.feishu.cn"}:
+    hermes._init_registration('feishu'); info = hermes._begin_registration('feishu'); url = urlsplit(info['qr_url'])
+    if url.scheme != 'https' or url.hostname not in {'open.feishu.cn', 'accounts.feishu.cn'}:
         raise ValueError
-    image = io.BytesIO()
-    qrcode.make(info["qr_url"], image_factory=PyPNGImage).save(image)
-    return info, base64.b64encode(image.getvalue()).decode("ascii")
-
+    image = io.BytesIO(); qrcode.make(info['qr_url'], image_factory=PyPNGImage).save(image)
+    return (info, base64.b64encode(image.getvalue()).decode('ascii'))
 
 def reply(status=200, **body):
-    return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
-
+    return JSONResponse(body, status_code=status, headers={'Cache-Control': 'no-store'})
 
 def _hub_base() -> str:
-    return (os.getenv("DRAWER_HUB_URL") or DEFAULT_HUB_URL).strip().rstrip("/") or DEFAULT_HUB_URL
-
+    return (os.getenv('DRAWER_HUB_URL') or DEFAULT_HUB_URL).strip().rstrip('/') or DEFAULT_HUB_URL
 
 def _service_headers() -> dict[str, str]:
-    return {"X-FEISHU-SERVICE-KEY": os.getenv("HERMES_FEISHU_KEY", "")}
-
+    return {'X-FEISHU-SERVICE-KEY': os.getenv('HERMES_FEISHU_KEY', '')}
 
 def backfill_legacy_token() -> bool:
     """Best-effort: hand the legacy env token to the Hub so it can be stored encrypted once."""
-    token = os.getenv("DRAWER_AGENT_TOKEN", "").strip()
+    token = os.getenv('DRAWER_AGENT_TOKEN', '').strip()
     if not token:
         return False
     try:
         with httpx.Client(timeout=8, trust_env=False) as client:
-            resp = client.post(
-                f"{_hub_base()}/api/v1/agents/hub/internal/legacy-token",
-                headers=_service_headers(),
-                json={"runtime_token": token},
-            )
+            resp = client.post(f'{_hub_base()}/api/v1/agents/hub/internal/legacy-token', headers=_service_headers(), json={'runtime_token': token})
         return resp.status_code == 200
     except httpx.HTTPError:
         return False
 
-
 def fetch_runtime_token(mount_id: str) -> str | None:
     try:
         with httpx.Client(timeout=10, trust_env=False) as client:
-            resp = client.get(
-                f"{_hub_base()}/api/v1/agents/hub/internal/runtime-token/{mount_id}",
-                headers=_service_headers(),
-            )
+            resp = client.get(f'{_hub_base()}/api/v1/agents/hub/internal/runtime-token/{mount_id}', headers=_service_headers())
         if resp.status_code == 200:
-            value = resp.json().get("runtime_token")
-            return value if isinstance(value, str) and value else None
+            value = resp.json().get('runtime_token'); return value if isinstance(value, str) and value else None
     except (httpx.HTTPError, ValueError):
         pass
     return None
-
 
 def resolve_runtime_token(mount_id: str, token_hash: str | None) -> str | None:
     """Resolve the mount's Agent Token; never use a token that belongs to a different mount."""
@@ -236,211 +125,134 @@ def resolve_runtime_token(mount_id: str, token_hash: str | None) -> str | None:
         token = fetch_runtime_token(mount_id)
         if token:
             return token
-    legacy = os.getenv("DRAWER_AGENT_TOKEN", "").strip()
-    if token_hash and legacy and hashlib.sha256(legacy.encode()).hexdigest() == token_hash:
+    legacy = os.getenv('DRAWER_AGENT_TOKEN', '').strip()
+    if token_hash and legacy and (hashlib.sha256(legacy.encode()).hexdigest() == token_hash):
         return legacy
     return None
-
 
 class Connector:
     """Per-mount Feishu bot state: one pending QR session and one linked bot at most."""
 
-    def __init__(self, mount_id: str, path: Path, key: str, token_hash: str | None = None):
-        self.mount_id = mount_id
-        self.path = path
-        self.cipher = Fernet(base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest()))
+    def __init__(self, mount_id: str, path: Path, key: str, token_hash: str | None=None):
+        self.mount_id = mount_id; self.path = path; self.cipher = Fernet(base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest()))
         self.saved = json.loads(self.cipher.decrypt(path.read_bytes())) if path.exists() else None
         if self.saved is not None:
-            saved_mount = str(self.saved.get("mount_id") or "")
-            saved_hash = str(self.saved.get("token_hash") or "")
+            saved_mount = str(self.saved.get('mount_id') or ''); saved_hash = str(self.saved.get('token_hash') or '')
             if saved_mount != mount_id:
-                raise TokenMismatch("Stored Feishu connection belongs to another mount")
-            if token_hash is not None and not secrets.compare_digest(saved_hash, token_hash):
-                raise TokenMismatch("Stored Feishu connection belongs to another mount token")
+                raise TokenMismatch('Stored Feishu connection belongs to another mount')
+            if token_hash is not None and (not secrets.compare_digest(saved_hash, token_hash)):
+                raise TokenMismatch('Stored Feishu connection belongs to another mount token')
             self.token_hash = saved_hash
         else:
-            self.token_hash = token_hash or ""
-        self.bot = self.pending = None
-        self.lock = asyncio.Lock()
+            self.token_hash = token_hash or ''
+        self.bot = self.pending = None; self.lock = asyncio.Lock()
 
     def matches(self, token_hash: str) -> bool:
         return bool(self.token_hash) and secrets.compare_digest(self.token_hash, token_hash)
 
     def expire(self, sid):
-        if self.pending and self.pending["id"] == sid and self.pending["expires"] <= monotonic():
+        if self.pending and self.pending['id'] == sid and (self.pending['expires'] <= monotonic()):
             self.pending = None
 
     async def start(self):
         if not self.saved:
             return
-        runtime_token = await asyncio.to_thread(
-            resolve_runtime_token, self.mount_id, self.saved.get("token_hash")
-        )
+        runtime_token = await asyncio.to_thread(resolve_runtime_token, self.mount_id, self.saved.get('token_hash'))
         if runtime_token is None:
-            logger.warning("no runtime token resolved for mount=%s; bot stays silent", self.mount_id)
+            logger.warning('no runtime token resolved for mount=%s; bot stays silent', self.mount_id)
         self.bot = GroupBot(self.saved, runtime_token=runtime_token)
         if not await self.bot.connect():
             await self.stop()
 
     async def stop(self):
         if self.bot:
-            self.bot.enabled = False
-            await self.bot.disconnect()
-            self.bot = None
+            self.bot.enabled = False; await self.bot.disconnect(); self.bot = None
 
     def status(self, **extra):
         if not self.saved:
-            return reply(state="idle")
-        ws = getattr(self.bot, "_ws_client", None)
-        return reply(
-            state="linked",
-            app_id=self.saved["app_id"],
-            bot_name=self.saved["bot_name"],
-            online=getattr(ws, "_conn", None) is not None,
-            **extra,
-        )
+            return reply(state='idle')
+        ws = getattr(self.bot, '_ws_client', None)
+        return reply(state='linked', app_id=self.saved['app_id'], bot_name=self.saved['bot_name'], online=getattr(ws, '_conn', None) is not None, **extra)
 
     async def manage(self, mount, command):
-        action = command["action"]
-        if self.saved and self.saved["mount_id"] != mount:
+        action = command['action']
+        if self.saved and self.saved['mount_id'] != mount:
             return reply(403)
-        if action == "status":
+        if action == 'status':
             return self.status()
-        if action == "unlink":
-            await self.stop()
-            self.path.unlink(missing_ok=True)
-            self.saved = self.pending = None
-            return self.status()
+        if action == 'unlink':
+            await self.stop(); self.path.unlink(missing_ok=True); self.saved = self.pending = None; return self.status()
         if self.saved:
-            if action != "chats":
+            if action != 'chats':
                 return reply(409)
             try:
                 chats = await asyncio.wait_for(list_chats(self.saved), timeout=25)
             except (TimeoutError, httpx.HTTPError, KeyError, ValueError, TypeError):
                 return reply(424)
             return self.status(chats=chats)
-
-        if action in ("scan", "verify"):
-            self.pending = None
-            sid = str(uuid4())
-            if action == "scan":
-                info, png = await asyncio.to_thread(begin_scan)
-                ttl = min(int(info["expire_in"]), 600)
-                interval = max(2, int(info["interval"]))
-                asyncio.get_running_loop().call_later(ttl + 1, self.expire, sid)
-                self.pending = {
-                    "id": sid,
-                    "mount": mount,
-                    "expires": monotonic() + ttl,
-                    "next_poll": monotonic() + interval,
-                    "interval": interval,
-                    "device_code": info["device_code"],
-                }
-                return reply(
-                    state="waiting", session_id=sid, qr_png=png, expires_in=ttl, interval=interval
-                )
-            return await self.verify(sid, mount, command["app_id"], command["app_secret"])
-
+        if action in ('scan', 'verify'):
+            self.pending = None; sid = str(uuid4())
+            if action == 'scan':
+                info, png = await asyncio.to_thread(begin_scan); ttl = min(int(info['expire_in']), 600)
+                interval = max(2, int(info['interval'])); asyncio.get_running_loop().call_later(ttl + 1, self.expire, sid)
+                self.pending = {'id': sid, 'mount': mount, 'expires': monotonic() + ttl, 'next_poll': monotonic() + interval, 'interval': interval, 'device_code': info['device_code']}
+                return reply(state='waiting', session_id=sid, qr_png=png, expires_in=ttl, interval=interval)
+            return await self.verify(sid, mount, command['app_id'], command['app_secret'])
         session = self.pending
-        if not session or session["id"] != command.get("session_id") or session["mount"] != mount:
+        if not session or session['id'] != command.get('session_id') or session['mount'] != mount:
             return reply(410)
-        if monotonic() >= session["expires"]:
-            self.pending = None
-            return reply(410)
-        if action == "cancel":
-            self.pending = None
-            return self.status()
-        if action == "confirm" and "credentials" in session:
-            credentials = session["credentials"]
-            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_bytes(self.cipher.encrypt(json.dumps(credentials).encode()))
-            tmp.replace(self.path)
-            self.saved, self.pending = credentials, None
-            await self.start()
-            return self.status()
-        if action != "poll" or "device_code" not in session:
+        if monotonic() >= session['expires']:
+            self.pending = None; return reply(410)
+        if action == 'cancel':
+            self.pending = None; return self.status()
+        if action == 'confirm' and 'credentials' in session:
+            credentials = session['credentials']; self.path.parent.mkdir(mode=448, parents=True, exist_ok=True)
+            tmp = self.path.with_suffix('.tmp'); tmp.write_bytes(self.cipher.encrypt(json.dumps(credentials).encode()))
+            tmp.replace(self.path); self.saved, self.pending = (credentials, None); await self.start(); return self.status()
+        if action != 'poll' or 'device_code' not in session:
             return reply(409)
-        if monotonic() >= session["next_poll"]:
-            result = await asyncio.to_thread(
-                hermes._post_registration,
-                hermes._accounts_base_url("feishu"),
-                {"action": "poll", "device_code": session["device_code"], "tp": "ob_app"},
-            )
-            if monotonic() >= session["expires"] or result.get("error") in (
-                "expired_token",
-                "access_denied",
-            ):
-                self.pending = None
-                return reply(410)
-            if result.get("client_id") and result.get("client_secret"):
-                self.pending = None
-                return await self.verify(
-                    session["id"], mount, result["client_id"], result["client_secret"]
-                )
-            if result.get("error") == "slow_down":
-                session["interval"] += 5
-            session["next_poll"] = monotonic() + session["interval"]
-        return reply(
-            state="waiting",
-            session_id=session["id"],
-            interval=session["interval"],
-            expires_in=max(0, int(session["expires"] - monotonic())),
-        )
+        if monotonic() >= session['next_poll']:
+            result = await asyncio.to_thread(hermes._post_registration, hermes._accounts_base_url('feishu'), {'action': 'poll', 'device_code': session['device_code'], 'tp': 'ob_app'})
+            if monotonic() >= session['expires'] or result.get('error') in ('expired_token', 'access_denied'):
+                self.pending = None; return reply(410)
+            if result.get('client_id') and result.get('client_secret'):
+                self.pending = None; return await self.verify(session['id'], mount, result['client_id'], result['client_secret'])
+            if result.get('error') == 'slow_down':
+                session['interval'] += 5
+            session['next_poll'] = monotonic() + session['interval']
+        return reply(state='waiting', session_id=session['id'], interval=session['interval'], expires_in=max(0, int(session['expires'] - monotonic())))
 
     async def verify(self, sid, mount, app_id, secret):
-        # Avoid cached SDK tenant tokens when testing a newly supplied App Secret.
-        info = await asyncio.to_thread(hermes._probe_bot_http, app_id, secret, "feishu")
-        if not info or not info.get("bot_open_id"):
+        info = await asyncio.to_thread(hermes._probe_bot_http, app_id, secret, 'feishu')
+        if not info or not info.get('bot_open_id'):
             return reply(422)
-        name = info.get("bot_name") or app_id
-        asyncio.get_running_loop().call_later(301, self.expire, sid)
-        self.pending = {
-            "id": sid,
-            "mount": mount,
-            "expires": monotonic() + 300,
-            "credentials": {
-                "app_id": app_id,
-                "app_secret": secret,
-                "mount_id": mount,
-                "bot_name": name,
-                "bot_open_id": info["bot_open_id"],
-                "token_hash": self.token_hash,
-            },
-        }
-        return reply(state="ready", session_id=sid, bot_name=name, app_id=app_id, expires_in=300)
-
+        name = info.get('bot_name') or app_id; asyncio.get_running_loop().call_later(301, self.expire, sid)
+        self.pending = {'id': sid, 'mount': mount, 'expires': monotonic() + 300, 'credentials': {'app_id': app_id, 'app_secret': secret, 'mount_id': mount, 'bot_name': name, 'bot_open_id': info['bot_open_id'], 'token_hash': self.token_hash}}
+        return reply(state='ready', session_id=sid, bot_name=name, app_id=app_id, expires_in=300)
 
 class FeishuBots:
     """Registry of per-mount connectors backed by ``HERMES_HOME/bots/<mount_id>.enc``."""
 
     def __init__(self, home: Path, key: str):
-        self.home = home
-        self.key = key
-        self.bots_dir = home / "bots"
-        self.connectors: dict[str, Connector] = {}
-        self._locks: dict[str, asyncio.Lock] = {}
-        self._load_existing()
+        self.home = home; self.key = key; self.bots_dir = home / 'bots'; self.connectors: dict[str, Connector] = {}
+        self._locks: dict[str, asyncio.Lock] = {}; self._load_existing()
 
     def _migrate_legacy_file(self):
-        legacy = self.home / "bot.enc"
+        legacy = self.home / 'bot.enc'
         if not legacy.exists():
             return
         try:
             cipher = Fernet(base64.urlsafe_b64encode(hashlib.sha256(self.key.encode()).digest()))
-            saved = json.loads(cipher.decrypt(legacy.read_bytes()))
-            mount = str(UUID(str(saved["mount_id"])))
-            self.bots_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-            target = self.bots_dir / f"{mount}.enc"
+            saved = json.loads(cipher.decrypt(legacy.read_bytes())); mount = str(UUID(str(saved['mount_id'])))
+            self.bots_dir.mkdir(mode=448, parents=True, exist_ok=True); target = self.bots_dir / f'{mount}.enc'
             if not target.exists():
                 legacy.replace(target)
-        except Exception:  # noqa: BLE001 - never log credential contents
-            logger.warning("legacy bot.enc migration skipped")
+        except Exception:
+            logger.warning('legacy bot.enc migration skipped')
 
     def _load_existing(self):
-        self.bots_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self._migrate_legacy_file()
-        for path in sorted(self.bots_dir.glob("*.enc")):
+        self.bots_dir.mkdir(mode=448, parents=True, exist_ok=True); self._migrate_legacy_file()
+        for path in sorted(self.bots_dir.glob('*.enc')):
             mount = path.stem
             try:
                 UUID(mount)
@@ -448,16 +260,14 @@ class FeishuBots:
                 continue
             try:
                 connector = Connector(mount, path, self.key)
-            except Exception:  # noqa: BLE001
-                logger.warning("skip unreadable Feishu credential file for mount=%s", mount)
-                continue
+            except Exception:
+                logger.warning('skip unreadable Feishu credential file for mount=%s', mount); continue
             self.connectors[mount] = connector
 
     def _lock_for(self, mount: str) -> asyncio.Lock:
         lock = self._locks.get(mount)
         if lock is None:
-            lock = asyncio.Lock()
-            self._locks[mount] = lock
+            lock = asyncio.Lock(); self._locks[mount] = lock
         return lock
 
     async def start(self):
@@ -476,9 +286,7 @@ class FeishuBots:
             connector = self.connectors.get(mount)
             if connector is None:
                 try:
-                    connector = Connector(
-                        mount, self.bots_dir / f"{mount}.enc", self.key, token_hash
-                    )
+                    connector = Connector(mount, self.bots_dir / f'{mount}.enc', self.key, token_hash)
                 except TokenMismatch:
                     return reply(403)
                 self.connectors[mount] = connector
@@ -486,13 +294,11 @@ class FeishuBots:
                 return reply(403)
             return await connector.manage(mount, command)
 
-
 def create_app(home=None):
-    key = os.getenv("HERMES_FEISHU_KEY", "")
+    key = os.getenv('HERMES_FEISHU_KEY', '')
     if len(key) < 32:
-        raise RuntimeError("Configure HERMES_FEISHU_KEY (at least 32 characters)")
-    root = Path(home) if home is not None else Path(os.environ["HERMES_HOME"])
-    bots = FeishuBots(root, key)
+        raise RuntimeError('Configure HERMES_FEISHU_KEY (at least 32 characters)')
+    root = Path(home) if home is not None else Path(os.environ['HERMES_HOME']); bots = FeishuBots(root, key)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -504,19 +310,16 @@ def create_app(home=None):
 
     async def manage(request):
         headers = request.headers
-        if not secrets.compare_digest(headers.get("authorization", ""), "Bearer " + key):
+        if not secrets.compare_digest(headers.get('authorization', ''), 'Bearer ' + key):
             return reply(401)
-        token_hash = headers.get("x-token-hash", "")
+        token_hash = headers.get('x-token-hash', '')
         if not TOKEN_HASH_RE.match(token_hash):
             return reply(403)
         try:
-            mount = str(UUID(headers["x-mount-id"]))
-            body = await request.json()
+            mount = str(UUID(headers['x-mount-id'])); body = await request.json()
             if not isinstance(body, dict):
                 return reply(403)
             return await bots.manage(mount, token_hash, body)
-        except Exception:  # noqa: BLE001
-            # Platform exceptions can contain credentials or device authorization data.
+        except Exception:
             return reply(502)
-
-    return Starlette(routes=[Route("/manage", manage, methods=["POST"])], lifespan=lifespan)
+    return Starlette(routes=[Route('/manage', manage, methods=['POST'])], lifespan=lifespan)

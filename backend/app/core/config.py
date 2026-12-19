@@ -1,57 +1,20 @@
-from functools import lru_cache
-from pydantic_settings import BaseSettings, SettingsConfigDict
-
+from functools import lru_cache; from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
-
-    app_name: str = "Enterprise Drawer & LLM Wiki Hub"
-    app_version: str = "0.2.0"
-    api_v1_prefix: str = "/api/v1"
-    debug: bool = False
-
-    # Database
-    database_url: str = "postgresql+asyncpg://drawer_hub:drawer_hub_secret@db:5432/drawer_hub"
-
-    # Redis
-    redis_url: str = "redis://redis:6379/0"
-
-    # MinIO Object Storage
-    minio_endpoint: str = "minio:9000"
-    minio_access_key: str = "minioadmin"
-    minio_secret_key: str = "minioadmin123"
-    minio_bucket: str = "drawer-assets"
-    minio_secure: bool = False
-
-    # Security & Crypto
-    jwt_secret_key: str = "dev-change-me-in-production-drawer-hub-secret-key"
-    jwt_algorithm: str = "HS256"
-    jwt_expire_minutes: int = 60 * 24 * 7  # 7 days
-    model_encryption_key: str | None = None
-    hermes_feishu_url: str = "http://hermes-feishu:8080"
-    hermes_feishu_key: str = ""
-    enable_channel_runtime: bool = False
-    feishu_oauth_app_id: str = ''
-    feishu_oauth_app_secret: str = ''
-    feishu_oauth_redirect_uri: str = ''
-    feishu_oauth_authorize_url: str = 'https://accounts.feishu.cn/open-apis/authen/v1/authorize'
-    feishu_oauth_api_base: str = 'https://open.feishu.cn/open-apis'
-    identity_oauth_ttl_seconds: int = 600
-
-    # Quota Defaults
-    default_user_quota_bytes: int = 10 * 1024 * 1024 * 1024  # 10 GB
-    org_public_quota_bytes: int = 100 * 1024 * 1024 * 1024  # 100 GB
-
-    # Bootstrap SuperAdmin
-    bootstrap_admin_username: str = "admin"
-    bootstrap_admin_password: str = "Admin@123456"
-    bootstrap_admin_display_name: str = "总监管"
-    bootstrap_admin_email: str = "admin@company.local"
-    bootstrap_seed_demo_users: bool = True
-
-    # CORS
-    cors_origins: list[str] = ["http://localhost:3100", "http://127.0.0.1:3100", "http://localhost:3000"]
-
+    model_config = SettingsConfigDict(env_file='.env', env_file_encoding='utf-8', extra='ignore')
+    app_name: str = 'Enterprise Drawer & LLM Wiki Hub'; app_version: str = '0.2.0'; api_v1_prefix: str = '/api/v1'; debug: bool = False
+    database_url: str = 'postgresql+asyncpg://drawer_hub:drawer_hub_secret@db:5432/drawer_hub'; redis_url: str = 'redis://redis:6379/0'
+    minio_endpoint: str = 'minio:9000'; minio_access_key: str = 'minioadmin'; minio_secret_key: str = 'minioadmin123'
+    minio_bucket: str = 'drawer-assets'; minio_secure: bool = False
+    jwt_secret_key: str = 'dev-change-me-in-production-drawer-hub-secret-key'; jwt_algorithm: str = 'HS256'
+    jwt_expire_minutes: int = 60 * 24 * 7; model_encryption_key: str | None = None; hermes_feishu_url: str = 'http://hermes-feishu:8080'
+    hermes_feishu_key: str = ''; enable_channel_runtime: bool = False; feishu_oauth_app_id: str = ''; feishu_oauth_app_secret: str = ''
+    feishu_oauth_redirect_uri: str = ''; feishu_oauth_authorize_url: str = 'https://accounts.feishu.cn/open-apis/authen/v1/authorize'
+    feishu_oauth_api_base: str = 'https://open.feishu.cn/open-apis'; identity_oauth_ttl_seconds: int = 600
+    default_user_quota_bytes: int = 10 * 1024 * 1024 * 1024; org_public_quota_bytes: int = 100 * 1024 * 1024 * 1024
+    bootstrap_admin_username: str = 'admin'; bootstrap_admin_password: str = 'Admin@123456'; bootstrap_admin_display_name: str = '总监管'
+    bootstrap_admin_email: str = 'admin@company.local'; bootstrap_seed_demo_users: bool = True
+    cors_origins: list[str] = ['http://localhost:3100', 'http://127.0.0.1:3100', 'http://localhost:3000']
 
 @lru_cache
 def get_settings() -> Settings:

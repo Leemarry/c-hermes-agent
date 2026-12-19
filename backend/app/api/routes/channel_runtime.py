@@ -1,224 +1,95 @@
-from datetime import datetime
-from typing import Annotated, Literal, get_args
-from uuid import UUID
-
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import Field, StringConstraints
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from datetime import datetime; from typing import Annotated, Literal, get_args; from uuid import UUID
+from fastapi import APIRouter, Depends, HTTPException, Query; from pydantic import Field, StringConstraints
+from sqlalchemy import func, select; from sqlalchemy.dialects.postgresql import insert; from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_principal, require_web_session
 from app.api.routes.stewards import _now, _require_super_admin
-from app.core.config import get_settings
-from app.db.session import get_db
+from app.core.config import get_settings; from app.db.session import get_db
 from app.models import ChannelBinding, ChannelDeliveryLog, ExternalIdentityLink
-from app.schemas.steward import Contract, Platform, StewardResolveContextIn
-from app.services.audit_service import record_audit
-from app.services.permission_service import AuthPrincipal
-from app.services.steward_service import denied, resolve_steward_context
-
-router = APIRouter(tags=["Channel runtime"])
-DB = Annotated[AsyncSession, Depends(get_db)]
-Web = Annotated[AuthPrincipal, Depends(require_web_session)]
-Kind = Literal["broadcast", "cron", "interaction", "ingest"]
-Status = Literal["claimed", "sent", "failed", "skipped"]
-
+from app.schemas.steward import Contract, Platform, StewardResolveContextIn; from app.services.audit_service import record_audit
+from app.services.permission_service import AuthPrincipal; from app.services.steward_service import denied, resolve_steward_context
+router = APIRouter(tags=['Channel runtime']); DB = Annotated[AsyncSession, Depends(get_db)]
+Web = Annotated[AuthPrincipal, Depends(require_web_session)]; Kind = Literal['broadcast', 'cron', 'interaction', 'ingest']
+Status = Literal['claimed', 'sent', 'failed', 'skipped']
 
 class Claim(Contract):
-    binding_id: UUID
-    kind: Kind
-    dedupe_key: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
-    ]
-    event_id: str | None = Field(None, min_length=1, max_length=128)
-    summary: str = Field("", max_length=500)
-
+    binding_id: UUID; kind: Kind; dedupe_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    event_id: str | None = Field(None, min_length=1, max_length=128); summary: str = Field('', max_length=500)
 
 class Report(Contract):
-    status: str
-    error: str | None = Field(None, max_length=500)
-
+    status: str; error: str | None = Field(None, max_length=500)
 
 class DeliveryOut(Claim):
-    id: UUID
-    mount_id: UUID
-    platform: Platform
-    external_chat_id: str
-    status: Status
-    error: str | None
-    created_at: datetime
+    id: UUID; mount_id: UUID; platform: Platform; external_chat_id: str; status: Status; error: str | None; created_at: datetime
     delivered_at: datetime | None
 
-
-def runtime_principal(principal: AuthPrincipal = Depends(get_current_principal)) -> AuthPrincipal:
-    if (
-        not get_settings().enable_channel_runtime
-        or not principal.mount_id
-        or not principal.agent_token
-    ):
+def runtime_principal(principal: AuthPrincipal=Depends(get_current_principal)) -> AuthPrincipal:
+    if not get_settings().enable_channel_runtime or not principal.mount_id or (not principal.agent_token):
         raise denied()
     return principal
-
-
 Runtime = Annotated[AuthPrincipal, Depends(runtime_principal)]
 
-
 async def authorize(db, principal, binding_id, kind):
-    binding = await db.scalar(
-        select(ChannelBinding)
-        .where(
-            ChannelBinding.tenant_id == principal.tenant_id,
-            ChannelBinding.id == binding_id,
-        )
-        .with_for_update(read=True)
-    )
+    binding = await db.scalar(select(ChannelBinding).where(ChannelBinding.tenant_id == principal.tenant_id, ChannelBinding.id == binding_id).with_for_update(read=True))
     if binding is None:
-        raise HTTPException(404, "通道不存在")
-    if binding.owner_mode != "self_runtime" or not binding.enabled:
+        raise HTTPException(404, '通道不存在')
+    if binding.owner_mode != 'self_runtime' or not binding.enabled:
         raise denied()
     primary = binding.primary_broadcaster_mount_id == principal.mount_id
     responder = str(principal.mount_id) in binding.responder_mount_ids_json
-    if not {
-        "broadcast": primary and binding.realtime_broadcast_enabled,
-        "cron": primary and binding.cron_digest_expr,
-        "interaction": responder or (primary and not binding.responder_mount_ids_json),
-        "ingest": responder and binding.allow_ingest_files,
-    }[kind]:
+    if not {'broadcast': primary and binding.realtime_broadcast_enabled, 'cron': primary and binding.cron_digest_expr, 'interaction': responder or (primary and (not binding.responder_mount_ids_json)), 'ingest': responder and binding.allow_ingest_files}[kind]:
         raise denied()
-    sender = "runtime"
+    sender = 'runtime'
     if binding.external_identity_link_id:
-        link = await db.scalar(
-            select(ExternalIdentityLink)
-            .where(
-                ExternalIdentityLink.tenant_id == principal.tenant_id,
-                ExternalIdentityLink.id == binding.external_identity_link_id,
-            )
-            .with_for_update(read=True)
-        )
+        link = await db.scalar(select(ExternalIdentityLink).where(ExternalIdentityLink.tenant_id == principal.tenant_id, ExternalIdentityLink.id == binding.external_identity_link_id).with_for_update(read=True))
         if not link or not link.verified_at:
             raise denied()
         sender = link.external_user_id
-    access = await resolve_steward_context(
-        db,
-        principal,
-        StewardResolveContextIn(
-            target_mount_id=principal.mount_id,
-            platform=binding.platform,
-            external_chat_id=binding.external_chat_id,
-            sender_external_id=sender,
-        ),
-        broadcast=kind == "broadcast",
-    )
-    tool = "file_upload_text_or_base64" if kind == "ingest" else "drawer_recent_digest"
+    access = await resolve_steward_context(db, principal, StewardResolveContextIn(target_mount_id=principal.mount_id, platform=binding.platform, external_chat_id=binding.external_chat_id, sender_external_id=sender), broadcast=kind == 'broadcast')
+    tool = 'file_upload_text_or_base64' if kind == 'ingest' else 'drawer_recent_digest'
     if tool not in access.context.allowed_tools:
         raise denied()
     grants = access.grants_for(tool)
     if not grants:
         raise denied()
-    return binding, grants[0]
-
+    return (binding, grants[0])
 
 async def audit_delivery(db, principal, log, grant_id, action):
-    await record_audit(
-        db,
-        action=action,
-        target_type="channel_delivery",
-        target_id=log.id,
-        actor_user_id=principal.user.id,
-        auth_mode=principal.auth_mode,
-        agent_token_id=principal.agent_token.id,
-        delegation_grant_id=grant_id,
-        ip_address=principal.ip_address,
-        detail_json={"binding_id": str(log.binding_id), "status": log.status},
-    )
+    await record_audit(db, action=action, target_type='channel_delivery', target_id=log.id, actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id, delegation_grant_id=grant_id, ip_address=principal.ip_address, detail_json={'binding_id': str(log.binding_id), 'status': log.status})
     await db.commit()
 
-
-@router.post("/channel-runtime/deliveries/claim")
+@router.post('/channel-runtime/deliveries/claim')
 async def claim_delivery(body: Claim, db: DB, principal: Runtime):
     binding, grant = await authorize(db, principal, body.binding_id, body.kind)
-    log = await db.scalar(
-        insert(ChannelDeliveryLog)
-        .values(
-            **body.model_dump(),
-            tenant_id=principal.tenant_id,
-            mount_id=principal.mount_id,
-            platform=binding.platform,
-            external_chat_id=binding.external_chat_id,
-        )
-        .on_conflict_do_nothing(constraint="uq_channel_delivery")
-        .returning(ChannelDeliveryLog)
-    )
+    log = await db.scalar(insert(ChannelDeliveryLog).values(**body.model_dump(), tenant_id=principal.tenant_id, mount_id=principal.mount_id, platform=binding.platform, external_chat_id=binding.external_chat_id).on_conflict_do_nothing(constraint='uq_channel_delivery').returning(ChannelDeliveryLog))
     claimed = log is not None
     if claimed:
-        await audit_delivery(db, principal, log, grant, "channel.delivery_claim")
+        await audit_delivery(db, principal, log, grant, 'channel.delivery_claim')
     else:
-        log = await db.scalar(
-            select(ChannelDeliveryLog).where(
-                ChannelDeliveryLog.tenant_id == principal.tenant_id,
-                ChannelDeliveryLog.binding_id == binding.id,
-                ChannelDeliveryLog.dedupe_key == body.dedupe_key,
-            )
-        )
+        log = await db.scalar(select(ChannelDeliveryLog).where(ChannelDeliveryLog.tenant_id == principal.tenant_id, ChannelDeliveryLog.binding_id == binding.id, ChannelDeliveryLog.dedupe_key == body.dedupe_key))
     return dict(claimed=claimed, delivery_id=log.id, status=log.status)
 
-
-@router.post("/channel-runtime/deliveries/{delivery_id}/report")
+@router.post('/channel-runtime/deliveries/{delivery_id}/report')
 async def report_delivery(delivery_id: UUID, body: Report, db: DB, principal: Runtime):
-    if body.status not in ("sent", "failed", "skipped"):
-        raise HTTPException(400, "无效的投递终态")
-    log = await db.scalar(
-        select(ChannelDeliveryLog)
-        .where(
-            ChannelDeliveryLog.tenant_id == principal.tenant_id,
-            ChannelDeliveryLog.id == delivery_id,
-            ChannelDeliveryLog.mount_id == principal.mount_id,
-        )
-        .with_for_update()
-    )
+    if body.status not in ('sent', 'failed', 'skipped'):
+        raise HTTPException(400, '无效的投递终态')
+    log = await db.scalar(select(ChannelDeliveryLog).where(ChannelDeliveryLog.tenant_id == principal.tenant_id, ChannelDeliveryLog.id == delivery_id, ChannelDeliveryLog.mount_id == principal.mount_id).with_for_update())
     if log is None:
-        raise HTTPException(404, "投递记录不存在")
+        raise HTTPException(404, '投递记录不存在')
     _, grant = await authorize(db, principal, log.binding_id, log.kind)
-    if log.status == "claimed":
-        log.status = body.status
-        log.error = body.error if body.status == "failed" else None
-        log.delivered_at = _now()
-        await audit_delivery(db, principal, log, grant, "channel.delivery_report")
+    if log.status == 'claimed':
+        log.status = body.status; log.error = body.error if body.status == 'failed' else None; log.delivered_at = _now()
+        await audit_delivery(db, principal, log, grant, 'channel.delivery_report')
     return dict(delivery_id=log.id, status=log.status, delivered_at=log.delivered_at)
 
-
-@router.get("/stewards/deliveries", response_model=list[DeliveryOut])
-async def deliveries(
-    db: DB, principal: Web, binding_id: UUID | None = None, limit: int = Query(50, ge=1, le=200)
-):
-    _require_super_admin(principal)
-    stmt = select(ChannelDeliveryLog).where(ChannelDeliveryLog.tenant_id == principal.tenant_id)
+@router.get('/stewards/deliveries', response_model=list[DeliveryOut])
+async def deliveries(db: DB, principal: Web, binding_id: UUID | None=None, limit: int=Query(50, ge=1, le=200)):
+    _require_super_admin(principal); stmt = select(ChannelDeliveryLog).where(ChannelDeliveryLog.tenant_id == principal.tenant_id)
     if binding_id:
         stmt = stmt.where(ChannelDeliveryLog.binding_id == binding_id)
-    return (
-        await db.scalars(
-            stmt.order_by(ChannelDeliveryLog.created_at.desc(), ChannelDeliveryLog.id.desc()).limit(
-                limit
-            )
-        )
-    ).all()
+    return (await db.scalars(stmt.order_by(ChannelDeliveryLog.created_at.desc(), ChannelDeliveryLog.id.desc()).limit(limit))).all()
 
-
-@router.get("/stewards/channel-runtime")
+@router.get('/stewards/channel-runtime')
 async def runtime_status(db: DB, principal: Web):
     _require_super_admin(principal)
-    count = await db.scalar(
-        select(func.count())
-        .select_from(ChannelBinding)
-        .where(
-            ChannelBinding.tenant_id == principal.tenant_id,
-            ChannelBinding.enabled.is_(True),
-            ChannelBinding.owner_mode == "self_runtime",
-        )
-    )
-    return dict(
-        enabled=get_settings().enable_channel_runtime,
-        platforms=get_args(Platform),
-        active_bindings=count,
-    )
+    count = await db.scalar(select(func.count()).select_from(ChannelBinding).where(ChannelBinding.tenant_id == principal.tenant_id, ChannelBinding.enabled.is_(True), ChannelBinding.owner_mode == 'self_runtime'))
+    return dict(enabled=get_settings().enable_channel_runtime, platforms=get_args(Platform), active_bindings=count)

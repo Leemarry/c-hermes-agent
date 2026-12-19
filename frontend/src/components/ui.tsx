@@ -164,6 +164,49 @@ return (
 </button>
 );
 }
+export function Tabs<K extends string>({ items, value, onChange, label, className }: { items: ReadonlyArray<{ key: K; label: string }>; value: K; onChange: (key: K) => void; label: string; className?: string }) {
+return (
+<div role="tablist" aria-label={label} className={cn("ui-tabs", className)}>
+{items.map((item) => {
+const active = value === item.key;
+return (
+<button key={item.key} type="button" role="tab" aria-selected={active} onClick={() => onChange(item.key)} className={cn("ui-tab", active && "ui-tab-active")}>
+{item.label}
+</button>
+);
+})}
+</div>
+);
+}
+export function PageHeader({ icon: Icon, title, description, children }: { icon?: IconType; title: string; description?: string; children?: React.ReactNode }) {
+return (
+<div className="ui-page-head">
+<div className="flex min-w-0 items-center gap-3">
+{Icon && <span className="ui-page-icon"><Icon className="hx wx" /></span>}
+<div className="min-w-0">
+<h2 className="truncate text-lg font-bold tracking-tight text-slate-900">{title}</h2>
+{description && <p className="mt-0.5 text-xs leading-5 text-slate-500 sm:text-sm">{description}</p>}
+</div>
+</div>
+{children}
+</div>
+);
+}
+const STAT_TONE: Record<string, string> = {
+blue: "text-blue-600",
+indigo: "text-indigo-600",
+amber: "text-amber-600",
+green: "text-emerald-600",
+};
+export function StatTile({ label, value, hint, tone = "blue" }: { label: string; value: React.ReactNode; hint?: string; tone?: "blue" | "indigo" | "amber" | "green" }) {
+return (
+<div className={cn("ui-stat", STAT_TONE[tone] ?? STAT_TONE.blue)}>
+<p className="text-[11px] font-semibold uppercase tracking-[0.12em] opacity-80">{label}</p>
+<p className="mt-1.5 truncate text-2xl font-bold tracking-tight text-slate-900">{value}</p>
+{hint && <p className="mt-1 truncate text-xs text-slate-500">{hint}</p>}
+</div>
+);
+}
 /* Modal */
 export function Modal({ onClose, children, className, label, closeOnBackdrop = true }: { onClose: () => void; children: React.ReactNode; className?: string; label?: string; closeOnBackdrop?: boolean }) {
 const onCloseRef = useRef(onClose);
