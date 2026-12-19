@@ -288,3 +288,22 @@ export interface FeishuOAuthComplete {
   code: string;
   state: string;
 }
+
+export interface SystemCapabilities {
+  feishu_oauth_enabled: boolean;
+  feishu_bot_qr_enabled: boolean;
+  channel_runtime_enabled: boolean;
+  has_default_text_model: boolean;
+  has_default_vision_model: boolean;
+  has_default_embedding_model: boolean;
+  demo_accounts_enabled: boolean;
+  tenant_name: string;
+}
+
+export interface ModelPreset {
+  id: string;
+  name: string;
+  base_url: string;
+  api_protocol: "openai_chat" | "openai_responses";
+  model_id: string;
+}

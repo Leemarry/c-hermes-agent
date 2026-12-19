@@ -738,6 +738,7 @@ test("身份绑定流程：加载、发起连接、回调完成、解除与失�
 
 test("身份绑定卡片与回调页：脱敏展示、未登录/错误态与源码红线", () => {
   const panelProps = {
+    oauthEnabled: true,
     links: [],
     loading: false,
     error: null,
@@ -811,4 +812,37 @@ test("身份绑定卡片与回调页：脱敏展示、未登录/错误态与源�
   const agentsSource = fs.readFileSync(path.join(srcRoot, "components", "AgentsConsole.tsx"), "utf8");
   assert.match(agentsSource, /IdentityLinkCard/);
   assert.match(agentsSource, /<IdentityLinkCard token=\{token\} \/>/);
+});
+
+test("未开通飞书私聊时保留解绑和刷新，隐藏授权入口与技术提示", async () => {
+  const offline = render(IdentityLinkPanel, {
+    links: [identityLinkFixture()], loading: false, error: null, busy: null, oauthEnabled: false,
+  });
+  assert.match(offline, /待管理员开通/);
+  assert.match(offline, /解除绑定/);
+  assert.match(offline, /刷新/);
+  assert.doesNotMatch(offline, /一键连接我的飞书|回调地址|role="alert"/);
+  const result = await identityLogic.startFeishuConnect({
+    async startFeishuIdentityLink() { throw new apiModule.ApiError(503, "unavailable"); }
+  }, "test");
+  assert.equal(result.unavailable, true);
+  assert.equal(result.error, null);
+  assert.equal(result.authorizeUrl, null);
+});
+
+test("能力与预设通过同源接口读取，凭据只在请求头", async () => {
+  const previous = globalThis.fetch;
+  const paths = [];
+  try {
+    globalThis.fetch = async (path, init) => {
+      paths.push(path);
+      assert.equal(init.headers.get("Authorization"), "Bearer test");
+      return Response.json(paths.length === 1 ? { feishu_oauth_enabled: false } : []);
+    };
+    assert.equal((await apiModule.api.systemCapabilities("test")).feishu_oauth_enabled, false);
+    assert.deepEqual(await apiModule.api.modelPresets("test"), []);
+    assert.deepEqual(paths, ["/api/v1/system/capabilities", "/api/v1/admin/models/presets"]);
+  } finally {
+    globalThis.fetch = previous;
+  }
 });

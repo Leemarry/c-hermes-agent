@@ -401,6 +401,7 @@ className="ui-press absolute right-2.5 top-1/2 -translate-y-1/2 r2 p-1.5 c4 hb1 
 <Button type="submit" size="lg" loading={loggingIn === "form"} className="wf r3 y3 f6">
 {loggingIn === "form" ? "登录中…" : "登录工作台"}
 </Button>
+<p className="tx c5">账号由企业管理员发放，如需开通或重置密码请联系管理员。</p>
 {SHOW_DEMO_ACCOUNTS && (
 <div className="border-t b1 pt-4">
 <div className="mb-2 tx f6 c5">本地体验账号（一键切换 3 种角色）：</div>
