@@ -234,11 +234,13 @@ export function ChatPanel({ token, agents: agentsProp, loading: loadingProp = fa
         </div>
 
         {agents.length === 0 ? (
-          <EmptyState
-            title="还没有可用助手"
-            description="先在「我的助手」通过 3 步向导创建一个助手并确认授权，即可在这里直接对话。"
-            action={onGoAssistants ? <Button size="sm" onClick={onGoAssistants}>去创建助手</Button> : undefined}
-          />
+          <EmptyState icon={Bot}>
+            <p className="font-semibold text-slate-700">还没有可用助手</p>
+            <p className="text-sm text-slate-500">先在「我的助手」通过 3 步向导创建一个助手并确认授权，即可在这里直接对话。</p>
+            {onGoAssistants && (
+              <Button className="mt-2" size="sm" onClick={onGoAssistants}>去创建助手</Button>
+            )}
+          </EmptyState>
         ) : (
           <div className="space-y-1.5">
             {agents.map((agent) => {
