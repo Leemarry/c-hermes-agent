@@ -512,3 +512,37 @@
 6. 每完成一个模块就跑对应单测与类型检查，修完报错再继续；全部完成后推送 origin/v2-release 并部署到 82.157.113.188，执行 Alembic 升级到 0011 并冒烟校验健康状态；
 7. 严禁输出任何 .env 密码/密钥/Token，严禁动 TDengine 或在生产库跑 pytest；完成后给我一份简洁的早间验收清单（提交 SHA、新增入口、已验证单测、明天待测项及任何未完成风险）。
 ```
+
+---
+
+## 10. 早间验收清单（2026-12-20 自动生成）
+
+### 提交与部署
+- 功能提交：`e790301` `feat(enterprise): RBAC center, skill library, insight patrol, cross-dept relay and white-box workstation`（已推送 `origin/v2-release`；本文档清单补充另起一个纯文档提交）。
+- 测试服：`82.157.113.188:/home/ubuntu/projects/c-p` 已快进到 `e790301`；`api / worker / web / hermes-feishu` 已重建启动。
+- 数据库迁移：仅新增 `backend/alembic/versions/0011_enterprise_features.py`；api 容器内 `alembic upgrade head` 成功，`alembic current` = `0011_enterprise_features (head)`。
+- 冒烟结果：`GET /` = 200；`GET /api/v1/healthz` = `{"status":"ok","version":"0.2.0"}`；`/api/v1/insights/rules`、`/api/v1/insights/runs`、`/api/v1/relays/inbox`、`/api/v1/relays/sent`、`/api/v1/skill-library/packages`、`/api/v1/agents-hub/{id}/workstation` 未登录均 401；api / worker / hermes-feishu 启动日志无 error/traceback；hermes-feishu 容器内 `test_feishu_service.py` 16/16 OK。
+
+### 新增页面入口
+1. **管理后台**：拆出独立「提示词模板」子标签；新增「角色与菜单权限」RBAC 配置卡（仅 `admin.rbac.manage` 可操作）；`tenant_admin` 不再被错误 403，`auditor` 可见审计与血缘菜单。
+2. **待办**：新增「技能库待审核投稿」（`skill.library.review` 可见，通过/驳回）、「跨部门接力收件箱」（采纳/提修改意见/转发到目标抽屉）、「我发出的接力」（撤回）。
+3. **我的助手**：新增「技能与模板库」与「白盒工位」两个标签；选中助手区域提供「查看工位」「蒸馏为模板」快捷入口。
+4. **白盒工位**：身份与范围 / 技能栏 / 日程与巡检（内嵌 4 步洞察规则向导、今日预算条、立即试跑、运行记录）/ 记忆本（仅主人可见可增删，非主人受限态）/ 值班日志。
+5. **抽屉工作台**：文件行新增「接力推荐」按钮（个人抽屉高风险确认）；血缘溯源弹窗新增「向下流转与接力状态」与「接力推荐记录」。
+
+### 已执行自动检查（本地隔离环境）
+- `frontend`: `npx tsc --noEmit` 通过（exit 0）；`node --test src/components/__tests__/*.test.mjs` **66 passed / 0 failed**（含新增 `RbacMenu.test.mjs`、`EnterpriseFrontend.test.mjs`；同步修正了随模块 A/历史交互演进过期的 3 处源码断言）。
+- `backend`: 全部新增/修改文件 `py_compile` 通过；`SKIP_STARTUP_BOOTSTRAP=1 python -c "import app.main"` 成功（29 条路由）；不依赖 PostgreSQL 的纯单测 **7 passed**（技能库脱敏/阻断/巡检 Cron 降级、洞察 JSON/提示隔离/上海日界、接力指令解析/风险分级）。
+- `plugins/hermes-drawer-hub`: 容器内 `python -m unittest test_feishu_service -v` **16/16 OK**（含新增 `test_build_relay_card_and_push`：短码校验、转义防注入、三按钮 payload、`/internal/push` 带 `relay_card` 走交互卡片）。
+
+### 明天待用户/隔离库实测
+1. **docs/15 测试 ②–⑥（原样顺延）**：节流合并、静默/静音、群主动播报隐私锁、踢人 ACL 二次校验、跨部门友好风险提示。
+2. **需要真实 PostgreSQL 的集成单测**（今晚未在本地/生产库执行，须在隔离测试库运行）：`test_admin_rbac.py`、`test_skill_library.py`、`test_insight_service.py`（3 项集成）、`test_relay_flow.py`（2 项集成）、`test_workstation.py`。
+3. **新功能手工验收**：RBAC 三角色菜单与 403 修复；技能库蒸馏脱敏/阻断/审核/克隆零继承；洞察规则事件+定时实测、每日预算熔断、隐私抽屉跳过；跨部门接力全链路（发起→飞书卡片/私聊回复采纳/意见/预览→网页转发→撤回限时分享失效→源改版/撤回下游脱敏通知→向下血缘）；助手工位记忆本仅主人可见及响应无密钥；飞书卡片按钮真实回调需在飞书开放平台后台确认回调地址与权限。
+
+### 已知未完成 / 风险
+- 本地无 Docker/PostgreSQL，所有数据库集成单测仅完成编写与静态编译，未在今晚实际跑通；部署后只做了健康与未登录 401 冒烟，未在生产库跑 pytest（遵守红线）。
+- 外部 Hermes 技能与记忆目录接入仍按计划留待 P1 `HarnessAdapter`，工位已诚实标注「待 P1 适配器接入」。
+- 单文件分享撤回已提供后端 `DELETE /assets/{id}/shares/{share_id}` 与前端 API 方法；现有工作台无独立「分享列表」UI，暂未新增可视化的撤销按钮，明天可按需补入口。
+- 飞书群聊/私聊中接力卡片按钮的真实外网回调（`relay_adopt/relay_feedback/relay_preview`）仅完成离线单测，需明天在真实飞书后台点按验证。
+
