@@ -5,6 +5,6 @@ RUN --mount=type=secret,id=build_ca \
     && python -m pip install --no-cache-dir 'hermes-agent[feishu]==0.19.0' 'lark-oapi==1.6.8' 'qrcode==7.4.2' starlette uvicorn cryptography httpx \
     && useradd --create-home --home-dir /data --uid 10001 bot
 WORKDIR /opt/feishu
-COPY event_bridge.py feishu_service.py ./
+COPY --chmod=644 event_bridge.py feishu_service.py ./
 USER bot
 CMD ["python", "-m", "uvicorn", "feishu_service:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]

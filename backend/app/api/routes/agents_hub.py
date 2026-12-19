@@ -1467,7 +1467,8 @@ async def bind_channel(
                     detail=messages.get(result.status_code, "飞书服务暂不可用，请稍后重试"),
                 )
             output = FeishuResult.model_validate(result.json())
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("hermes-feishu call failed action=%s err=%s", command.action, type(exc).__name__)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="无法连接飞书接入服务，请检查 hermes-feishu 配置",

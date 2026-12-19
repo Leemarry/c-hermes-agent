@@ -26,10 +26,13 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
   const generation = useRef(0);
   const autoHandled = useRef(false);
 
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
   const notifyChanged = useCallback(() => {
-    if (!onChanged) return;
-    void Promise.resolve(onChanged()).catch(() => {});
-  }, [onChanged]);
+    const fn = onChangedRef.current;
+    if (!fn) return;
+    void Promise.resolve(fn()).catch(() => {});
+  }, []);
 
   const run = useCallback(
     async (command: FeishuCommand) => {
@@ -61,7 +64,11 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
           setResult(null);
           return;
         }
-        if (command.action === "poll" || command.action === "confirm" || command.action === "cancel") {
+        if (
+          command.action === "confirm" ||
+          command.action === "cancel" ||
+          (command.action === "poll" && /失效|过期|已变化/.test(apiError.message || ""))
+        ) {
           setResult(null);
         }
         setError(apiError.message || "操作失败，请重试");

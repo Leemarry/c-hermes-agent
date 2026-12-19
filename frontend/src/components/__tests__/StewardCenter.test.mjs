@@ -254,7 +254,7 @@ test("空列表：默认安全值与空态展示", async () => {
 
   const rolesHtml = render(StewardCenterView, viewProps({ tab: "roles_mounts" }));
   assert.match(rolesHtml, /暂无组织角色/);
-  assert.match(rolesHtml, /暂无管家挂载/);
+  assert.match(rolesHtml, /暂无助手挂载/);
   assert.match(rolesHtml, /DRAWER_AGENT_TOKEN/);
   const bindingsHtml = render(StewardCenterView, viewProps({ tab: "bindings" }));
   assert.match(bindingsHtml, /暂无群绑定/);

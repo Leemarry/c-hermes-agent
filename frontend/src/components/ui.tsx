@@ -1,5 +1,6 @@
 "use client";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertCircle, CheckCircle2, Info, Loader2, X } from "lucide-react";
 export function cn(...parts: Array<string | false | null | undefined>): string {
 return parts.filter(Boolean).join(" ");
@@ -167,19 +168,23 @@ return (
 export function Modal({ onClose, children, className, label, closeOnBackdrop = true }: { onClose: () => void; children: React.ReactNode; className?: string; label?: string; closeOnBackdrop?: boolean }) {
 const onCloseRef = useRef(onClose);
 onCloseRef.current = onClose;
+const [mounted, setMounted] = useState(false);
 useEffect(() => {
+setMounted(true);
 const handleKey = (e: KeyboardEvent) => { if (e.key === "Escape") onCloseRef.current(); };
 window.addEventListener("keydown", handleKey);
 const prev = document.body.style.overflow;
 document.body.style.overflow = "hidden";
 return () => { window.removeEventListener("keydown", handleKey); document.body.style.overflow = prev; };
 }, []);
-return (
+const content = (
 <div className="ui-backdrop fixed inset-0 z-50 f ic jc p-4" role="dialog" aria-modal="true" aria-label={label}
 onMouseDown={(e) => { if (closeOnBackdrop && e.target === e.currentTarget) onCloseRef.current(); }}>
 <div className={cn("ui-modal-panel wf", className)}>{children}</div>
 </div>
 );
+if (typeof document === "undefined") return content;
+return mounted ? createPortal(content, document.body) : null;
 }
 export function CloseButton({ onClick, disabled, label = "关闭", className }: { onClick: () => void; disabled?: boolean; label?: string; className?: string }) {
 return (
