@@ -196,6 +196,29 @@ async def _auto_classify_and_tag_asset(db: AsyncSession, *, drawer: Drawer, uplo
     meta['classification'] = {'mode': cls_mode, 'collection_id': str(chosen_col.id) if chosen_col else None, 'collection_name': chosen_col.name if chosen_col else None, 'reason': cls_reason}
     return chosen_col
 
+async def build_extracted_text_for_asset(asset: AssetNode, version: AssetVersion) -> str:
+    """Build searchable text for a published asset using cached vision/OCR metadata or file text."""
+    meta = asset.extracted_metadata_json or {}
+    parts: list[str] = []
+    if asset.mime_type.startswith('image/') and meta.get('vision_description'):
+        parts.append(f"【图片画面理解】{meta['vision_description']}")
+        if meta.get('ocr_text'):
+            parts.append(f"【图片 OCR 文字】{meta['ocr_text']}")
+        if asset.tags_json:
+            parts.append(f"【视觉标签】{', '.join(asset.tags_json)}")
+        parts.append(f'文件名: {asset.title}')
+        return '\n'.join(parts)
+    try:
+        raw_bytes = await read_object_bytes(version.minio_object_key)
+        extracted = extract_text_from_blob(raw_bytes, asset.title, asset.mime_type)
+        if extracted:
+            return extracted
+    except Exception:
+        pass
+    if meta.get('text_summary'):
+        return str(meta['text_summary'])
+    return f"文件名称: {asset.title} | 类型: {asset.mime_type} | 标签: {', '.join(asset.tags_json or [])}"
+
 async def process_asset_ingest(db: AsyncSession, *, asset_id: uuid.UUID, version_id: uuid.UUID, compile_wiki: bool | None=None) -> dict:
     """Git-watcher ingest pipeline: vision compression + VLM OCR, AI auto-classify/tag, chunks, optional LLM Wiki."""
     asset = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id))).scalar_one_or_none()
@@ -238,38 +261,68 @@ async def process_asset_ingest(db: AsyncSession, *, asset_id: uuid.UUID, version
                 extracted_text = f"图片素材: {asset.title} 尺寸: {meta.get('dimensions', 'unknown')}"
     if not extracted_text:
         extracted_text = f"文件名称: {asset.title} | 类型: {asset.mime_type} | 标签: {', '.join(asset.tags_json or [])}"
+    if not asset.mime_type.startswith('image/') and extracted_text and not meta.get('text_summary'):
+        meta['text_summary'] = extracted_text.strip()[:300]
     collection = await _auto_classify_and_tag_asset(db, drawer=drawer, uploader=uploader, asset=asset, extracted_text=extracted_text, meta=meta)
     asset.extracted_metadata_json = meta
     await db.execute(delete(DocumentChunk).where(DocumentChunk.tenant_id == asset.tenant_id, DocumentChunk.asset_id == asset.id))
-    chunks = chunk_text(extracted_text); embeddings = await call_embedding(db, ai_privacy_mode=drawer.ai_privacy_mode, texts=chunks)
-    for idx, c_text in enumerate(chunks):
-        emb = embeddings[idx] if embeddings and idx < len(embeddings) else None
-        db.add(DocumentChunk(drawer_id=drawer.id, collection_id=asset.collection_id, asset_id=asset.id, asset_version_id=version.id, chunk_index=idx, content_text=c_text, embedding=emb, metadata_json={'title': asset.title, 'mime_type': asset.mime_type, 'tags': asset.tags_json or []}))
+    chunks: list[str] = []
+    if asset.publish_status == 'published':
+        chunks = chunk_text(extracted_text); embeddings = await call_embedding(db, ai_privacy_mode=drawer.ai_privacy_mode, texts=chunks)
+        for idx, c_text in enumerate(chunks):
+            emb = embeddings[idx] if embeddings and idx < len(embeddings) else None
+            db.add(DocumentChunk(drawer_id=drawer.id, collection_id=asset.collection_id, asset_id=asset.id, asset_version_id=version.id, chunk_index=idx, content_text=c_text, embedding=emb, metadata_json={'title': asset.title, 'mime_type': asset.mime_type, 'tags': asset.tags_json or []}))
     dup_peers = (await db.execute(select(AssetNode).where(AssetNode.drawer_id == drawer.id, AssetNode.id != asset.id, AssetNode.is_deleted.is_(False), AssetNode.title == asset.title))).scalars().all()
-    should_compile_wiki = drawer.auto_compile_wiki if compile_wiki is None else compile_wiki; wiki_page = None; wiki_rev = None
+    should_compile_wiki = (drawer.auto_compile_wiki if compile_wiki is None else compile_wiki) and asset.publish_status == 'published'
+    wiki_page = None; wiki_rev = None
     if should_compile_wiki:
-        wiki_page, wiki_rev = await compile_wiki_for_asset(db, drawer=drawer, collection=collection, asset=asset, version=version, extracted_text=extracted_text)
+        from app.models.wiki_and_ai import WikiRevision
+        already_cited = (await db.execute(select(WikiCitation.id).join(WikiRevision, WikiRevision.id == WikiCitation.wiki_revision_id).where(WikiCitation.asset_id == asset.id, WikiCitation.asset_version_id == version.id, WikiRevision.status.in_(['committed', 'candidate_pending'])).limit(1))).scalar_one_or_none()
+        if already_cited is None:
+            wiki_page, wiki_rev = await compile_wiki_for_asset(db, drawer=drawer, collection=collection, asset=asset, version=version, extracted_text=extracted_text)
     approvers = await resolve_drawer_approver_ids(db, drawer.id, drawer.owner_user_id, drawer.drawer_type)
-    if dup_peers:
+    if dup_peers and asset.publish_status == 'published':
         await publish_event(db, event_type='alert.conflict_detected', summary=f'抽屉【{drawer.name}】检测到同名/冲突资料《{asset.title}》，请确认是否合并版本。', recipient_user_ids=approvers + [asset.created_by], drawer_id=drawer.id, context={'asset_id': str(asset.id), 'duplicate_asset_id': str(dup_peers[0].id)}, urgency='high')
     col_label = collection.name if collection else '未分类'
-    if asset.publish_status != 'published':
-        await publish_event(db, event_type='governance.candidate_pending', summary=f'公共抽屉【{drawer.name} / {col_label}】收到待审核内容《{asset.title}》v{version.version_num}，请审核发布。', recipient_user_ids=approvers, drawer_id=drawer.id, context={'asset_id': str(asset.id), 'wiki_revision_id': str(wiki_rev.id) if wiki_rev else None}, suggested_actions=[{'action': 'approve', 'mcp_tool': 'governance_decide_content', 'required_scope': 'governance:approve_content'}, {'action': 'reject', 'mcp_tool': 'governance_decide_content', 'required_scope': 'governance:approve_content'}], urgency='high')
-    elif drawer.drawer_type != 'personal':
-        raw_notify = str((asset.extracted_metadata_json or {}).get('notify_mode') or 'members')
-        notify_mode = raw_notify if raw_notify in ('silent', 'members', 'groups', 'members_and_groups') else 'members'
-        if notify_mode != 'silent':
-            include_org = drawer.drawer_type == 'company_public' and drawer.visibility_mode == 'org_open' and notify_mode == 'members_and_groups'
-            related_users = await resolve_related_recipients(db, drawer=drawer, actor_user_id=version.editor_user_id, asset=asset, extra_user_ids=approvers, exclude_actor=True, include_org_open_all=include_org)
-            if related_users or notify_mode in ('groups', 'members_and_groups'):
-                wiki_note = f'，Wiki《{wiki_page.title}》已同步' if wiki_page else '，已完成自动归类与索引'
-                await publish_event(db, event_type='drawer.file_published', summary=f'抽屉【{drawer.name} / {col_label}】更新了《{asset.title}》v{version.version_num}{wiki_note}。', recipient_user_ids=related_users, drawer_id=drawer.id, context={'asset_id': str(asset.id), 'wiki_page_id': str(wiki_page.id) if wiki_page else None}, notify_mode=notify_mode)
+    if asset.publish_status in ('pending_stage1', 'pending_stage2'):
+        if meta.get('pending_notified_version') != version.version_num:
+            short_code = asset.id.hex[:6].lower()
+            ai_sum = str(meta.get('vision_description') or meta.get('text_summary') or '').strip()[:140]
+            sum_line = f'\n内容摘要：{ai_sum}' if ai_sum else ''
+            uploader_name = uploader.display_name if uploader else '员工'
+            stage_label = '待初审' if asset.publish_status == 'pending_stage1' else '待终审'
+            await publish_event(
+                db,
+                event_type='governance.candidate_pending',
+                summary=f'【{stage_label} #{short_code}】{drawer.name} / {col_label}\n投稿人：{uploader_name}｜文件：《{asset.title}》v{version.version_num}{sum_line}\n回复：1 {short_code} 通过｜2 {short_code} 理由 驳回｜3 {short_code} 详情缩略图｜4 {short_code} 全文摘要',
+                recipient_user_ids=approvers,
+                drawer_id=drawer.id,
+                context={'asset_id': str(asset.id), 'short_code': short_code, 'wiki_revision_id': str(wiki_rev.id) if wiki_rev else None},
+                suggested_actions=[{'action': 'approve', 'mcp_tool': 'governance_decide_content', 'required_scope': 'governance:approve_content'}, {'action': 'reject', 'mcp_tool': 'governance_decide_content', 'required_scope': 'governance:approve_content'}],
+                urgency='high',
+            )
+            meta = dict(asset.extracted_metadata_json or {})
+            meta['pending_notified_version'] = version.version_num
+            asset.extracted_metadata_json = meta
+    elif asset.publish_status == 'published' and drawer.drawer_type != 'personal':
+        if meta.get('published_notified_version') != version.version_num:
+            raw_notify = str(meta.get('notify_mode') or 'members')
+            notify_mode = raw_notify if raw_notify in ('silent', 'members', 'groups', 'members_and_groups') else 'members'
+            if notify_mode != 'silent':
+                include_org = drawer.drawer_type == 'company_public' and drawer.visibility_mode == 'org_open' and notify_mode == 'members_and_groups'
+                related_users = await resolve_related_recipients(db, drawer=drawer, actor_user_id=version.editor_user_id, asset=asset, extra_user_ids=approvers, exclude_actor=True, include_org_open_all=include_org)
+                if related_users or notify_mode in ('groups', 'members_and_groups'):
+                    wiki_note = f'，Wiki《{wiki_page.title}》已同步' if wiki_page else '，已完成自动归类与索引'
+                    await publish_event(db, event_type='drawer.file_published', summary=f'抽屉【{drawer.name} / {col_label}】更新了《{asset.title}》v{version.version_num}{wiki_note}。', recipient_user_ids=related_users, drawer_id=drawer.id, context={'asset_id': str(asset.id), 'wiki_page_id': str(wiki_page.id) if wiki_page else None}, notify_mode=notify_mode)
+            meta = dict(asset.extracted_metadata_json or {})
+            meta['published_notified_version'] = version.version_num
+            asset.extracted_metadata_json = meta
     await db.commit()
-    return {'status': 'processed', 'chunks_created': len(chunks), 'collection_id': str(asset.collection_id) if asset.collection_id else None, 'collection_name': collection.name if collection else None, 'classification_mode': meta['classification']['mode'], 'auto_created_collection': meta['classification']['mode'] in ('ai_created', 'rule_created'), 'tags': list(asset.tags_json or []), 'vision_compression': meta.get('vision_compression'), 'wiki_compiled': should_compile_wiki, 'wiki_page_id': str(wiki_page.id) if wiki_page else None, 'wiki_revision_status': wiki_rev.status if wiki_rev else None}
+    return {'status': 'processed', 'chunks_created': len(chunks), 'collection_id': str(asset.collection_id) if asset.collection_id else None, 'collection_name': collection.name if collection else None, 'classification_mode': meta['classification']['mode'], 'auto_created_collection': meta['classification']['mode'] in ('ai_created', 'rule_created'), 'tags': list(asset.tags_json or []), 'vision_compression': meta.get('vision_compression'), 'wiki_compiled': bool(wiki_page), 'wiki_page_id': str(wiki_page.id) if wiki_page else None, 'wiki_revision_status': wiki_rev.status if wiki_rev else None}
 
 async def compile_drawer_pending_wiki(db: AsyncSession, *, drawer: Drawer, user: User, force_all: bool=False, max_assets: int=25) -> dict:
-    """Batch-compile assets in a drawer into LLM Wiki on demand, skipping already-cited versions by default."""
-    assets = (await db.execute(select(AssetNode).where(AssetNode.drawer_id == drawer.id, AssetNode.is_deleted.is_(False)).order_by(AssetNode.created_at.asc()))).scalars().all()
+    """Batch-compile published assets in a drawer into LLM Wiki on demand, skipping already-cited versions by default."""
+    assets = (await db.execute(select(AssetNode).where(AssetNode.drawer_id == drawer.id, AssetNode.is_deleted.is_(False), AssetNode.publish_status == 'published').order_by(AssetNode.created_at.asc()))).scalars().all()
     compiled_count = 0; skipped_count = 0; pages_touched: dict[str, str] = {}
     for asset in assets:
         if compiled_count >= max_assets:

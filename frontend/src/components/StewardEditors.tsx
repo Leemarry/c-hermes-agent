@@ -546,22 +546,6 @@ export function BindingEditorModal({
             </label>
           </div>
         </div>
-        <details className="r2 b b2 px-3 y2 tx c6">
-          <summary className="cp fm c7">旧版兼容设置（一般无需填写）</summary>
-          <div className="m2">
-            <Field label="旧版定时简报 Cron 表达式">
-              <Input
-                aria-label="定时简报 Cron 表达式"
-                value={draft.cron_digest_expr ?? ""}
-                onChange={(e) => onChange({ cron_digest_expr: e.target.value === "" ? null : e.target.value })}
-                placeholder="例如：0 9 * * 1-5（工作日早 9 点）"
-                maxLength={120}
-                disabled={busy}
-              />
-            </Field>
-            <p className="m1 t1 c5">保留历史配置不丢失；新的群播报请使用上方主动播报与节流设置。</p>
-          </div>
-        </details>
         <Field label="消息通道归属">
           <Select
             aria-label="通道归属模式"
@@ -581,22 +565,13 @@ export function BindingEditorModal({
           <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7">
             <input
               type="checkbox"
-              checked={draft.realtime_broadcast_enabled}
-              onChange={(e) => onChange({ realtime_broadcast_enabled: e.target.checked })}
-              disabled={busy}
-            />
-            开启实时变更播报（仅唯一主播报者发送）
-          </label>
-          <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7">
-            <input
-              type="checkbox"
               checked={draft.allow_ingest_files}
               onChange={(e) => onChange({ allow_ingest_files: e.target.checked })}
               disabled={busy}
             />
             允许向白名单抽屉归档文件（新增默认关闭）
           </label>
-          <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7 sm:col-span-2">
+          <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7 ">
             <input
               type="checkbox"
               checked={draft.enabled}

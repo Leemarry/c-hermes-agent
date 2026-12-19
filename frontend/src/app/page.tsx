@@ -10,6 +10,7 @@ import { ChatPanel } from "@/components/ChatPanel";
 import { DrawerWorkspace } from "@/components/DrawerWorkspace";
 import { parseDrawerLink } from "@/components/drawerLink";
 import { ModelsAdminPanel } from "@/components/ModelsAdminPanel";
+import { NotificationPreferencesCard } from "@/components/NotificationPreferencesCard";
 import { SearchPanel } from "@/components/SearchPanel";
 import { StewardCenter } from "@/components/StewardCenter";
 import { TenantOrgPanel } from "@/components/TenantOrgPanel";
@@ -121,6 +122,7 @@ const [creatingPublic, setCreatingPublic] = useState(false);
 const [sseStatus, setSseStatus] = useState<"idle" | "connected" | "reconnecting">("idle");
 const [eventTick, setEventTick] = useState(0);
 const [inboxOpen, setInboxOpen] = useState(false);
+const [prefsModalOpen, setPrefsModalOpen] = useState(false);
 const [railExpanded, setRailExpanded] = useState(false);
 const [notifSummary, setNotifSummary] = useState<NotificationSummary>({ unread_count: 0, pending_approvals_count: 0, items: [] });
 const refreshRef = useRef<(activeToken?: string) => Promise<void>>(async () => {});
@@ -575,6 +577,18 @@ className={cn("ui-press relative flex items-center rounded-xl text-sm transition
 )}
 </div>
 </aside>
+{prefsModalOpen && (
+<Modal onClose={() => setPrefsModalOpen(false)} label="接收与转推偏好" className="max-w-3xl rounded-2xl bg-white p-5">
+  <div className="mb-3 flex items-center justify-between gap-2">
+    <div>
+      <h3 className="text-base font-bold text-slate-900">接收与转推偏好</h3>
+      <p className="text-xs text-slate-500">控制站内提醒、外部助手 SSE 转推、飞书私聊主动推送与合并防刷屏窗口</p>
+    </div>
+    <CloseButton onClick={() => setPrefsModalOpen(false)} />
+  </div>
+  <NotificationPreferencesCard token={token} />
+</Modal>
+)}
 {inboxOpen && (
 <div className="ui-slide-up fixed left-[calc(var(--sidebar-w)+12px)] top-3 z-50 w-[min(360px,calc(100vw-5.5rem))] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl">
 <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
@@ -583,6 +597,7 @@ className={cn("ui-press relative flex items-center rounded-xl text-sm transition
 <p className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500"><span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", statusDot)} />{statusText}</p>
 </div>
 <div className="flex shrink-0 items-center gap-2">
+<button type="button" onClick={() => { setInboxOpen(false); setPrefsModalOpen(true); }} className="text-xs font-medium text-slate-600 hover:text-blue-600 hover:underline">通知偏好</button>
 {unread > 0 && <button type="button" onClick={() => void handleMarkAllRead()} className="flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline"><Check className="h-3.5 w-3.5" />全部已读</button>}
 <CloseButton onClick={() => setInboxOpen(false)} />
 </div>

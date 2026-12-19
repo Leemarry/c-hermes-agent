@@ -77,7 +77,8 @@ createCollection: (t: string, drawerId: string, payload: Record<string, unknown>
 requestDrawerAccess: (t: string, drawerId: string, payload: Record<string, unknown>) => post<AccessRequest>(t, `/drawers/${drawerId}/access-requests`, payload),
 listPendingRequests: (t: string) => get<AccessRequest[]>(t, "/drawers/access-requests/pending"),
 decideAccessRequest: (t: string, requestId: string, payload: Record<string, unknown>) => post<AccessRequest>(t, `/drawers/access-requests/${requestId}/decide`, payload),
-listAssets: (t: string, drawerId: string, collectionId?: string | null, q?: string) => get<Asset[]>(t, `/drawers/${drawerId}/assets${qs({ collection_id: collectionId || undefined, q })}`),
+listAssets: (t: string, drawerId: string, collectionId?: string | null, q?: string, scope: "published" | "submissions" | "all" = "published") => get<Asset[]>(t, `/drawers/${drawerId}/assets${qs({ collection_id: collectionId || undefined, q, scope })}`),
+deleteAsset: (t: string, assetId: string) => del<{ status: string; asset_id: string; released_bytes: number }>(t, `/assets/${assetId}`),
 uploadAsset: (t: string, drawerId: string, file: File, collectionId?: string | null, commitMessage?: string, notifyMode?: "silent" | "members" | "groups" | "members_and_groups") => {
 const form = new FormData();
 form.append("file", file);
@@ -108,6 +109,7 @@ editWikiPage: (t: string, pageId: string, payload: { content_md: string; locked_
 rollbackWikiPage: (t: string, pageId: string, revisionId: string) => post<unknown>(t, `/wiki/pages/${pageId}/rollback`, { revision_id: revisionId }),
 federatedSearch: (t: string, query: string, drawerId?: string | null) => post<{ query: string; expanded_terms: string[]; total: number; hits: SearchHit[] }>(t, "/search", { query, drawer_id: drawerId || null, limit: 30 }),
 listPendingGovernance: (t: string) => get<PendingGovernanceData>(t, "/governance/pending"),
+listGovernanceHistory: (t: string, limit = 60) => get<import("./types").GovernanceHistoryItem[]>(t, `/governance/history${qs({ limit: String(limit) })}`),
 decideGovernanceAsset: (t: string, assetId: string, decision: string, note = "") => post<unknown>(t, `/governance/assets/${assetId}/decide`, { decision, note }),
 decideWikiCandidate: (t: string, revisionId: string, decision: string, note = "") => post<unknown>(t, `/governance/wiki-revisions/${revisionId}/decide`, { decision, note }),
 listNotificationEndpoints: (t: string) => get<NotificationEndpoint[]>(t, "/notifications/endpoints"),

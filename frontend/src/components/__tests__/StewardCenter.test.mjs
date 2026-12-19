@@ -427,7 +427,8 @@ test("白名单选择与写契约：只提交完整 Write 字段且不混入只�
   assert.match(html, /checked=""/);
   assert.match(html, /允许 AI 在本群主动播报/);
   assert.match(html, /合并成 1 条摘要/);
-  assert.match(html, /旧版兼容设置（一般无需填写）/);
+  assert.doesNotMatch(html, /旧版兼容设置/);
+  assert.doesNotMatch(html, /开启实时变更播报/);
   assert.doesNotMatch(html, /个人私有抽屉/);
 });
 

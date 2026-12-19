@@ -27,6 +27,8 @@ export const STATUS_LABELS: Record<string, string> = {
   published: "已发布",
   rejected: "已驳回",
   retracted: "已撤回",
+  committed: "已合入",
+  candidate_pending: "待审候选",
   success: "成功",
   denied: "已拦截",
 };

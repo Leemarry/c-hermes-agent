@@ -451,11 +451,32 @@ async def stewards_runtime_ask(response: Response, payload: dict, db: AsyncSessi
         raise HTTPException(403, '该助手已关闭群聊入口')
     if mode != 'group_mode' and 'dm' not in (mount.entry_modes_json or ['dm', 'group']):
         raise HTTPException(403, '该助手已关闭私聊入口')
+    from app.services.approval_reply_service import try_handle_approval_reply
+    reply_principal = AuthPrincipal(
+        user=access.user,
+        auth_mode=principal.auth_mode,
+        agent_token=principal.agent_token,
+        ip_address=principal.ip_address,
+        mount_id=principal.mount_id,
+        tool_drawer_ids=set(access.context.tool_drawer_ids.get('governance_decide_content', [])) if access.context.tool_drawer_ids else set(),
+        tenant_id=principal.tenant_id,
+    )
+    approval_turn = await try_handle_approval_reply(
+        db,
+        prompt=raw_prompt.strip(),
+        mode=mode,
+        principal=reply_principal,
+        steward_access=access,
+    )
+    if approval_turn is not None:
+        await touch_mount(db, principal.mount_id)
+        await db.commit()
+        return {'content': approval_turn['content'], 'citations': approval_turn['citations'], 'media': approval_turn.get('media') or [], 'model_label': approval_turn['model_label'], 'status': approval_turn['status']}
     turn = await run_agent_turn(db, user=access.user, mount=mount, persona=persona, prompt=raw_prompt.strip(), mode=mode, steward_access=access)
     await touch_mount(db, principal.mount_id)
     await record_audit(db, action='steward.runtime_ask', target_type='steward_mount', target_id=principal.mount_id, tenant_id=principal.tenant_id, actor_user_id=access.user.id, agent_token_id=principal.agent_token.id, delegation_grant_id=turn['grant_ids'][0] if turn['grant_ids'] else None, auth_mode=principal.auth_mode, result='denied_delegation' if turn['status'] == 'denied_consent' else 'success', detail_json={'mode': mode, 'model_label': turn['model_label'], 'status': turn['status'], 'citations_count': len(turn['citations'])}, ip_address=principal.ip_address)
     await db.commit()
-    return {'content': turn['content'], 'citations': turn['citations'], 'model_label': turn['model_label'], 'status': turn['status']}
+    return {'content': turn['content'], 'citations': turn['citations'], 'media': [], 'model_label': turn['model_label'], 'status': turn['status']}
 
 def _yaml_scalar(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)

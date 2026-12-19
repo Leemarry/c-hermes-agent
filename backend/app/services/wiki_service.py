@@ -68,16 +68,17 @@ async def compile_wiki_for_asset(db: AsyncSession, *, drawer: Drawer, collection
         entry = f'\n### {asset.title} (v{version.version_num})\n- **上传人**：{uploader_name} | **更新时间**：{now_str} | **最源头 ID**：`{str(asset.origin_id)[:8]}`\n- **引用锚点**：`[[asset:{asset.id}@v{version.version_num}]]`\n' + (f'- **标签**：{tags_str}\n' if tags_str else '') + f"- **内容摘要**：\n\n> {snippet[:500].replace(chr(10), ' ')}\n"
         compiled_md = f'{existing_md.rstrip()}\n{entry}'
     page, rev = await _upsert_wiki_page_revision(db, drawer=drawer, collection_id=asset.collection_id, slug=slug, title=page_title, page_type=page_type, new_md=compiled_md, change_summary=f'增量编译《{asset.title}》v{version.version_num}', author_user_id=asset.created_by, via_agent_id=version.via_agent_id, is_ai_generated=True, citation_asset=(asset, version), citation_excerpt=snippet[:300])
-    all_pages = (await db.execute(select(WikiPage).where(WikiPage.drawer_id == drawer.id, WikiPage.slug.notin_(['index', 'log'])))).scalars().all()
-    index_lines = [f'# {drawer.name} · 知识库目录 (Index)\n', '| 专题页 | 标识 | 人工锁定 | 最近更新 |', '| :--- | :--- | :---: | :--- |']
-    for p in all_pages:
-        lock_mark = '🔒' if p.locked_by_human else '自动'
-        index_lines.append(f"| [[{p.slug}]] {p.title} | `{p.page_type}` | {lock_mark} | {p.updated_at.strftime('%Y-%m-%d %H:%M')} |")
-    await _upsert_wiki_page_revision(db, drawer=drawer, collection_id=None, slug='index', title='抽屉知识库总目录 (Index)', page_type='index', new_md='\n'.join(index_lines), change_summary=f'更新目录索引（关联《{asset.title}》）', author_user_id=asset.created_by, via_agent_id=None, is_ai_generated=True, force_candidate=False)
-    log_page = (await db.execute(select(WikiPage).where(WikiPage.drawer_id == drawer.id, WikiPage.slug == 'log'))).scalar_one_or_none()
-    prev_log = log_page.content_md if log_page else f'# {drawer.name} · Git 式变更日志 (Log)\n'
-    log_line = f"- `{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}` **{uploader_name}** 提交《{asset.title}》v{version.version_num} -> 更新 [[{slug}]] (状态: {rev.status})"
-    await _upsert_wiki_page_revision(db, drawer=drawer, collection_id=None, slug='log', title='知识变更时间线 (Log)', page_type='log', new_md=f'{prev_log.rstrip()}\n{log_line}', change_summary=f'记录《{asset.title}》入库流水', author_user_id=asset.created_by, via_agent_id=None, is_ai_generated=True, force_candidate=False)
+    if rev.status == 'committed':
+        all_pages = (await db.execute(select(WikiPage).where(WikiPage.drawer_id == drawer.id, WikiPage.slug.notin_(['index', 'log']), WikiPage.content_md != ''))).scalars().all()
+        index_lines = [f'# {drawer.name} · 知识库目录 (Index)\n', '| 专题页 | 标识 | 人工锁定 | 最近更新 |', '| :--- | :--- | :---: | :--- |']
+        for p in all_pages:
+            lock_mark = '🔒' if p.locked_by_human else '自动'
+            index_lines.append(f"| [[{p.slug}]] {p.title} | `{p.page_type}` | {lock_mark} | {p.updated_at.strftime('%Y-%m-%d %H:%M')} |")
+        await _upsert_wiki_page_revision(db, drawer=drawer, collection_id=None, slug='index', title='抽屉知识库总目录 (Index)', page_type='index', new_md='\n'.join(index_lines), change_summary=f'更新目录索引（关联《{asset.title}》）', author_user_id=asset.created_by, via_agent_id=None, is_ai_generated=True, force_candidate=False)
+        log_page = (await db.execute(select(WikiPage).where(WikiPage.drawer_id == drawer.id, WikiPage.slug == 'log'))).scalar_one_or_none()
+        prev_log = log_page.content_md if log_page else f'# {drawer.name} · Git 式变更日志 (Log)\n'
+        log_line = f"- `{datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}` **{uploader_name}** 发布《{asset.title}》v{version.version_num} -> 更新 [[{slug}]] (状态: {rev.status})"
+        await _upsert_wiki_page_revision(db, drawer=drawer, collection_id=None, slug='log', title='知识变更时间线 (Log)', page_type='log', new_md=f'{prev_log.rstrip()}\n{log_line}', change_summary=f'记录《{asset.title}》入库流水', author_user_id=asset.created_by, via_agent_id=None, is_ai_generated=True, force_candidate=False)
     await record_audit(db, action='wiki.ai_compile', target_type='wiki_page', actor_user_id=asset.created_by, auth_mode='system_worker', target_id=page.id, drawer_id=drawer.id, origin_id=asset.origin_id, detail_json={'slug': slug, 'revision_num': rev.revision_num, 'status': rev.status})
     return (page, rev)
 

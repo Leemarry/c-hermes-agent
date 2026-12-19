@@ -94,10 +94,11 @@ async def federated_hybrid_search(db: AsyncSession, *, user: User, query: str, d
     terms = await _expand_query_terms_with_llm(db, query=q_clean, ai_privacy_mode=query_ai_mode); results: list[dict] = []
     seen_keys: set[str] = set()
     if acl_map:
-        wiki_clause = collection_acl_clause(WikiPage, acl_map); asset_clause = collection_acl_clause(AssetNode, acl_map)
+        asset_clause = and_(collection_acl_clause(AssetNode, acl_map), AssetNode.publish_status == 'published')
         if published_only:
-            asset_clause = and_(asset_clause, AssetNode.publish_status == 'published')
             wiki_clause = and_(wiki_clause, WikiPage.content_md != '', WikiPage.page_type.notin_(('index', 'log')))
+        else:
+            wiki_clause = and_(wiki_clause, WikiPage.content_md != '')
         if wiki_clause is not None:
             term_conds = [or_(WikiPage.title.ilike(f'%{t}%'), WikiPage.content_md.ilike(f'%{t}%')) for t in terms]
             term_conds.append(func.similarity(WikiPage.content_md, q_clean) > 0.12)
@@ -159,7 +160,7 @@ async def federated_hybrid_search(db: AsyncSession, *, user: User, query: str, d
         shares = (await db.execute(select(AssetShare).where(AssetShare.tenant_id == user.tenant_id, AssetShare.target_user_id == user.id))).scalars().all()
         for sh in shares:
             share_conds = [AssetNode.title.ilike(f'%{t}%') for t in terms]
-            asset = (await db.execute(select(AssetNode).where(AssetNode.tenant_id == user.tenant_id, AssetNode.id == sh.asset_id, AssetNode.is_deleted.is_(False), or_(*share_conds)))).scalar_one_or_none()
+            asset = (await db.execute(select(AssetNode).where(AssetNode.tenant_id == user.tenant_id, AssetNode.id == sh.asset_id, AssetNode.is_deleted.is_(False), AssetNode.publish_status == 'published', or_(*share_conds)))).scalar_one_or_none()
             if asset is None or any((r.get('asset_id') == str(asset.id) for r in results)):
                 continue
             d = (await db.execute(select(Drawer).where(Drawer.tenant_id == user.tenant_id, Drawer.id == asset.drawer_id))).scalar_one()

@@ -104,6 +104,9 @@
 | [12-assistant-harness-feishu-multimount.md](docs/12-assistant-harness-feishu-multimount.md) | **助手 / Harness / 角色卡 / Token / AGENTS.md 五概念边界**、多挂载飞书方案 A、权限口径与删除助手软删除规则 |
 | [13-harness-adapter-cron-push-plan.md](docs/13-harness-adapter-cron-push-plan.md) | **优先开发文档（P0–P2）**：逻辑独立 `ROLE.md` 目录与按需沙盒、`HarnessAdapter` 统一转换器、节流防抖合并摘要、飞书 DM 主动推送与安全克隆 |
 | [14-enterprise-roadmap-benchmark-and-backlog.md](docs/14-enterprise-roadmap-benchmark-and-backlog.md) | **竞品评估与后期 5 项待办**：RAGFlow/Dify/Notion/飞书对标、技能蒸馏克隆、即时洞察活巡检、跨部门受控接力、白盒助手工位 |
+| [15-p0-test-status-and-handoff.md](docs/15-p0-test-status-and-handoff.md) | **P0 测试进度与交接**：测试 ① 已完成（附 5 项缺陷）、测试 ②–⑥ 待测手册、新会话压缩交接摘要 |
+| [16-upload-and-notification-design.md](docs/16-upload-and-notification-design.md) | **上传审核与通知推送设计（v3 已拍板）**：状态机、防重复编译、检索防污染、飞书 `1/2/3/4` 审阅与短时签名链接 |
+| [backlog/README.md](docs/backlog/README.md) | **待开发功能清单**：汇聚竞品对标与后期 5 项 + 第 6 项「AI 预审助手」 |
 
 ---
 

@@ -33,6 +33,8 @@ const [collections, setCollections] = useState<Collection[]>([]);
 const [subId, setSubId] = useState<string | null>(null);
 const [selectedColId, setSelectedColId] = useState<string | null>(null);
 const [assets, setAssets] = useState<Asset[]>([]);
+const [submissions, setSubmissions] = useState<Asset[]>([]);
+const [showSubmissions, setShowSubmissions] = useState(true);
 const [grants, setGrants] = useState<DrawerGrant[]>([]);
 const [searchQ, setSearchQ] = useState("");
 const [loading, setLoading] = useState(true);
@@ -96,15 +98,17 @@ const loadWorkspace = async (silent = false, searchOverride?: string) => {
 if (silent) setRefreshing(true); else setLoading(true);
 try {
 const canView = drawer.capabilities.includes("view_meta");
-const [cols, assetList, wikiList, grantList, subs] = await Promise.all([
+const [cols, assetList, subList, wikiList, grantList, subs] = await Promise.all([
 api.listCollections(token, drawer.id),
-api.listAssets(token, drawer.id, selectedColId, (searchOverride ?? searchQ) || undefined),
+api.listAssets(token, drawer.id, selectedColId, (searchOverride ?? searchQ) || undefined, "published"),
+api.listAssets(token, drawer.id, selectedColId, undefined, "submissions"),
 api.listDrawerWiki(token, drawer.id),
 canView ? api.listDrawerGrants(token, drawer.id) : Promise.resolve<DrawerGrant[]>([]),
 drawer.drawer_type !== "personal" ? api.listSubscriptions(token) : Promise.resolve([]),
 ]);
 setCollections(cols);
 setAssets(assetList);
+setSubmissions(subList);
 const { assetId, pageId } = pendingJump.current;
 if (assetId) {
   pendingJump.current.assetId = null;
@@ -146,14 +150,11 @@ for (let i = 0; i < files.length; i++) {
 const file = files[i];
 setUploadState({ total: files.length, current: i + 1, done: i, name: file.name });
 const created = await api.uploadAsset(token, drawer.id, file, selectedColId, "Web 控制台上传", notifyMode);
-const ing = await api.triggerIngest(token, created.id);
-if (ing.collection_name) autoCols.add(ing.collection_name);
-if (ing.auto_created_collection) autoCreated = true;
+if (created.publish_status !== "published") autoCreated = true;
 okCount++;
 setUploadState({ total: files.length, current: i + 1, done: i + 1, name: file.name });
 }
-const clsNote = autoCols.size > 0 ? `；已归入分类【${Array.from(autoCols).join("、")}】${autoCreated ? "（含自动新建分类）" : ""}` : "";
-toast.success(`已完成 ${okCount} 个文件上传、最源头血缘建档、AI 自动分类打标与检索切片${clsNote}`);
+toast.success(autoCreated ? `已提交 ${okCount} 个文件等待审批（后台正在做轻量识图摘要供审批员查阅，未过审不会进入公共列表）` : `已上传 ${okCount} 个文件，后台正在自动分类打标与建立索引`);
 await loadWorkspace(true);
 await onRefreshAll();
 } catch (err) {
@@ -170,14 +171,20 @@ const file = e.target.files?.[0];
 if (!file) return;
 void runBusy(`version-${asset.id}`, async () => {
 try {
-await api.uploadAssetVersion(token, asset.id, file, `上传 v${asset.current_version_num + 1} 更新`);
-await api.triggerIngest(token, asset.id);
-toast.success(`《${asset.title}》已更新至 v${asset.current_version_num + 1} 并重新编译索引`);
+const updated = await api.uploadAssetVersion(token, asset.id, file, `上传 v${asset.current_version_num + 1} 更新`);
+toast.success(updated.publish_status !== "published" ? `《${asset.title}》已提交新版 v${asset.current_version_num + 1} 并重新进入审批流程` : `《${asset.title}》已更新至 v${asset.current_version_num + 1}，后台正在更新索引`);
 await loadWorkspace(true);
 await onRefreshAll();
 } catch (err) { toast.error((err as Error).message || "上传新版本失败"); } finally { e.target.value = ""; }
 });
 };
+const handleDeleteDraft = (asset: Asset) =>
+runBusy(`del-${asset.id}`, async () => {
+await api.deleteAsset(token, asset.id);
+toast.success(`已删除草稿《${asset.title}》并释放空间配额`);
+await loadWorkspace(true);
+await onRefreshAll();
+});
 const handleTriggerIngest = (asset: Asset) =>
 runBusy(`ingest-${asset.id}`, async () => {
 const res = await api.triggerIngest(token, asset.id, true);
@@ -503,19 +510,19 @@ className={cn("ui-press r1 p-1.5 ta d1", viewMode === mode ? "s9 cw ss" : "c5 hb
 <>
 <input ref={uploadInputRef} type="file" multiple className="hidden" onChange={handleUpload} />
 <Select
-aria-label="上传通知方式"
-title="上传后如何通知"
+aria-label="审批通过后通知"
+title="若抽屉需要审批，将先只通知审批管理层；审批通过发布后才按此选项分发"
 value={notifyMode}
 onChange={(e) => setNotifyMode(e.target.value as "silent" | "members" | "groups" | "members_and_groups")}
 disabled={uploading}
 className="ui-input-sm w-auto"
 >
-<option value="members">通知相关成员</option>
-<option value="silent">静默归档（不打扰）</option>
+<option value="members">通过后通知：管理与已订阅成员</option>
+<option value="silent">通过后通知：静默归档（不打扰）</option>
 {drawer.drawer_type !== "personal" && (
 <>
-<option value="groups">通知已授权群</option>
-<option value="members_and_groups">同时通知成员与已授权群（公共抽屉全员可达）</option>
+<option value="groups">通过后通知：已授权群</option>
+<option value="members_and_groups">通过后通知：全公司成员与已授权群</option>
 </>
 )}
 </Select>
@@ -606,7 +613,10 @@ return (
 {visComp?.compressed && (
 <Badge tone="green" className="rd p1 y1 t0">识图压缩 {formatBytes(visComp.vision_bytes)} (原图 {formatBytes(visComp.original_bytes)})</Badge>
 )}
-{a.publish_status !== "published" && <Badge tone="amber" className="rd p1 y1 t1">待监管审核 ({a.publish_status})</Badge>}
+{a.publish_status === "pending_stage1" && <Badge tone="amber" className="rd p1 y1 t1">待初审</Badge>}
+{a.publish_status === "pending_stage2" && <Badge tone="orange" className="rd p1 y1 t1">待终审</Badge>}
+{a.publish_status === "rejected" && <Badge tone="red" className="rd p1 y1 t1">已驳回</Badge>}
+{a.publish_status === "retracted" && <Badge tone="gray" className="rd p1 y1 t1">已撤回</Badge>}
 </div>
 <p className="tx c5">
 {formatBytes(a.size_bytes)} · 创建人 {a.creator_name} · 来源 {a.derivation_type}
@@ -674,7 +684,11 @@ onChange={(e) => void handleReclassifyAsset(a, e.target.value)} className="ui-in
 {busyVersion ? "上传中…" : "传新版"}
 <input type="file" className="hidden" disabled={busyVersion} onChange={(e) => handleUploadNewVersion(a, e)} />
 </label>
-<Button size="xs" variant="purple-soft" loading={busy === `ingest-${a.id}`} icon={<Sparkles className="h3 w3" />} onClick={() => void handleTriggerIngest(a)}>编译 Wiki</Button>
+{a.publish_status === "published" && (
+a.related_wiki_refs?.some((r) => r.is_same_drawer)
+? <span className="r1 bg-emerald-50 p2 py-1 t1 text-emerald-700">已入编 v{a.current_version_num}</span>
+: <Button size="xs" variant="purple-soft" loading={busy === `ingest-${a.id}`} icon={<Sparkles className="h3 w3" />} onClick={() => void handleTriggerIngest(a)}>编译 Wiki</Button>
+)}
 </>
 )}
 {a.can_download && <Button size="xs" variant="primary-soft" icon={<Share2 className="h3 w3" />} onClick={() => openPromoteModal(a)}>投递到大抽屉</Button>}
@@ -686,6 +700,57 @@ onChange={(e) => void handleReclassifyAsset(a, e.target.value)} className="ui-in
 </div>
 )}
 </div>
+{submissions.length > 0 && (
+<div className="mt-4 r3 b border-amber-200 bg-amber-50/40 p-3.5">
+<button type="button" onClick={() => setShowSubmissions((v) => !v)} className="f wf ic jb g2 tl tx f6 text-amber-900">
+<span>我的投稿 / 审核中与已驳回（{submissions.length}）— 仅上传人与审批管理员可见，不会混入公共列表</span>
+<span className="t1">{showSubmissions ? "收起" : "展开"}</span>
+</button>
+{showSubmissions && (
+<div className="mt-2.5 dv ds1">
+{submissions.map((s) => {
+const revNote = s.extracted_metadata_json?.review?.note;
+const revBy = s.extracted_metadata_json?.review?.decider_name;
+const busyVer = busy === `version-${s.id}`;
+const canEditDraft = s.created_by === currentUser.id || currentUser.global_role === "super_admin" || drawer.owner_user_id === currentUser.id;
+const canDeleteDraft = (s.created_by === currentUser.id && ["pending_stage1", "rejected", "retracted"].includes(s.publish_status)) || currentUser.global_role === "super_admin" || drawer.owner_user_id === currentUser.id;
+return (
+<div key={s.id} className="f fw ic jb g3 py-2.5">
+<div className="min-w-0 flex-1">
+<div className="f fw ic g2">
+<span className="tr fm c9">{s.title}</span>
+<Badge tone="gray" className="rd p1 y1 f0 t1">v{s.current_version_num}</Badge>
+{s.publish_status === "pending_stage1" && <Badge tone="amber">待初审</Badge>}
+{s.publish_status === "pending_stage2" && <Badge tone="orange">待终审</Badge>}
+{s.publish_status === "rejected" && <Badge tone="red">已驳回</Badge>}
+{s.publish_status === "retracted" && <Badge tone="gray">已撤回</Badge>}
+</div>
+<p className="m1 tx c5">
+{formatBytes(s.size_bytes)} · 投稿人 {s.creator_name}
+{revBy ? ` · 处理人 ${revBy}` : ""}
+{revNote ? ` · 备注：${revNote}` : ""}
+</p>
+</div>
+<div className="f fw ic g2">
+<Button size="xs" variant="outline" icon={<Eye className="h3 w3" />} onClick={() => void openPreview(s)}>预览</Button>
+{canEditDraft && (
+<label className={cn(btnClass("primary-soft", "xs"), busyVer && "pe opacity-55")}>
+{busyVer ? <Spinner className="h3 w3" /> : <GitCommit className="h3 w3" />}
+{busyVer ? "上传中…" : "传新版重审"}
+<input type="file" className="hidden" disabled={busyVer} onChange={(e) => handleUploadNewVersion(s, e)} />
+</label>
+)}
+{canDeleteDraft && (
+<Button size="xs" variant="danger-outline" loading={busy === `del-${s.id}`} icon={<Trash2 className="h3 w3" />} onClick={() => void handleDeleteDraft(s)}>删除草稿</Button>
+)}
+</div>
+</div>
+);
+})}
+</div>
+)}
+</div>
+)}
 </div>
 )}
 {tab === "wiki" && (

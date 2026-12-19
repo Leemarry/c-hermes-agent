@@ -1,14 +1,15 @@
 import difflib, json, mimetypes, uuid; from datetime import datetime, timedelta, timezone; from pathlib import PurePosixPath
 from urllib.parse import quote; from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import Response; from sqlalchemy import select; from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi.responses import Response; from sqlalchemy import delete, select; from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_principal; from app.db.session import get_db
 from app.models.asset import AssetNode, AssetShare, AssetVersion, Collection, OriginRecord, PromotionRequest
 from app.models.drawer import Drawer; from app.models.org import User
-from app.models.wiki_and_ai import DocumentChunk, WikiCitation, WikiPage
+from app.models.wiki_and_ai import DocumentChunk, WikiCitation, WikiPage, WikiRevision
 from app.schemas import AssetOut, AssetPromoteRequest, AssetShareCreate, AssetUpdateRequest, AssetVersionOut, LineageOut
 from app.services.audit_service import record_audit; from app.services.event_service import publish_event, resolve_related_recipients
 from app.services.permission_service import AuthPrincipal, require_agent_delegation, resolve_asset_access, resolve_collection_access, resolve_drawer_access
-from app.services.pipeline_service import enqueue_ingest_job; from app.services.quota_service import consume_quota
+from app.services.pipeline_service import enqueue_ingest_job; from app.services.quota_service import consume_quota, release_quota
+from app.services.signed_link_service import verify_signed_asset_token
 from app.services.storage_service import read_object_bytes, store_asset_blob; router = APIRouter(tags=['Assets'])
 
 def _compute_text_diff(old_bytes: bytes | None, new_bytes: bytes, mime_type: str) -> tuple[str, str]:
@@ -36,7 +37,7 @@ async def _fetch_related_wiki_refs(db: AsyncSession, *, user: User, current_draw
     """Batch-resolve ACL-verified Wiki pages across drawers that cite the given origin_ids."""
     if not origin_ids:
         return {}
-    rows = (await db.execute(select(WikiCitation.origin_id, WikiPage, Drawer).join(WikiPage, WikiPage.id == WikiCitation.wiki_page_id).join(Drawer, Drawer.id == WikiPage.drawer_id).where(WikiCitation.origin_id.in_(origin_ids), WikiPage.page_type.notin_(['index', 'log']), Drawer.status == 'active'))).all()
+    rows = (await db.execute(select(WikiCitation.origin_id, WikiPage, Drawer).join(WikiPage, WikiPage.id == WikiCitation.wiki_page_id).join(WikiRevision, WikiRevision.id == WikiCitation.wiki_revision_id).join(Drawer, Drawer.id == WikiPage.drawer_id).where(WikiCitation.origin_id.in_(origin_ids), WikiRevision.status == 'committed', WikiPage.page_type.notin_(['index', 'log']), Drawer.status == 'active'))).all()
     if not rows:
         return {}
     acl_cache: dict[tuple[uuid.UUID, uuid.UUID | None], bool] = {}; seen_pairs: set[tuple[uuid.UUID, uuid.UUID]] = set()
@@ -57,7 +58,7 @@ async def _fetch_related_wiki_refs(db: AsyncSession, *, user: User, current_draw
     return refs_map
 
 @router.get('/drawers/{drawer_id}/assets', response_model=list[AssetOut])
-async def list_drawer_assets(drawer_id: uuid.UUID, collection_id: uuid.UUID | None=Query(default=None), q: str | None=Query(default=None), principal: AuthPrincipal=Depends(get_current_principal), db: AsyncSession=Depends(get_db)):
+async def list_drawer_assets(drawer_id: uuid.UUID, collection_id: uuid.UUID | None=Query(default=None), q: str | None=Query(default=None), scope: str=Query(default='published'), principal: AuthPrincipal=Depends(get_current_principal), db: AsyncSession=Depends(get_db)):
     drawer = (await db.execute(select(Drawer).where(Drawer.id == drawer_id, Drawer.status == 'active'))).scalar_one_or_none()
     if drawer is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='抽屉不存在')
@@ -71,6 +72,10 @@ async def list_drawer_assets(drawer_id: uuid.UUID, collection_id: uuid.UUID | No
         if not has_any_col:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='无权访问此抽屉资产')
     stmt = select(AssetNode).where(AssetNode.drawer_id == drawer_id, AssetNode.is_deleted.is_(False))
+    if scope == 'published':
+        stmt = stmt.where(AssetNode.publish_status == 'published')
+    elif scope == 'submissions':
+        stmt = stmt.where(AssetNode.publish_status != 'published')
     if collection_id is not None:
         stmt = stmt.where(AssetNode.collection_id == collection_id)
     if q:
@@ -157,9 +162,69 @@ async def upload_new_version(asset_id: uuid.UUID, file: UploadFile=File(...), co
     new_ver = AssetVersion(asset_id=node.id, version_num=new_ver_num, parent_version_id=prev_ver.id if prev_ver else None, blob_sha256=sha256, minio_object_key=object_key, thumbnail_object_key=thumb_key, size_bytes=size_bytes, editor_user_id=principal.user.id, via_agent_id=principal.agent_token.id if principal.agent_token else None, commit_message=commit_message, diff_summary=diff_summary, diff_patch=diff_patch)
     db.add(new_ver); await db.flush(); node.current_version_id = new_ver.id; node.current_version_num = new_ver_num
     node.mime_type = mime_type
-    await record_audit(db, action='asset.new_version', target_type='asset', actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id if principal.agent_token else None, delegation_grant_id=ag_grant.id if ag_grant else None, target_id=node.id, drawer_id=drawer.id, origin_id=node.origin_id, detail_json={'version_num': new_ver_num, 'commit_message': commit_message, 'diff_summary': diff_summary}, ip_address=principal.ip_address)
+    if drawer.publish_policy == 'pre_audit' or node.publish_status in ('rejected', 'retracted'):
+        node.publish_status = 'pending_stage1'
+        meta = dict(node.extracted_metadata_json or {})
+        for k in ('review', 'pending_notified_version', 'published_notified_version', 'vision_description', 'ocr_text', 'text_summary'):
+            meta.pop(k, None)
+        node.extracted_metadata_json = meta
+        await db.execute(delete(DocumentChunk).where(DocumentChunk.tenant_id == node.tenant_id, DocumentChunk.asset_id == node.id))
+    await record_audit(db, action='asset.new_version', target_type='asset', actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id if principal.agent_token else None, delegation_grant_id=ag_grant.id if ag_grant else None, target_id=node.id, drawer_id=drawer.id, origin_id=node.origin_id, detail_json={'version_num': new_ver_num, 'commit_message': commit_message, 'diff_summary': diff_summary, 'publish_status': node.publish_status}, ip_address=principal.ip_address)
     await db.commit(); await enqueue_ingest_job(node.id, new_ver.id)
     return await _serialize_asset(db, node, new_ver, acc.allows('download'))
+
+@router.delete('/assets/{asset_id}')
+async def delete_asset_draft(asset_id: uuid.UUID, principal: AuthPrincipal=Depends(get_current_principal), db: AsyncSession=Depends(get_db)):
+    node = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False)).with_for_update())).scalar_one_or_none()
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='文件不存在')
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == node.drawer_id))).scalar_one()
+    is_owner = node.created_by == principal.user.id
+    is_admin = principal.user.global_role == 'super_admin' or drawer.owner_user_id == principal.user.id
+    if not (is_admin or (is_owner and node.publish_status in ('pending_stage1', 'rejected', 'retracted'))):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='仅上传人可删除未通过/待初审草稿，或由总监管/抽屉主删除')
+    vers = (await db.execute(select(AssetVersion).where(AssetVersion.asset_id == node.id))).scalars().all()
+    total_bytes = sum(int(v.size_bytes or 0) for v in vers)
+    node.is_deleted = True
+    await db.execute(delete(DocumentChunk).where(DocumentChunk.tenant_id == node.tenant_id, DocumentChunk.asset_id == node.id))
+    if total_bytes > 0:
+        await release_quota(db, quota_pool_id=drawer.quota_pool_id, size_bytes=total_bytes)
+    await record_audit(db, action='asset.delete_draft', target_type='asset', actor_user_id=principal.user.id, auth_mode=principal.auth_mode, target_id=node.id, drawer_id=drawer.id, origin_id=node.origin_id, detail_json={'title': node.title, 'publish_status': node.publish_status, 'released_bytes': total_bytes}, ip_address=principal.ip_address)
+    await db.commit()
+    return {'status': 'deleted', 'asset_id': str(node.id), 'released_bytes': total_bytes}
+
+async def _serve_signed_asset(db: AsyncSession, *, asset_id: uuid.UUID, uid: uuid.UUID, exp: int, sig: str, kind: str) -> Response:
+    if not verify_signed_asset_token(asset_id, uid, kind, exp, sig):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='链接无效或已过期，请在飞书重新回复 3 获取')
+    user = (await db.execute(select(User).where(User.id == uid, User.status == 'active'))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='访问主体无效')
+    node = (await db.execute(select(AssetNode).where(AssetNode.id == asset_id, AssetNode.is_deleted.is_(False), AssetNode.tenant_id == user.tenant_id))).scalar_one_or_none()
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='文件不存在或已删除')
+    drawer = (await db.execute(select(Drawer).where(Drawer.id == node.drawer_id))).scalar_one()
+    acc = await resolve_asset_access(db, user, drawer, node)
+    if not acc.allows('preview'):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='无权预览该文件')
+    version = (await db.execute(select(AssetVersion).where(AssetVersion.id == node.current_version_id))).scalar_one()
+    if kind == 'thumbnail':
+        if not version.thumbnail_object_key:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='无可用缩略图')
+        data = await read_object_bytes(version.thumbnail_object_key)
+        return Response(content=data, media_type='image/webp', headers={'Cache-Control': 'no-store'})
+    data = await read_object_bytes(version.minio_object_key)
+    await record_audit(db, action='asset.signed_preview', target_type='asset', actor_user_id=user.id, auth_mode='signed_link', target_id=node.id, drawer_id=drawer.id, origin_id=node.origin_id, detail_json={'title': node.title})
+    await db.commit()
+    encoded_name = quote(node.title)
+    return Response(content=data, media_type=node.mime_type, headers={'Content-Disposition': f"inline; filename*=UTF-8''{encoded_name}", 'Cache-Control': 'no-store'})
+
+@router.get('/assets/{asset_id}/signed-preview')
+async def get_signed_asset_preview(asset_id: uuid.UUID, uid: uuid.UUID=Query(...), exp: int=Query(...), sig: str=Query(...), db: AsyncSession=Depends(get_db)):
+    return await _serve_signed_asset(db, asset_id=asset_id, uid=uid, exp=exp, sig=sig, kind='preview')
+
+@router.get('/assets/{asset_id}/signed-thumbnail')
+async def get_signed_asset_thumbnail(asset_id: uuid.UUID, uid: uuid.UUID=Query(...), exp: int=Query(...), sig: str=Query(...), db: AsyncSession=Depends(get_db)):
+    return await _serve_signed_asset(db, asset_id=asset_id, uid=uid, exp=exp, sig=sig, kind='thumbnail')
 
 @router.patch('/assets/{asset_id}', response_model=AssetOut)
 async def update_asset_metadata(asset_id: uuid.UUID, body: AssetUpdateRequest, principal: AuthPrincipal=Depends(get_current_principal), db: AsyncSession=Depends(get_db)):

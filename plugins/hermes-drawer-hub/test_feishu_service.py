@@ -189,3 +189,45 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
             ok = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': '提醒 <tag> @all'})
         self.assertEqual(ok.status_code, 200)
         send_mock.assert_awaited_once_with('oc_dm_1', '提醒 ＜tag＞ ＠all')
+
+    async def test_send_media_items_blocks_ssrf_and_uploads_image(self):
+        creds = {'app_id': 'cli_1', 'app_secret': 'hidden'}
+        blocked = await fs.send_media_items(creds, 'oc_dm_1', [
+            {'kind': 'image', 'signed_path': 'http://evil.example/a.png', 'title': 'x'},
+            {'kind': 'image', 'signed_path': '/api/v1/assets/../secrets', 'title': 'y'},
+            {'kind': 'image', 'signed_path': '/api/v1/assets/id/signed-thumbnail?a=1@evil', 'title': 'z'},
+        ])
+        self.assertEqual(blocked, 0)
+        seen_urls = []
+
+        class FakeResp:
+            def __init__(self, status_code=200, content=b'', data=None):
+                self.status_code = status_code; self.content = content; self._data = data or {}
+            def raise_for_status(self):
+                return self
+            def json(self):
+                return self._data
+
+        class FakeAsyncClient:
+            def __init__(self, base_url='', **kwargs):
+                self.base_url = base_url
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *args):
+                return False
+            async def get(self, url, **kwargs):
+                seen_urls.append(url)
+                return FakeResp(200, content=b'RIFFwebp')
+            async def post(self, url, **kwargs):
+                seen_urls.append(self.base_url + url)
+                if 'tenant_access_token' in url:
+                    return FakeResp(200, data={'tenant_access_token': 'tok'})
+                if 'im/v1/images' in url:
+                    return FakeResp(200, data={'code': 0, 'data': {'image_key': 'img_123'}})
+                return FakeResp(200, data={'code': 0})
+
+        with patch.object(fs.httpx, 'AsyncClient', FakeAsyncClient):
+            sent = await fs.send_media_items(creds, 'oc_dm_1', [{'kind': 'image', 'signed_path': '/api/v1/assets/123/signed-thumbnail?uid=u&exp=9999999999&sig=abc', 'title': 'demo.webp'}])
+        self.assertEqual(sent, 1)
+        self.assertTrue(any('im/v1/images' in u for u in seen_urls))
+        self.assertTrue(any('im/v1/messages' in u for u in seen_urls))

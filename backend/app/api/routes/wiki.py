@@ -51,13 +51,16 @@ async def get_wiki_page_detail(page_id: uuid.UUID, principal: AuthPrincipal=Depe
     if not acc.allows('view_meta'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='无权查看该知识页')
     revisions = select(WikiRevision).where(WikiRevision.wiki_page_id == page.id)
-    sources = select(WikiCitation, AssetNode).join(AssetNode, AssetNode.id == WikiCitation.asset_id).where(WikiCitation.wiki_page_id == page.id, AssetNode.drawer_id == page.drawer_id)
+    sources = select(WikiCitation, AssetNode).join(AssetNode, AssetNode.id == WikiCitation.asset_id).join(WikiRevision, WikiRevision.id == WikiCitation.wiki_revision_id).where(WikiCitation.wiki_page_id == page.id, AssetNode.drawer_id == page.drawer_id, WikiRevision.status == 'committed', AssetNode.is_deleted.is_(False), AssetNode.publish_status == 'published')
     if principal.mount_id:
         revisions = revisions.where(WikiRevision.id == page.current_revision_id, WikiRevision.status == 'committed')
-        sources = sources.where(WikiCitation.wiki_revision_id == page.current_revision_id, collection_acl_clause(AssetNode, acl), AssetNode.is_deleted.is_(False), AssetNode.publish_status == 'published')
+        sources = sources.where(WikiCitation.wiki_revision_id == page.current_revision_id, collection_acl_clause(AssetNode, acl))
     revs = (await db.scalars(revisions.order_by(WikiRevision.revision_num.desc()))).all()
-    citations_rows = (await db.execute(sources)).all(); citations = []
+    citations_rows = (await db.execute(sources)).all(); citations = []; seen_origins: set[uuid.UUID] = set()
     for c, asset in citations_rows:
+        if c.origin_id in seen_origins:
+            continue
+        seen_origins.add(c.origin_id)
         origin = (await db.execute(select(OriginRecord).where(OriginRecord.id == c.origin_id))).scalar_one_or_none()
         uploader = (await db.execute(select(User).where(User.id == origin.origin_uploader_id))).scalar_one_or_none() if origin else None
         citations.append({'id': str(c.id), 'asset_id': str(c.asset_id), 'asset_title': asset.title if asset else '已删除文件', 'origin_id': str(c.origin_id), 'origin_uploader_name': uploader.display_name if uploader else 'Unknown', 'excerpt': c.excerpt})
@@ -105,6 +108,24 @@ async def trigger_asset_ingest(asset_id: uuid.UUID, compile_wiki: bool | None=Qu
     acc = await resolve_collection_access(db, principal.user, drawer, asset.collection_id)
     if not acc.allows('upload'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='无权触发该文件的知识编译')
+    want_wiki = compile_wiki is not False
+    if want_wiki and asset.publish_status != 'published':
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='文件尚未通过审核，禁止编译 Wiki')
+    if want_wiki:
+        existing_cite = (
+            await db.execute(
+                select(WikiCitation.id, WikiRevision.status)
+                .join(WikiRevision, WikiRevision.id == WikiCitation.wiki_revision_id)
+                .where(
+                    WikiCitation.asset_id == asset.id,
+                    WikiCitation.asset_version_id == asset.current_version_id,
+                    WikiRevision.status.in_(['committed', 'candidate_pending']),
+                )
+                .limit(1)
+            )
+        ).first()
+        if existing_cite is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该文件当前版本已入编 Wiki 或正在审核中，请上传新版后再编译')
     return await process_asset_ingest(db, asset_id=asset.id, version_id=asset.current_version_id, compile_wiki=compile_wiki)
 
 @router.post('/drawers/{drawer_id}/wiki/compile')

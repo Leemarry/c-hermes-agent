@@ -19,6 +19,8 @@ vision_description?: string; ocr_text?: string; dimensions?: string; image_forma
 vision_compression?: { compressed: boolean; original_bytes: number; vision_bytes: number; original_dimensions: string | null; vision_dimensions: string | null; vision_mime: string };
 classification?: { mode: string; collection_id: string | null; collection_name: string | null; reason: string };
 inherited_ai_cache?: boolean;
+text_summary?: string;
+review?: { status: string; prev_status?: string; decider_name?: string; note?: string; skipped_stage1?: boolean; decided_at?: string };
 };
 related_wiki_refs?: Array<{ wiki_page_id: string; title: string; slug: string; drawer_id: string; drawer_name: string; is_same_drawer: boolean }>;
 publish_status: string; has_thumbnail: boolean; can_download: boolean; created_by: string; creator_name: string; created_at: string; updated_at: string;
@@ -71,8 +73,13 @@ hit_type: "wiki_page" | "chunk" | "asset" | "asset_share"; score: number; drawer
 wiki_page_id: string | null; asset_id: string | null; origin_id: string | null; origin_uploader_name?: string; title: string; excerpt: string; can_download: boolean; has_thumbnail: boolean;
 }
 export interface PendingGovernanceData {
-pending_assets: Array<{ id: string; drawer_id: string; drawer_name: string; governance_mode: string; title: string; publish_status: string; creator_name: string; created_at: string }>;
+pending_assets: Array<{ id: string; drawer_id: string; drawer_name: string; governance_mode: string; title: string; publish_status: string; creator_name: string; can_skip_stage1?: boolean; ai_summary?: string; created_at: string }>;
 pending_wiki_revisions: Array<{ revision_id: string; wiki_page_id: string; drawer_id: string; drawer_name: string; page_title: string; revision_num: number; change_summary: string; diff_patch: string; created_at: string }>;
+}
+export interface GovernanceHistoryItem {
+id: string; occurred_at: string; actor_name: string; auth_mode: string; auth_mode_label: string;
+target_type: string; target_id: string | null; target_title: string; drawer_name: string;
+status: string; status_label: string; skipped_stage1: boolean; note: string;
 }
 export type NotificationDeliveryStatus = "pending" | "queued" | "delivered" | "failed" | "skipped";
 export interface NotificationEndpoint { id: string; channel_type: "webhook" | "feishu_bot" | "email"; target_config_json: Record<string, unknown>; is_enabled: boolean }

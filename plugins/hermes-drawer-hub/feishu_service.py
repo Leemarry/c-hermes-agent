@@ -20,7 +20,7 @@ class GroupBot(hermes.FeishuAdapter):
 
     def __init__(self, credentials, runtime_token=_FROM_ENV):
         super().__init__(PlatformConfig(enabled=True, extra={'app_id': credentials['app_id'], 'app_secret': credentials['app_secret'], 'domain': 'feishu', 'connection_mode': 'websocket'}))
-        self.mount = credentials['mount_id']; self.identity = credentials['bot_open_id']
+        self.mount = credentials['mount_id']; self.identity = credentials['bot_open_id']; self.credentials = credentials
         if runtime_token is _FROM_ENV:
             self.bridge = EventBridge.from_env()
         elif runtime_token:
@@ -81,6 +81,59 @@ class GroupBot(hermes.FeishuAdapter):
         if self.enabled:
             reply_text = (reply_text or '已收到消息，但当前没有生成可回复内容。').replace('<', '＜').replace('>', '＞').replace('@', '＠')
             await self.send(message.chat_id, reply_text[:3500], reply_to=message.message_id)
+            media = result.get('media') if isinstance(result, dict) else None
+            if isinstance(media, list) and media:
+                await send_media_items(self.credentials, message.chat_id, media)
+
+async def send_media_items(credentials: dict, chat_id: str, media: list) -> int:
+    """Fetch Hub-signed thumbnail paths (strictly relative, no SSRF) and send as Feishu image messages."""
+    sent = 0
+    safe_items = []
+    for item in media[:3]:
+        if not isinstance(item, dict) or item.get('kind') != 'image':
+            continue
+        path = str(item.get('signed_path') or '').strip()
+        if not path.startswith('/api/v1/assets/') or '..' in path or '://' in path or '@' in path or any(c.isspace() for c in path):
+            logger.warning('skip unsafe media path in feishu reply')
+            continue
+        safe_items.append((path, str(item.get('title') or 'preview.webp')[:80]))
+    if not safe_items:
+        return 0
+    try:
+        async with httpx.AsyncClient(timeout=15, trust_env=False) as hub_client:
+            blobs = []
+            for path, title in safe_items:
+                resp = await hub_client.get(_hub_base() + path)
+                if resp.status_code == 200 and resp.content and len(resp.content) <= 10 * 1024 * 1024:
+                    blobs.append((resp.content, title))
+        if not blobs:
+            return 0
+        async with httpx.AsyncClient(base_url='https://open.feishu.cn/open-apis/', timeout=15) as fs_client:
+            auth = await fs_client.post('auth/v3/tenant_access_token/internal', json={key: credentials[key] for key in ('app_id', 'app_secret')})
+            token = auth.raise_for_status().json()['tenant_access_token']
+            headers = {'Authorization': 'Bearer ' + token}
+            for data, title in blobs:
+                up = await fs_client.post(
+                    'im/v1/images',
+                    headers=headers,
+                    data={'image_type': 'message'},
+                    files={'image': (title, data, 'image/webp')},
+                )
+                up_body = up.raise_for_status().json()
+                image_key = (up_body.get('data') or {}).get('image_key')
+                if up_body.get('code') != 0 or not image_key:
+                    continue
+                msg = await fs_client.post(
+                    'im/v1/messages',
+                    headers=headers,
+                    params={'receive_id_type': 'chat_id'},
+                    json={'receive_id': chat_id, 'msg_type': 'image', 'content': json.dumps({'image_key': image_key})},
+                )
+                if msg.status_code == 200 and msg.json().get('code') == 0:
+                    sent += 1
+    except Exception:
+        logger.warning('feishu send_media_items failed chat=%s', chat_id)
+    return sent
 
 async def list_chats(credentials):
     async with httpx.AsyncClient(base_url='https://open.feishu.cn/open-apis/', timeout=10) as client:
