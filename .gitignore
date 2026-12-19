@@ -22,5 +22,11 @@ frontend/.env*
 # Local data / IDE
 .DS_Store
 *.log
+*.bundle
 .vscode/
 .idea/
+frontend/tsconfig.tsbuildinfo
+
+# Local media / retrospective artifacts (not for public repo)
+docs/v1-retrospective/
+tools/

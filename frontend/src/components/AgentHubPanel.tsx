@@ -47,6 +47,8 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
 
   const [modelForm, setModelForm] = useState<ModelFormState>(() => modelFormFromAgent(null));
   const [customOpen, setCustomOpen] = useState(false);
+  const [activeModelDetailOpen, setActiveModelDetailOpen] = useState(false);
+  const [selectedChannel, setSelectedChannel] = useState<string>("feishu");
   const [modelError, setModelError] = useState("");
   const [savingModel, setSavingModel] = useState(false);
 
@@ -337,7 +339,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
               <Bot className="h-5 w-5 text-blue-600" /> 我的助手
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              先接你自己的 Hermes / Muse（MCP），或直接使用 1 个公司主底座；预留「文档助手」「整理助手」双分工，右侧可统一创建与分发助手。所有权限需在网页显式确认后才生效。
+              管理公司助手或你自己的 Hermes / Muse（MCP）；模型与通道已收敛为左右下拉配置，所有权限需在网页显式确认后才生效。
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -441,26 +443,15 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
           <div className="grid gap-5 xl:grid-cols-2">
             <Card className="space-y-4 p-5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                  <KeyRound className="h-4 w-4 text-blue-600" /> 模型
-                </h3>
+                <div>
+                  <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                    <KeyRound className="h-4 w-4 text-blue-600" /> 模型
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">选择公司模型池或为当前助手单独配置私有 Key。</p>
+                </div>
                 <Badge tone={selectedAgent.model.source === "none" ? "gray" : "blue"}>
                   {modelSourceLabel(selectedAgent.model.source)}
                 </Badge>
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
-                <div className="font-semibold text-slate-900">
-                  {selectedAgent.model.display_name || selectedAgent.model.model_name || "未绑定命名模型"}
-                </div>
-                <div className="mt-1 text-xs text-slate-500">
-                  模型：{selectedAgent.model.model_id || "未设置"}
-                  {selectedAgent.model.api_protocol ? ` · 协议：${selectedAgent.model.api_protocol}` : ""}
-                </div>
-                <div className="mt-1 text-xs text-slate-500">
-                  {selectedAgent.has_api_key
-                    ? `私有 Key：${selectedAgent.api_key_masked || "已加密保存"}`
-                    : "未保存独立私有 Key（继承租户模型池凭据或未配置）"}
-                </div>
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -502,27 +493,25 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
               </div>
 
               {modelForm.mode === "pool" ? (
-                <Field label="选择租户模型池（下拉预设）">
-                  <Select
-                    aria-label="选择租户模型池"
-                    value={modelForm.provider_id}
-                    onChange={(event) => patchModel({ provider_id: event.target.value })}
-                    disabled={!canManage || savingModel}
-                  >
-                    <option value="">继承租户默认模型（不单独绑定）</option>
-                    {textProviders.map((provider) => (
-                      <option key={provider.id} value={provider.id}>
-                        {provider.display_name} · {provider.model_name}
-                        {provider.is_default ? "（租户默认）" : ""}
-                      </option>
-                    ))}
-                    {selectedProviderMissing && (
-                      <option value={modelForm.provider_id}>
-                        {selectedAgent.model.display_name || selectedAgent.model.provider_key || "当前绑定模型"}
-                      </option>
-                    )}
-                  </Select>
-                </Field>
+                <Select
+                  aria-label="选择租户模型池"
+                  value={modelForm.provider_id}
+                  onChange={(event) => patchModel({ provider_id: event.target.value })}
+                  disabled={!canManage || savingModel}
+                >
+                  <option value="">继承租户默认模型（不单独绑定）</option>
+                  {textProviders.map((provider) => (
+                    <option key={provider.id} value={provider.id}>
+                      {provider.display_name} · {provider.model_name}
+                      {provider.is_default ? "（租户默认）" : ""}
+                    </option>
+                  ))}
+                  {selectedProviderMissing && (
+                    <option value={modelForm.provider_id}>
+                      {selectedAgent.model.display_name || selectedAgent.model.provider_key || "当前绑定模型"}
+                    </option>
+                  )}
+                </Select>
               ) : null}
 
               {modelForm.mode === "custom" && (
@@ -629,78 +618,128 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                 </div>
               )}
 
-              <p className="text-xs text-slate-500">
-                保存后立即对【{selectedAgent.name}】生效，不影响其他助手。连通性检测请由管理员在「管理后台 → 模型池」进行。
-              </p>
+              <Button
+                className="w-full"
+                icon={<Save className="h-4 w-4" />}
+                loading={savingModel}
+                disabled={!canManage}
+                onClick={() => void handleSaveModel()}
+              >
+                保存并启用
+              </Button>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50">
+                <button
+                  type="button"
+                  aria-expanded={activeModelDetailOpen}
+                  onClick={() => setActiveModelDetailOpen((open) => !open)}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-medium text-slate-700"
+                >
+                  <span className="flex min-w-0 items-center gap-2 truncate">
+                    {activeModelDetailOpen ? <ChevronUp className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
+                    <span className="truncate font-semibold text-slate-900">
+                      {selectedAgent.model.display_name || selectedAgent.model.model_name || "未绑定命名模型"}
+                    </span>
+                    <span className="shrink-0 text-emerald-600">● 应用中</span>
+                  </span>
+                </button>
+                {activeModelDetailOpen && (
+                  <div className="space-y-1 border-t border-slate-200 px-3 py-2.5 text-xs text-slate-500">
+                    <div>
+                      模型：{selectedAgent.model.model_id || "未设置"}
+                      {selectedAgent.model.api_protocol ? ` · 协议：${selectedAgent.model.api_protocol}` : ""}
+                    </div>
+                    <div>
+                      {selectedAgent.has_api_key
+                        ? `私有 Key：${selectedAgent.api_key_masked || "已加密保存"}`
+                        : "未保存独立私有 Key（继承租户模型池凭据或未配置）"}
+                    </div>
+                    <div>连通性检测请由管理员在「管理后台 → 模型池」进行。</div>
+                  </div>
+                )}
+              </div>
               {!canManage && (
                 <p className="text-xs text-amber-700">仅 Agent 拥有者或管理员可配置模型，当前账号为只读查看。</p>
               )}
               {modelError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2 text-sm text-red-700">{modelError}</p>}
-              <Button icon={<Save className="h-4 w-4" />} loading={savingModel} disabled={!canManage} onClick={() => void handleSaveModel()}>
-                保存并启用
-              </Button>
             </Card>
 
             <Card className="space-y-4 p-5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                  <Sparkles className="h-4 w-4 text-blue-600" /> 通道
-                </h3>
-                <Badge tone={feishuDisplay.tone}>{feishuDisplay.label}</Badge>
-              </div>
-
-              <div
-                className={cn(
-                  "rounded-xl border p-4",
-                  feishuAvailable ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-slate-100 text-slate-600"
-                )}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-semibold text-slate-900">飞书机器人（群聊天窗口 · 可选）</div>
-                    <div className="mt-0.5 text-xs text-slate-500">
-                      {feishuAvailable
-                        ? feishuDisplay.detail || "把公司 Hermes 接进飞书群接收 @ 提问；不是绑定你自己的助手"
-                        : "未配置飞书：这只是公司 Hermes 的群聊天窗口（不是绑定个人助手），管理员配好凭证并启动服务后自动开放，不弹红错。"}
-                    </div>
-                  </div>
-                  {!feishuAvailable && <Badge tone="gray">未配置飞书</Badge>}
+                <div>
+                  <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
+                    <Sparkles className="h-4 w-4 text-blue-600" /> 通道
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">通过下拉菜单切换平台，配置后即可在聊天软件中对话。</p>
                 </div>
-                {feishuAvailable ? (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Button size="sm" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan" })}>
-                      扫码新建
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "manual" })}>
-                      关联已有机器人
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "chats" })}>
-                      已接入群列表
-                    </Button>
-                  </div>
-                ) : null}
-                {feishuAvailable && feishuChannel && (
-                  <div className="mt-2 text-xs text-slate-500">
-                    当前绑定：{feishuChannel.account_label || feishuChannel.external_app_id || "飞书机器人"}
-                    {feishuChannel.last_error ? ` · 最近错误：${feishuChannel.last_error}` : ""}
-                  </div>
-                )}
+                <Badge tone={selectedChannel === "feishu" ? feishuDisplay.tone : "gray"}>
+                  {selectedChannel === "feishu"
+                    ? feishuDisplay.label
+                    : channelList.find((item) => item.platform === selectedChannel)?.statusText || "暂未接入"}
+                </Badge>
               </div>
 
-              <div className="grid gap-2 sm:grid-cols-2">
-                {channelList.filter((option) => option.platform !== "feishu").map((option) => (
-                  <div
-                    key={option.platform}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-500"
-                    title={option.state === "pending_admin" ? "待管理员在后台开通该通道" : "敬请期待"}
-                  >
-                    <span className="text-sm font-medium">{option.label}</span>
-                    <Badge tone="gray">{option.statusText}</Badge>
-                  </div>
+              <Select
+                aria-label="选择通道平台"
+                value={selectedChannel}
+                onChange={(event) => setSelectedChannel(event.target.value)}
+              >
+                {channelList.map((option) => (
+                  <option key={option.platform} value={option.platform}>
+                    {option.label}（{option.platform === "feishu" && feishuAvailable ? "已开通·可扫码" : option.statusText}）
+                  </option>
                 ))}
-              </div>
+              </Select>
+
+              {selectedChannel === "feishu" ? (
+                <div
+                  className={cn(
+                    "rounded-xl border p-4",
+                    feishuAvailable ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-slate-100 text-slate-600"
+                  )}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900">飞书机器人（群聊天窗口 · 可选）</div>
+                      <div className="mt-0.5 text-xs text-slate-500">
+                        {feishuAvailable
+                          ? feishuDisplay.detail || "把公司 Hermes 接进飞书群接收 @ 提问；不是绑定你自己的助手"
+                          : "未配置飞书：管理员配好凭证并启动服务后自动开放，不弹红错。"}
+                      </div>
+                    </div>
+                    {!feishuAvailable && <Badge tone="gray">未配置飞书</Badge>}
+                  </div>
+                  {feishuAvailable ? (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button size="sm" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan" })}>
+                        扫码新建
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "manual" })}>
+                        关联已有机器人
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "chats" })}>
+                        已接入群列表
+                      </Button>
+                    </div>
+                  ) : null}
+                  {feishuAvailable && feishuChannel && (
+                    <div className="mt-2 text-xs text-slate-500">
+                      当前绑定：{feishuChannel.account_label || feishuChannel.external_app_id || "飞书机器人"}
+                      {feishuChannel.last_error ? ` · 最近错误：${feishuChannel.last_error}` : ""}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
+                  {selectedChannel === "wecom" && "企业微信：待管理员在后台填入企微凭证并启用通道服务后，即可从此下拉选项直接绑定。"}
+                  {selectedChannel === "weixin" && "个人微信（非企业账号，可选）：仅用于个人微信号接收消息，需管理员先开通对应通道服务。"}
+                  {selectedChannel === "email" && "邮箱：待管理员在后台配置企业 SMTP 发信凭证后开通。"}
+                  {["qq", "dingtalk", "yuanbao"].includes(selectedChannel) && "该平台敬请期待，后续版本将直接在此下拉菜单中开放配置。"}
+                </div>
+              )}
+
               <p className="text-xs text-slate-500">
-                飞书机器人的群↔抽屉白名单、唯一主播报者与投递日志在「管理后台 → 通道与日志」配置；群聊不会读取任何人的个人私有抽屉。
+                群↔抽屉白名单、唯一主播报者与投递日志在「管理后台 → 通道与日志」配置；群聊不会读取任何人的个人私有抽屉。
               </p>
             </Card>
           </div>
@@ -948,9 +987,12 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                 </div>
 
                 <div>
-                  <h4 className="mb-2 text-sm font-bold text-slate-900">
-                    底层权限矩阵与个人通道（飞书个人 OAuth 绑定、通知偏好、Webhook/SMTP、投递日志）
+                  <h4 className="mb-1 text-sm font-bold text-slate-900">
+                    外置 Agent 专用密钥与底层权限矩阵（可选 · 仅员工接自己的 Hermes / Muse 时使用）
                   </h4>
+                  <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    上方已完成【{selectedAgent.name}】的配置，<b>不需要在这里再新建助手</b>。只有员工想把<b>自己电脑/小服务器上的 Hermes 或 Muse</b> 连进系统时，才需要在此签发一把独立 Token，下方同时收纳了飞书个人 OAuth 绑定、通知偏好、Webhook/SMTP 与投递日志。
+                  </p>
                   <AgentsConsole token={token} />
                 </div>
               </div>

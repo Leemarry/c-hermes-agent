@@ -886,6 +886,9 @@ test("我的助手面板：源码覆盖模型切换、通道灰态、白话授�
   assert.match(panelSource, /关联已有机器人/);
   assert.match(panelSource, /已接入群列表/);
   assert.match(panelSource, /未配置飞书/);
+  assert.match(panelSource, /选择通道平台/);
+  assert.match(panelSource, /个人微信（非企业账号，可选）/);
+  assert.match(panelSource, /不需要在这里再新建助手/);
   assert.match(panelSource, /api\.updateTokenDelegations\(/);
   assert.match(panelSource, /buildScenarioGrantUpdates\(/);
   assert.match(panelSource, /drawerIdsFromGrants\(grants\)/);
