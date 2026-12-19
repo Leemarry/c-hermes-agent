@@ -1,7 +1,7 @@
 "use client";
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  Bot, Check, ChevronDown, ChevronUp, Copy, KeyRound, Plus, RefreshCw, Save, ShieldCheck, Sparkles, Users,
+  AlertTriangle, Bot, Check, ChevronDown, ChevronUp, Copy, KeyRound, Plus, RefreshCw, Save, ShieldCheck, Sparkles, Trash2, Users,
 } from "lucide-react";
 import { AgentsConsole } from "@/components/AgentsConsole";
 import { AgentFeishuModal, type AgentFeishuMode } from "@/components/AgentFeishuModal";
@@ -14,7 +14,7 @@ import {
   type ModelFormState,
 } from "@/components/agentHubLogic";
 import {
-  Badge, Button, Card, EmptyState, Field, Input, Select, Skeleton, cn, copyToClipboard, useToast,
+  Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Skeleton, cn, copyToClipboard, useToast,
 } from "@/components/ui";
 import { api } from "@/lib/api";
 import { roleLabel } from "@/lib/displayLabels";
@@ -69,6 +69,8 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
   const [assignRole, setAssignRole] = useState<AgentHubAssignmentRole>("member");
   const [assignmentBusy, setAssignmentBusy] = useState<string | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const loadHub = useCallback(
     async (preferId?: string | null, silent = false): Promise<void> => {
@@ -150,6 +152,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
     setGrantError("");
     setAssignUserId("");
     setAssignmentBusy(null);
+    setDeleteOpen(false);
   }, [selectedAgent?.id, grantsKey]);
 
   const canManage = canManageDelegation(selectedAgent, currentUser.id, currentUser.global_role);
@@ -159,6 +162,8 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
     !!modelForm.provider_id && !textProviders.some((provider) => provider.id === modelForm.provider_id);
   const feishuDisplay = feishuChannelDisplay(selectedAgent, capabilities);
   const feishuAvailable = capabilities?.feishu_bot_qr_enabled === true;
+  const runtimeTokenReady = selectedAgent?.runtime_token_ready !== false;
+  const feishuBindable = feishuAvailable && runtimeTokenReady;
   const feishuChannel = findFeishuChannel(selectedAgent);
   const channelList = channelOptions(capabilities);
   const feishuAgent = feishuTarget ? agents.find((agent) => agent.id === feishuTarget.agentId) || null : null;
@@ -313,6 +318,21 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
     },
     [loadHub]
   );
+
+  const handleDeleteAgent = async () => {
+    if (!selectedAgent || deleting) return;
+    setDeleting(true);
+    try {
+      await api.deleteAgentHub(token, selectedAgent.mount_id);
+      toast.success(`已删除助手【${selectedAgent.name}】`);
+      setDeleteOpen(false);
+      await loadHub(null, true);
+    } catch (err) {
+      toast.error((err as Error).message || "删除助手失败");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const handleWizardGoChat = () => {
     setWizardOpen(false);
@@ -716,7 +736,13 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
               >
                 {channelList.map((option) => (
                   <option key={option.platform} value={option.platform}>
-                    {option.label}（{option.platform === "feishu" && feishuAvailable ? "已开通·可扫码" : option.statusText}）
+                    {option.label}（
+                    {option.platform === "feishu" && feishuAvailable
+                      ? runtimeTokenReady
+                        ? "已开通·可扫码"
+                        : "已开通·旧 Token 待迁移"
+                      : option.statusText}
+                    ）
                   </option>
                 ))}
               </Select>
@@ -725,29 +751,32 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                 <div
                   className={cn(
                     "rounded-xl border p-4",
-                    feishuAvailable ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-slate-100 text-slate-600"
+                    feishuBindable ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-slate-100 text-slate-600"
                   )}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-sm font-semibold text-slate-900">飞书机器人（群聊天窗口 · 可选）</div>
                       <div className="mt-0.5 text-xs text-slate-500">
-                        {feishuAvailable
-                          ? feishuDisplay.detail || "把公司 Hermes 接进飞书群接收 @ 提问；不是绑定你自己的助手"
-                          : "未配置飞书：管理员配好凭证并启动服务后自动开放，不弹红错。"}
+                        {!feishuAvailable
+                          ? "未配置飞书：管理员配好凭证并启动服务后自动开放，不弹红错。"
+                          : !runtimeTokenReady
+                            ? "该助手使用旧版专用 Token，尚未托管加密凭据，暂时无法绑定飞书；请删除后重新创建助手，或由管理员完成旧 Token 迁移。"
+                            : "每个助手可独立绑定自己的飞书机器人；同一个飞书账号也能同时私聊多个助手。"}
                       </div>
                     </div>
                     {!feishuAvailable && <Badge tone="gray">未配置飞书</Badge>}
+                    {feishuAvailable && !runtimeTokenReady && <Badge tone="amber">旧 Token 待迁移</Badge>}
                   </div>
                   {feishuAvailable ? (
                     <div className="mt-3 flex flex-wrap gap-2">
-                      <Button size="sm" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan" })}>
+                      <Button size="sm" disabled={!feishuBindable} onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan" })}>
                         扫码新建
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "manual" })}>
+                      <Button size="sm" variant="outline" disabled={!feishuBindable} onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "manual" })}>
                         关联已有机器人
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "chats" })}>
+                      <Button size="sm" variant="outline" disabled={!feishuBindable} onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "chats" })}>
                         已接入群列表
                       </Button>
                     </div>
@@ -1038,7 +1067,50 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
             <AgentsConsole token={token} mode="notify" />
           </div>
           )}
+
+          {canManage && (
+            <Card className="flex flex-wrap items-center justify-between gap-3 border-red-200 bg-red-50/40 p-5">
+              <div className="flex items-start gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-100 text-red-600">
+                  <Trash2 className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-red-700">危险操作 · 删除助手</h3>
+                  <p className="mt-0.5 text-xs text-red-600/90">
+                    删除【{selectedAgent.name}】后，其专用 Token 立即失效、飞书机器人解绑、群聊与站内入口隐藏；历史审计与文件血缘不会被删除，操作不可恢复。
+                  </p>
+                </div>
+              </div>
+              <Button variant="danger-outline" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleteOpen(true)}>
+                删除助手
+              </Button>
+            </Card>
+          )}
         </>
+      )}
+
+      {deleteOpen && selectedAgent && (
+        <Modal onClose={() => { if (!deleting) setDeleteOpen(false); }} label="确认删除助手">
+          <div className="space-y-4 p-5">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-100 text-red-600">
+                <AlertTriangle className="h-5 w-5" />
+              </span>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">确认删除【{selectedAgent.name}】？</h3>
+                <p className="mt-1 text-sm text-slate-600">
+                  此操作不可恢复：该助手的专用 Token 会立即吊销，飞书绑定与已有群聊入口会失效。不可篡改的审计日志与文件血缘会继续保留。
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" disabled={deleting} onClick={() => setDeleteOpen(false)}>取消</Button>
+              <Button variant="danger" loading={deleting} icon={<Trash2 className="h-4 w-4" />} onClick={() => void handleDeleteAgent()}>
+                确认删除
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
 
       {feishuTarget && feishuAgent && (

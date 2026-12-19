@@ -1,4 +1,9 @@
-"""One optional, private Hermes process per organization mount. No Hub database access."""
+"""Multi-mount Feishu bridge. One private Hermes process per organization mount, no Hub DB access.
+
+Each assistant mount owns its own encrypted credential file under ``HERMES_HOME/bots/<mount_id>.enc``
+and its own Hermes/Feishu WebSocket connection. The per-mount Agent Token is resolved from the Hub
+through an internal service-key protected endpoint (never persisted in HERMES_HOME).
+"""
 
 from __future__ import annotations
 
@@ -7,7 +12,9 @@ import base64
 import hashlib
 import io
 import json
+import logging
 import os
+import re
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -26,11 +33,20 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+logger = logging.getLogger(__name__)
+TOKEN_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+DEFAULT_HUB_URL = "http://localhost:8100"
+_FROM_ENV = object()
+
+
+class TokenMismatch(Exception):
+    """Raised when stored credentials belong to a different mount token."""
+
 
 class GroupBot(hermes.FeishuAdapter):
     """Reuse Hermes WebSocket, identity, deduplication and send, with only one inbound event."""
 
-    def __init__(self, credentials):
+    def __init__(self, credentials, runtime_token=_FROM_ENV):
         super().__init__(
             PlatformConfig(
                 enabled=True,
@@ -44,7 +60,14 @@ class GroupBot(hermes.FeishuAdapter):
         )
         self.mount = credentials["mount_id"]
         self.identity = credentials["bot_open_id"]
-        self.bridge = EventBridge.from_env()
+        if runtime_token is _FROM_ENV:
+            self.bridge = EventBridge.from_env()
+        elif runtime_token:
+            hub_url = (os.getenv("DRAWER_HUB_URL") or DEFAULT_HUB_URL).strip() or DEFAULT_HUB_URL
+            self.bridge = EventBridge(hub_url=hub_url, token=runtime_token)
+        else:
+            # Without a resolved runtime token the bot may still show online, but never replies.
+            self.bridge = None
         self.enabled = True
 
     def _build_event_handler(self):
@@ -59,6 +82,7 @@ class GroupBot(hermes.FeishuAdapter):
         message, sender = event.message, event.sender
         if (
             not self.enabled
+            or self.bridge is None
             or not message
             or not sender
             or sender.sender_type != "user"
@@ -163,26 +187,100 @@ def reply(status=200, **body):
     return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
 
 
+def _hub_base() -> str:
+    return (os.getenv("DRAWER_HUB_URL") or DEFAULT_HUB_URL).strip().rstrip("/") or DEFAULT_HUB_URL
+
+
+def _service_headers() -> dict[str, str]:
+    return {"X-FEISHU-SERVICE-KEY": os.getenv("HERMES_FEISHU_KEY", "")}
+
+
+def backfill_legacy_token() -> bool:
+    """Best-effort: hand the legacy env token to the Hub so it can be stored encrypted once."""
+    token = os.getenv("DRAWER_AGENT_TOKEN", "").strip()
+    if not token:
+        return False
+    try:
+        with httpx.Client(timeout=8, trust_env=False) as client:
+            resp = client.post(
+                f"{_hub_base()}/api/v1/agents/hub/internal/legacy-token",
+                headers=_service_headers(),
+                json={"runtime_token": token},
+            )
+        return resp.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def fetch_runtime_token(mount_id: str) -> str | None:
+    try:
+        with httpx.Client(timeout=10, trust_env=False) as client:
+            resp = client.get(
+                f"{_hub_base()}/api/v1/agents/hub/internal/runtime-token/{mount_id}",
+                headers=_service_headers(),
+            )
+        if resp.status_code == 200:
+            value = resp.json().get("runtime_token")
+            return value if isinstance(value, str) and value else None
+    except (httpx.HTTPError, ValueError):
+        pass
+    return None
+
+
+def resolve_runtime_token(mount_id: str, token_hash: str | None) -> str | None:
+    """Resolve the mount's Agent Token; never use a token that belongs to a different mount."""
+    token = fetch_runtime_token(mount_id)
+    if token:
+        return token
+    if backfill_legacy_token():
+        token = fetch_runtime_token(mount_id)
+        if token:
+            return token
+    legacy = os.getenv("DRAWER_AGENT_TOKEN", "").strip()
+    if token_hash and legacy and hashlib.sha256(legacy.encode()).hexdigest() == token_hash:
+        return legacy
+    return None
+
+
 class Connector:
-    def __init__(self, path, key, token_hash):
+    """Per-mount Feishu bot state: one pending QR session and one linked bot at most."""
+
+    def __init__(self, mount_id: str, path: Path, key: str, token_hash: str | None = None):
+        self.mount_id = mount_id
         self.path = path
-        self.token_hash = token_hash
         self.cipher = Fernet(base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest()))
         self.saved = json.loads(self.cipher.decrypt(path.read_bytes())) if path.exists() else None
-        if self.saved and self.saved["token_hash"] != token_hash:
-            raise RuntimeError("Stored Feishu connection belongs to another mount token")
+        if self.saved is not None:
+            saved_mount = str(self.saved.get("mount_id") or "")
+            saved_hash = str(self.saved.get("token_hash") or "")
+            if saved_mount != mount_id:
+                raise TokenMismatch("Stored Feishu connection belongs to another mount")
+            if token_hash is not None and not secrets.compare_digest(saved_hash, token_hash):
+                raise TokenMismatch("Stored Feishu connection belongs to another mount token")
+            self.token_hash = saved_hash
+        else:
+            self.token_hash = token_hash or ""
         self.bot = self.pending = None
         self.lock = asyncio.Lock()
+
+    def matches(self, token_hash: str) -> bool:
+        return bool(self.token_hash) and secrets.compare_digest(self.token_hash, token_hash)
 
     def expire(self, sid):
         if self.pending and self.pending["id"] == sid and self.pending["expires"] <= monotonic():
             self.pending = None
 
     async def start(self):
-        if self.saved:
-            self.bot = GroupBot(self.saved)
-            if not await self.bot.connect():
-                await self.stop()
+        if not self.saved:
+            return
+        runtime_token = await asyncio.to_thread(
+            resolve_runtime_token, self.mount_id, self.saved.get("token_hash")
+        )
+        if runtime_token is None:
+            logger.warning("no runtime token resolved for mount=%s; bot stays silent", self.mount_id)
+        self.bot = GroupBot(self.saved, runtime_token=runtime_token)
+        if not await self.bot.connect():
+            await self.stop()
 
     async def stop(self):
         if self.bot:
@@ -313,33 +411,110 @@ class Connector:
         return reply(state="ready", session_id=sid, bot_name=name, app_id=app_id, expires_in=300)
 
 
-def create_app(path=None):
+class FeishuBots:
+    """Registry of per-mount connectors backed by ``HERMES_HOME/bots/<mount_id>.enc``."""
+
+    def __init__(self, home: Path, key: str):
+        self.home = home
+        self.key = key
+        self.bots_dir = home / "bots"
+        self.connectors: dict[str, Connector] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._load_existing()
+
+    def _migrate_legacy_file(self):
+        legacy = self.home / "bot.enc"
+        if not legacy.exists():
+            return
+        try:
+            cipher = Fernet(base64.urlsafe_b64encode(hashlib.sha256(self.key.encode()).digest()))
+            saved = json.loads(cipher.decrypt(legacy.read_bytes()))
+            mount = str(UUID(str(saved["mount_id"])))
+            self.bots_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            target = self.bots_dir / f"{mount}.enc"
+            if not target.exists():
+                legacy.replace(target)
+        except Exception:  # noqa: BLE001 - never log credential contents
+            logger.warning("legacy bot.enc migration skipped")
+
+    def _load_existing(self):
+        self.bots_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._migrate_legacy_file()
+        for path in sorted(self.bots_dir.glob("*.enc")):
+            mount = path.stem
+            try:
+                UUID(mount)
+            except ValueError:
+                continue
+            try:
+                connector = Connector(mount, path, self.key)
+            except Exception:  # noqa: BLE001
+                logger.warning("skip unreadable Feishu credential file for mount=%s", mount)
+                continue
+            self.connectors[mount] = connector
+
+    def _lock_for(self, mount: str) -> asyncio.Lock:
+        lock = self._locks.get(mount)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[mount] = lock
+        return lock
+
+    async def start(self):
+        await asyncio.to_thread(backfill_legacy_token)
+        for connector in list(self.connectors.values()):
+            async with self._lock_for(connector.mount_id):
+                await connector.start()
+
+    async def stop_all(self):
+        for connector in list(self.connectors.values()):
+            async with self._lock_for(connector.mount_id):
+                await connector.stop()
+
+    async def manage(self, mount: str, token_hash: str, command: dict):
+        async with self._lock_for(mount):
+            connector = self.connectors.get(mount)
+            if connector is None:
+                try:
+                    connector = Connector(
+                        mount, self.bots_dir / f"{mount}.enc", self.key, token_hash
+                    )
+                except TokenMismatch:
+                    return reply(403)
+                self.connectors[mount] = connector
+            if not connector.matches(token_hash):
+                return reply(403)
+            return await connector.manage(mount, command)
+
+
+def create_app(home=None):
     key = os.getenv("HERMES_FEISHU_KEY", "")
-    token = os.getenv("DRAWER_AGENT_TOKEN", "").strip()
-    if len(key) < 32 or not token:
-        raise RuntimeError("Configure HERMES_FEISHU_KEY and DRAWER_AGENT_TOKEN")
-    token_hash = hashlib.sha256(token.encode()).hexdigest()
-    connector = Connector(path or Path(os.environ["HERMES_HOME"]) / "bot.enc", key, token_hash)
+    if len(key) < 32:
+        raise RuntimeError("Configure HERMES_FEISHU_KEY (at least 32 characters)")
+    root = Path(home) if home is not None else Path(os.environ["HERMES_HOME"])
+    bots = FeishuBots(root, key)
 
     @asynccontextmanager
     async def lifespan(app):
-        await connector.start()
+        await bots.start()
         try:
             yield
         finally:
-            await connector.stop()
+            await bots.stop_all()
 
     async def manage(request):
         headers = request.headers
         if not secrets.compare_digest(headers.get("authorization", ""), "Bearer " + key):
             return reply(401)
-        if not secrets.compare_digest(headers.get("x-token-hash", ""), token_hash):
+        token_hash = headers.get("x-token-hash", "")
+        if not TOKEN_HASH_RE.match(token_hash):
             return reply(403)
         try:
             mount = str(UUID(headers["x-mount-id"]))
             body = await request.json()
-            async with connector.lock:
-                return await connector.manage(mount, body)
+            if not isinstance(body, dict):
+                return reply(403)
+            return await bots.manage(mount, token_hash, body)
         except Exception:  # noqa: BLE001
             # Platform exceptions can contain credentials or device authorization data.
             return reply(502)

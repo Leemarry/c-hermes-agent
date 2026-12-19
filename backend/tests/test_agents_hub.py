@@ -18,6 +18,7 @@ from app.models import (
     AgentToken,
     AiModelProvider,
     AuditLog,
+    ChannelBinding,
     StewardMount,
     Tenant,
 )
@@ -1423,3 +1424,141 @@ async def test_channel_bind_cancel_and_unlink_release_slot(
             "agent_hub.channel_unlink",
         }
         assert all(secret_sentinel not in json.dumps(log.detail_json) for log in audits)
+
+async def test_agent_delete_soft_delete_revokes_hides_and_keeps_audit(client, db_session_factory):
+    zhang_web, zhang = await login_user(client, "zhangsan", "User@123456")
+    sub_web, _ = await login_user(client, "subadmin", "SubAdmin@123")
+    first = await _wizard(
+        client,
+        zhang_web,
+        name="待删除助手",
+        delegation_grants=[
+            {"scope_key": "kb:search", "constraint_json": {}, "require_passphrase": False}
+        ],
+        confirmed_in_web=True,
+    )
+    assert first.status_code == 201, first.text
+    mount_id = first.json()["id"]
+    assert first.json()["runtime_token_ready"] is True
+    second = await _wizard(client, zhang_web, name="保留助手")
+    assert second.status_code == 201, second.text
+
+    # Other users (even sub-admin) cannot delete someone else's assistant.
+    assert (
+        await client.delete(f"{HUB}/{mount_id}", headers=auth_headers(sub_web))
+    ).status_code == 403
+    deleted = await client.delete(f"{HUB}/{mount_id}", headers=auth_headers(zhang_web))
+    assert deleted.status_code == 204, deleted.text
+    assert (await client.delete(f"{HUB}/{mount_id}", headers=auth_headers(zhang_web))).status_code == 404
+
+    rows = (await client.get(HUB, headers=auth_headers(zhang_web))).json()
+    ids = [row["id"] for row in rows]
+    assert mount_id not in ids and second.json()["id"] in ids
+
+    async with db_session_factory() as db:
+        mount = await db.get(StewardMount, UUID(mount_id))
+        token = await db.get(AgentToken, mount.service_agent_token_id)
+        persona = await db.get(AgentPersona, mount.persona_id)
+        grants = (
+            await db.scalars(
+                select(AgentDelegationGrant).where(AgentDelegationGrant.agent_token_id == token.id)
+            )
+        ).all()
+        assignments = (
+            await db.scalars(
+                select(AgentAssignment).where(AgentAssignment.mount_id == mount.id)
+            )
+        ).all()
+        audits = (
+            await db.scalars(select(AuditLog).where(AuditLog.action == "agent_hub.agent_delete"))
+        ).all()
+    assert mount.deleted_at is not None and mount.status == "disabled"
+    assert token.is_active is False and token.token_secret_encrypted is None
+    assert grants and all(g.revoked_at is not None and g.is_enabled is False for g in grants)
+    assert persona.deleted_at is not None and persona.status == "disabled"
+    assert list(assignments) == []
+    assert len(audits) == 1 and audits[0].target_id == UUID(mount_id)
+    assert all(log.actor_user_id == UUID(zhang["id"]) for log in audits)
+
+    # Soft delete frees tenant quota; re-creating after deleting the remaining one works.
+    await _set_tenant(db_session_factory, max_agents=1)
+    assert (await _wizard(client, zhang_web, name="超配额助手")).status_code == 400
+    second_id = second.json()["id"]
+    assert (
+        await client.delete(f"{HUB}/{second_id}", headers=auth_headers(zhang_web))
+    ).status_code == 204
+    third = await _wizard(client, zhang_web, name="重建助手")
+    assert third.status_code == 201, third.text
+
+
+async def test_agent_delete_blocked_when_referenced_by_channel_binding(client, db_session_factory):
+    zhang_web, _ = await login_user(client, "zhangsan", "User@123456")
+    created = await _wizard(client, zhang_web, name="通道引用助手")
+    assert created.status_code == 201, created.text
+    mount_id = created.json()["id"]
+    async with db_session_factory() as db:
+        db.add(
+            ChannelBinding(
+                tenant_id=DEFAULT_TENANT_ID,
+                platform="feishu_group",
+                external_chat_id="oc_ref_mount",
+                display_name="引用该助手的群",
+                primary_broadcaster_mount_id=UUID(mount_id),
+                responder_mount_ids_json=[mount_id],
+                enabled=False,
+            )
+        )
+        await db.commit()
+    blocked = await client.delete(f"{HUB}/{mount_id}", headers=auth_headers(zhang_web))
+    assert blocked.status_code == 409
+    assert "通道" in blocked.text
+
+
+async def test_internal_runtime_token_and_legacy_backfill(client, db_session_factory, monkeypatch):
+    zhang_web, _ = await login_user(client, "zhangsan", "User@123456")
+    settings = get_settings()
+    monkeypatch.setattr(settings, "hermes_feishu_key", "s" * 40)
+    monkeypatch.delenv("DRAWER_AGENT_TOKEN", raising=False)
+    created = await _wizard(client, zhang_web, name="运行时令牌助手")
+    assert created.status_code == 201, created.text
+    mount_id = created.json()["id"]
+    async with db_session_factory() as db:
+        mount = await db.get(StewardMount, UUID(mount_id))
+        token = await db.get(AgentToken, mount.service_agent_token_id)
+        raw = decrypt_secret(token.token_secret_encrypted)
+        assert raw.startswith("dh_ag_")
+        # Simulate a token created before the encrypted-secret migration.
+        token.token_secret_encrypted = None
+        await db.commit()
+
+    url = f"{HUB}/internal/runtime-token/{mount_id}"
+    svc = {"X-FEISHU-SERVICE-KEY": "s" * 40}
+    assert (await client.get(url)).status_code == 401
+    assert (await client.get(url, headers={"X-FEISHU-SERVICE-KEY": "wrong"})).status_code == 401
+    legacy_blocked = await client.get(url, headers=svc)
+    assert legacy_blocked.status_code == 409 and raw not in legacy_blocked.text
+
+    # Binding a channel must fail with a clear 400 before any 403 from the Feishu service.
+    legacy_scan = await client.post(
+        f"{HUB}/{mount_id}/channels/feishu/bind",
+        headers=auth_headers(zhang_web),
+        json={"action": "scan"},
+    )
+    assert legacy_scan.status_code == 400 and "旧版" in legacy_scan.text
+
+    backfill = await client.post(
+        f"{HUB}/internal/legacy-token", headers=svc, json={"runtime_token": raw}
+    )
+    assert backfill.status_code == 200 and backfill.json()["updated"] is True
+    ok = await client.get(url, headers=svc)
+    assert ok.status_code == 200
+    assert ok.json()["runtime_token"] == raw
+    assert ok.headers["cache-control"] == "no-store"
+    assert raw not in (await client.get(HUB, headers=auth_headers(zhang_web))).text
+    again = await client.post(
+        f"{HUB}/internal/legacy-token", headers=svc, json={"runtime_token": raw}
+    )
+    assert again.status_code == 200 and again.json()["updated"] is False
+    listed = (await client.get(HUB, headers=auth_headers(zhang_web))).json()
+    item = next(row for row in listed if row["id"] == mount_id)
+    assert item["runtime_token_ready"] is True

@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_principal, require_web_session
-from app.core.security import generate_agent_token
+from app.core.security import encrypt_secret, generate_agent_token
 from app.db.session import get_db
 from app.models.audit import AuditLog
 from app.models.wiki_and_ai import AgentDelegationGrant, AgentToken
@@ -86,6 +86,7 @@ async def create_agent_token_endpoint(
         name=body.name,
         agent_type=body.agent_type,
         token_hash=token_hash,
+        token_secret_encrypted=encrypt_secret(raw_token),
         is_active=True,
         expires_at=expires_at,
     )

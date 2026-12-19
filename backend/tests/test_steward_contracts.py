@@ -115,7 +115,7 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
         cfg = Config()
         cfg.set_main_option("script_location", str(Path(__file__).parents[1] / "alembic"))
         scripts = ScriptDirectory.from_config(cfg)
-        revision = scripts.get_revision("0008_multitenant_agents")
+        revision = scripts.get_revision("0009_feishu_multimount")
         steps = list(reversed(list(scripts.walk_revisions(head=revision.revision))))
         conn.execute(text("CREATE SCHEMA test_steward_ddl"))
         conn.execute(text("SET LOCAL search_path TO test_steward_ddl, public"))
@@ -171,6 +171,7 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
                 FROM agent_personas p, agent_tokens t""")
             )
             by_revision["0008_multitenant_agents"].module.upgrade()
+            by_revision["0009_feishu_multimount"].module.upgrade()
             for table in tables | {"tenants"}:
                 cols = inspect(conn).get_columns(table, schema="test_steward_ddl")
                 assert {c["name"] for c in cols} == set(Base.metadata.tables[table].columns.keys())
@@ -195,6 +196,7 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
                 text("SELECT tenant_id::text FROM steward_mounts")
             ) == "00000000-0000-0000-0000-000000000001"
             assert conn.scalar(text("SELECT count(*) FROM agent_assignments")) == 1
+            by_revision["0009_feishu_multimount"].module.downgrade()
             by_revision["0008_multitenant_agents"].module.downgrade()
             assert "tenants" not in inspect(conn).get_table_names(schema="test_steward_ddl")
             assert "agent_assignments" not in inspect(conn).get_table_names(schema="test_steward_ddl")
@@ -206,8 +208,10 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
             by_revision["0007_persona_lifecycle"].module.upgrade()
             assert conn.scalar(text("SELECT status FROM agent_personas")) == "active"
             by_revision["0008_multitenant_agents"].module.upgrade()
+            by_revision["0009_feishu_multimount"].module.upgrade()
             assert conn.scalar(text("SELECT count(*) FROM agent_assignments")) == 1
             for rev in (
+                "0009_feishu_multimount",
                 "0008_multitenant_agents",
                 "0007_persona_lifecycle",
                 "0006_channel_runtime",
@@ -221,6 +225,7 @@ async def test_steward_migration_round_trip_and_append_only(db_session_factory):
                 "0006_channel_runtime",
                 "0007_persona_lifecycle",
                 "0008_multitenant_agents",
+                "0009_feishu_multimount",
             ):
                 by_revision[rev].module.upgrade()
             for step in reversed(steps):

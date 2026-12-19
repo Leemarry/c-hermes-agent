@@ -55,6 +55,8 @@ class AgentToken(TenantScopedMixin, Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     agent_type: Mapped[str] = mapped_column(String(32), nullable=False, default="hermes")  # hermes | muse | custom
     token_hash: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    # Fernet-encrypted raw token, used only by the internal hermes-feishu runtime resolver.
+    token_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

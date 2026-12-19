@@ -382,6 +382,7 @@ export interface AgentHubItem {
   skills: string[];
   service_agent_token_id: string;
   agent_token_id: string;
+  runtime_token_ready?: boolean;
   model_provider_id: string | null;
   model_override_json: Record<string, unknown>;
   has_api_key: boolean;

@@ -16,6 +16,13 @@ onGrantsSaved?: () => void;
 }
 const RISK_LABEL: Record<string, string> = { low: "低风险", medium: "中风险", high: "高风险", critical: "极高危" };
 const RISK_TONE: Record<string, string> = { low: "green", medium: "blue", high: "amber", critical: "red" };
+const AGENT_TYPE_LABEL: Record<string, string> = { hermes: "Hermes Agent", muse: "Muse", custom: "自定义 Agent" };
+function formatLastUsed(value: string | null): string {
+  if (!value) return "从未调用";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("zh-CN", { hour12: false });
+}
 const EP_INPUT = "wf ui-input-sm";
 const SM: Record<string, string> = {};
 export function AgentsConsole({ token, mode = "all", lockedTokenId = null, lockedTokenLabel, onGrantsSaved }: Props) {
@@ -270,7 +277,7 @@ className="ui-press r1 p-1 c4 tc hover:bg-red-50 hover:text-red-600"
 )}
 </div>
 <div className="m1 tx c5">
-类型：{t.agent_type} · 已开放 {t.grants.filter((g) => g.is_enabled).length} 项能力
+类型：{AGENT_TYPE_LABEL[t.agent_type] || t.agent_type} · 最近调用：{formatLastUsed(t.last_used_at)} · 已开放 {t.grants.filter((g) => g.is_enabled).length} 项能力
 </div>
 </div>
 );

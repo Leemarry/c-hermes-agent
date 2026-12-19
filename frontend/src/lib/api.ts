@@ -130,6 +130,7 @@ listAgentHub: (t: string) => get<AgentHubItem[]>(t, "/agents/hub"),
 createAgentWizard: (t: string, body: AgentHubWizardRequest) => post<AgentHubItem>(t, "/agents/hub/wizard", body),
 updateAgentHubModel: (t: string, mountId: string, body: AgentHubModelUpdate) => put<AgentHubItem>(t, `/agents/hub/${enc(mountId)}/model`, body),
 addAgentAssignment: (t: string, mountId: string, body: AgentHubAssignmentWrite) => post<AgentHubAssignment>(t, `/agents/hub/${enc(mountId)}/assignments`, body),
+deleteAgentHub: (t: string, mountId: string) => del<void>(t, `/agents/hub/${enc(mountId)}`),
 removeAgentAssignment: (t: string, mountId: string, userId: string) => del<void>(t, `/agents/hub/${enc(mountId)}/assignments/${enc(userId)}`),
 bindAgentChannel: (t: string, mountId: string, platform: string, body: FeishuCommand) =>
 post<FeishuResult>(t, `/agents/hub/${enc(mountId)}/channels/${enc(platform)}/bind`, body),

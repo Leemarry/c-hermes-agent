@@ -93,6 +93,8 @@ class StewardMount(TenantScopedMixin, Base):
     allowed_extension_slots_json: Mapped[list[str]] = mapped_column(JSONB, server_default="[]")
     status: Mapped[str] = mapped_column(String(16), server_default="disabled")
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Soft delete marker: deleted assistants stay for audit/lineage but disappear from Hub.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AgentAssignment(TenantScopedMixin, Base):

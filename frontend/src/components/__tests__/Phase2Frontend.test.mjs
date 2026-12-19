@@ -383,7 +383,7 @@ test("运行与投递日志面板：关闭态、筛选、错误脱敏转义与�
   assert.match(html, /不启动运行时、不连接任何通道/);
   assert.match(html, /飞书群/);
   assert.match(html, /企业邮箱/);
-  assert.match(html, /owner_mode=self_runtime/);
+  assert.match(html, /通道运行与投递日志/);
   assert.match(html, /产品讨论群/);
   assert.match(html, /研发群/);
   assert.match(html, /实时播报/);

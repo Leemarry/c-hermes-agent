@@ -182,6 +182,7 @@ async def _ensure_org_mount_ref(
         select(StewardMount).where(
             StewardMount.tenant_id == principal.tenant_id,
             StewardMount.id == mount_id,
+            StewardMount.deleted_at.is_(None),
         )
     )
     if mount is None:
@@ -214,6 +215,7 @@ async def _get_managed_mount(
             AgentToken.tenant_id == principal.tenant_id,
             StewardMount.id == mount_id,
             StewardMount.mount_scope == "org_group",
+            StewardMount.deleted_at.is_(None),
             AgentToken.user_id == principal.user.id,
         )
     )
@@ -598,6 +600,7 @@ async def list_authorized_personas(
                 AgentPersona.tenant_id == principal.tenant_id,
                 StewardMount.tenant_id == principal.tenant_id,
                 StewardMount.id == principal.mount_id,
+                StewardMount.deleted_at.is_(None),
                 StewardMount.status == "active",
                 StewardMount.service_agent_token_id == principal.agent_token.id,
                 AgentPersona.status == "active",
@@ -664,6 +667,7 @@ async def list_mounts(
                 StewardMount.tenant_id == principal.tenant_id,
                 AgentToken.tenant_id == principal.tenant_id,
                 StewardMount.mount_scope == "org_group",
+                StewardMount.deleted_at.is_(None),
                 AgentToken.user_id == principal.user.id,
             )
             .order_by(StewardMount.name, StewardMount.id)
@@ -690,6 +694,7 @@ async def create_mount(
         select(StewardMount.id).where(
             StewardMount.tenant_id == principal.tenant_id,
             StewardMount.service_agent_token_id == body.service_agent_token_id,
+            StewardMount.deleted_at.is_(None),
         )
     )
     if taken is not None:
@@ -1180,6 +1185,7 @@ async def stewards_runtime_chat(
             .where(
                 StewardMount.tenant_id == tenant_id,
                 StewardMount.id == mount_id,
+                StewardMount.deleted_at.is_(None),
             )
             .execution_options(populate_existing=True)
         )

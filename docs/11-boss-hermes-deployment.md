@@ -63,19 +63,22 @@ git submodule update --init --remote --depth 1 vendor/hermes-agent
 
 ---
 
-## 3. 常见报错：为什么新建的 `我的助手` 点飞书会报红字？
+## 3. 常见报错：为什么新建的 `我的助手` 点飞书会报红字？（已修复）
 
-现象：弹窗提示 **`此 Hermes 服务的专用 Token 与当前挂载不匹配`**。
+> 2026-12-19 已按「方案 A：多挂载 / 多机器人路由」修复，详见 [12-assistant-harness-feishu-multimount.md](./12-assistant-harness-feishu-multimount.md)。
 
-原因（对应后端 `backend/app/api/routes/agents_hub.py:1459` 与 `backend/app/api/routes/stewards.py:881`）：
+历史现象：弹窗提示 **`此 Hermes 服务的专用 Token 与当前挂载不匹配`**。
 
-1. 服务器上目前只部署了 **1 个** `c-p-hermes-feishu-1` 服务；
+历史原因：
+
+1. 当时服务器上只部署了 **1 个** `c-p-hermes-feishu-1` 服务；
 2. 该服务环境变量里的 `DRAWER_AGENT_TOKEN` 只对应 **`公司 Hermes 主助手`**；
-3. 当你在网页切换到新创建的 **`我的助手`**（另一条 `steward_mounts` 记录、另一把 Token）并点击绑定飞书时，安全校验检测到 Token 不一致，因此返回 `403` 拦截。
+3. 在网页切换到新创建的 **`我的助手`**（另一条 `steward_mounts` 记录、另一把 Token）并点击绑定飞书时，安全校验检测到 Token 不一致，因此返回 `403` 拦截。
 
-**现阶段正确做法**：
-- 要绑公司飞书机器人，请先切回 **`公司 Hermes 主助手`** 卡片再点绑定；
-- 如果以后确实要让多个员工各有独立飞书机器人容器，则需要为每个员工实例配置独立的容器和各自的 `DRAWER_AGENT_TOKEN`，而不是共用 `c-p-hermes-feishu-1`。
+现在的行为：
+- `c-p-hermes-feishu-1` 按 `X-Mount-ID` 维护多个独立 `Connector`，每个助手拥有 `/data/hermes/bots/<mount_id>.enc` 独立飞书凭据与独立机器人连接；
+- 每个挂载的运行时 Token 通过 Hub 内部接口按挂载换取（DB 中 `agent_tokens.token_secret_encrypted` 加密托管），不再共用单一 `DRAWER_AGENT_TOKEN`；
+- 旧 Token 若尚未迁移，网页会显示「旧 Token 待迁移」并禁用绑定按钮，不会再盲点弹 403。
 
 ---
 

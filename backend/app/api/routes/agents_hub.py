@@ -1,7 +1,10 @@
 """Employee-facing Agent Hub: atomic wizard creation, model switching, assignments and channels."""
 
+import hashlib
 import json
 import logging
+import os
+import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -11,7 +14,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import AfterValidator, Field, SecretStr, StringConstraints, model_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +35,7 @@ from app.models import (
     AgentPersona,
     AgentToken,
     AiModelProvider,
+    ChannelBinding,
     Drawer,
     StewardMount,
     Tenant,
@@ -201,6 +205,7 @@ async def _get_mount(
     stmt = select(StewardMount).where(
         StewardMount.tenant_id == principal.tenant_id,
         StewardMount.id == mount_id,
+        StewardMount.deleted_at.is_(None),
     )
     if lock:
         stmt = stmt.with_for_update()
@@ -503,6 +508,16 @@ async def _serialize_mounts(
     ).all()
     persona_map = {row.id: row for row in personas}
 
+    token_rows = (
+        await db.scalars(
+            select(AgentToken).where(
+                AgentToken.tenant_id == principal.tenant_id,
+                AgentToken.id.in_(token_ids),
+            )
+        )
+    ).all()
+    token_map = {row.id: row for row in token_rows}
+
     providers = (
         await db.scalars(
             select(AiModelProvider)
@@ -586,6 +601,10 @@ async def _serialize_mounts(
                 "skills": list(persona.bound_skill_ids_json or []) if persona is not None else [],
                 "service_agent_token_id": mount.service_agent_token_id,
                 "agent_token_id": mount.service_agent_token_id,
+                "runtime_token_ready": bool(
+                    token_map.get(mount.service_agent_token_id)
+                    and token_map[mount.service_agent_token_id].token_secret_encrypted
+                ),
                 "model_provider_id": mount.model_provider_id,
                 "model_override_json": model["model_override_json"],
                 "has_api_key": model["has_api_key"],
@@ -670,6 +689,7 @@ async def list_agent_hub(db: DB, principal: Web) -> list[dict]:
             select(StewardMount)
             .where(
                 StewardMount.tenant_id == principal.tenant_id,
+                StewardMount.deleted_at.is_(None),
                 or_(
                     StewardMount.owner_user_id == principal.user.id,
                     StewardMount.id.in_(assigned_mount_ids),
@@ -679,6 +699,248 @@ async def list_agent_hub(db: DB, principal: Web) -> list[dict]:
         )
     ).all()
     return await _serialize_mounts(db, principal, list(mounts))
+
+
+def _require_feishu_service(request: Request) -> None:
+    expected = get_settings().hermes_feishu_key or ""
+    provided = request.headers.get("x-feishu-service-key", "")
+    if len(expected) < 32 or not provided or not secrets.compare_digest(provided, expected):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="内部服务鉴权失败")
+
+
+@router.get("/internal/runtime-token/{mount_id}")
+async def internal_runtime_token(
+    mount_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    db: DB,
+) -> dict:
+    """Internal-only: resolve the mount's service token for the multi-mount Feishu bridge."""
+    _require_feishu_service(request)
+    mount = await db.scalar(
+        select(StewardMount).where(
+            StewardMount.id == mount_id,
+            StewardMount.deleted_at.is_(None),
+        )
+    )
+    if mount is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent 不存在")
+    if mount.status != "active":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="该助手已停用")
+    token = await db.scalar(
+        select(AgentToken).where(
+            AgentToken.id == mount.service_agent_token_id,
+            AgentToken.tenant_id == mount.tenant_id,
+        )
+    )
+    if token is None or not token.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="该助手的专用 Token 已失效")
+    now = _now()
+    if token.expires_at is not None and token.expires_at <= now:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="该助手的专用 Token 已过期")
+    raw = ""
+    if token.token_secret_encrypted:
+        try:
+            raw = decrypt_secret(token.token_secret_encrypted)
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="该助手的加密凭据无法解密，请重新创建助手",
+            ) from None
+    else:
+        legacy = os.getenv("DRAWER_AGENT_TOKEN", "").strip()
+        if legacy and hashlib.sha256(legacy.encode("utf-8")).hexdigest() == token.token_hash:
+            raw = legacy
+    if not raw or hashlib.sha256(raw.encode("utf-8")).hexdigest() != token.token_hash:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该助手使用旧版专用 Token，缺少可托管的加密凭据；请重新创建助手或先完成旧 Token 迁移",
+        )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return {
+        "mount_id": str(mount.id),
+        "tenant_id": str(mount.tenant_id),
+        "token_hash": token.token_hash,
+        "agent_type": token.agent_type,
+        "runtime_token": raw,
+    }
+
+
+@router.post("/internal/legacy-token")
+async def internal_backfill_legacy_token(request: Request, db: DB) -> dict:
+    """Internal-only one-time migration: store the legacy env token encrypted for its mount."""
+    _require_feishu_service(request)
+    raw_body = await request.body()
+    if len(raw_body) > 8192:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="请求参数不合法")
+    try:
+        body = json.loads(raw_body or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="请求参数不合法") from None
+    raw_token = str(body.get("runtime_token") or "").strip() if isinstance(body, dict) else ""
+    if not raw_token.startswith("dh_ag_") or len(raw_token) > 256:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="凭证格式不合法")
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    token = await db.scalar(select(AgentToken).where(AgentToken.token_hash == token_hash))
+    if token is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到匹配的 Agent Token")
+    mount = await db.scalar(
+        select(StewardMount).where(
+            StewardMount.tenant_id == token.tenant_id,
+            StewardMount.service_agent_token_id == token.id,
+            StewardMount.deleted_at.is_(None),
+        )
+    )
+    if mount is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="未找到绑定该 Token 的助手挂载")
+    if token.token_secret_encrypted:
+        try:
+            if decrypt_secret(token.token_secret_encrypted) == raw_token:
+                return {"updated": False, "mount_id": str(mount.id)}
+        except Exception:
+            pass
+    token.token_secret_encrypted = encrypt_secret(raw_token)
+    await record_audit(
+        db,
+        action="agent_hub.legacy_token_backfill",
+        target_type="agent_token",
+        target_id=token.id,
+        tenant_id=token.tenant_id,
+        actor_user_id=token.user_id,
+        detail_json={"mount_id": str(mount.id)},
+        ip_address=request.client.host if request.client else "",
+    )
+    await db.commit()
+    return {"updated": True, "mount_id": str(mount.id)}
+
+
+@router.delete("/{mount_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_agent(
+    mount_id: uuid.UUID,
+    request: Request,
+    db: DB,
+    principal: Web,
+) -> Response:
+    """Soft-delete an assistant while keeping audit logs, lineage and chat history intact."""
+    mount = await _get_mount(db, principal, mount_id, manage=True, lock=True)
+    bindings = (
+        await db.scalars(select(ChannelBinding).where(ChannelBinding.tenant_id == principal.tenant_id))
+    ).all()
+    mount_key = str(mount.id)
+    for binding in bindings:
+        responders = [str(item) for item in (binding.responder_mount_ids_json or [])]
+        if binding.primary_broadcaster_mount_id == mount.id or mount_key in responders:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="该助手仍被群通道绑定引用，请先在通道配置中解除后再删除",
+            )
+    token = await db.scalar(
+        select(AgentToken)
+        .where(
+            AgentToken.tenant_id == principal.tenant_id,
+            AgentToken.id == mount.service_agent_token_id,
+        )
+        .with_for_update()
+    )
+    accounts = (
+        await db.scalars(
+            select(AgentChannelAccount).where(
+                AgentChannelAccount.tenant_id == principal.tenant_id,
+                AgentChannelAccount.mount_id == mount.id,
+            )
+        )
+    ).all()
+    config = get_settings()
+    feishu_cleanup_ok: bool | None = None
+    if any(row.platform == "feishu" for row in accounts) and token is not None and len(config.hermes_feishu_key) >= 32:
+        try:
+            async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
+                unlink_resp = await client.post(
+                    config.hermes_feishu_url.rstrip("/") + "/manage",
+                    headers={
+                        "Authorization": f"Bearer {config.hermes_feishu_key}",
+                        "X-Mount-ID": str(mount.id),
+                        "X-Token-Hash": token.token_hash,
+                    },
+                    json={"action": "unlink"},
+                )
+            feishu_cleanup_ok = unlink_resp.status_code == 200
+        except httpx.HTTPError:
+            feishu_cleanup_ok = False
+            logger.warning("hermes-feishu unlink failed during agent delete mount=%s", mount.id)
+
+    now = _now()
+    revoked = await db.execute(
+        update(AgentDelegationGrant)
+        .where(
+            AgentDelegationGrant.tenant_id == principal.tenant_id,
+            AgentDelegationGrant.agent_token_id == mount.service_agent_token_id,
+            AgentDelegationGrant.revoked_at.is_(None),
+        )
+        .values(is_enabled=False, revoked_at=now)
+    )
+    if token is not None:
+        token.is_active = False
+        token.token_secret_encrypted = None
+    for account in accounts:
+        await db.delete(account)
+    assignments = (
+        await db.scalars(
+            select(AgentAssignment).where(
+                AgentAssignment.tenant_id == principal.tenant_id,
+                AgentAssignment.mount_id == mount.id,
+            )
+        )
+    ).all()
+    for assignment in assignments:
+        await db.delete(assignment)
+
+    persona = await db.scalar(
+        select(AgentPersona).where(
+            AgentPersona.tenant_id == principal.tenant_id,
+            AgentPersona.id == mount.persona_id,
+        )
+    )
+    persona_deleted = False
+    if persona is not None and persona.owner_scope == "user_personal" and persona.deleted_at is None:
+        other = await db.scalar(
+            select(StewardMount.id)
+            .where(
+                StewardMount.tenant_id == principal.tenant_id,
+                StewardMount.persona_id == persona.id,
+                StewardMount.id != mount.id,
+                StewardMount.deleted_at.is_(None),
+            )
+            .limit(1)
+        )
+        if other is None:
+            persona.status = "disabled"
+            persona.deleted_at = now
+            persona_deleted = True
+
+    mount.status = "disabled"
+    mount.deleted_at = now
+    await record_audit(
+        db,
+        action="agent_hub.agent_delete",
+        target_type="steward_mount",
+        target_id=mount.id,
+        actor_user_id=principal.user.id,
+        tenant_id=principal.tenant_id,
+        detail_json={
+            "name": mount.name,
+            "mount_scope": mount.mount_scope,
+            "runtime_type": mount.runtime_type,
+            "persona_deleted": persona_deleted,
+            "revoked_grants": int(revoked.rowcount or 0),
+            "deleted_channel_accounts": [row.platform for row in accounts],
+            "feishu_cleanup_ok": feishu_cleanup_ok,
+        },
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/wizard", status_code=status.HTTP_201_CREATED)
@@ -737,7 +999,10 @@ async def create_agent_wizard(
         await db.scalar(
             select(func.count())
             .select_from(StewardMount)
-            .where(StewardMount.tenant_id == principal.tenant_id)
+            .where(
+                StewardMount.tenant_id == principal.tenant_id,
+                StewardMount.deleted_at.is_(None),
+            )
         )
         or 0
     )
@@ -857,6 +1122,7 @@ async def create_agent_wizard(
         name=token_name,
         agent_type=agent_type,
         token_hash=token_hash,
+        token_secret_encrypted=encrypt_secret(raw_token),
         is_active=True,
         expires_at=expires_at,
     )
@@ -1409,12 +1675,17 @@ async def bind_channel(
             AgentToken.id == mount.service_agent_token_id,
         )
     )
-    if token is None or token.user_id != principal.user.id:
+    if token is None or (token.user_id != principal.user.id and principal.user.global_role != "super_admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="只能管理与本人专用 Token 绑定的 Agent 通道"
         )
     if command.action not in ("status", "unlink", "cancel"):
         _ensure_token_usable(token)
+    if command.action in RESERVING_CHANNEL_ACTIONS and not token.token_secret_encrypted:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="该助手使用旧版专用 Token、尚未托管加密凭据，暂时无法绑定飞书；请重新创建助手，或由管理员完成旧 Token 迁移后再试",
+        )
 
     config = get_settings()
     if len(config.hermes_feishu_key) < 32:

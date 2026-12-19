@@ -566,7 +566,7 @@ async def test_alembic_upgrade_and_downgrade_smoke_on_isolated_database():
             ) == "00000000-0000-0000-0000-000000000001"
             assert (
                 await conn.scalar(text("SELECT version_num FROM alembic_version"))
-            ) == "0008_multitenant_agents"
+            ) == "0009_feishu_multimount"
             mount_cols = await conn.run_sync(
                 lambda sync_conn: {
                     c["name"]: c for c in inspect(sync_conn).get_columns("steward_mounts")
@@ -577,7 +577,14 @@ async def test_alembic_upgrade_and_downgrade_smoke_on_isolated_database():
                 "model_provider_id",
                 "model_override_json",
                 "entry_modes_json",
+                "deleted_at",
             } <= set(mount_cols)
+            token_cols = await conn.run_sync(
+                lambda sync_conn: {
+                    c["name"] for c in inspect(sync_conn).get_columns("agent_tokens")
+                }
+            )
+            assert "token_secret_encrypted" in token_cols
             user_cols = await conn.run_sync(
                 lambda sync_conn: {
                     c["name"]: c for c in inspect(sync_conn).get_columns("users")
@@ -619,7 +626,7 @@ async def test_alembic_upgrade_and_downgrade_smoke_on_isolated_database():
         async with verify_engine.connect() as conn:
             assert (
                 await conn.scalar(text("SELECT version_num FROM alembic_version"))
-            ) == "0008_multitenant_agents"
+            ) == "0009_feishu_multimount"
             assert (
                 await conn.scalar(text("SELECT count(*) FROM tenants WHERE slug = 'default'"))
             ) == 1
