@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.core.tenant import DEFAULT_TENANT_ID, tenant_scope
 from app.db.session import AsyncSessionLocal
-from app.models.org import Tenant
+from app.models.tenant import Tenant
 from app.services.digest_service import run_due_digests
 from app.services.event_service import NOTIFY_QUEUE_KEY, process_notification_delivery
 from app.services.pipeline_service import INGEST_QUEUE_KEY, process_asset_ingest
