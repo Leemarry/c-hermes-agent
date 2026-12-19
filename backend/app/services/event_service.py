@@ -4,9 +4,13 @@ from redis.asyncio import ConnectionPool, Redis
 from sqlalchemy import or_, select; from sqlalchemy.ext.asyncio import AsyncSession; from app.core.config import get_settings
 from app.core.redaction import redact_text; from app.core.tenant import get_current_tenant_id
 from app.models.asset import AssetNode, AssetShare, AssetVersion, OriginRecord
-from app.models.audit import EventDelivery, NotificationSubscription, UserNotificationEndpoint
+from app.models.audit import EventDelivery, NotificationSubscription, UserNotificationEndpoint, UserNotificationPreference
 from app.models.drawer import Drawer, DrawerGrant; from app.models.org import SubAdminScope, User, UserGroupMember
-from app.services.permission_service import resolve_asset_access, resolve_collection_access; NOTIFY_QUEUE_KEY = 'drawer:notify_queue'
+from app.models.steward import ChannelBinding
+from app.services.permission_service import resolve_asset_access, resolve_collection_access
+from app.services.push_throttle_service import decide_and_enqueue_push
+NOTIFY_QUEUE_KEY = 'drawer:notify_queue'
+NOTIFY_MODES = frozenset({'silent', 'members', 'groups', 'members_and_groups'})
 
 @lru_cache
 def _get_redis_pool() -> ConnectionPool:
@@ -79,37 +83,63 @@ async def process_notification_delivery(db: AsyncSession, *, delivery_id: uuid.U
             pass
     return {'status': status_str, 'detail': detail}
 
-async def publish_event(db: AsyncSession, *, event_type: str, summary: str, recipient_user_ids: list[uuid.UUID], drawer_id: uuid.UUID | None=None, context: dict[str, Any] | None=None, suggested_actions: list[dict[str, Any]] | None=None, urgency: str='normal') -> str:
-    """Persist EventDelivery rows, publish over Redis SSE immediately, and queue external channels async."""
+async def publish_event(db: AsyncSession, *, event_type: str, summary: str, recipient_user_ids: list[uuid.UUID], drawer_id: uuid.UUID | None=None, context: dict[str, Any] | None=None, suggested_actions: list[dict[str, Any]] | None=None, urgency: str='normal', notify_mode: str='members') -> str:
+    """Persist EventDelivery rows, publish over Redis SSE immediately, and route external/DM/group pushes through throttle."""
     tenant_id = get_current_tenant_id(); event_id = f'evt_{uuid.uuid4().hex[:12]}'
-    payload: dict[str, Any] = {'event_id': event_id, 'event_type': event_type, 'summary': summary, 'urgency': urgency, 'drawer_id': str(drawer_id) if drawer_id else None, 'context': context or {}, 'suggested_actions': suggested_actions or [], 'occurred_at': datetime.now(timezone.utc).isoformat()}
-    unique_recipients = list(dict.fromkeys(recipient_user_ids))
-    if not unique_recipients:
+    mode = notify_mode if notify_mode in NOTIFY_MODES else 'members'
+    if mode == 'silent':
         return event_id
-    all_subs = (await db.execute(select(NotificationSubscription).where(NotificationSubscription.tenant_id == tenant_id, NotificationSubscription.user_id.in_(unique_recipients), NotificationSubscription.is_enabled.is_(True)))).scalars().all()
+    payload: dict[str, Any] = {'event_id': event_id, 'event_type': event_type, 'summary': summary, 'urgency': urgency, 'drawer_id': str(drawer_id) if drawer_id else None, 'context': context or {}, 'suggested_actions': suggested_actions or [], 'occurred_at': datetime.now(timezone.utc).isoformat()}
+    send_members = mode in ('members', 'members_and_groups')
+    send_groups = mode in ('groups', 'members_and_groups') and drawer_id is not None
+    unique_recipients = list(dict.fromkeys(recipient_user_ids)) if send_members else []
+    if not unique_recipients and not send_groups:
+        return event_id
     subs_by_user: dict[uuid.UUID, list[NotificationSubscription]] = {}
-    for s in all_subs:
-        subs_by_user.setdefault(s.user_id, []).append(s)
-    all_eps = (await db.execute(select(UserNotificationEndpoint).where(UserNotificationEndpoint.tenant_id == tenant_id, UserNotificationEndpoint.user_id.in_(unique_recipients), UserNotificationEndpoint.is_enabled.is_(True)))).scalars().all()
     eps_by_user: dict[uuid.UUID, list[UserNotificationEndpoint]] = {}
-    for ep in all_eps:
-        eps_by_user.setdefault(ep.user_id, []).append(ep)
+    prefs_by_user: dict[uuid.UUID, UserNotificationPreference] = {}
+    if unique_recipients:
+        all_subs = (await db.execute(select(NotificationSubscription).where(NotificationSubscription.tenant_id == tenant_id, NotificationSubscription.user_id.in_(unique_recipients), NotificationSubscription.is_enabled.is_(True)))).scalars().all()
+        for s in all_subs:
+            subs_by_user.setdefault(s.user_id, []).append(s)
+        all_eps = (await db.execute(select(UserNotificationEndpoint).where(UserNotificationEndpoint.tenant_id == tenant_id, UserNotificationEndpoint.user_id.in_(unique_recipients), UserNotificationEndpoint.is_enabled.is_(True)))).scalars().all()
+        for ep in all_eps:
+            eps_by_user.setdefault(ep.user_id, []).append(ep)
+        all_prefs = (await db.execute(select(UserNotificationPreference).where(UserNotificationPreference.tenant_id == tenant_id, UserNotificationPreference.user_id.in_(unique_recipients)))).scalars().all()
+        prefs_by_user = {p.user_id: p for p in all_prefs}
     now = datetime.now(timezone.utc); sse_messages: list[tuple[str, str]] = []
     queued_external: list[tuple[EventDelivery, UserNotificationEndpoint]] = []
+    dm_candidates: list[tuple[uuid.UUID, UserNotificationPreference]] = []
     for uid in unique_recipients:
         subs = subs_by_user.get(uid, [])
-        if subs and drawer_id and (urgency == 'normal'):
-            matching = [s for s in subs if s.drawer_id is None or s.drawer_id == drawer_id]
-            if not matching:
+        pref = prefs_by_user.get(uid)
+        if urgency == 'normal':
+            if drawer_id and pref is not None and str(drawer_id) in {str(x) for x in (pref.muted_drawer_ids_json or [])}:
                 continue
-            kw_filters = [k for s in matching for k in s.keywords_json or [] if str(k).strip()]
-            if kw_filters and (not any((str(k).lower() in summary.lower() for k in kw_filters))):
+            if subs and drawer_id:
+                matching = [s for s in subs if s.drawer_id is None or s.drawer_id == drawer_id]
+                if not matching:
+                    continue
+                kw_filters = [k for s in matching for k in s.keywords_json or [] if str(k).strip()]
+                if kw_filters and (not any((str(k).lower() in summary.lower() for k in kw_filters))):
+                    continue
+            elif not subs and pref is not None and not pref.receive_normal_events:
                 continue
         sse_delivery = EventDelivery(tenant_id=tenant_id, event_id=event_id, event_type=event_type, recipient_user_id=uid, channel='sse', payload_json=payload, delivery_status='delivered', is_read=False, delivered_at=now)
         db.add(sse_delivery); sse_messages.append((f'user_events:{uid}', json.dumps(payload, ensure_ascii=False)))
         for ep in eps_by_user.get(uid, []):
             ext_delivery = EventDelivery(tenant_id=tenant_id, event_id=event_id, event_type=event_type, recipient_user_id=uid, channel=ep.channel_type, payload_json=payload, delivery_status='queued', is_read=True)
             db.add(ext_delivery); queued_external.append((ext_delivery, ep))
+        if pref is not None and pref.forward_to_feishu_dm:
+            dm_candidates.append((uid, pref))
+    group_bindings: list[ChannelBinding] = []
+    if send_groups and drawer_id is not None:
+        drw = await db.scalar(select(Drawer).where(Drawer.tenant_id == tenant_id, Drawer.id == drawer_id, Drawer.status == 'active'))
+        # Double-lock: NEVER broadcast personal private drawers to any group chat.
+        if drw is not None and drw.drawer_type != 'personal':
+            candidates = (await db.execute(select(ChannelBinding).where(ChannelBinding.tenant_id == tenant_id, ChannelBinding.platform == 'feishu_group', ChannelBinding.enabled.is_(True), ChannelBinding.allow_proactive_broadcast.is_(True)))).scalars().all()
+            drawer_key = str(drawer_id)
+            group_bindings = [b for b in candidates if drawer_key in {str(x) for x in (b.bound_drawer_ids_json or [])}]
     await db.flush()
     try:
         redis_conn = get_redis_client()
@@ -117,6 +147,36 @@ async def publish_event(db: AsyncSession, *, event_type: str, summary: str, reci
             await redis_conn.publish(channel_key, raw_msg)
         for ext_deliv, ep in queued_external:
             await redis_conn.rpush(NOTIFY_QUEUE_KEY, json.dumps({'tenant_id': str(tenant_id), 'delivery_id': str(ext_deliv.id), 'endpoint_id': str(ep.id), 'payload': payload}, ensure_ascii=False))
+        for uid, pref in dm_candidates:
+            decision = await decide_and_enqueue_push(
+                redis_conn,
+                tenant_id=tenant_id,
+                scope='user_feishu_dm',
+                target_id=str(uid),
+                item=payload,
+                window_minutes=pref.throttle_window_minutes,
+                overflow_policy='coalesce_digest',
+                quiet_hours=pref.quiet_hours_json,
+                urgent_bypass=True,
+                now=now,
+            )
+            if decision == 'send_now':
+                await redis_conn.rpush(NOTIFY_QUEUE_KEY, json.dumps({'kind': 'feishu_dm_immediate', 'tenant_id': str(tenant_id), 'user_id': str(uid), 'payload': payload}, ensure_ascii=False))
+        for binding in group_bindings:
+            decision = await decide_and_enqueue_push(
+                redis_conn,
+                tenant_id=tenant_id,
+                scope='group',
+                target_id=str(binding.id),
+                item=payload,
+                window_minutes=binding.throttle_window_minutes,
+                overflow_policy=binding.overflow_policy,
+                quiet_hours=binding.quiet_hours_json,
+                urgent_bypass=binding.urgent_bypass,
+                now=now,
+            )
+            if decision == 'send_now':
+                await redis_conn.rpush(NOTIFY_QUEUE_KEY, json.dumps({'kind': 'group_immediate', 'tenant_id': str(tenant_id), 'binding_id': str(binding.id), 'payload': payload}, ensure_ascii=False))
         await redis_conn.aclose()
     except Exception:
         pass
@@ -133,7 +193,7 @@ async def resolve_drawer_approver_ids(db: AsyncSession, drawer_id: uuid.UUID, ow
     maintainers = (await db.execute(select(DrawerGrant.subject_id).where(DrawerGrant.tenant_id == tenant_id, DrawerGrant.drawer_id == drawer_id, DrawerGrant.subject_type == 'user', DrawerGrant.role.in_(['owner', 'maintainer'])))).scalars().all()
     approvers.extend(maintainers); return list(dict.fromkeys(approvers))
 
-async def resolve_related_recipients(db: AsyncSession, *, drawer: Drawer, actor_user_id: uuid.UUID | None=None, asset: AssetNode | None=None, collection_id: uuid.UUID | None=None, extra_user_ids: list[uuid.UUID] | None=None, exclude_actor: bool=True) -> list[uuid.UUID]:
+async def resolve_related_recipients(db: AsyncSession, *, drawer: Drawer, actor_user_id: uuid.UUID | None=None, asset: AssetNode | None=None, collection_id: uuid.UUID | None=None, extra_user_ids: list[uuid.UUID] | None=None, exclude_actor: bool=True, include_org_open_all: bool=False) -> list[uuid.UUID]:
     """Resolve ACL-verified users related to a drawer/asset update (collaborators, origin author, editors, shares, subscribers)."""
     now = datetime.now(timezone.utc); tenant_id = get_current_tenant_id(); candidate_ids: set[uuid.UUID] = {drawer.owner_user_id}
     if extra_user_ids:
@@ -143,6 +203,9 @@ async def resolve_related_recipients(db: AsyncSession, *, drawer: Drawer, actor_
         candidate_ids.update(sub_admins)
         subs = (await db.execute(select(NotificationSubscription.user_id).where(NotificationSubscription.tenant_id == tenant_id, NotificationSubscription.drawer_id == drawer.id, NotificationSubscription.is_enabled.is_(True)))).scalars().all()
         candidate_ids.update(subs)
+        if include_org_open_all and drawer.drawer_type == 'company_public' and drawer.visibility_mode == 'org_open':
+            org_users = (await db.execute(select(User.id).where(User.tenant_id == tenant_id, User.status == 'active'))).scalars().all()
+            candidate_ids.update(org_users)
     grants = (await db.execute(select(DrawerGrant).where(DrawerGrant.tenant_id == tenant_id, DrawerGrant.drawer_id == drawer.id, or_(DrawerGrant.expires_at.is_(None), DrawerGrant.expires_at > now)))).scalars().all()
     dept_ids: list[uuid.UUID] = []; group_ids: list[uuid.UUID] = []
     for g in grants:

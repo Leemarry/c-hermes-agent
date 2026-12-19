@@ -39,6 +39,7 @@ const [loading, setLoading] = useState(true);
 const [refreshing, setRefreshing] = useState(false);
 const [dragOver, setDragOver] = useState(false);
 const [uploadState, setUploadState] = useState<{ total: number; current: number; done: number; name: string } | null>(null);
+const [notifyMode, setNotifyMode] = useState<"silent" | "members" | "groups" | "members_and_groups">("members");
 const uploadingRef = useRef(false);
 const uploadInputRef = useRef<HTMLInputElement>(null);
 const uploading = uploadState !== null;
@@ -130,6 +131,7 @@ toast.error((e as Error).message || "加载抽屉内容失败");
 } finally { setLoading(false); setRefreshing(false); }
 };
 useEffect(() => { void loadWorkspace(); }, [drawer.id, selectedColId]);
+useEffect(() => { setNotifyMode("members"); }, [drawer.id]);
 useEffect(() => { if (eventTick > 0) void loadWorkspace(true); }, [eventTick]);
 const uploadBatchFiles = async (fileList: FileList | File[]) => {
 const files = Array.from(fileList);
@@ -143,7 +145,7 @@ try {
 for (let i = 0; i < files.length; i++) {
 const file = files[i];
 setUploadState({ total: files.length, current: i + 1, done: i, name: file.name });
-const created = await api.uploadAsset(token, drawer.id, file, selectedColId, "Web 控制台上传");
+const created = await api.uploadAsset(token, drawer.id, file, selectedColId, "Web 控制台上传", notifyMode);
 const ing = await api.triggerIngest(token, created.id);
 if (ing.collection_name) autoCols.add(ing.collection_name);
 if (ing.auto_created_collection) autoCreated = true;
@@ -500,6 +502,23 @@ className={cn("ui-press r1 p-1.5 ta d1", viewMode === mode ? "s9 cw ss" : "c5 hb
 {canUpload && (
 <>
 <input ref={uploadInputRef} type="file" multiple className="hidden" onChange={handleUpload} />
+<Select
+aria-label="上传通知方式"
+title="上传后如何通知"
+value={notifyMode}
+onChange={(e) => setNotifyMode(e.target.value as "silent" | "members" | "groups" | "members_and_groups")}
+disabled={uploading}
+className="ui-input-sm w-auto"
+>
+<option value="members">通知相关成员</option>
+<option value="silent">静默归档（不打扰）</option>
+{drawer.drawer_type !== "personal" && (
+<>
+<option value="groups">通知已授权群</option>
+<option value="members_and_groups">同时通知成员与已授权群（公共抽屉全员可达）</option>
+</>
+)}
+</Select>
 <Button variant="primary" size="md" loading={uploading} icon={<Upload className="hx wx" />} onClick={() => uploadInputRef.current?.click()}>
 {uploading ? `正在上传 ${uploadState?.current}/${uploadState?.total}…` : "上传图片 / 文档（支持多选）"}
 </Button>

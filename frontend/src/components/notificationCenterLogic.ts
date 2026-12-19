@@ -1,10 +1,11 @@
 import type {
   Drawer,
   NotificationEndpoint,
+  NotificationPreferences,
   NotificationSubscriptionCreate,
   NotificationSubscriptionItem,
 } from "@/lib/types";
-import { errorStatus, isForbiddenError } from "./stewardCenterLogic";
+import { errorStatus, isForbiddenError, validateQuietHours } from "./stewardCenterLogic";
 
 const CRON_BOUNDS: Array<[number, number]> = [
   [0, 59],
@@ -122,6 +123,11 @@ export interface NotificationPreferencesApi {
   listDrawers(token: string): Promise<{ accessible: Drawer[]; discoverable?: Drawer[] }>;
   createSubscription(token: string, payload: NotificationSubscriptionCreate): Promise<{ id: string }>;
   deleteSubscription(token: string, id: string): Promise<void>;
+  getNotificationPreferences?: (token: string) => Promise<NotificationPreferences>;
+  updateNotificationPreferences?: (
+    token: string,
+    payload: Omit<NotificationPreferences, "feishu_dm_paired">
+  ) => Promise<NotificationPreferences>;
 }
 
 export interface NotificationPreferencesOutcome {
@@ -130,6 +136,7 @@ export interface NotificationPreferencesOutcome {
   error: string | null;
   subscriptions: NotificationSubscriptionItem[];
   drawers: Drawer[];
+  preferences: NotificationPreferences;
 }
 
 export interface NotificationActionOutcome {
@@ -138,21 +145,76 @@ export interface NotificationActionOutcome {
   error: string | null;
 }
 
+export function createDefaultNotificationPreferences(): NotificationPreferences {
+  return {
+    receive_normal_events: true,
+    forward_to_agent: false,
+    forward_to_feishu_dm: false,
+    muted_drawer_ids_json: [],
+    throttle_window_minutes: 15,
+    quiet_hours_json: null,
+  };
+}
+
+export function validateNotificationPreferences(preferences: NotificationPreferences): string | null {
+  const minutes = Number(preferences.throttle_window_minutes);
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
+    return "合并窗口须为 0–1440 的整数分钟";
+  }
+  return validateQuietHours(preferences.quiet_hours_json);
+}
+
+export function buildNotificationPreferencesPayload(
+  preferences: NotificationPreferences
+): Omit<NotificationPreferences, "feishu_dm_paired"> {
+  const quiet = preferences.quiet_hours_json;
+  return {
+    receive_normal_events: Boolean(preferences.receive_normal_events),
+    forward_to_agent: Boolean(preferences.forward_to_agent),
+    forward_to_feishu_dm: Boolean(preferences.forward_to_feishu_dm),
+    muted_drawer_ids_json: Array.from(new Set(preferences.muted_drawer_ids_json || [])),
+    throttle_window_minutes: Number(preferences.throttle_window_minutes),
+    quiet_hours_json:
+      quiet && quiet.enabled
+        ? { enabled: true, start: quiet.start.trim(), end: quiet.end.trim() }
+        : null,
+  };
+}
+
 export async function loadNotificationPreferences(
   apiClient: NotificationPreferencesApi,
   token: string
 ): Promise<NotificationPreferencesOutcome> {
   try {
-    const [subscriptions, drawerRes] = await Promise.all([
+    const [subscriptions, drawerRes, loadedPreferences] = await Promise.all([
       apiClient.listSubscriptions(token),
       apiClient.listDrawers(token),
+      apiClient.getNotificationPreferences
+        ? apiClient.getNotificationPreferences(token)
+        : Promise.resolve(null),
     ]);
+    const defaults = createDefaultNotificationPreferences();
+    const quiet = loadedPreferences?.quiet_hours_json;
+    const preferences: NotificationPreferences = loadedPreferences
+      ? {
+          ...defaults,
+          ...loadedPreferences,
+          muted_drawer_ids_json: Array.isArray(loadedPreferences.muted_drawer_ids_json)
+            ? loadedPreferences.muted_drawer_ids_json.filter((item): item is string => typeof item === "string")
+            : [],
+          quiet_hours_json:
+            quiet && typeof quiet === "object" && typeof quiet.start === "string" && typeof quiet.end === "string"
+              ? { enabled: Boolean(quiet.enabled), start: quiet.start, end: quiet.end }
+              : null,
+        }
+      : defaults;
     return {
       ok: true,
       forbidden: false,
       error: null,
       subscriptions: Array.isArray(subscriptions) ? subscriptions.slice() : [],
       drawers: Array.isArray(drawerRes?.accessible) ? drawerRes.accessible.slice() : [],
+      preferences,
     };
   } catch (err) {
     const message = (err as Error)?.message || "加载通知订阅失败";
@@ -162,7 +224,27 @@ export async function loadNotificationPreferences(
       error: message,
       subscriptions: [],
       drawers: [],
+      preferences: createDefaultNotificationPreferences(),
     };
+  }
+}
+
+export async function saveNotificationPreferences(
+  apiClient: NotificationPreferencesApi,
+  token: string,
+  preferences: NotificationPreferences
+): Promise<NotificationActionOutcome> {
+  const validationError = validateNotificationPreferences(preferences);
+  if (validationError) return { ok: false, forbidden: false, error: validationError };
+  if (!apiClient.updateNotificationPreferences) {
+    return { ok: false, forbidden: false, error: "当前会话暂不支持保存通知偏好" };
+  }
+  try {
+    await apiClient.updateNotificationPreferences(token, buildNotificationPreferencesPayload(preferences));
+    return { ok: true, forbidden: false, error: null };
+  } catch (err) {
+    const message = (err as Error)?.message || "保存通知偏好失败";
+    return { ok: false, forbidden: isForbiddenError(message, errorStatus(err)), error: message };
   }
 }
 

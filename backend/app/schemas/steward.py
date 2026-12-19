@@ -112,6 +112,11 @@ class ChannelBindingWrite(Contract):
     primary_broadcaster_mount_id: UUID | None = None; responder_mount_ids_json: Ids = Field(default_factory=list)
     max_agent_hops: int = Field(default=2, strict=True, ge=1, le=8); realtime_broadcast_enabled: bool = Field(default=False, strict=True)
     cron_digest_expr: Name | None = None; allow_ingest_files: bool = Field(default=False, strict=True)
+    allow_proactive_broadcast: bool = Field(default=False, strict=True)
+    throttle_window_minutes: int = Field(default=30, strict=True, ge=0, le=1440)
+    overflow_policy: Literal['coalesce_digest', 'drop_silent', 'allow_all'] = 'coalesce_digest'
+    quiet_hours_json: dict | None = None
+    urgent_bypass: bool = Field(default=True, strict=True)
     enabled: bool = Field(default=False, strict=True)
 
     @model_validator(mode='after')
@@ -122,6 +127,16 @@ class ChannelBindingWrite(Contract):
             raise ValueError('播报须指定唯一主播报挂载')
         if self.enabled and (not self.bound_drawer_ids_json or not (self.primary_broadcaster_mount_id or self.responder_mount_ids_json)):
             raise ValueError('启用通道须指定抽屉和挂载')
+        if self.quiet_hours_json is not None:
+            import re
+            qh = self.quiet_hours_json
+            if not isinstance(qh, dict):
+                raise ValueError('静音时段格式不合法')
+            if qh.get('enabled'):
+                hhmm = re.compile(r'^([01]\d|2[0-3]):([0-5]\d)$')
+                start, end = str(qh.get('start') or ''), str(qh.get('end') or '')
+                if not hhmm.match(start) or not hhmm.match(end) or start == end:
+                    raise ValueError('静音时段起止时间须为不同的 HH:MM 格式')
         return self
 
 class ChannelBindingOut(ChannelBindingWrite):

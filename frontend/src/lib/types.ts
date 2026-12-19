@@ -91,6 +91,20 @@ export interface NotificationSubscriptionCreate {
   channels_json?: Array<"sse" | "webhook" | "feishu_bot" | "email">;
   digest_cron?: string | null;
 }
+export interface QuietHoursConfig {
+  enabled: boolean;
+  start: string;
+  end: string;
+}
+export interface NotificationPreferences {
+  receive_normal_events: boolean;
+  forward_to_agent: boolean;
+  forward_to_feishu_dm: boolean;
+  muted_drawer_ids_json: string[];
+  throttle_window_minutes: number;
+  quiet_hours_json: QuietHoursConfig | null;
+  feishu_dm_paired?: boolean;
+}
 
 export type ChannelPlatform = "feishu_group" | "wecom_group" | "feishu_dm" | "weixin_dm" | "email";
 export type RuntimeType = "hermes" | "muse" | "custom" | "self_runtime";
@@ -160,6 +174,11 @@ export interface ChannelBindingWrite {
   realtime_broadcast_enabled?: boolean;
   cron_digest_expr?: string | null;
   allow_ingest_files?: boolean;
+  allow_proactive_broadcast?: boolean;
+  throttle_window_minutes?: number;
+  overflow_policy?: "coalesce_digest" | "drop_silent" | "allow_all";
+  quiet_hours_json?: QuietHoursConfig | null;
+  urgent_bypass?: boolean;
   enabled?: boolean;
 }
 

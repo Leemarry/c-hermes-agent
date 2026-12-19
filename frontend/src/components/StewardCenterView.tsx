@@ -720,8 +720,15 @@ export function StewardCenterView({
                       <span>唯一主播报者：{mountDisplayName(mounts, binding.primary_broadcaster_mount_id)}</span>
                       <span>响应角色：{responderNames(mounts, binding.responder_mount_ids_json)}</span>
                       <span>接力上限：{binding.max_agent_hops}</span>
+                      <span>
+                        主动播报：
+                        {binding.allow_proactive_broadcast
+                          ? binding.throttle_window_minutes === 0
+                            ? "开启（即时发送）"
+                            : `开启（每 ${binding.throttle_window_minutes} 分钟合并摘要）`
+                          : "关闭（仅被 @ 回复）"}
+                      </span>
                       <span>实时播报：{binding.realtime_broadcast_enabled ? "开启" : "关闭"}</span>
-                      <span>定时简报：{binding.cron_digest_expr || "未设置"}</span>
                       <span>归档：{binding.allow_ingest_files ? "允许" : "关闭"}</span>
                       <span>归属：{binding.owner_mode === "external_steward" ? "外部接入（Hermes / Muse）" : "公司内置助手"}</span>
                     </div>

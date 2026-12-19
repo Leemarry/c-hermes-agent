@@ -21,8 +21,10 @@ import type {
 } from "@/lib/types";
 import {
   GROUP_PLATFORM_OPTIONS,
+  OVERFLOW_POLICY_OPTIONS,
   RUNTIME_OPTIONS,
   STEWARD_SCOPES,
+  THROTTLE_WINDOW_OPTIONS,
   drawerTypeLabel,
   isPersonaDisabled,
   matchesOwner,
@@ -429,34 +431,152 @@ export function BindingEditorModal({
             </div>
           )}
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="定时简报时间（可选，留空关闭）">
-            <Input
-              aria-label="定时简报 Cron 表达式"
-              value={draft.cron_digest_expr ?? ""}
-              onChange={(e) => onChange({ cron_digest_expr: e.target.value === "" ? null : e.target.value })}
-              placeholder="例如：0 9 * * 1-5（工作日早 9 点）"
-              maxLength={120}
-              disabled={busy}
-            />
-            <p className="m1 t1 c5">仅记录允许的简报时间规则；真正到点发送需通道服务或外部 Hermes 开启定时任务。</p>
-          </Field>
-          <Field label="消息通道归属">
-            <Select
-              aria-label="通道归属模式"
-              value={draft.owner_mode}
-              onChange={(e) => onChange({
-                owner_mode: e.target.value as BindingDraft["owner_mode"],
-                primary_broadcaster_mount_id: null,
-                responder_mount_ids_json: [],
-              })}
-              disabled={busy}
-            >
-              <option value="external_steward">外部接入（Hermes / Muse）</option>
-              <option value="self_runtime">公司内置助手（默认关闭独立通道服务）</option>
-            </Select>
-          </Field>
+        <div className="r2 b b2 p-3 space-y-3">
+          <div className="f fw ic jb g2">
+            <div>
+              <span className="ui-label">群播报节奏（防刷屏）</span>
+              <p className="tx c5">打开后 AI 才能在本群主动发消息；中枢出口按窗口合并成 1 条摘要，不会刷屏。</p>
+            </div>
+            <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tm c7">
+              <input
+                type="checkbox"
+                checked={draft.allow_proactive_broadcast}
+                onChange={(e) => onChange({ allow_proactive_broadcast: e.target.checked })}
+                disabled={busy}
+              />
+              允许 AI 在本群主动播报
+            </label>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="冷却合并窗口">
+              <Select
+                aria-label="冷却合并窗口"
+                value={String(draft.throttle_window_minutes)}
+                onChange={(e) => onChange({ throttle_window_minutes: Number(e.target.value) })}
+                disabled={busy}
+              >
+                {THROTTLE_WINDOW_OPTIONS.map((minutes) => (
+                  <option key={minutes} value={minutes}>
+                    {minutes === 0 ? "0 分钟（即时发送）" : `${minutes} 分钟`}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="窗口内超出时的处理">
+              <Select
+                aria-label="超出处理策略"
+                value={draft.overflow_policy}
+                onChange={(e) => onChange({ overflow_policy: e.target.value as BindingDraft["overflow_policy"] })}
+                disabled={busy}
+              >
+                {OVERFLOW_POLICY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="f cp ic g2 tm c7">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.quiet_hours_json?.enabled)}
+                  onChange={(e) =>
+                    onChange({
+                      quiet_hours_json: e.target.checked
+                        ? {
+                            enabled: true,
+                            start: draft.quiet_hours_json?.start || "22:00",
+                            end: draft.quiet_hours_json?.end || "08:00",
+                          }
+                        : null,
+                    })
+                  }
+                  disabled={busy}
+                />
+                开启静音时段（非紧急攒到结束后合并发）
+              </label>
+              {draft.quiet_hours_json?.enabled && (
+                <div className="m2 f ic g2">
+                  <Input
+                    aria-label="静音开始时间"
+                    value={draft.quiet_hours_json.start}
+                    onChange={(e) =>
+                      onChange({
+                        quiet_hours_json: {
+                          ...draft.quiet_hours_json!,
+                          start: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="22:00"
+                    maxLength={5}
+                    disabled={busy}
+                  />
+                  <span className="tx c5">至</span>
+                  <Input
+                    aria-label="静音结束时间"
+                    value={draft.quiet_hours_json.end}
+                    onChange={(e) =>
+                      onChange({
+                        quiet_hours_json: {
+                          ...draft.quiet_hours_json!,
+                          end: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="08:00"
+                    maxLength={5}
+                    disabled={busy}
+                  />
+                </div>
+              )}
+              <p className="m1 t1 c5">按上海时间 UTC+8 计算，例如 22:00 至 08:00。</p>
+            </div>
+            <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tm c7">
+              <input
+                type="checkbox"
+                checked={draft.urgent_bypass}
+                onChange={(e) => onChange({ urgent_bypass: e.target.checked })}
+                disabled={busy}
+              />
+              紧急告警直发（穿透节流与静音时段）
+            </label>
+          </div>
         </div>
+        <details className="r2 b b2 px-3 y2 tx c6">
+          <summary className="cp fm c7">旧版兼容设置（一般无需填写）</summary>
+          <div className="m2">
+            <Field label="旧版定时简报 Cron 表达式">
+              <Input
+                aria-label="定时简报 Cron 表达式"
+                value={draft.cron_digest_expr ?? ""}
+                onChange={(e) => onChange({ cron_digest_expr: e.target.value === "" ? null : e.target.value })}
+                placeholder="例如：0 9 * * 1-5（工作日早 9 点）"
+                maxLength={120}
+                disabled={busy}
+              />
+            </Field>
+            <p className="m1 t1 c5">保留历史配置不丢失；新的群播报请使用上方主动播报与节流设置。</p>
+          </div>
+        </details>
+        <Field label="消息通道归属">
+          <Select
+            aria-label="通道归属模式"
+            value={draft.owner_mode}
+            onChange={(e) => onChange({
+              owner_mode: e.target.value as BindingDraft["owner_mode"],
+              primary_broadcaster_mount_id: null,
+              responder_mount_ids_json: [],
+            })}
+            disabled={busy}
+          >
+            <option value="external_steward">外部接入（Hermes / Muse）</option>
+            <option value="self_runtime">公司内置助手（默认关闭独立通道服务）</option>
+          </Select>
+        </Field>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7">
             <input

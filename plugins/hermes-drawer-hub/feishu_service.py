@@ -337,6 +337,19 @@ class FeishuBots:
                 return reply(403)
             return await connector.manage(mount, command)
 
+    async def push_message(self, mount: str, chat_id: str, text: str):
+        async with self._lock_for(mount):
+            connector = self.connectors.get(mount)
+            if connector is None or connector.bot is None or not connector.bot.enabled:
+                return reply(404, error='mount_bot_offline')
+            try:
+                safe_text = text.replace('<', '＜').replace('>', '＞').replace('@', '＠')
+                await connector.bot.send(chat_id, safe_text)
+                return reply(200, status='sent')
+            except Exception:
+                logger.warning('feishu proactive push failed mount=%s', mount)
+                return reply(502, error='send_failed')
+
 def create_app(home=None):
     key = os.getenv('HERMES_FEISHU_KEY', '')
     if len(key) < 32:
@@ -365,4 +378,22 @@ def create_app(home=None):
             return await bots.manage(mount, token_hash, body)
         except Exception:
             return reply(502)
-    return Starlette(routes=[Route('/manage', manage, methods=['POST'])], lifespan=lifespan)
+
+    async def push(request):
+        headers = request.headers
+        if not secrets.compare_digest(headers.get('authorization', ''), 'Bearer ' + key):
+            return reply(401)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                return reply(400)
+            mount = str(UUID(str(body.get('mount_id') or '')))
+            chat_id = str(body.get('chat_id') or '').strip()
+            text = str(body.get('text') or '').strip()
+        except Exception:
+            return reply(400)
+        if not chat_id or len(chat_id) > 255 or any(ch.isspace() for ch in chat_id) or not text:
+            return reply(400)
+        return await bots.push_message(mount, chat_id, text[:3500])
+
+    return Starlette(routes=[Route('/manage', manage, methods=['POST']), Route('/internal/push', push, methods=['POST'])], lifespan=lifespan)

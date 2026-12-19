@@ -11,6 +11,7 @@ import type {
   Drawer,
   FeishuChat,
   MountScope,
+  QuietHoursConfig,
   RuntimeType,
   StewardExport,
   StewardMount,
@@ -88,6 +89,13 @@ export const DRAWER_TYPE_LABELS: Record<Drawer["drawer_type"], string> = {
 };
 
 export const DEFAULT_MAX_AGENT_HOPS = 2;
+export type OverflowPolicy = "coalesce_digest" | "drop_silent" | "allow_all";
+export const THROTTLE_WINDOW_OPTIONS = [0, 5, 15, 30, 60] as const;
+export const OVERFLOW_POLICY_OPTIONS: Array<{ value: OverflowPolicy; label: string }> = [
+  { value: "coalesce_digest", label: "合并成 1 条摘要" },
+  { value: "drop_silent", label: "静默丢弃" },
+  { value: "allow_all", label: "全部直发" },
+];
 export const DRAWER_AGENT_TOKEN_ENV = "DRAWER_AGENT_TOKEN";
 export const EXPORT_TOKEN_ENV_HINT =
   "请在外部管家运行环境中设置环境变量 DRAWER_AGENT_TOKEN（值为该挂载的专用 Agent Token）；本页面不会保存或展示原始 Token。";
@@ -151,6 +159,11 @@ export interface BindingDraft {
   realtime_broadcast_enabled: boolean;
   cron_digest_expr: string | null;
   allow_ingest_files: boolean;
+  allow_proactive_broadcast: boolean;
+  throttle_window_minutes: number;
+  overflow_policy: OverflowPolicy;
+  quiet_hours_json: QuietHoursConfig | null;
+  urgent_bypass: boolean;
   enabled: boolean;
 }
 
@@ -215,6 +228,11 @@ export function createDefaultBindingDraft(): BindingDraft {
     realtime_broadcast_enabled: false,
     cron_digest_expr: null,
     allow_ingest_files: false,
+    allow_proactive_broadcast: false,
+    throttle_window_minutes: 30,
+    overflow_policy: "coalesce_digest",
+    quiet_hours_json: null,
+    urgent_bypass: true,
     enabled: false,
   };
 }
@@ -267,6 +285,11 @@ export function draftFromBinding(binding: ChannelBinding): BindingDraft {
     realtime_broadcast_enabled: binding.realtime_broadcast_enabled,
     cron_digest_expr: binding.cron_digest_expr ?? null,
     allow_ingest_files: binding.allow_ingest_files,
+    allow_proactive_broadcast: binding.allow_proactive_broadcast ?? false,
+    throttle_window_minutes: binding.throttle_window_minutes ?? 30,
+    overflow_policy: binding.overflow_policy ?? "coalesce_digest",
+    quiet_hours_json: binding.quiet_hours_json ? { ...binding.quiet_hours_json } : null,
+    urgent_bypass: binding.urgent_bypass ?? true,
     enabled: binding.enabled,
   };
 }
@@ -513,6 +536,18 @@ export interface BindingValidationContext {
   mounts?: StewardMount[];
 }
 
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function validateQuietHours(quiet: QuietHoursConfig | null): string | null {
+  if (!quiet || !quiet.enabled) return null;
+  const start = (quiet.start || "").trim();
+  const end = (quiet.end || "").trim();
+  if (!HHMM_RE.test(start) || !HHMM_RE.test(end) || start === end) {
+    return "静音时段起止时间须为不同的 HH:MM 格式，例如 22:00 至 08:00";
+  }
+  return null;
+}
+
 export function validateBindingDraft(draft: BindingDraft, context: BindingValidationContext = {}): string | null {
   if (!GROUP_PLATFORMS.includes(draft.platform)) return "Phase 1 仅支持飞书群或企业微信群绑定";
   const displayName = draft.display_name.trim();
@@ -532,6 +567,15 @@ export function validateBindingDraft(draft: BindingDraft, context: BindingValida
   }
   const hops = Number(draft.max_agent_hops);
   if (!Number.isInteger(hops) || hops < 1 || hops > 8) return "接力上限 max_agent_hops 须为 1–8 的整数";
+  const minutes = Number(draft.throttle_window_minutes);
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
+    return "合并窗口须为 0–1440 的整数分钟";
+  }
+  if (!OVERFLOW_POLICY_OPTIONS.some((option) => option.value === draft.overflow_policy)) {
+    return "请选择有效的超出处理策略";
+  }
+  const quietError = validateQuietHours(draft.quiet_hours_json);
+  if (quietError) return quietError;
   const primary = draft.primary_broadcaster_mount_id || null;
   const cronExpr = draft.cron_digest_expr?.trim() || null;
   if (cronExpr && cronExpr.length > 120) return "定时简报表达式不能超过 120 个字符";
@@ -556,6 +600,7 @@ export function validateBindingDraft(draft: BindingDraft, context: BindingValida
 
 export function buildBindingWrite(draft: BindingDraft): ChannelBindingWrite {
   const cronExpr = draft.cron_digest_expr?.trim() || null;
+  const quiet = draft.quiet_hours_json;
   return {
     platform: draft.platform,
     external_chat_id: draft.external_chat_id.trim(),
@@ -569,6 +614,13 @@ export function buildBindingWrite(draft: BindingDraft): ChannelBindingWrite {
     realtime_broadcast_enabled: draft.realtime_broadcast_enabled,
     cron_digest_expr: cronExpr,
     allow_ingest_files: draft.allow_ingest_files,
+    allow_proactive_broadcast: Boolean(draft.allow_proactive_broadcast),
+    throttle_window_minutes: Number(draft.throttle_window_minutes),
+    overflow_policy: draft.overflow_policy,
+    quiet_hours_json: quiet && quiet.enabled
+      ? { enabled: true, start: quiet.start.trim(), end: quiet.end.trim() }
+      : null,
+    urgent_bypass: Boolean(draft.urgent_bypass),
     enabled: draft.enabled,
   };
 }

@@ -101,7 +101,7 @@ async def list_drawer_assets(drawer_id: uuid.UUID, collection_id: uuid.UUID | No
     return out
 
 @router.post('/drawers/{drawer_id}/assets', response_model=AssetOut, status_code=status.HTTP_201_CREATED)
-async def upload_asset(drawer_id: uuid.UUID, file: UploadFile=File(...), collection_id: uuid.UUID | None=Form(default=None), tags_json: str=Form(default='[]'), commit_message: str=Form(default='上传新文件'), principal: AuthPrincipal=Depends(get_current_principal), db: AsyncSession=Depends(get_db)):
+async def upload_asset(drawer_id: uuid.UUID, file: UploadFile=File(...), collection_id: uuid.UUID | None=Form(default=None), tags_json: str=Form(default='[]'), commit_message: str=Form(default='上传新文件'), notify_mode: str=Form(default='members'), principal: AuthPrincipal=Depends(get_current_principal), db: AsyncSession=Depends(get_db)):
     drawer = (await db.execute(select(Drawer).where(Drawer.id == drawer_id, Drawer.status == 'active'))).scalar_one_or_none()
     if drawer is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='抽屉不存在')
@@ -126,7 +126,10 @@ async def upload_asset(drawer_id: uuid.UUID, file: UploadFile=File(...), collect
     sha256, object_key, thumb_key = await store_asset_blob(raw_bytes, mime_type)
     origin = OriginRecord(origin_uploader_id=principal.user.id, origin_drawer_id=drawer.id, origin_filename=filename, origin_sha256=sha256, origin_channel=principal.auth_mode, origin_agent_id=principal.agent_token.id if principal.agent_token else None)
     db.add(origin); await db.flush(); pub_status = 'pending_stage1' if drawer.publish_policy == 'pre_audit' else 'published'
-    node = AssetNode(drawer_id=drawer.id, collection_id=collection_id, origin_id=origin.id, parent_asset_id=None, derivation_type='original', title=filename, mime_type=mime_type, current_version_num=1, tags_json=[str(t) for t in tags], publish_status=pub_status, created_by=principal.user.id)
+    safe_notify_mode = notify_mode if notify_mode in ('silent', 'members', 'groups', 'members_and_groups') else 'members'
+    if drawer.drawer_type == 'personal' and safe_notify_mode in ('groups', 'members_and_groups'):
+        safe_notify_mode = 'members'
+    node = AssetNode(drawer_id=drawer.id, collection_id=collection_id, origin_id=origin.id, parent_asset_id=None, derivation_type='original', title=filename, mime_type=mime_type, current_version_num=1, tags_json=[str(t) for t in tags], extracted_metadata_json={'notify_mode': safe_notify_mode}, publish_status=pub_status, created_by=principal.user.id)
     db.add(node); await db.flush()
     version = AssetVersion(asset_id=node.id, version_num=1, blob_sha256=sha256, minio_object_key=object_key, thumbnail_object_key=thumb_key, size_bytes=size_bytes, editor_user_id=principal.user.id, via_agent_id=principal.agent_token.id if principal.agent_token else None, commit_message=commit_message, diff_summary='初始上传版本')
     db.add(version); await db.flush(); node.current_version_id = version.id

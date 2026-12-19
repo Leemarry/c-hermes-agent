@@ -5,6 +5,7 @@ from sqlalchemy import select; from app.core.config import get_settings; from ap
 from app.db.session import AsyncSessionLocal; from app.models.tenant import Tenant; from app.services.digest_service import run_due_digests
 from app.services.event_service import NOTIFY_QUEUE_KEY, process_notification_delivery
 from app.services.pipeline_service import INGEST_QUEUE_KEY, process_asset_ingest
+from app.services.push_throttle_service import deliver_feishu_dm_items, deliver_group_items, flush_due_buffers
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [worker] %(levelname)s %(message)s')
 logger = logging.getLogger('drawer_worker')
 
@@ -26,8 +27,11 @@ async def run_worker_loop() -> None:
                                 with tenant_scope(tenant_id):
                                     async with AsyncSessionLocal() as db:
                                         sent = await run_due_digests(db, now=now, redis_client=redis_conn)
+                                        flushed = await flush_due_buffers(db, now=now, redis_client=redis_conn)
                                 if sent:
                                     logger.info('Dispatched %d scheduled digest(s) for tenant %s slot %s', sent, tenant_id, slot)
+                                if any(flushed.values()):
+                                    logger.info('Flushed push buffers for tenant %s: %s', tenant_id, flushed)
                             except Exception as exc:
                                 logger.exception('Scheduled digest tick failed for tenant %s: %s', tenant_id, exc)
                     except Exception as exc:
@@ -39,10 +43,22 @@ async def run_worker_loop() -> None:
                 job_tenant = uuid.UUID(job['tenant_id']) if job.get('tenant_id') else DEFAULT_TENANT_ID
                 with tenant_scope(job_tenant):
                     if queue_key == NOTIFY_QUEUE_KEY:
-                        deliv_id = uuid.UUID(job['delivery_id']); ep_id = uuid.UUID(job['endpoint_id'])
-                        async with AsyncSessionLocal() as db:
-                            res = await process_notification_delivery(db, delivery_id=deliv_id, endpoint_id=ep_id, payload=job.get('payload') or {})
-                        logger.info('Dispatched notification delivery=%s -> %s', deliv_id, res)
+                        job_kind = job.get('kind')
+                        if job_kind == 'feishu_dm_immediate':
+                            async with AsyncSessionLocal() as db:
+                                status_str, detail = await deliver_feishu_dm_items(db, tenant_id=job_tenant, user_id=uuid.UUID(job['user_id']), items=[job.get('payload') or {}], coalesced=False)
+                                await db.commit()
+                            logger.info('Dispatched immediate feishu dm user=%s -> %s (%s)', job['user_id'], status_str, detail)
+                        elif job_kind == 'group_immediate':
+                            async with AsyncSessionLocal() as db:
+                                status_str, detail = await deliver_group_items(db, tenant_id=job_tenant, binding_id=uuid.UUID(job['binding_id']), items=[job.get('payload') or {}], coalesced=False)
+                                await db.commit()
+                            logger.info('Dispatched immediate group push binding=%s -> %s (%s)', job['binding_id'], status_str, detail)
+                        else:
+                            deliv_id = uuid.UUID(job['delivery_id']); ep_id = uuid.UUID(job['endpoint_id'])
+                            async with AsyncSessionLocal() as db:
+                                res = await process_notification_delivery(db, delivery_id=deliv_id, endpoint_id=ep_id, payload=job.get('payload') or {})
+                            logger.info('Dispatched notification delivery=%s -> %s', deliv_id, res)
                     else:
                         asset_id = uuid.UUID(job['asset_id']); version_id = uuid.UUID(job['version_id'])
                         logger.info('Processing ingest job asset=%s version=%s', asset_id, version_id)

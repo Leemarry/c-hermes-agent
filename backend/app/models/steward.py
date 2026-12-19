@@ -71,7 +71,7 @@ class ExternalIdentityLink(TenantScopedMixin, Base):
 
 class ChannelBinding(TenantScopedMixin, Base):
     __tablename__ = 'channel_bindings'
-    __table_args__ = (UniqueConstraint('tenant_id', 'platform', 'external_chat_id', name='uq_channel_chat'), CheckConstraint("(platform IN ('feishu_group','wecom_group') AND external_identity_link_id IS NULL) OR (platform IN ('feishu_dm','weixin_dm','email') AND external_identity_link_id IS NOT NULL)", name='ck_channel_identity'), CheckConstraint("owner_mode IN ('external_steward','self_runtime')", name='ck_channel_owner'), CheckConstraint('max_agent_hops BETWEEN 1 AND 8', name='ck_channel_hops'), CheckConstraint('NOT realtime_broadcast_enabled OR primary_broadcaster_mount_id IS NOT NULL', name='ck_channel_broadcaster'))
+    __table_args__ = (UniqueConstraint('tenant_id', 'platform', 'external_chat_id', name='uq_channel_chat'), CheckConstraint("(platform IN ('feishu_group','wecom_group') AND external_identity_link_id IS NULL) OR (platform IN ('feishu_dm','weixin_dm','email') AND external_identity_link_id IS NOT NULL)", name='ck_channel_identity'), CheckConstraint("owner_mode IN ('external_steward','self_runtime')", name='ck_channel_owner'), CheckConstraint('max_agent_hops BETWEEN 1 AND 8', name='ck_channel_hops'), CheckConstraint('NOT realtime_broadcast_enabled OR primary_broadcaster_mount_id IS NOT NULL', name='ck_channel_broadcaster'), CheckConstraint('throttle_window_minutes BETWEEN 0 AND 1440', name='ck_channel_throttle_window'), CheckConstraint("overflow_policy IN ('coalesce_digest','drop_silent','allow_all')", name='ck_channel_overflow_policy'))
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4); platform: Mapped[str] = mapped_column(String(32))
     external_chat_id: Mapped[str] = mapped_column(String(255))
     external_identity_link_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('external_identity_links.id'))
@@ -83,6 +83,11 @@ class ChannelBinding(TenantScopedMixin, Base):
     max_agent_hops: Mapped[int] = mapped_column(Integer, server_default='2')
     realtime_broadcast_enabled: Mapped[bool] = mapped_column(Boolean, server_default='false')
     cron_digest_expr: Mapped[str | None] = mapped_column(String(120))
+    allow_proactive_broadcast: Mapped[bool] = mapped_column(Boolean, server_default='false')
+    throttle_window_minutes: Mapped[int] = mapped_column(Integer, server_default='30')
+    overflow_policy: Mapped[str] = mapped_column(String(24), server_default='coalesce_digest')
+    quiet_hours_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    urgent_bypass: Mapped[bool] = mapped_column(Boolean, server_default='true')
     allow_ingest_files: Mapped[bool] = mapped_column(Boolean, server_default='false')
     enabled: Mapped[bool] = mapped_column(Boolean, server_default='false')
 

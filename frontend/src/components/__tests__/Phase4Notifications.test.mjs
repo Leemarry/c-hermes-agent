@@ -360,9 +360,102 @@ test("通知偏好组件渲染：空态、列表、错误、加载、无权限�
   assert.match(cardSource, /loadNotificationPreferences\(api, token\)/);
   assert.match(cardSource, /createNotificationSubscription\(api, token, draft\)/);
   assert.match(cardSource, /removeNotificationSubscription\(api, token, id\)/);
+  assert.match(cardSource, /forward_to_feishu_dm/);
+  assert.match(cardSource, /forward_to_agent/);
+  assert.match(cardSource, /muted_drawer_ids_json/);
+  assert.match(cardSource, /保存偏好/);
+  assert.match(cardSource, /6 位配对码认领私聊/);
   assert.match(cardSource, /if \(outcome\.ok\)[\s\S]*setDraft\(createDefaultSubscriptionDraft\(\)\)/);
   assert.match(cardSource, /if \(outcome\.forbidden\) setForbidden\(true\)/);
   assert.match(cardSource, /setError\(outcome\.error\)/);
+});
+
+test("个人接收与转推偏好：默认值、校验、保存载荷与未配对提示", async () => {
+  const defaults = logic.createDefaultNotificationPreferences();
+  assert.equal(defaults.receive_normal_events, true);
+  assert.equal(defaults.forward_to_agent, false);
+  assert.equal(defaults.forward_to_feishu_dm, false);
+  assert.deepEqual(defaults.muted_drawer_ids_json, []);
+  assert.equal(defaults.throttle_window_minutes, 15);
+  assert.equal(defaults.quiet_hours_json, null);
+  assert.equal(logic.validateNotificationPreferences(defaults), null);
+  assert.match(
+    logic.validateNotificationPreferences({ ...defaults, throttle_window_minutes: 1441 }),
+    /0–1440/
+  );
+  assert.match(
+    logic.validateNotificationPreferences({
+      ...defaults,
+      quiet_hours_json: { enabled: true, start: "22:00", end: "22:00" },
+    }),
+    /静音时段/
+  );
+
+  const payload = logic.buildNotificationPreferencesPayload({
+    ...defaults,
+    receive_normal_events: true,
+    forward_to_agent: true,
+    forward_to_feishu_dm: true,
+    muted_drawer_ids_json: ["d-1", "d-1", "d-2"],
+    throttle_window_minutes: 30,
+    quiet_hours_json: { enabled: true, start: "22:00", end: "08:00" },
+    feishu_dm_paired: true,
+  });
+  assert.equal("feishu_dm_paired" in payload, false);
+  assert.deepEqual(payload.muted_drawer_ids_json, ["d-1", "d-2"]);
+  assert.deepEqual(payload.quiet_hours_json, { enabled: true, start: "22:00", end: "08:00" });
+
+  const calls = [];
+  const saved = await logic.saveNotificationPreferences(
+    {
+      updateNotificationPreferences: async (...args) => {
+        calls.push(args);
+        return payload;
+      },
+    },
+    "tk",
+    { ...defaults, forward_to_agent: true, forward_to_feishu_dm: true }
+  );
+  assert.equal(saved.ok, true);
+  assert.equal(calls[0][0], "tk");
+  assert.equal("feishu_dm_paired" in calls[0][1], false);
+  assert.equal(calls[0][1].forward_to_feishu_dm, true);
+
+  const forbidden = await logic.saveNotificationPreferences(
+    {
+      updateNotificationPreferences: async () => {
+        throw Object.assign(new Error("安全红线：仅允许本人在 Web 页面操作"), { status: 403 });
+      },
+    },
+    "tk",
+    defaults
+  );
+  assert.equal(forbidden.ok, false);
+  assert.equal(forbidden.forbidden, true);
+
+  const prefHtml = render(NotificationPreferencesPanel, {
+    subscriptions: [],
+    drawers: [drawerFixture()],
+    loading: false,
+    error: null,
+    busy: null,
+    forbidden: false,
+    draft: logic.createDefaultSubscriptionDraft(),
+    onDraftChange: () => {},
+    onSubmit: () => {},
+    onRefresh: () => {},
+    onDelete: () => {},
+    preferences: { ...defaults, feishu_dm_paired: false },
+    onPreferencesChange: () => {},
+    onSavePreferences: () => {},
+  });
+  assert.match(prefHtml, /个人定时简报仅发给我自己，不进群/);
+  assert.match(prefHtml, /接收与转推偏好/);
+  assert.match(prefHtml, /允许接收普通变更提醒/);
+  assert.match(prefHtml, /允许转推给我的外部助手（SSE）/);
+  assert.match(prefHtml, /允许主动推送到我已配对的飞书私聊/);
+  assert.match(prefHtml, /6 位配对码认领私聊/);
+  assert.match(prefHtml, /保存偏好/);
 });
 
 test("AgentsConsole 接线与通知 API 契约：脱敏摘要、中文状态、路径与请求体", async () => {

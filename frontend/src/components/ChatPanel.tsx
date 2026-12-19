@@ -552,7 +552,7 @@ return (
           )}
           {dockTab === "schedule" && (
             <div className="mt-4 space-y-2.5 text-xs">
-              <div className="rounded-2xl border border-slate-100 bg-slate-50/70 p-3"><p className="flex items-center gap-1.5 font-semibold text-slate-800"><CalendarClock className="h-4 w-4 text-blue-500" />定时任务 · 入口已预留</p><p className="mt-1.5 leading-relaxed text-slate-500">每个助手独立保存定时规则与运行配置，互不影响；当前可先对话，后续接入调度中心。</p><code className="mt-2 block rounded-lg bg-white px-2.5 py-1.5 font-mono text-[10px] text-slate-500">agents/{selectedAgent.mount_id}/schedules.json</code></div>
+              <div className="rounded-2xl border border-slate-100 bg-slate-50/70 p-3"><p className="flex items-center gap-1.5 font-semibold text-slate-800"><CalendarClock className="h-4 w-4 text-blue-500" />定时任务 · 入口已预留</p><p className="mt-1.5 leading-relaxed text-slate-500">定时任务将在下一阶段通过统一转换器读取助手真实引擎规则，当前群播报节流请在「管理后台 → 通道与日志」设置。</p><code className="mt-2 block rounded-lg bg-white px-2.5 py-1.5 font-mono text-[10px] text-slate-500">agents/{selectedAgent.mount_id}/schedules.json</code></div>
               <div className="rounded-2xl border border-dashed border-slate-200 py-7 text-center text-slate-400">暂无定时任务</div>
             </div>
           )}

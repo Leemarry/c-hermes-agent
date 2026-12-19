@@ -1,6 +1,6 @@
 import type {
 ChatMessage, ChatSession, AccessRequest, AgentScope, AgentTokenInfo, AiModelProvider, Asset, AuditEntry, Collection, Department, Drawer, DrawerGrant,
-EventDeliveryItem, LineageInfo, NotificationEndpoint, NotificationSubscriptionCreate, NotificationSubscriptionItem, NotificationSummary,
+EventDeliveryItem, LineageInfo, NotificationEndpoint, NotificationPreferences, NotificationSubscriptionCreate, NotificationSubscriptionItem, NotificationSummary,
 PendingGovernanceData, PromoteCheckResult, SearchHit, User, UserGroup, WikiPageDetail, WikiPageSummary,
 AgentPersona, AgentPersonaCreate, AgentPersonaUpdate, ChannelBinding, ChannelBindingWrite, ChannelDeliveryLog, ChannelRuntimeStatus,
 ExternalIdentityLink, FeishuCommand, FeishuOAuthComplete, FeishuOAuthStart, FeishuResult, StewardExport,
@@ -78,11 +78,12 @@ requestDrawerAccess: (t: string, drawerId: string, payload: Record<string, unkno
 listPendingRequests: (t: string) => get<AccessRequest[]>(t, "/drawers/access-requests/pending"),
 decideAccessRequest: (t: string, requestId: string, payload: Record<string, unknown>) => post<AccessRequest>(t, `/drawers/access-requests/${requestId}/decide`, payload),
 listAssets: (t: string, drawerId: string, collectionId?: string | null, q?: string) => get<Asset[]>(t, `/drawers/${drawerId}/assets${qs({ collection_id: collectionId || undefined, q })}`),
-uploadAsset: (t: string, drawerId: string, file: File, collectionId?: string | null, commitMessage?: string) => {
+uploadAsset: (t: string, drawerId: string, file: File, collectionId?: string | null, commitMessage?: string, notifyMode?: "silent" | "members" | "groups" | "members_and_groups") => {
 const form = new FormData();
 form.append("file", file);
 if (collectionId) form.append("collection_id", collectionId);
 if (commitMessage) form.append("commit_message", commitMessage);
+if (notifyMode) form.append("notify_mode", notifyMode);
 return post<Asset>(t, `/drawers/${drawerId}/assets`, form);
 },
 uploadAssetVersion: (t: string, assetId: string, file: File, commitMessage: string) => {
@@ -118,6 +119,8 @@ markNotificationsRead: (t: string, payload: { event_ids?: string[]; mark_all?: b
 listSubscriptions: (t: string) => get<NotificationSubscriptionItem[]>(t, "/notifications/subscriptions"),
 createSubscription: (t: string, payload: NotificationSubscriptionCreate) => post<{ id: string }>(t, "/notifications/subscriptions", payload),
 deleteSubscription: (t: string, id: string) => del<void>(t, `/notifications/subscriptions/${id}`),
+getNotificationPreferences: (t: string) => get<NotificationPreferences>(t, "/notifications/preferences"),
+updateNotificationPreferences: (t: string, payload: Omit<NotificationPreferences, "feishu_dm_paired">) => put<NotificationPreferences>(t, "/notifications/preferences", payload),
 streamEvents: (t: string, signal: AbortSignal, onEvent: (eventName: string, data: string) => void) =>
 openSseStream(`${API_BASE}/events/stream`, {
 headers: { Authorization: `Bearer ${t}`, Accept: "text/event-stream" },

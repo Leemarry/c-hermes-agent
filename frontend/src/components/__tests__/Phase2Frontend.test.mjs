@@ -63,6 +63,11 @@ const bindingFixture = (overrides = {}) => ({
   realtime_broadcast_enabled: true,
   cron_digest_expr: "0 9 * * 1-5",
   allow_ingest_files: false,
+  allow_proactive_broadcast: true,
+  throttle_window_minutes: 30,
+  overflow_policy: "coalesce_digest",
+  quiet_hours_json: null,
+  urgent_bypass: true,
   enabled: true,
   ...overrides,
 });

@@ -88,7 +88,7 @@ async def _exec_tool(db: AsyncSession, *, name: str, args: dict[str, Any], user:
             except ValueError:
                 return ({'error': '抽屉 ID 格式不正确', 'hits': []}, [])
             if cand not in eff:
-                return ({'error': '目标抽屉不在本助手授权范围内', 'hits': []}, [])
+                return ({'error': '该资料所在抽屉不在当前授权范围内。为避免越权泄密，我不能直接读取或转述其中的内容。你可以改为：① 将脱敏版本投递到公司公共池；② 由资料属主生成单文件临时分享；③ 发起跨抽屉引用（保留最原始上传人血缘）。', 'hits': []}, [])
             target_drawer = cand
         hits, terms = await federated_hybrid_search(db, user=user, query=query, drawer_id=target_drawer, limit=10, allowed_drawer_ids=eff, published_only=published_only)
         return ({'expanded_terms': terms, 'hits': hits}, _format_citations(hits))
@@ -106,7 +106,7 @@ async def _exec_tool(db: AsyncSession, *, name: str, args: dict[str, Any], user:
         clause = collection_acl_clause(WikiPage, acl_map)
         page = await db.scalar(select(WikiPage).where(WikiPage.tenant_id == user.tenant_id, WikiPage.id == page_id, clause))
         if page is None or page.drawer_id not in eff:
-            return ({'error': '知识页不存在或无权读取'}, [])
+            return ({'error': '未找到该知识页，或你所在部门/当前入口无权查看。请勿通过猜测或转述获取未授权内容；如需跨部门协作，建议联系属主通过公共池、临时单文件分享或跨抽屉引用处理。'}, [])
         if mode == 'group_mode':
             drawer = acl_map[page.drawer_id].drawer
             if drawer.drawer_type == 'personal':
@@ -254,8 +254,9 @@ async def run_agent_turn(db: AsyncSession, *, user: User, mount: StewardMount, p
         tool_defs.append(CHAT_TOOLS_OPENAI['wiki_read_and_cite'])
     allowed_tool_names = {t['function']['name'] for t in tool_defs}
     scope_desc = '当前为群聊入口，严格仅可使用群白名单抽屉的已发布内容，禁止访问或猜测任何员工个人私有抽屉。' if mode == 'group_mode' else '当前为员工本人私聊入口，严格仅可使用本次授权范围的资料回答。'
+    cross_dept_guide = '跨部门/无权提示：如果用户试图把私有或本部门内部资料直接发给无权访问的同事、其他部门或群聊，禁止输出正文或冷冰冰只回复 403/无权，必须用大白话提醒泄密风险，并给出 3 条安全出路：① 脱敏后投递到公司公共池；② 申请生成单文件临时分享；③ 做跨抽屉引用（自动保留最原始上传人血缘）。'
     persona_prompt = (persona.system_prompt or '').strip() if persona else ''
-    system_prompt = f"你是企业知识中枢里的独立助手「{mount.name}」。{('人设：' + persona_prompt[:800] if persona_prompt else '')}\n安全边界：{scope_desc}\n回答须依据工具检索到的真实资料，不要编造不存在的文件名或数字。"
+    system_prompt = f"你是企业知识中枢里的独立助手「{mount.name}」。{('人设：' + persona_prompt[:800] if persona_prompt else '')}\n安全边界：{scope_desc}\n{cross_dept_guide}\n回答须依据工具检索到的真实资料，不要编造不存在的文件名或数字。"
     messages: list[dict[str, Any]] = [{'role': 'system', 'content': system_prompt}]
     for h in (history or [])[-8:]:
         if h.get('role') in ('user', 'assistant') and h.get('content'):

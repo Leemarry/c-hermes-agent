@@ -174,3 +174,18 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
         await self.post('confirm', 410, session_id=first['session_id']); self.assertFalse(self.enc_path().exists())
         linked = await self.post('confirm', session_id=second['session_id']); self.assertEqual(linked['state'], 'linked')
         self.assertEqual(linked['app_id'], 'cli_2'); self.assertTrue(self.enc_path().exists())
+
+    async def test_internal_push_requires_auth_and_locks_to_mount(self):
+        ready = await self.post('verify', app_id='cli_1', app_secret='hidden')
+        await self.post('confirm', session_id=ready['session_id'])
+        other_mount = str(uuid.uuid4())
+        bad_auth = await self.client.post('/internal/push', headers={'Authorization': 'Bearer bad'}, json={'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': 'hi'})
+        self.assertEqual(bad_auth.status_code, 401)
+        wrong_mount = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={'mount_id': other_mount, 'chat_id': 'oc_dm_1', 'text': 'hi'})
+        self.assertEqual(wrong_mount.status_code, 404)
+        bad_chat = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={'mount_id': self.mount_a, 'chat_id': 'bad chat', 'text': 'hi'})
+        self.assertEqual(bad_chat.status_code, 400)
+        with patch.object(fs.GroupBot, 'send', new=AsyncMock()) as send_mock:
+            ok = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': '提醒 <tag> @all'})
+        self.assertEqual(ok.status_code, 200)
+        send_mock.assert_awaited_once_with('oc_dm_1', '提醒 ＜tag＞ ＠all')

@@ -256,10 +256,14 @@ async def process_asset_ingest(db: AsyncSession, *, asset_id: uuid.UUID, version
     if asset.publish_status != 'published':
         await publish_event(db, event_type='governance.candidate_pending', summary=f'公共抽屉【{drawer.name} / {col_label}】收到待审核内容《{asset.title}》v{version.version_num}，请审核发布。', recipient_user_ids=approvers, drawer_id=drawer.id, context={'asset_id': str(asset.id), 'wiki_revision_id': str(wiki_rev.id) if wiki_rev else None}, suggested_actions=[{'action': 'approve', 'mcp_tool': 'governance_decide_content', 'required_scope': 'governance:approve_content'}, {'action': 'reject', 'mcp_tool': 'governance_decide_content', 'required_scope': 'governance:approve_content'}], urgency='high')
     elif drawer.drawer_type != 'personal':
-        related_users = await resolve_related_recipients(db, drawer=drawer, actor_user_id=version.editor_user_id, asset=asset, extra_user_ids=approvers, exclude_actor=True)
-        if related_users:
-            wiki_note = f'，Wiki《{wiki_page.title}》已同步' if wiki_page else '，已完成自动归类与索引'
-            await publish_event(db, event_type='drawer.file_published', summary=f'抽屉【{drawer.name} / {col_label}】更新了《{asset.title}》v{version.version_num}{wiki_note}。', recipient_user_ids=related_users, drawer_id=drawer.id, context={'asset_id': str(asset.id), 'wiki_page_id': str(wiki_page.id) if wiki_page else None})
+        raw_notify = str((asset.extracted_metadata_json or {}).get('notify_mode') or 'members')
+        notify_mode = raw_notify if raw_notify in ('silent', 'members', 'groups', 'members_and_groups') else 'members'
+        if notify_mode != 'silent':
+            include_org = drawer.drawer_type == 'company_public' and drawer.visibility_mode == 'org_open' and notify_mode == 'members_and_groups'
+            related_users = await resolve_related_recipients(db, drawer=drawer, actor_user_id=version.editor_user_id, asset=asset, extra_user_ids=approvers, exclude_actor=True, include_org_open_all=include_org)
+            if related_users or notify_mode in ('groups', 'members_and_groups'):
+                wiki_note = f'，Wiki《{wiki_page.title}》已同步' if wiki_page else '，已完成自动归类与索引'
+                await publish_event(db, event_type='drawer.file_published', summary=f'抽屉【{drawer.name} / {col_label}】更新了《{asset.title}》v{version.version_num}{wiki_note}。', recipient_user_ids=related_users, drawer_id=drawer.id, context={'asset_id': str(asset.id), 'wiki_page_id': str(wiki_page.id) if wiki_page else None}, notify_mode=notify_mode)
     await db.commit()
     return {'status': 'processed', 'chunks_created': len(chunks), 'collection_id': str(asset.collection_id) if asset.collection_id else None, 'collection_name': collection.name if collection else None, 'classification_mode': meta['classification']['mode'], 'auto_created_collection': meta['classification']['mode'] in ('ai_created', 'rule_created'), 'tags': list(asset.tags_json or []), 'vision_compression': meta.get('vision_compression'), 'wiki_compiled': should_compile_wiki, 'wiki_page_id': str(wiki_page.id) if wiki_page else None, 'wiki_revision_status': wiki_rev.status if wiki_rev else None}
 

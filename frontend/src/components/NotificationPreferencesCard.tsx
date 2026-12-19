@@ -3,18 +3,21 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Bell, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Field, Input, Select, Skeleton, cn, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
-import type { Drawer, NotificationSubscriptionItem } from "@/lib/types";
+import type { Drawer, NotificationPreferences, NotificationSubscriptionItem } from "@/lib/types";
 import {
   createDefaultSubscriptionDraft,
+  createDefaultNotificationPreferences,
   createNotificationSubscription,
   loadNotificationPreferences,
   removeNotificationSubscription,
+  saveNotificationPreferences,
   subscriptionChannelsLabel,
   subscriptionCronLabel,
   subscriptionKeywordsLabel,
   subscriptionScopeLabel,
   type SubscriptionDraft,
 } from "./notificationCenterLogic";
+import { THROTTLE_WINDOW_OPTIONS } from "./stewardCenterLogic";
 
 export interface NotificationPreferencesPanelProps {
   subscriptions: NotificationSubscriptionItem[];
@@ -28,6 +31,11 @@ export interface NotificationPreferencesPanelProps {
   onSubmit: () => void;
   onRefresh: () => void;
   onDelete: (id: string) => void;
+  preferences?: NotificationPreferences;
+  onPreferencesChange?: (next: NotificationPreferences) => void;
+  onSavePreferences?: () => void;
+  preferencesBusy?: boolean;
+  preferencesError?: string | null;
 }
 
 export function NotificationPreferencesPanel({
@@ -42,9 +50,19 @@ export function NotificationPreferencesPanel({
   onSubmit,
   onRefresh,
   onDelete,
+  preferences,
+  onPreferencesChange,
+  onSavePreferences,
+  preferencesBusy = false,
+  preferencesError = null,
 }: NotificationPreferencesPanelProps) {
   const denied = Boolean(forbidden);
   const disabled = loading || busy !== null || denied;
+  const prefs = preferences ?? createDefaultNotificationPreferences();
+  const quiet = prefs.quiet_hours_json;
+  const prefsDisabled = disabled || preferencesBusy;
+  const updatePrefs = (patch: Partial<NotificationPreferences>) =>
+    onPreferencesChange?.({ ...prefs, ...patch });
   return (
     <Card className="p-5" aria-busy={loading || undefined}>
       <div className="f fw is jb gap-4">
@@ -53,7 +71,7 @@ export function NotificationPreferencesPanel({
             <Bell className="hx wx cb" /> 我的通知订阅与定时简报
           </h3>
           <p className="m1 tx c5">
-            按抽屉范围与关键字订阅动态，并可设置五段 Cron 定时简报；简报在后台按 ACL 实时重算，只汇总您有权查看的内容。通知端点与订阅仅允许本人在 Web 工作台管理，AI Agent 凭证无权修改。
+            按抽屉范围与关键字订阅动态，并可设置五段 Cron 定时简报；个人定时简报仅发给我自己，不进群。简报在后台按 ACL 实时重算，只汇总您有权查看的内容。通知端点与订阅仅允许本人在 Web 工作台管理，AI Agent 凭证无权修改。
           </p>
         </div>
         <Button
@@ -185,6 +203,167 @@ export function NotificationPreferencesPanel({
           </div>
         )}
       </div>
+
+      <div className="m4 border-t b1 pt-4">
+        <div>
+          <h4 className="f ic g2 f6 c9">接收与转推偏好</h4>
+          <p className="m1 tx c5">
+            控制普通变更是否提醒你、是否转推给你的外部助手或已配对飞书私聊；按抽屉可单独静音。个人定时简报仅发给我自己，不进群。
+          </p>
+        </div>
+        {preferencesError && (
+          <div role="alert" className="m2 f fw ic jb g2 r2 b border-red-200 y2 tm text-red-700">
+            <span className="f ic g2">
+              <ShieldAlert className="h3 w3" />
+              <span>{preferencesError}</span>
+            </span>
+          </div>
+        )}
+        <div className="m3 gd gc gap-3 sm:grid-cols-2">
+          <div className="space-y-2">
+            <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7">
+              <input
+                type="checkbox"
+                checked={prefs.receive_normal_events}
+                onChange={(event) => updatePrefs({ receive_normal_events: event.target.checked })}
+                disabled={prefsDisabled}
+              />
+              允许接收普通变更提醒
+            </label>
+            <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7">
+              <input
+                type="checkbox"
+                checked={prefs.forward_to_agent}
+                onChange={(event) => updatePrefs({ forward_to_agent: event.target.checked })}
+                disabled={prefsDisabled}
+              />
+              允许转推给我的外部助手（SSE）
+            </label>
+            <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7">
+              <input
+                type="checkbox"
+                checked={prefs.forward_to_feishu_dm}
+                onChange={(event) => updatePrefs({ forward_to_feishu_dm: event.target.checked })}
+                disabled={prefsDisabled}
+              />
+              允许主动推送到我已配对的飞书私聊
+            </label>
+            {prefs.feishu_dm_paired === false && (
+              <p className="tx c5">请先在「我的助手 → 飞书机器人」用 6 位配对码认领私聊</p>
+            )}
+          </div>
+          <div className="space-y-3">
+            <Field label="合并窗口">
+              <Select
+                aria-label="合并窗口"
+                value={String(prefs.throttle_window_minutes)}
+                disabled={prefsDisabled}
+                onChange={(event) => updatePrefs({ throttle_window_minutes: Number(event.target.value) })}
+                className="ui-input-sm"
+              >
+                {THROTTLE_WINDOW_OPTIONS.map((minutes) => (
+                  <option key={minutes} value={minutes}>
+                    {minutes === 0 ? "0 分钟（即时）" : `${minutes} 分钟`}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <label className="f cp ic g2 tm c7">
+              <input
+                type="checkbox"
+                checked={Boolean(quiet?.enabled)}
+                onChange={(event) =>
+                  updatePrefs({
+                    quiet_hours_json: event.target.checked
+                      ? { enabled: true, start: quiet?.start || "22:00", end: quiet?.end || "08:00" }
+                      : null,
+                  })
+                }
+                disabled={prefsDisabled}
+              />
+              开启静音时段（上海时间 UTC+8）
+            </label>
+            {quiet && quiet.enabled && (
+              <div className="f ic g2">
+                <Input
+                  aria-label="静音开始时间"
+                  value={quiet.start}
+                  onChange={(event) =>
+                    updatePrefs({ quiet_hours_json: { ...quiet, start: event.target.value } })
+                  }
+                  placeholder="22:00"
+                  maxLength={5}
+                  disabled={prefsDisabled}
+                  className="ui-input-sm"
+                />
+                <span className="tx c5">至</span>
+                <Input
+                  aria-label="静音结束时间"
+                  value={quiet.end}
+                  onChange={(event) =>
+                    updatePrefs({ quiet_hours_json: { ...quiet, end: event.target.value } })
+                  }
+                  placeholder="08:00"
+                  maxLength={5}
+                  disabled={prefsDisabled}
+                  className="ui-input-sm"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="m3">
+          <span className="ui-label">按抽屉静音（勾选后这些抽屉的普通变更不再提醒）</span>
+          {drawers.length === 0 ? (
+            <p className="m1 tm c5">暂无可静音的抽屉。</p>
+          ) : (
+            <div className="m2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {drawers.map((drawer) => {
+                const checked = prefs.muted_drawer_ids_json.includes(drawer.id);
+                return (
+                  <label
+                    key={drawer.id}
+                    className={cn(
+                      "f cp ic jb g2 r2 b px-3 y2 tx ta d1",
+                      checked ? "border-blue-300 bb text-blue-800" : "b2 hover:bg-slate-50"
+                    )}
+                  >
+                    <span className="f ic g2 tr">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(event) =>
+                          updatePrefs({
+                            muted_drawer_ids_json: event.target.checked
+                              ? [...prefs.muted_drawer_ids_json, drawer.id]
+                              : prefs.muted_drawer_ids_json.filter((id) => id !== drawer.id),
+                          })
+                        }
+                        disabled={prefsDisabled}
+                      />
+                      <span className="tr">{drawer.name}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div className="m3 f fw ic jb gap-3">
+          <p className="tx c5">偏好仅对本人生效，不改变群播报设置；AI 凭证无权修改。</p>
+          <Button
+            type="button"
+            variant="dark"
+            size="md"
+            loading={preferencesBusy}
+            disabled={prefsDisabled}
+            onClick={() => onSavePreferences?.()}
+            title={denied ? "当前登录会话无权管理通知偏好，请使用员工本人登录工作台" : undefined}
+          >
+            {preferencesBusy ? "保存中…" : "保存偏好"}
+          </Button>
+        </div>
+      </div>
     </Card>
   );
 }
@@ -198,6 +377,8 @@ export function NotificationPreferencesCard({ token }: { token: string }) {
   const [forbidden, setForbidden] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [draft, setDraft] = useState<SubscriptionDraft>(createDefaultSubscriptionDraft);
+  const [preferences, setPreferences] = useState<NotificationPreferences>(createDefaultNotificationPreferences);
+  const [preferencesError, setPreferencesError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -206,8 +387,10 @@ export function NotificationPreferencesCard({ token }: { token: string }) {
     if (outcome.ok) {
       setSubscriptions(outcome.subscriptions);
       setDrawers(outcome.drawers);
+      setPreferences(outcome.preferences);
       setForbidden(false);
       setError(null);
+      setPreferencesError(null);
     } else {
       setError(outcome.error);
       setForbidden(outcome.forbidden);
@@ -258,6 +441,24 @@ export function NotificationPreferencesCard({ token }: { token: string }) {
     setBusy(null);
   };
 
+  const handleSavePreferences = async () => {
+    if (busy || forbidden) return;
+    setBusy("prefs");
+    setPreferencesError(null);
+    const outcome = await saveNotificationPreferences(api, token, preferences);
+    if (outcome.ok) {
+      toast.success("通知偏好已保存");
+      setError(null);
+      setForbidden(false);
+      await refresh();
+    } else {
+      setPreferencesError(outcome.error);
+      if (outcome.forbidden) setForbidden(true);
+      toast.error(outcome.error || "保存通知偏好失败");
+    }
+    setBusy(null);
+  };
+
   return (
     <NotificationPreferencesPanel
       subscriptions={subscriptions}
@@ -271,6 +472,14 @@ export function NotificationPreferencesCard({ token }: { token: string }) {
       onSubmit={() => void handleSubmit()}
       onRefresh={() => void refresh()}
       onDelete={(id) => void handleDelete(id)}
+      preferences={preferences}
+      onPreferencesChange={(next) => {
+        setPreferences(next);
+        setPreferencesError(null);
+      }}
+      onSavePreferences={() => void handleSavePreferences()}
+      preferencesBusy={busy === "prefs"}
+      preferencesError={preferencesError}
     />
   );
 }

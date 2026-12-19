@@ -1,4 +1,4 @@
-import uuid; from datetime import datetime, timezone; from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
+import uuid; from datetime import datetime, timezone; from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID; from sqlalchemy.orm import Mapped, mapped_column; from app.db.base import Base
 from app.models.tenant import TenantScopedMixin
 
@@ -42,6 +42,19 @@ class UserNotificationEndpoint(TenantScopedMixin, Base):
     target_config_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+class UserNotificationPreference(TenantScopedMixin, Base):
+    __tablename__ = 'user_notification_preferences'
+    __table_args__ = (UniqueConstraint('tenant_id', 'user_id', name='uq_user_notif_pref'), CheckConstraint('throttle_window_minutes BETWEEN 0 AND 1440', name='ck_user_pref_throttle_window'))
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    receive_normal_events: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default='true')
+    forward_to_agent: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default='false')
+    forward_to_feishu_dm: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default='false')
+    muted_drawer_ids_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default='[]')
+    throttle_window_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15, server_default='15')
+    quiet_hours_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
 class EventDelivery(TenantScopedMixin, Base):
     __tablename__ = 'event_deliveries'; id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

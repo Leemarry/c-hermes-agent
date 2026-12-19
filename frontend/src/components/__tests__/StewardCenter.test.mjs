@@ -140,6 +140,11 @@ const binding = (overrides = {}) => ({
   realtime_broadcast_enabled: false,
   cron_digest_expr: null,
   allow_ingest_files: false,
+  allow_proactive_broadcast: false,
+  throttle_window_minutes: 30,
+  overflow_policy: "coalesce_digest",
+  quiet_hours_json: null,
+  urgent_bypass: true,
   enabled: true,
   ...overrides,
 });
@@ -243,6 +248,11 @@ test("空列表：默认安全值与空态展示", async () => {
   assert.equal(bindingDraft.enabled, false);
   assert.equal(bindingDraft.allow_ingest_files, false);
   assert.equal(bindingDraft.realtime_broadcast_enabled, false);
+  assert.equal(bindingDraft.allow_proactive_broadcast, false);
+  assert.equal(bindingDraft.throttle_window_minutes, 30);
+  assert.equal(bindingDraft.overflow_policy, "coalesce_digest");
+  assert.equal(bindingDraft.quiet_hours_json, null);
+  assert.equal(bindingDraft.urgent_bypass, true);
   assert.equal(bindingDraft.primary_broadcaster_mount_id, null);
   assert.deepEqual(bindingDraft.responder_mount_ids_json, []);
   assert.deepEqual(bindingDraft.bound_drawer_ids_json, []);
@@ -370,6 +380,7 @@ test("白名单选择与写契约：只提交完整 Write 字段且不混入只�
   assert.equal("id" in write, false);
   assert.deepEqual(Object.keys(write).sort(), [
     "allow_ingest_files",
+    "allow_proactive_broadcast",
     "bound_drawer_ids_json",
     "cron_digest_expr",
     "display_name",
@@ -377,11 +388,15 @@ test("白名单选择与写契约：只提交完整 Write 字段且不混入只�
     "external_chat_id",
     "external_identity_link_id",
     "max_agent_hops",
+    "overflow_policy",
     "owner_mode",
     "platform",
     "primary_broadcaster_mount_id",
+    "quiet_hours_json",
     "realtime_broadcast_enabled",
     "responder_mount_ids_json",
+    "throttle_window_minutes",
+    "urgent_bypass",
   ]);
 
   const mountWrite = logic.buildMountWrite(logic.createDefaultMountDraft());
@@ -410,7 +425,58 @@ test("白名单选择与写契约：只提交完整 Write 字段且不混入只�
   });
   assert.match(html, /公司制度库/);
   assert.match(html, /checked=""/);
+  assert.match(html, /允许 AI 在本群主动播报/);
+  assert.match(html, /合并成 1 条摘要/);
+  assert.match(html, /旧版兼容设置（一般无需填写）/);
   assert.doesNotMatch(html, /个人私有抽屉/);
+});
+
+test("群播报节流与静音时段：范围校验、HH:MM 校验与写契约输出", () => {
+  const draft = logic.createDefaultBindingDraft();
+  draft.display_name = "节流测试群";
+  draft.external_chat_id = "oc_throttle";
+  draft.bound_drawer_ids_json = ["d-public"];
+
+  assert.equal(draft.allow_proactive_broadcast, false);
+  assert.equal(logic.buildBindingWrite(draft).allow_proactive_broadcast, false);
+  for (const bad of [-1, 1441, 1.5, Number.NaN]) {
+    assert.match(
+      logic.validateBindingDraft({ ...draft, throttle_window_minutes: bad }),
+      /0–1440/
+    );
+  }
+
+  draft.allow_proactive_broadcast = true;
+  draft.throttle_window_minutes = 60;
+  draft.overflow_policy = "drop_silent";
+  draft.quiet_hours_json = { enabled: true, start: "22:00", end: "08:00" };
+  draft.urgent_bypass = false;
+  assert.equal(logic.validateBindingDraft(draft), null);
+  const write = logic.buildBindingWrite(draft);
+  assert.equal(write.allow_proactive_broadcast, true);
+  assert.equal(write.throttle_window_minutes, 60);
+  assert.equal(write.overflow_policy, "drop_silent");
+  assert.deepEqual(write.quiet_hours_json, { enabled: true, start: "22:00", end: "08:00" });
+  assert.equal(write.urgent_bypass, false);
+
+  assert.match(
+    logic.validateBindingDraft({
+      ...draft,
+      quiet_hours_json: { enabled: true, start: "22:00", end: "22:00" },
+    }),
+    /静音时段/
+  );
+  assert.match(
+    logic.validateBindingDraft({
+      ...draft,
+      quiet_hours_json: { enabled: true, start: "25:00", end: "08:00" },
+    }),
+    /静音时段/
+  );
+
+  const disabledQuiet = { ...draft, quiet_hours_json: { enabled: false, start: "bad", end: "bad" } };
+  assert.equal(logic.validateBindingDraft(disabledQuiet), null);
+  assert.equal(logic.buildBindingWrite(disabledQuiet).quiet_hours_json, null);
 });
 
 test("多角色单主播：唯一主播报者单选、响应角色多选、接力上限校验", () => {
@@ -697,6 +763,11 @@ test("飞书草稿隔离：同外部 ID 的企微群不命中，仅预填本次�
     realtime_broadcast_enabled: false,
     cron_digest_expr: null,
     allow_ingest_files: false,
+    allow_proactive_broadcast: false,
+    throttle_window_minutes: 30,
+    overflow_policy: "coalesce_digest",
+    quiet_hours_json: null,
+    urgent_bypass: true,
     enabled: false,
   });
   assert.equal(editor.draft.enabled, false);

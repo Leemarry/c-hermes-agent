@@ -4,7 +4,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import and_, func, select, update; from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_principal, get_stream_principal, require_web_session; from app.core.tenant import tenant_scope
 from app.db.session import get_db; from app.models.asset import AssetNode, Collection
-from app.models.audit import EventDelivery, NotificationSubscription, UserNotificationEndpoint
+from app.models.audit import EventDelivery, NotificationSubscription, UserNotificationEndpoint, UserNotificationPreference
 from app.models.drawer import AccessRequest, Drawer; from app.models.steward import StewardMount
 from app.models.wiki_and_ai import AgentToken, WikiPage, WikiRevision; from app.schemas.steward import StewardResolveContextIn
 from app.services.audit_service import record_audit; from app.services.digest_service import build_user_digest, validate_cron
@@ -117,6 +117,14 @@ class SubscriptionCreate(BaseModel):
 class MarkReadRequest(BaseModel):
     event_ids: list[str] | None = None; mark_all: bool = False
 
+class NotificationPreferenceUpdate(BaseModel):
+    receive_normal_events: bool = True
+    forward_to_agent: bool = False
+    forward_to_feishu_dm: bool = False
+    muted_drawer_ids_json: list[uuid.UUID] = []
+    throttle_window_minutes: int = 15
+    quiet_hours_json: dict[str, Any] | None = None
+
 @router.get('/events/stream')
 async def stream_user_events(request: Request, principal: AuthPrincipal=Depends(get_stream_principal), db: AsyncSession=Depends(get_db)):
     """Long-lived SSE event stream for employee AI Agents (Hermes / Muse) and Web dashboards."""
@@ -152,8 +160,11 @@ async def stream_user_events(request: Request, principal: AuthPrincipal=Depends(
                     elif principal.agent_token:
                         async with db.begin():
                             active = await db.scalar(select(AgentToken.id).outerjoin(StewardMount, and_(StewardMount.service_agent_token_id == AgentToken.id, StewardMount.tenant_id == AgentToken.tenant_id)).where(AgentToken.tenant_id == principal.tenant_id, AgentToken.id == principal.agent_token.id, AgentToken.is_active.is_(True), StewardMount.id.is_(None), AgentToken.expires_at.is_(None) | (AgentToken.expires_at > func.now())))
+                            pref = await db.scalar(select(UserNotificationPreference).where(UserNotificationPreference.tenant_id == principal.tenant_id, UserNotificationPreference.user_id == user_id))
                         if not active:
                             break
+                        if pref is not None and not pref.forward_to_agent:
+                            continue
                     yield f'event: drawer_event\ndata: {data}\n\n'
                 else:
                     if context:
@@ -225,6 +236,36 @@ async def delete_subscription(subscription_id: uuid.UUID, principal: AuthPrincip
     sub = (await db.execute(select(NotificationSubscription).where(NotificationSubscription.tenant_id == principal.tenant_id, NotificationSubscription.id == subscription_id, NotificationSubscription.user_id == principal.user.id))).scalar_one_or_none()
     if sub:
         await db.delete(sub); await db.commit()
+
+@router.get('/notifications/preferences')
+async def get_notification_preferences(principal: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+    from app.models.steward import ChannelBinding, ExternalIdentityLink
+    pref = await db.scalar(select(UserNotificationPreference).where(UserNotificationPreference.tenant_id == principal.tenant_id, UserNotificationPreference.user_id == principal.user.id))
+    has_feishu_dm = (await db.scalar(select(ChannelBinding.id).join(ExternalIdentityLink, ExternalIdentityLink.id == ChannelBinding.external_identity_link_id).where(ChannelBinding.tenant_id == principal.tenant_id, ChannelBinding.platform == 'feishu_dm', ChannelBinding.enabled.is_(True), ExternalIdentityLink.tenant_id == principal.tenant_id, ExternalIdentityLink.user_id == principal.user.id, ExternalIdentityLink.platform == 'feishu_dm').limit(1))) is not None
+    if pref is None:
+        return {'receive_normal_events': True, 'forward_to_agent': False, 'forward_to_feishu_dm': False, 'muted_drawer_ids_json': [], 'throttle_window_minutes': 15, 'quiet_hours_json': None, 'feishu_dm_paired': has_feishu_dm}
+    return {'receive_normal_events': pref.receive_normal_events, 'forward_to_agent': pref.forward_to_agent, 'forward_to_feishu_dm': pref.forward_to_feishu_dm, 'muted_drawer_ids_json': [str(x) for x in (pref.muted_drawer_ids_json or [])], 'throttle_window_minutes': pref.throttle_window_minutes, 'quiet_hours_json': pref.quiet_hours_json, 'feishu_dm_paired': has_feishu_dm}
+
+@router.put('/notifications/preferences')
+async def update_notification_preferences(body: NotificationPreferenceUpdate, principal: AuthPrincipal=Depends(require_web_session), db: AsyncSession=Depends(get_db)):
+    from app.services.push_throttle_service import normalize_quiet_hours
+    if not (0 <= body.throttle_window_minutes <= 1440):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='合并窗口须在 0 到 1440 分钟之间')
+    qh = normalize_quiet_hours(body.quiet_hours_json) if body.quiet_hours_json is not None else None
+    if body.quiet_hours_json and body.quiet_hours_json.get('enabled') and qh is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='静音时段起止时间须为不同的 HH:MM 格式')
+    pref = await db.scalar(select(UserNotificationPreference).where(UserNotificationPreference.tenant_id == principal.tenant_id, UserNotificationPreference.user_id == principal.user.id))
+    muted = list(dict.fromkeys(str(x) for x in body.muted_drawer_ids_json[:200]))
+    if pref is None:
+        pref = UserNotificationPreference(user_id=principal.user.id, receive_normal_events=body.receive_normal_events, forward_to_agent=body.forward_to_agent, forward_to_feishu_dm=body.forward_to_feishu_dm, muted_drawer_ids_json=muted, throttle_window_minutes=body.throttle_window_minutes, quiet_hours_json=qh)
+        db.add(pref)
+    else:
+        pref.receive_normal_events = body.receive_normal_events; pref.forward_to_agent = body.forward_to_agent
+        pref.forward_to_feishu_dm = body.forward_to_feishu_dm; pref.muted_drawer_ids_json = muted
+        pref.throttle_window_minutes = body.throttle_window_minutes; pref.quiet_hours_json = qh
+    await record_audit(db, action='notifications.preferences_update', target_type='user', target_id=principal.user.id, actor_user_id=principal.user.id, detail_json={'receive_normal_events': pref.receive_normal_events, 'forward_to_agent': pref.forward_to_agent, 'forward_to_feishu_dm': pref.forward_to_feishu_dm, 'throttle_window_minutes': pref.throttle_window_minutes, 'muted_count': len(muted)}, ip_address=principal.ip_address)
+    await db.commit()
+    return {'receive_normal_events': pref.receive_normal_events, 'forward_to_agent': pref.forward_to_agent, 'forward_to_feishu_dm': pref.forward_to_feishu_dm, 'muted_drawer_ids_json': muted, 'throttle_window_minutes': pref.throttle_window_minutes, 'quiet_hours_json': qh}
 
 @router.get('/notifications/summary')
 async def get_notification_summary(limit: int=Query(default=30, ge=1, le=100), principal: AuthPrincipal=Depends(get_current_principal), db: AsyncSession=Depends(get_db)):
