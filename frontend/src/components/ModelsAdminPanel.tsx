@@ -3,30 +3,21 @@ import React, { useEffect, useState } from "react";
 import { Activity, CheckCircle2, Cpu, Eye, EyeOff, Star, XCircle } from "lucide-react";
 import { Badge, Button, Card, Field, Input, Select, Skeleton, Textarea, cn, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
-import type { AiModelProvider } from "@/lib/types";
+import { presetFields, providerKey } from "./modelPresetLogic";
+import type { AiModelProvider, ModelPreset } from "@/lib/types";
 interface Props {
 token: string;
 }
 const SLOT_LABELS: Record<string, string> = {
-text_llm: "文本编译 & LLM Wiki 槽位",
-vision_vlm: "图库多模态识图 (VL) 槽位",
-embedding: "语义向量 (Embedding) 槽位",
+text_llm: "文本与知识整理",
+vision_vlm: "图片识别",
+embedding: "语义检索",
 };
-const DEFAULT_JSON = JSON.stringify(
-{
-provider: "qwen_vl",
-base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-api_key: "sk-xxx",
-api_protocol: "openai_chat",
-model: { id: "qwen-vl-max", name: "通义千问 Qwen-VL-Max" },
-capability_slot: "vision_vlm",
-supports_vision: true,
-is_local_private: false,
-is_default: true,
-},
-null,
-2
-);
+const DEFAULT_JSON = JSON.stringify({
+  provider: "", base_url: "", api_key: "", api_protocol: "openai_chat",
+  model: { id: "", name: "" }, capability_slot: "text_llm",
+  supports_vision: false, is_local_private: false, is_default: false,
+}, null, 2);
 const EYE_BTN = "ui-press absolute right-2 top-1/2 -translate-y-1/2 r1 p-1 c4 hb1 ht6";
 export function ModelsAdminPanel({ token }: Props) {
 const toast = useToast();
@@ -34,18 +25,43 @@ const [providers, setProviders] = useState<AiModelProvider[]>([]);
 const [loading, setLoading] = useState(true);
 const [busy, setBusy] = useState<string | null>(null);
 const [inputMode, setInputMode] = useState<"form" | "json">("form");
-const [provider, setProvider] = useState("deepseek");
-const [baseUrl, setBaseUrl] = useState("https://api.deepseek.com/v1");
+const [provider, setProvider] = useState("");
+const [baseUrl, setBaseUrl] = useState("");
 const [apiKey, setApiKey] = useState("");
 const [showKey, setShowKey] = useState(false);
 const [apiProtocol, setApiProtocol] = useState("openai_chat");
-const [modelId, setModelId] = useState("deepseek-chat");
-const [modelName, setModelName] = useState("DeepSeek V3");
+const [modelId, setModelId] = useState("");
+const [modelName, setModelName] = useState("");
 const [slot, setSlot] = useState<"text_llm" | "vision_vlm" | "embedding">("text_llm");
-const [supportsVision, setSupportsVision] = useState(true);
+const [supportsVision, setSupportsVision] = useState(false);
 const [isLocalPrivate, setIsLocalPrivate] = useState(false);
 const [jsonInput, setJsonInput] = useState(DEFAULT_JSON);
 const [probeResult, setProbeResult] = useState<{ status: string; message: string } | null>(null);
+const [presets, setPresets] = useState<ModelPreset[]>([]);
+const [presetId, setPresetId] = useState("");
+useEffect(() => {
+  let active = true;
+  api.modelPresets(token).then(
+    (items) => { if (active) setPresets(items); },
+    () => { if (active) setPresets([]); },
+  );
+  return () => { active = false; };
+}, [token]);
+function choosePreset(id: string) {
+  const fields = presetFields(presets.find((item) => item.id === id));
+  setPresetId(id);
+  setProvider(fields.provider);
+  setBaseUrl(fields.baseUrl);
+  setApiProtocol(fields.apiProtocol);
+  setModelId(fields.modelId);
+  setModelName(fields.modelName);
+  setSlot(fields.slot);
+  setSupportsVision(fields.supportsVision);
+  setIsLocalPrivate(fields.isLocalPrivate);
+  setApiKey(fields.apiKey);
+  setShowKey(false);
+  setProbeResult(null);
+}
 const loadProviders = async (silent = false) => {
 if (!silent) setLoading(true);
 try {
@@ -68,21 +84,36 @@ await fn();
 setBusy(null);
 }
 };
-const handleInlineTest = () =>
-run("probe", async () => {
-setProbeResult(null);
-try {
-setProbeResult(
-await api.testInlineModel(token, {
-provider, base_url: baseUrl, api_key: apiKey, api_protocol: apiProtocol,
-model_id: modelId, model_name: modelName, capability_slot: slot,
-supports_vision: supportsVision, is_local_private: isLocalPrivate,
-})
-);
-} catch (e) {
-setProbeResult({ status: "error", message: (e as Error).message || "连通性检测失败" });
+const formPayload = {
+  provider, base_url: baseUrl, api_key: apiKey, api_protocol: apiProtocol,
+  model_id: modelId, model_name: modelName, capability_slot: slot,
+  supports_vision: supportsVision, is_local_private: isLocalPrivate,
+};
+async function probe() {
+  setProbeResult(null);
+  try {
+    const result = await api.testInlineModel(token, formPayload);
+    setProbeResult(result);
+    return result.status === "ok";
+  } catch {
+    setProbeResult({ status: "error", message: "连接失败，请检查服务地址和密钥。" });
+    return false;
+  }
 }
-});
+function confirmUpdate(name: string) {
+  const current = providers.find((p) => p.provider_key === providerKey(name));
+  return !current || window.confirm("即将更新已有模型「" + current.model_name + "」，使用它的助手也会受影响。确认更新？");
+}
+function switchMode(next: "form" | "json") {
+  if (next === inputMode) return;
+  if (inputMode === "json" && jsonInput !== DEFAULT_JSON &&
+      !window.confirm("切换后将清空未保存的 JSON 配置。继续吗？")) return;
+  setInputMode(next);
+  setProbeResult(null);
+  setShowKey(false);
+  setApiKey("");
+  setJsonInput(DEFAULT_JSON);
+}
 const handleSave = (asDefault: boolean) =>
 run(asDefault ? "save-default" : "save", async () => {
 try {
@@ -94,15 +125,19 @@ parsed = JSON.parse(jsonInput);
 } catch {
 throw new Error("JSON 格式有误，请检查逗号或引号是否闭合");
 }
+if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("请输入 JSON 对象");
+if (!confirmUpdate(String(parsed.provider || "custom_openai"))) return;
 parsed.is_default = asDefault || Boolean(parsed.is_default);
 saved = await api.importModelJson(token, parsed);
 } else {
-saved = await api.saveModelProvider(token, {
-provider, base_url: baseUrl, api_key: apiKey, api_protocol: apiProtocol,
-model_id: modelId, model_name: modelName, capability_slot: slot,
-supports_vision: supportsVision, is_local_private: isLocalPrivate, is_default: asDefault,
-});
+if (!confirmUpdate(provider)) return;
+if (asDefault && !(await probe())) return;
+saved = await api.saveModelProvider(token, { ...formPayload, is_default: asDefault });
 }
+setApiKey("");
+setShowKey(false);
+setJsonInput(DEFAULT_JSON);
+setProbeResult(null);
 toast.success(`已保存自定义模型 ${saved.provider_key} (${saved.model_name})`);
 await loadProviders(true);
 } catch (e) {
@@ -130,87 +165,102 @@ await loadProviders(true);
 toast.error((e as Error).message || "设置默认模型失败");
 }
 });
-const formBusy = busy === "save" || busy === "save-default";
+const formBusy = busy !== null;
+const incomplete = inputMode === "form" && ![provider, baseUrl, modelId, modelName].every((v) => v.trim());
+const custom = presetId === "custom_openai";
 return (
 <div className="ui-fade-in v5">
 <Card className="p-6">
 <div className="f fw ic jb g3">
 <div>
 <h2 className="f ic g2 text-lg f7 c9">
-<Cpu className="h-5 w-5 cb" /> 自定义模型底座
+<Cpu className="h-5 w-5 cb" /> 接入模型
 </h2>
 <p className="m1 tx c5">
-支持 DeepSeek / 腾讯混元 / 通义千问 VL / Ollama 等 OpenAI 兼容协议；保存时会自动为 provider 添加 <code>custom_</code> 前缀避免冲突。
+选择模型服务，填写密钥，检测通过后再设为默认。
 </p>
 </div>
 <div className="f r2 b b2 s50 p-1 tm" role="tablist" aria-label="配置输入方式">
 {(["form", "json"] as const).map((m) => (
 <button
-key={m} type="button" role="tab" aria-selected={inputMode === m} onClick={() => setInputMode(m)}
+key={m} type="button" role="tab" aria-selected={inputMode === m} disabled={formBusy} onClick={() => switchMode(m)}
 className={cn(
 "ui-press r1 px-4 pv fm ta d1",
 inputMode === m ? "bw c9 ss ring-1 ring-slate-200/70" : "c6 ht9"
 )}
 >
-{m === "form" ? "表单输入" : "JSON 输入"}
+{m === "form" ? "使用向导" : "高级 JSON"}
 </button>
 ))}
 </div>
 </div>
 {inputMode === "form" ? (
-<div className="ui-fade-in mt-5 v3">
-<div className="gd gc g3 md:grid-cols-2">
-<Field label="provider（保存自动加 custom_ 前缀）">
-<Input value={provider} onChange={(e) => setProvider(e.target.value)} disabled={formBusy}
-placeholder="请输入自定义模型 provider，例如 deepseek / hunyuan / qwen_vl" />
-</Field>
-<Field label="能力槽位 (capability_slot)">
-<Select value={slot} onChange={(e) => setSlot(e.target.value as typeof slot)} disabled={formBusy}>
-<option value="text_llm">文本整理 & LLM Wiki (text_llm)</option>
-<option value="vision_vlm">图库多模态识图 (vision_vlm)</option>
-<option value="embedding">语义向量模型 (embedding)</option>
+<div className="ui-fade-in mt-5 v3" onChange={() => setProbeResult(null)}>
+<Field label="选择模型服务">
+<Select value={presetId} onChange={(e) => choosePreset(e.target.value)} disabled={formBusy}>
+<option value="">请选择服务</option>
+{!presets.some((item) => item.id === "custom_openai") && <option value="custom_openai">手动填写</option>}
+{presets.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
 </Select>
 </Field>
-</div>
-<Field label="base_url">
-<Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} disabled={formBusy} placeholder="请输入自定义模型 base_url" />
+<Field label="主要用途">
+<Select value={slot} onChange={(e) => {
+  setSlot(e.target.value as typeof slot);
+  if (e.target.value === "embedding") setSupportsVision(false);
+}} disabled={formBusy}>
+{Object.entries(SLOT_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+</Select>
 </Field>
 <div className="gd gc g3 md:grid-cols-2">
-<Field label="api_key（加密存储）">
+<Field label="模型 ID">
+<Input value={modelId} onChange={(e) => setModelId(e.target.value)} disabled={formBusy} placeholder="填写服务商的模型 ID" />
+</Field>
+<Field label="显示名称">
+<Input value={modelName} onChange={(e) => setModelName(e.target.value)} disabled={formBusy} placeholder="例如，部门知识助手" />
+</Field>
+</div>
+<details key={presetId} open={custom} className="v3">
+<summary className="cp tm c7">高级设置</summary>
+<Field label="配置标识（同名会更新已有配置）">
+<Input value={provider} onChange={(e) => setProvider(e.target.value)} disabled={formBusy} placeholder="例如 team_chat" />
+</Field>
+<Field label="服务地址">
+<Input value={baseUrl} onChange={(e) => {
+  setBaseUrl(e.target.value);
+  setApiKey("");
+  setShowKey(false);
+  setIsLocalPrivate(false);
+}} disabled={formBusy} placeholder="https://…/v1" />
+</Field>
+<Field label="接口协议">
+<Select value={apiProtocol} onChange={(e) => setApiProtocol(e.target.value)} disabled={formBusy}>
+<option value="openai_chat">常用兼容接口（Chat Completions）</option>
+<option value="openai_responses">Responses API</option>
+</Select>
+</Field>
+<div className="f fw gap-5 pt-1 tx c7">
+<label className="f cp ic g2">
+<input type="checkbox" disabled={formBusy || slot === "embedding"} checked={supportsVision} onChange={(e) => setSupportsVision(e.target.checked)} className="hx wx" />
+<span>支持多模态看图 / OCR（未单配视觉模型时自动兼任图库识图）</span>
+</label>
+<label className="f cp ic g2">
+<input type="checkbox" disabled={formBusy} checked={isLocalPrivate} onChange={(e) => setIsLocalPrivate(e.target.checked)} className="hx wx" />
+<span>标记为内网/本地私有合规模型（可用于设置为 `local_only` 的保密抽屉）</span>
+</label>
+</div>
+</details>
+{baseUrl && <p className="tx c5 break-all">请求将发送至 {baseUrl}</p>}
+<Field label="服务密钥（加密保存）">
 <div className="relative">
 <Input type={showKey ? "text" : "password"} value={apiKey} onChange={(e) => setApiKey(e.target.value)}
-disabled={formBusy} placeholder="请输入自定义模型 api_key" className="pr-10" />
-<button type="button" tabIndex={-1} onClick={() => setShowKey((v) => !v)}
-aria-label={showKey ? "隐藏 api_key" : "显示 api_key"} title={showKey ? "隐藏 api_key" : "显示 api_key"} className={EYE_BTN}>
+disabled={formBusy} placeholder="填写服务商提供的 API Key" className="pr-10" />
+<button type="button" onClick={() => setShowKey((v) => !v)}
+aria-label={showKey ? "隐藏 密钥" : "显示 密钥"} title={showKey ? "隐藏 密钥" : "显示 密钥"} className={EYE_BTN}>
 {showKey ? <EyeOff className="hx wx" /> : <Eye className="hx wx" />}
 </button>
 </div>
 </Field>
-<Field label="api 协议">
-<Select value={apiProtocol} onChange={(e) => setApiProtocol(e.target.value)} disabled={formBusy}>
-<option value="openai_chat">openai_chat (OpenAI Chat Completions 兼容)</option>
-<option value="openai_responses">openai_responses (Responses API)</option>
-</Select>
-</Field>
-</div>
-<div className="gd gc g3 md:grid-cols-2">
-<Field label="model.id">
-<Input value={modelId} onChange={(e) => setModelId(e.target.value)} disabled={formBusy} placeholder="请输入自定义模型 model.id" />
-</Field>
-<Field label="model.name">
-<Input value={modelName} onChange={(e) => setModelName(e.target.value)} disabled={formBusy} placeholder="请输入自定义模型 model.name" />
-</Field>
-</div>
-<div className="f fw gap-5 pt-1 tx c7">
-<label className="f cp ic g2">
-<input type="checkbox" checked={supportsVision} onChange={(e) => setSupportsVision(e.target.checked)} className="hx wx" />
-<span>支持多模态看图 / OCR（未单配视觉模型时自动兼任图库识图）</span>
-</label>
-<label className="f cp ic g2">
-<input type="checkbox" checked={isLocalPrivate} onChange={(e) => setIsLocalPrivate(e.target.checked)} className="hx wx" />
-<span>标记为内网/本地私有合规模型（可用于设置为 `local_only` 的保密抽屉）</span>
-</label>
-</div>
+<p className="tx c5">切换服务、地址或输入方式将清空输入的密钥。新增模型请使用不同的配置标识。</p>
 </div>
 ) : (
 <div className="ui-fade-in m4">
@@ -231,15 +281,15 @@ probeResult.status === "ok" ? "border-emerald-200 be50 text-emerald-800" : "bord
 )}
 <div className="mt-5 gd gc g3 sm:grid-cols-3">
 {inputMode === "form" && (
-<Button variant="outline" size="lg" loading={busy === "probe"} icon={<Activity className="hx wx" />} onClick={() => void handleInlineTest()}>
+<Button variant="outline" size="lg" disabled={formBusy || incomplete} loading={busy === "probe"} icon={<Activity className="hx wx" />} onClick={() => void run("probe", async () => { await probe(); })}>
 {busy === "probe" ? "正在检测连通性…" : "连通性检测"}
 </Button>
 )}
-<Button variant="primary-soft" size="lg" className="py-2.5" loading={busy === "save"} disabled={busy === "save-default"} onClick={() => void handleSave(false)}>
+<Button variant="primary-soft" size="lg" className="py-2.5" loading={busy === "save"} disabled={formBusy || incomplete} onClick={() => void handleSave(false)}>
 保存配置
 </Button>
-<Button variant="primary" size="lg" className="py-2.5" loading={busy === "save-default"} disabled={busy === "save"} onClick={() => void handleSave(true)}>
-添加为默认
+<Button variant="primary" size="lg" className="py-2.5" loading={busy === "save-default"} disabled={formBusy || incomplete} onClick={() => void handleSave(true)}>
+{inputMode === "form" ? "测试连通并设为默认" : "保存并设为默认"}
 </Button>
 </div>
 </Card>
@@ -263,7 +313,7 @@ probeResult.status === "ok" ? "border-emerald-200 be50 text-emerald-800" : "bord
 ) : (
 providers.map((p) => {
 const ok = p.last_test_status === "ok";
-const failed = Boolean(p.last_test_status) && !ok;
+const failed = p.last_test_status === "failed" || p.last_test_status === "error";
 return (
 <div key={p.id} className="-mx-2 f fw ic jb g3 r2 p2 y3 tm tc hb7">
 <div>

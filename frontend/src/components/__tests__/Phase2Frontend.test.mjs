@@ -846,3 +846,47 @@ test("能力与预设通过同源接口读取，凭据只在请求头", async ()
     globalThis.fetch = previous;
   }
 });
+
+test("模型预设按用途填表，自定义不带占位地址，私有合规须管理员确认", () => {
+  const { presetFields } = require("../modelPresetLogic.ts");
+  const preset = { id: "deepseek", name: "测试服务", model_id: "chat", api_protocol: "openai_chat", base_url: "https://example.invalid/v1" };
+  const text = presetFields(preset);
+  assert.equal(text.slot, "text_llm");
+  assert.equal(text.supportsVision, false);
+  assert.equal(text.modelId, "chat");
+  assert.equal(text.baseUrl, preset.base_url);
+  const vision = presetFields({ ...preset, id: "qwen_vl" });
+  assert.equal(vision.slot, "vision_vlm");
+  assert.equal(vision.supportsVision, true);
+  const custom = presetFields({ ...preset, id: "custom_openai" });
+  assert.equal(custom.baseUrl, "");
+  assert.equal(custom.modelId, "");
+  for (const f of [text, vision, custom, presetFields({ ...preset, id: "ollama" })]) {
+    assert.equal(f.apiKey, "");
+    assert.equal(f.isLocalPrivate, false);
+  }
+});
+
+test("模型配置先选服务，再填密钥，隐藏高级字段", () => {
+  const { ModelsAdminPanel } = require("../ModelsAdminPanel.tsx");
+  const { ToastProvider } = require("../ui.tsx");
+  const html = render(ToastProvider, { children: React.createElement(ModelsAdminPanel, {token: "fixture"}) });
+  assert.match(html, /选择模型服务/);
+  assert.match(html, /<details[^>]*><summary[^>]*>高级设置/);
+  assert.doesNotMatch(html, /能力槽位|sk-xxx|deepseek-chat/);
+});
+
+test("服务标识和后端保持一致，防止误覆盖同名模型", () => {
+  const { providerKey } = require("../modelPresetLogic.ts");
+  assert.equal(providerKey("  team chat  "), "custom_team_chat");
+  assert.equal(providerKey("custom_team_chat"), "custom_team_chat");
+});
+
+test("首次配置默认收起高级字段，预设暂不可用时仍可手填", () => {
+  const { ModelsAdminPanel } = require("../ModelsAdminPanel.tsx");
+  const { ToastProvider } = require("../ui.tsx");
+  const html = render(ToastProvider, { children: React.createElement(ModelsAdminPanel, {token: "fixture"}) });
+  assert.doesNotMatch(html, /<details[^>]* open/);
+  assert.match(html, /option value="custom_openai"/);
+  assert.match(html, /测试连通并设为默认/);
+});
