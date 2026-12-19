@@ -276,12 +276,12 @@ export function BindingEditorModal({
         <div className="f ic jb">
           <div>
             <h3 className="text-lg f7 c9">{editingId ? "编辑群绑定" : "新增群绑定"}</h3>
-            <p className="tx c5">群绑定严格限定白名单抽屉；新增默认停用、不允许归档、不开启实时播报；主动播报只由唯一主播报者发送。</p>
+            <p className="tx c5">只允许读取勾选的公共/部门/协同抽屉，绝不读取任何人的个人抽屉；新增默认停用、关闭实时播报与文件归档。</p>
           </div>
           <CloseButton onClick={onClose} disabled={busy} />
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Field label="平台 platform">
+          <Field label="平台">
             <Select
               aria-label="平台"
               value={draft.platform}
@@ -295,7 +295,7 @@ export function BindingEditorModal({
               ))}
             </Select>
           </Field>
-          <Field label="群名称 display_name">
+          <Field label="群名称">
             <Input
               aria-label="群名称"
               value={draft.display_name}
@@ -305,19 +305,19 @@ export function BindingEditorModal({
               disabled={busy}
             />
           </Field>
-          <Field label="群外部 ID external_chat_id">
+          <Field label="群 ID（飞书里形如 oc_xxx）">
             <Input
               aria-label="群外部 ID"
               value={draft.external_chat_id}
               onChange={(e) => onChange({ external_chat_id: e.target.value })}
-              placeholder="oc_xxx / chat_id"
+              placeholder="从飞书机器人弹窗直接复制群 ID"
               maxLength={255}
               disabled={busy}
             />
           </Field>
         </div>
         <div>
-          <span className="ui-label">绑定抽屉白名单 bound_drawer_ids_json（仅列出可绑定公共/部门与本人有权授权的协同抽屉）</span>
+          <span className="ui-label">允许群里查阅的抽屉（白名单，仅列出公共/部门/协同抽屉）</span>
           {drawers.length === 0 ? (
             <p className="m1 tm c5">暂无可绑定抽屉（个人私有、仅可发现及他人协同抽屉不会显示）。</p>
           ) : (
@@ -357,7 +357,7 @@ export function BindingEditorModal({
           )}
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="唯一主播报者 primary_broadcaster_mount_id（单选）">
+          <Field label="唯一主播报者（发主动通知的助手，单选）">
             <Select
               aria-label="唯一主播报者"
               value={draft.primary_broadcaster_mount_id || ""}
@@ -373,7 +373,7 @@ export function BindingEditorModal({
               ))}
             </Select>
           </Field>
-          <Field label="接力上限 max_agent_hops（1–8，默认 2）">
+          <Field label="多助手接力次数上限（1–8，默认 2）">
             <Input
               aria-label="接力上限"
               type="number"
@@ -389,9 +389,9 @@ export function BindingEditorModal({
           </Field>
         </div>
         <div>
-          <span className="ui-label">响应角色 responder_mount_ids_json（可多选，同群多角色共存且不抢答）</span>
+          <span className="ui-label">允许在该群回复的助手（可多选，@ 谁谁答、不抢答）</span>
           {orgMounts.length === 0 ? (
-            <p className="m1 tm c5">暂无 org_group 管家挂载，请先在「组织角色与管家挂载」中登记。</p>
+            <p className="m1 tm c5">暂无可用的公司共用助手，请先在「组织角色与助手挂载」中登记。</p>
           ) : (
             <div className="m2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {orgMounts.map((mount) => {
@@ -430,17 +430,18 @@ export function BindingEditorModal({
           )}
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="定时简报 Cron 表达式 cron_digest_expr（留空关闭）">
+          <Field label="定时简报时间（可选，留空关闭）">
             <Input
               aria-label="定时简报 Cron 表达式"
               value={draft.cron_digest_expr ?? ""}
               onChange={(e) => onChange({ cron_digest_expr: e.target.value === "" ? null : e.target.value })}
-              placeholder="例如：0 9 * * 1-5"
+              placeholder="例如：0 9 * * 1-5（工作日早 9 点）"
               maxLength={120}
               disabled={busy}
             />
+            <p className="m1 t1 c5">仅记录允许的简报时间规则；真正到点发送需通道服务或外部 Hermes 开启定时任务。</p>
           </Field>
-          <Field label="通道归属模式 owner_mode">
+          <Field label="消息通道归属">
             <Select
               aria-label="通道归属模式"
               value={draft.owner_mode}
@@ -451,8 +452,8 @@ export function BindingEditorModal({
               })}
               disabled={busy}
             >
-              <option value="external_steward">外部管家 (external_steward)</option>
-              <option value="self_runtime">自研运行时 (self_runtime)</option>
+              <option value="external_steward">外部接入（Hermes / Muse）</option>
+              <option value="self_runtime">公司内置助手（默认关闭独立通道服务）</option>
             </Select>
           </Field>
         </div>
