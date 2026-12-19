@@ -1,5 +1,6 @@
 """Backend-B acceptance tests for /api/v1/agents/hub contracts and redlines."""
 
+import asyncio
 import json
 from uuid import UUID, uuid4
 
@@ -991,3 +992,428 @@ async def test_channel_bind_feishu_state_machine_quota_and_redaction(
         serialized = json.dumps([log.detail_json for log in audits], ensure_ascii=False)
         assert secret_sentinel not in serialized
         assert token_hash not in serialized
+
+
+async def test_channel_bind_quota_precheck_blocks_scan_verify_confirm_before_hermes(
+    client, db_session_factory, monkeypatch
+):
+    zhang_web, _ = await login_user(client, "zhangsan", "User@123456")
+    first = await _wizard(client, zhang_web, name="已有通道助手")
+    second = await _wizard(client, zhang_web, name="末席助手")
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    first_id = first.json()["id"]
+    second_id = second.json()["id"]
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "hermes_feishu_key", "k" * 48)
+    captured = []
+    secret_sentinel = "feishu-prequota-secret-123"
+
+    async def send(self, request, **kwargs):
+        if request.url.path != "/manage":
+            return await original(self, request, **kwargs)
+        body = json.loads(request.content)
+        captured.append((request.headers.get("X-Mount-ID"), body["action"]))
+        if body["action"] == "scan":
+            return httpx.Response(
+                200,
+                json={
+                    "state": "waiting",
+                    "session_id": str(uuid4()),
+                    "qr_png": "aGVsbG8=",
+                    "expires_in": 300,
+                    "interval": 2,
+                },
+            )
+        if body["action"] == "confirm":
+            return httpx.Response(
+                200,
+                json={
+                    "state": "linked",
+                    "bot_name": "测试机器人",
+                    "app_id": "cli_test_bot",
+                    "online": True,
+                },
+            )
+        return httpx.Response(200, json={"state": "idle"})
+
+    original = httpx.AsyncClient.send
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+
+    await _set_tenant(db_session_factory, max_channel_accounts=1)
+    first_scan = await client.post(
+        f"{HUB}/{first_id}/channels/feishu/bind",
+        headers=auth_headers(zhang_web),
+        json={"action": "scan"},
+    )
+    assert first_scan.status_code == 200, first_scan.text
+    assert captured == [(str(UUID(first_id)), "scan")]
+
+    blocked_payloads = (
+        {"action": "scan"},
+        {"action": "verify", "app_id": "cli_other_bot", "app_secret": secret_sentinel},
+        {"action": "confirm", "session_id": str(uuid4())},
+    )
+    for payload in blocked_payloads:
+        before = len(captured)
+        resp = await client.post(
+            f"{HUB}/{second_id}/channels/feishu/bind",
+            headers=auth_headers(zhang_web),
+            json=payload,
+        )
+        assert resp.status_code == 400, resp.text
+        assert "配额" in resp.text
+        assert len(captured) == before
+        assert secret_sentinel not in resp.text
+    async with db_session_factory() as db:
+        assert (
+            await db.scalar(
+                select(AgentChannelAccount).where(
+                    AgentChannelAccount.tenant_id == DEFAULT_TENANT_ID,
+                    AgentChannelAccount.mount_id == UUID(second_id),
+                )
+            )
+        ) is None
+
+    # Existing active accounts remain operable while the tenant is at quota.
+    before = len(captured)
+    existing_confirm = await client.post(
+        f"{HUB}/{first_id}/channels/feishu/bind",
+        headers=auth_headers(zhang_web),
+        json={"action": "confirm", "session_id": str(uuid4())},
+    )
+    assert existing_confirm.status_code == 200, existing_confirm.text
+    assert len(captured) == before + 1
+    assert captured[-1] == (str(UUID(first_id)), "confirm")
+    async with db_session_factory() as db:
+        row = await db.scalar(
+            select(AgentChannelAccount).where(
+                AgentChannelAccount.tenant_id == DEFAULT_TENANT_ID,
+                AgentChannelAccount.mount_id == UUID(first_id),
+                AgentChannelAccount.platform == "feishu",
+            )
+        )
+        assert row is not None and row.status == "connected"
+
+
+async def test_channel_bind_concurrent_last_slot_reserves_single_account(
+    client, db_session_factory, monkeypatch
+):
+    zhang_web, _ = await login_user(client, "zhangsan", "User@123456")
+    first = await _wizard(client, zhang_web, name="并发助手一")
+    second = await _wizard(client, zhang_web, name="并发助手二")
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    first_id = first.json()["id"]
+    second_id = second.json()["id"]
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "hermes_feishu_key", "k" * 48)
+    captured = []
+
+    async def send(self, request, **kwargs):
+        if request.url.path != "/manage":
+            return await original(self, request, **kwargs)
+        body = json.loads(request.content)
+        captured.append((request.headers.get("X-Mount-ID"), body["action"]))
+        await asyncio.sleep(0.2)
+        return httpx.Response(
+            200,
+            json={
+                "state": "waiting",
+                "session_id": str(uuid4()),
+                "qr_png": "aGVsbG8=",
+                "expires_in": 300,
+                "interval": 2,
+            },
+        )
+
+    original = httpx.AsyncClient.send
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    await _set_tenant(db_session_factory, max_channel_accounts=1)
+
+    async def scan(mount_id: str):
+        return await client.post(
+            f"{HUB}/{mount_id}/channels/feishu/bind",
+            headers=auth_headers(zhang_web),
+            json={"action": "scan"},
+        )
+
+    responses = await asyncio.gather(scan(first_id), scan(second_id))
+    assert sorted(resp.status_code for resp in responses) == [200, 400]
+    rejected = next(resp for resp in responses if resp.status_code == 400)
+    assert "配额" in rejected.text
+    assert len(captured) == 1 and captured[0][1] == "scan"
+    async with db_session_factory() as db:
+        rows = (
+            await db.scalars(
+                select(AgentChannelAccount).where(
+                    AgentChannelAccount.tenant_id == DEFAULT_TENANT_ID,
+                    AgentChannelAccount.platform == "feishu",
+                )
+            )
+        ).all()
+        assert len(rows) == 1 and rows[0].status == "pending"
+        assert str(rows[0].mount_id) == captured[0][0]
+
+
+async def test_channel_bind_failure_releases_reserved_slot_and_preserves_existing(
+    client, db_session_factory, monkeypatch
+):
+    zhang_web, _ = await login_user(client, "zhangsan", "User@123456")
+    first = await _wizard(client, zhang_web, name="失败释放助手")
+    second = await _wizard(client, zhang_web, name="后续助手")
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    first_id = first.json()["id"]
+    second_id = second.json()["id"]
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "hermes_feishu_key", "k" * 48)
+    captured = []
+    failure = {"action": None, "network": False}
+    old_secret = "feishu-old-secret-123"
+    new_secret = "feishu-new-secret-456"
+
+    async def send(self, request, **kwargs):
+        if request.url.path != "/manage":
+            return await original(self, request, **kwargs)
+        body = json.loads(request.content)
+        action = body["action"]
+        captured.append((request.headers.get("X-Mount-ID"), action))
+        if failure["action"] == action:
+            if failure["network"]:
+                raise httpx.ConnectError("fake hermes unavailable")
+            return httpx.Response(503, json={"detail": "fake hermes failure"})
+        if action == "scan":
+            return httpx.Response(
+                200,
+                json={
+                    "state": "waiting",
+                    "session_id": str(uuid4()),
+                    "qr_png": "aGVsbG8=",
+                    "expires_in": 300,
+                    "interval": 2,
+                },
+            )
+        if action == "verify":
+            return httpx.Response(
+                200,
+                json={
+                    "state": "ready",
+                    "session_id": str(uuid4()),
+                    "bot_name": "测试机器人",
+                    "app_id": "cli_release_bot",
+                    "expires_in": 300,
+                },
+            )
+        if action == "confirm":
+            return httpx.Response(200, json={"state": "linked", "app_id": "cli_release_bot"})
+        if action == "unlink":
+            return httpx.Response(200, json={"state": "idle"})
+        return httpx.Response(200, json={"state": "idle"})
+
+    original = httpx.AsyncClient.send
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    await _set_tenant(db_session_factory, max_channel_accounts=1)
+
+    async def bind(mount_id: str, payload: dict):
+        return await client.post(
+            f"{HUB}/{mount_id}/channels/feishu/bind",
+            headers=auth_headers(zhang_web),
+            json=payload,
+        )
+
+    async def first_row():
+        async with db_session_factory() as db:
+            return await db.scalar(
+                select(AgentChannelAccount).where(
+                    AgentChannelAccount.tenant_id == DEFAULT_TENANT_ID,
+                    AgentChannelAccount.mount_id == UUID(first_id),
+                    AgentChannelAccount.platform == "feishu",
+                )
+            )
+
+    # New scan reservation is released when Hermes fails.
+    failure.update(action="scan", network=False)
+    before = len(captured)
+    failed_scan = await bind(first_id, {"action": "scan"})
+    assert failed_scan.status_code == 502, failed_scan.text
+    assert len(captured) == before + 1
+    assert await first_row() is None
+
+    failure.update(action=None, network=False)
+    assert (await bind(first_id, {"action": "scan"})).status_code == 200
+    verified = await bind(
+        first_id,
+        {"action": "verify", "app_id": "cli_release_bot", "app_secret": old_secret},
+    )
+    assert verified.status_code == 200, verified.text
+    unlinked = await bind(first_id, {"action": "unlink"})
+    assert unlinked.status_code == 200 and unlinked.json()["state"] == "idle"
+
+    # Failed verify/confirm on an unconfigured row restores it and frees the slot.
+    failure.update(action="verify", network=False)
+    failed_verify = await bind(
+        first_id,
+        {"action": "verify", "app_id": "cli_release_bot", "app_secret": new_secret},
+    )
+    assert failed_verify.status_code == 502, failed_verify.text
+    assert new_secret not in failed_verify.text
+    row = await first_row()
+    assert row is not None and row.status == "unconfigured"
+    assert row.credentials_encrypted == "" and row.external_app_id is None
+
+    failure.update(action="confirm", network=True)
+    failed_confirm = await bind(first_id, {"action": "confirm", "session_id": str(uuid4())})
+    assert failed_confirm.status_code == 502, failed_confirm.text
+    row = await first_row()
+    assert row is not None and row.status == "unconfigured"
+    assert row.credentials_encrypted == "" and row.external_app_id is None
+
+    failure.update(action=None, network=False)
+    second_scan = await bind(second_id, {"action": "scan"})
+    assert second_scan.status_code == 200, second_scan.text
+    second_verify = await bind(
+        second_id,
+        {"action": "verify", "app_id": "cli_release_bot", "app_secret": old_secret},
+    )
+    assert second_verify.status_code == 200, second_verify.text
+
+    # Failed external call for an existing active account leaves it intact.
+    failure.update(action="verify", network=False)
+    failed_update = await bind(
+        second_id,
+        {"action": "verify", "app_id": "cli_release_bot", "app_secret": new_secret},
+    )
+    assert failed_update.status_code == 502, failed_update.text
+    assert new_secret not in failed_update.text
+    async with db_session_factory() as db:
+        row = await db.scalar(
+            select(AgentChannelAccount).where(
+                AgentChannelAccount.tenant_id == DEFAULT_TENANT_ID,
+                AgentChannelAccount.mount_id == UUID(second_id),
+                AgentChannelAccount.platform == "feishu",
+            )
+        )
+        assert row is not None and row.status == "pending"
+        assert row.external_app_id == "cli_release_bot"
+        decrypted = decrypt_secret(row.credentials_encrypted)
+        assert old_secret in decrypted
+        assert new_secret not in decrypted
+
+
+async def test_channel_bind_cancel_and_unlink_release_slot(
+    client, db_session_factory, monkeypatch
+):
+    zhang_web, _ = await login_user(client, "zhangsan", "User@123456")
+    first = await _wizard(client, zhang_web, name="取消助手")
+    second = await _wizard(client, zhang_web, name="解绑助手")
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    first_id = first.json()["id"]
+    second_id = second.json()["id"]
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "hermes_feishu_key", "k" * 48)
+    secret_sentinel = "feishu-cancel-secret-123"
+
+    async def send(self, request, **kwargs):
+        if request.url.path != "/manage":
+            return await original(self, request, **kwargs)
+        body = json.loads(request.content)
+        action = body["action"]
+        if action == "scan":
+            return httpx.Response(
+                200,
+                json={
+                    "state": "waiting",
+                    "session_id": str(uuid4()),
+                    "qr_png": "aGVsbG8=",
+                    "expires_in": 300,
+                    "interval": 2,
+                },
+            )
+        if action == "verify":
+            return httpx.Response(
+                200,
+                json={
+                    "state": "ready",
+                    "bot_name": "测试机器人",
+                    "app_id": "cli_cancel_bot",
+                    "expires_in": 300,
+                },
+            )
+        return httpx.Response(200, json={"state": "idle"})
+
+    original = httpx.AsyncClient.send
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    await _set_tenant(db_session_factory, max_channel_accounts=1)
+
+    for action_payload in (
+        {"action": "scan"},
+        {"action": "verify", "app_id": "cli_cancel_bot", "app_secret": secret_sentinel},
+    ):
+        resp = await client.post(
+            f"{HUB}/{first_id}/channels/feishu/bind",
+            headers=auth_headers(zhang_web),
+            json=action_payload,
+        )
+        assert resp.status_code == 200, resp.text
+
+    cancelled = await client.post(
+        f"{HUB}/{first_id}/channels/feishu/bind",
+        headers=auth_headers(zhang_web),
+        json={"action": "cancel", "session_id": str(uuid4())},
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    async with db_session_factory() as db:
+        row = await db.scalar(
+            select(AgentChannelAccount).where(
+                AgentChannelAccount.tenant_id == DEFAULT_TENANT_ID,
+                AgentChannelAccount.mount_id == UUID(first_id),
+                AgentChannelAccount.platform == "feishu",
+            )
+        )
+        assert row is not None and row.status == "unconfigured"
+        assert row.credentials_encrypted == ""
+        assert row.external_app_id is None
+        assert row.account_label == ""
+
+    second_scan = await client.post(
+        f"{HUB}/{second_id}/channels/feishu/bind",
+        headers=auth_headers(zhang_web),
+        json={"action": "scan"},
+    )
+    assert second_scan.status_code == 200, second_scan.text
+    unlinked = await client.post(
+        f"{HUB}/{second_id}/channels/feishu/bind",
+        headers=auth_headers(zhang_web),
+        json={"action": "unlink"},
+    )
+    assert unlinked.status_code == 200 and unlinked.json()["state"] == "idle"
+    async with db_session_factory() as db:
+        row = await db.scalar(
+            select(AgentChannelAccount).where(
+                AgentChannelAccount.tenant_id == DEFAULT_TENANT_ID,
+                AgentChannelAccount.mount_id == UUID(second_id),
+                AgentChannelAccount.platform == "feishu",
+            )
+        )
+        assert row is not None and row.status == "unconfigured"
+        audits = (
+            await db.scalars(
+                select(AuditLog).where(
+                    AuditLog.tenant_id == DEFAULT_TENANT_ID,
+                    AuditLog.action.in_(
+                        ["agent_hub.channel_cancel", "agent_hub.channel_unlink"]
+                    ),
+                )
+            )
+        ).all()
+        assert {log.action for log in audits} == {
+            "agent_hub.channel_cancel",
+            "agent_hub.channel_unlink",
+        }
+        assert all(secret_sentinel not in json.dumps(log.detail_json) for log in audits)

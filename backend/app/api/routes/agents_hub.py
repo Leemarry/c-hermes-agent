@@ -1,7 +1,9 @@
 """Employee-facing Agent Hub: atomic wizard creation, model switching, assignments and channels."""
 
 import json
+import logging
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -54,6 +56,7 @@ from app.services.permission_service import (
 )
 
 router = APIRouter(prefix="/agents/hub", tags=["Agents Hub"])
+logger = logging.getLogger(__name__)
 DB = Annotated[AsyncSession, Depends(get_db)]
 Web = Annotated[AuthPrincipal, Depends(require_web_session)]
 
@@ -70,6 +73,7 @@ VALID_CAPABILITY_SCOPES = {item["scope_key"] for item in AGENT_CAPABILITY_SCOPES
 OVERRIDE_KEYS = {"model_id", "base_url", "api_protocol", "temperature", "max_tokens", "top_p"}
 RESPONSE_ONLY_OVERRIDE_KEYS = {"has_api_key", "api_key_masked", "api_key_encrypted"}
 ACTIVE_CHANNEL_STATUSES = ("pending", "connected", "error")
+RESERVING_CHANNEL_ACTIONS = ("scan", "verify", "confirm")
 ROLE_PRESETS = Literal["default", "pm", "developer", "designer", "analyst", "research", "custom"]
 EXECUTION_AGENT_TYPES = Literal["hermes", "muse", "custom"]
 CHANNEL_PLATFORMS = {"feishu": "feishu", "feishu_group": "feishu", "feishu_bot": "feishu", "lark": "feishu"}
@@ -1240,6 +1244,126 @@ async def _ensure_channel_quota(
         )
 
 
+@dataclass(frozen=True)
+class _ChannelReservation:
+    tenant_id: uuid.UUID
+    account_id: uuid.UUID
+    created: bool = False
+    reserved: bool = False
+    previous_status: str | None = None
+
+    @property
+    def needs_release(self) -> bool:
+        return self.created or self.reserved
+
+
+async def _reserve_channel_slot(
+    db: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    mount_id: uuid.UUID,
+    platform: str,
+) -> _ChannelReservation:
+    """Serialize channel slot allocation per tenant and commit before external I/O."""
+    try:
+        tenant = await _get_tenant(db, tenant_id, lock=True)
+    except HTTPException:
+        await db.rollback()
+        raise
+    row = await db.scalar(
+        select(AgentChannelAccount)
+        .where(
+            AgentChannelAccount.tenant_id == tenant_id,
+            AgentChannelAccount.mount_id == mount_id,
+            AgentChannelAccount.platform == platform,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is not None and row.status in ACTIVE_CHANNEL_STATUSES:
+        account_id = row.id
+        await db.commit()
+        return _ChannelReservation(tenant_id=tenant_id, account_id=account_id)
+
+    active = (
+        await db.scalar(
+            select(func.count())
+            .select_from(AgentChannelAccount)
+            .where(
+                AgentChannelAccount.tenant_id == tenant_id,
+                AgentChannelAccount.status.in_(ACTIVE_CHANNEL_STATUSES),
+            )
+        )
+        or 0
+    )
+    if active >= tenant.max_channel_accounts:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="租户通道账号配额已满"
+        )
+
+    created = row is None
+    previous_status = None if created else row.status
+    if row is None:
+        row = AgentChannelAccount(
+            tenant_id=tenant_id,
+            mount_id=mount_id,
+            platform=platform,
+            account_label="",
+            external_app_id=None,
+            bot_open_id=None,
+            credentials_encrypted="",
+            status="pending",
+        )
+        db.add(row)
+    else:
+        row.status = "pending"
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="关联状态已变化，请重新打开机器人设置"
+        ) from None
+    account_id = row.id
+    await db.commit()
+    return _ChannelReservation(
+        tenant_id=tenant_id,
+        account_id=account_id,
+        created=created,
+        reserved=True,
+        previous_status=previous_status,
+    )
+
+
+async def _release_channel_reservation(
+    db: AsyncSession, reservation: _ChannelReservation | None
+) -> None:
+    if reservation is None or not reservation.needs_release:
+        return
+    try:
+        row = await db.scalar(
+            select(AgentChannelAccount)
+            .where(
+                AgentChannelAccount.tenant_id == reservation.tenant_id,
+                AgentChannelAccount.id == reservation.account_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if row is None or row.status != "pending":
+            await db.rollback()
+            return
+        if reservation.created:
+            await db.delete(row)
+        else:
+            row.status = reservation.previous_status or "unconfigured"
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        logger.warning("Failed to release channel reservation", exc_info=True)
+
+
 def _desired_channel_status(command: FeishuCommand, output: FeishuResult) -> str:
     if command.action == "unlink":
         return "unconfigured"
@@ -1301,45 +1425,62 @@ async def bind_channel(
     payload = command.model_dump(mode="json", exclude_none=True)
     if command.app_secret:
         payload["app_secret"] = command.app_secret.get_secret_value()
-    headers = {
-        "Authorization": f"Bearer {config.hermes_feishu_key}",
-        "X-Mount-ID": str(mount.id),
-        "X-Token-Hash": token.token_hash,
-    }
+    tenant_id = principal.tenant_id
+    mount_uuid = mount.id
+    token_uuid = token.id
+    token_hash = token.token_hash
     actor_id = principal.user.id
     actor_ip = principal.ip_address
-    # Release the database connection while waiting for the external platform.
-    await db.commit()
+    headers = {
+        "Authorization": f"Bearer {config.hermes_feishu_key}",
+        "X-Mount-ID": str(mount_uuid),
+        "X-Token-Hash": token_hash,
+    }
+    reservation: _ChannelReservation | None = None
+    if command.action in RESERVING_CHANNEL_ACTIONS:
+        reservation = await _reserve_channel_slot(
+            db,
+            tenant_id=tenant_id,
+            mount_id=mount_uuid,
+            platform=normalized_platform,
+        )
+    else:
+        # Release the database connection while waiting for the external platform.
+        await db.commit()
     try:
-        async with httpx.AsyncClient(timeout=35, trust_env=False) as client:
-            result = await client.post(
-                config.hermes_feishu_url.rstrip("/") + "/manage", headers=headers, json=payload
-            )
-        if result.status_code != 200:
-            messages = {
-                401: "请核对两个服务的 HERMES_FEISHU_KEY",
-                403: "此 Hermes 服务的专用 Token 与当前挂载不匹配",
-                409: "关联状态已变化，请重新打开机器人设置",
-                410: "二维码或确认会话已失效，请重新开始",
-                422: "飞书未能验证机器人，请检查应用凭据、机器人能力和发布状态",
-                424: "无法读取群列表，请检查群信息权限和应用发布状态后刷新",
-            }
+        try:
+            async with httpx.AsyncClient(timeout=35, trust_env=False) as client:
+                result = await client.post(
+                    config.hermes_feishu_url.rstrip("/") + "/manage", headers=headers, json=payload
+                )
+            if result.status_code != 200:
+                messages = {
+                    401: "请核对两个服务的 HERMES_FEISHU_KEY",
+                    403: "此 Hermes 服务的专用 Token 与当前挂载不匹配",
+                    409: "关联状态已变化，请重新打开机器人设置",
+                    410: "二维码或确认会话已失效，请重新开始",
+                    422: "飞书未能验证机器人，请检查应用凭据、机器人能力和发布状态",
+                    424: "无法读取群列表，请检查群信息权限和应用发布状态后刷新",
+                }
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=messages.get(result.status_code, "飞书服务暂不可用，请稍后重试"),
+                )
+            output = FeishuResult.model_validate(result.json())
+        except (httpx.HTTPError, ValueError):
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=messages.get(result.status_code, "飞书服务暂不可用，请稍后重试"),
-            )
-        output = FeishuResult.model_validate(result.json())
-    except (httpx.HTTPError, ValueError):
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="无法连接飞书接入服务，请检查 hermes-feishu 配置",
-        ) from None
+                detail="无法连接飞书接入服务，请检查 hermes-feishu 配置",
+            ) from None
+    except Exception:
+        await _release_channel_reservation(db, reservation)
+        raise
 
     desired_status = _desired_channel_status(command, output)
     existing = await db.scalar(
         select(AgentChannelAccount).where(
-            AgentChannelAccount.tenant_id == principal.tenant_id,
-            AgentChannelAccount.mount_id == mount.id,
+            AgentChannelAccount.tenant_id == tenant_id,
+            AgentChannelAccount.mount_id == mount_uuid,
             AgentChannelAccount.platform == normalized_platform,
         )
     )
@@ -1349,94 +1490,119 @@ async def bind_channel(
         or (command.action == "verify" and command.app_secret is not None)
     )
     channel_status = desired_status
-    if should_write:
-        row = await db.scalar(
-            select(AgentChannelAccount)
-            .where(
-                AgentChannelAccount.tenant_id == principal.tenant_id,
-                AgentChannelAccount.mount_id == mount.id,
-                AgentChannelAccount.platform == normalized_platform,
-            )
-            .with_for_update()
-        )
-        target_active = desired_status != "unconfigured"
-        if (row is None or row.status == "unconfigured") and target_active:
-            await _ensure_channel_quota(
-                db, principal.tenant_id, exclude_account_id=row.id if row is not None else None
-            )
-        if row is None:
-            row = AgentChannelAccount(
-                tenant_id=principal.tenant_id,
-                mount_id=mount.id,
-                platform=normalized_platform,
-                account_label="",
-                external_app_id=None,
-                bot_open_id=None,
-                credentials_encrypted="",
-                status="unconfigured",
-            )
-            db.add(row)
-        if desired_status == "unconfigured":
-            row.status = "unconfigured"
-            row.external_app_id = None
-            row.bot_open_id = None
-            row.credentials_encrypted = ""
-            row.last_error = None
-            row.account_label = ""
-        else:
-            row.status = desired_status
-            if command.action == "verify" and command.app_secret is not None:
-                secret_payload = json.dumps(
-                    {
-                        "app_id": command.app_id or "",
-                        "app_secret": command.app_secret.get_secret_value(),
-                    },
-                    separators=(",", ":"),
+    try:
+        if should_write:
+            await _get_tenant(db, tenant_id, lock=True)
+            row = await db.scalar(
+                select(AgentChannelAccount)
+                .where(
+                    AgentChannelAccount.tenant_id == tenant_id,
+                    AgentChannelAccount.mount_id == mount_uuid,
+                    AgentChannelAccount.platform == normalized_platform,
                 )
-                row.credentials_encrypted = encrypt_secret(secret_payload)
-                if output.app_id or command.app_id:
-                    row.external_app_id = output.app_id or command.app_id
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if (
+                reservation is not None
+                and reservation.created
+                and desired_status == "unconfigured"
+            ):
+                if row is not None:
+                    await db.delete(row)
+                channel_status = "unconfigured"
             else:
-                if output.app_id:
-                    row.external_app_id = output.app_id
-                elif command.app_id:
-                    row.external_app_id = command.app_id
-                if not row.credentials_encrypted and row.external_app_id:
-                    row.credentials_encrypted = encrypt_secret(
-                        json.dumps({"app_id": row.external_app_id}, separators=(",", ":"))
+                target_active = desired_status != "unconfigured"
+                if (row is None or row.status == "unconfigured") and target_active:
+                    await _ensure_channel_quota(
+                        db, tenant_id, exclude_account_id=row.id if row is not None else None
                     )
-            if output.bot_name:
-                row.account_label = output.bot_name[:120]
-            elif output.app_id and not row.account_label:
-                row.account_label = output.app_id[:120]
-            row.last_error = None
-            if output.online:
-                row.last_heartbeat_at = _now()
-        try:
-            await db.flush()
-        except IntegrityError:
-            await db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT, detail="该飞书应用已绑定其他助手"
-            ) from None
-        channel_status = row.status
+                if row is None:
+                    row = AgentChannelAccount(
+                        tenant_id=tenant_id,
+                        mount_id=mount_uuid,
+                        platform=normalized_platform,
+                        account_label="",
+                        external_app_id=None,
+                        bot_open_id=None,
+                        credentials_encrypted="",
+                        status="unconfigured",
+                    )
+                    db.add(row)
+                if desired_status == "unconfigured":
+                    row.status = "unconfigured"
+                    row.external_app_id = None
+                    row.bot_open_id = None
+                    row.credentials_encrypted = ""
+                    row.last_error = None
+                    row.account_label = ""
+                else:
+                    row.status = desired_status
+                    if command.action == "verify" and command.app_secret is not None:
+                        secret_payload = json.dumps(
+                            {
+                                "app_id": command.app_id or "",
+                                "app_secret": command.app_secret.get_secret_value(),
+                            },
+                            separators=(",", ":"),
+                        )
+                        row.credentials_encrypted = encrypt_secret(secret_payload)
+                        if output.app_id or command.app_id:
+                            row.external_app_id = output.app_id or command.app_id
+                    else:
+                        if output.app_id:
+                            row.external_app_id = output.app_id
+                        elif command.app_id:
+                            row.external_app_id = command.app_id
+                        if not row.credentials_encrypted and row.external_app_id:
+                            row.credentials_encrypted = encrypt_secret(
+                                json.dumps({"app_id": row.external_app_id}, separators=(",", ":"))
+                            )
+                    if output.bot_name:
+                        row.account_label = output.bot_name[:120]
+                    elif output.app_id and not row.account_label:
+                        row.account_label = output.app_id[:120]
+                    row.last_error = None
+                    if output.online:
+                        row.last_heartbeat_at = _now()
+                try:
+                    await db.flush()
+                except IntegrityError:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT, detail="该飞书应用已绑定其他助手"
+                    ) from None
+                channel_status = row.status
 
-    if command.action not in ("status", "poll"):
-        await record_audit(
-            db,
-            action=f"agent_hub.channel_{command.action}",
-            target_type="steward_mount",
-            target_id=mount.id,
-            actor_user_id=actor_id,
-            tenant_id=principal.tenant_id,
-            agent_token_id=token.id,
-            detail_json={
-                "platform": normalized_platform,
-                "feishu_state": output.state,
-                "channel_status": channel_status,
-            },
-            ip_address=actor_ip,
-        )
-    await db.commit()
+        if command.action not in ("status", "poll"):
+            await record_audit(
+                db,
+                action=f"agent_hub.channel_{command.action}",
+                target_type="steward_mount",
+                target_id=mount_uuid,
+                actor_user_id=actor_id,
+                tenant_id=tenant_id,
+                agent_token_id=token_uuid,
+                detail_json={
+                    "platform": normalized_platform,
+                    "feishu_state": output.state,
+                    "channel_status": channel_status,
+                },
+                ip_address=actor_ip,
+            )
+        await db.commit()
+    except HTTPException:
+        await db.rollback()
+        await _release_channel_reservation(db, reservation)
+        raise
+    except IntegrityError:
+        await db.rollback()
+        await _release_channel_reservation(db, reservation)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="该飞书应用已绑定其他助手"
+        ) from None
+    except Exception:
+        await db.rollback()
+        await _release_channel_reservation(db, reservation)
+        raise
     response.headers["Cache-Control"] = "no-store"
     return output
