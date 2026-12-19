@@ -57,7 +57,7 @@ export const RUNTIME_OPTIONS: Array<{ value: StewardRuntime; label: string }> = 
   { value: "hermes", label: "Hermes Agent" },
   { value: "muse", label: "Muse Agent" },
   { value: "custom", label: "其他自定义管家" },
-  { value: "self_runtime", label: "自研运行时（预留）" },
+  { value: "self_runtime", label: "自研运行时" },
 ];
 
 export const MOUNT_SCOPE_LABELS: Record<MountScope, string> = {

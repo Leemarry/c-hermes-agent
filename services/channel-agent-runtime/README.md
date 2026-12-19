@@ -33,8 +33,8 @@
 | platform | options 字段 | 当前能力 |
 | --- | --- | --- |
 | feishu_group、feishu_dm | app_id、app_secret、bot_open_id，可选 image_key | 群内准确提及机器人或本人私聊发送“简报”或 /digest。卡片可用已上传的静态图片 |
-| wecom_group | bot_id、secret | 仅主动推送 |
-| weixin_dm | bot_token | 个人微信 iLink 私聊简报 |
+| wecom_group | bot_id、secret，可选 ws_url（仅测试覆盖） | 长连接订阅并每 30 秒心跳，群内 @ 机器人发送“简报”或 /digest 后回复流式消息；主动推送 Markdown 简报 |
+| weixin_dm | bot_token，可选 api_base（仅测试覆盖） | 个人微信 iLink 私聊：轮询 getupdates、群发前校验目标与回复令牌，发送“简报”或 /digest 回复简报 |
 | email | smtp_host、account、password，入库另配 imap_host、folder、drawer_id | SMTP SSL 发送。IMAP 每分钟从本人邮箱指定文件夹最多检查 25 封小于 1 MiB 的未读邮件，只取纯文本，成功后标记已读 |
 
 单挂载还可改用 `CHANNEL_RUNTIME_WEBHOOK_URL` 和至少 32 字符的 `CHANNEL_RUNTIME_WEBHOOK_SECRET`。只接受 HTTPS，不跟随重定向。接收端按原始请求体校验 `X-DrawerHub-Signature` 的 HMAC-SHA256，按 `Idempotency-Key` 去重。请求仅含事件元数据和最多十条标题。
@@ -43,4 +43,4 @@
 
 Cron 使用上海时间和五段表达式。投递前复核权限，按绑定和去重键领取。领取后进程中断可能漏发，禁止自动重发。总监管可在“运行与投递日志”查看 claimed、sent、failed、skipped，结合审计记录核对挂载和授权。
 
-在安装了 Dockerfile 中的依赖和 pytest 的环境中，从仓库根目录运行 `python -m pytest services/channel-agent-runtime/tests -q`。测试使用模拟接口，真实通道和 OAuth 仍需在授权的测试租户联调。
+在安装了 Dockerfile 中的依赖和 pytest 的环境中，从仓库根目录运行 `python -m pytest services/channel-agent-runtime/tests -q`。测试使用模拟接口（含本地 WebSocket/HTTP 模拟通道），不连接真实飞书、企业微信、微信或邮箱；真实通道和 OAuth 仍需在授权的测试租户联调。`ws_url` / `api_base` 仅允许从部署环境覆盖为官方安全协议地址或回环地址，用于隔离联调，不会进入 Web 表单、日志或审计。

@@ -2,7 +2,9 @@ import hashlib
 import hmac
 import json
 import sys
+import threading
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace as Obj
 from unittest.mock import MagicMock, patch
@@ -15,6 +17,7 @@ sys.path[:0] = [
     str(HERE.parents[1] / "plugins" / "hermes-drawer-hub"),
 ]
 
+import channels
 from channels import create_channel
 from runtime import RuntimeBridge, create_runtime, due, run, serve, subscribe
 
@@ -248,6 +251,319 @@ def test_wecom_auth_and_ack():
         frames = [json.loads(c.args[0]) for c in ws.send.call_args_list]
         assert [f["cmd"] for f in frames] == ["aibot_subscribe", "aibot_send_msg"]
         assert frames[-1]["body"]["chatid"] == "oc_test"
+
+
+class AckWebSocket:
+    def __init__(self, callbacks=(), ping_ack=True):
+        self.sent = []
+        self.inbox = []
+        self.callbacks = list(callbacks)
+        self.ping_ack = ping_ack
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def send(self, raw):
+        frame = json.loads(raw)
+        self.sent.append(frame)
+        cmd = frame.get("cmd")
+        rid = frame["headers"]["req_id"]
+        if cmd == "aibot_subscribe":
+            self.inbox.append({"headers": {"req_id": rid}, "errcode": 0})
+            self.inbox.extend(self.callbacks)
+        elif cmd == "ping" and not self.ping_ack:
+            return
+        else:
+            self.inbox.append({"headers": {"req_id": rid}, "errcode": 0})
+
+    def recv(self, timeout=None):
+        if not self.inbox:
+            raise TimeoutError
+        return json.dumps(self.inbox.pop(0))
+
+
+def wecom_callback(text="@抽屉机器人 简报", **overrides):
+    body = {
+        "msgid": "m1",
+        "chatid": "oc_test",
+        "chattype": "group",
+        "from": {"userid": "u1"},
+        "msgtype": "text",
+        "text": {"content": text},
+    }
+    body.update(overrides)
+    return {
+        "cmd": "aibot_msg_callback",
+        "headers": {"req_id": "req-1"},
+        "body": body,
+    }
+
+
+def test_wecom_group_callback_filtering():
+    ctx = CONTEXT | {"platform": "wecom_group"}
+    bot = create_channel(ctx, {"bot_id": "id", "secret": "s"})
+    deliver = MagicMock()
+    bad_frames = [
+        {"cmd": "aibot_event_callback", "headers": {"req_id": "req-1"}, "body": {}},
+        {"cmd": "aibot_msg_callback", "headers": {}, "body": wecom_callback()["body"]},
+        wecom_callback(chatid="oc_other"),
+        wecom_callback(chattype="single"),
+        wecom_callback(msgtype="image"),
+        wecom_callback(**{"from": {}}),
+        wecom_callback(msgid=""),
+        wecom_callback("hello"),
+        wecom_callback("@抽屉机器人"),
+        wecom_callback("@抽屉机器人 /digest 额外"),
+    ]
+    for frame in bad_frames:
+        bot.receive(frame, deliver)
+    deliver.assert_not_called()
+    bot.receive(wecom_callback(), deliver)
+    deliver.assert_called_once_with(
+        ctx | {"sender_external_id": "u1"},
+        "interaction",
+        "m1",
+        reply_token="req-1",
+    )
+
+
+def test_wecom_long_connection_replies_on_same_socket():
+    ctx = CONTEXT | {"platform": "wecom_group"}
+    ws = AckWebSocket(callbacks=[wecom_callback("@抽屉机器人 /digest")])
+    bot = create_channel(ctx, {"bot_id": "id", "secret": "s"})
+    calls = []
+
+    def deliver(context, kind, event_id, **kwargs):
+        calls.append((context, kind, event_id, kwargs))
+        bot.send(DIGEST, reply_token=kwargs["reply_token"])
+        raise KeyboardInterrupt
+
+    with patch("websockets.sync.client.connect", return_value=ws) as connect:
+        with pytest.raises(KeyboardInterrupt):
+            bot.listen(deliver)
+        assert connect.call_count == 1
+    assert calls == [
+        (
+            ctx | {"sender_external_id": "u1"},
+            "interaction",
+            "m1",
+            {"reply_token": "req-1"},
+        )
+    ]
+    assert [frame["cmd"] for frame in ws.sent] == [
+        "aibot_subscribe",
+        "aibot_respond_msg",
+    ]
+    reply = ws.sent[1]
+    assert reply["headers"]["req_id"] == "req-1"
+    assert reply["body"]["msgtype"] == "stream"
+    assert reply["body"]["stream"]["finish"] is True
+    assert "受限文件名" in reply["body"]["stream"]["content"]
+    assert "secret" not in json.dumps(reply)
+
+
+def test_wecom_heartbeat_reconnects_and_backs_off():
+    ctx = CONTEXT | {"platform": "wecom_group"}
+    ws = AckWebSocket(ping_ack=False)
+    bot = create_channel(ctx, {"bot_id": "id", "secret": "s"})
+    with (
+        patch.object(channels, "WECOM_HEARTBEAT_SECONDS", 0),
+        patch.object(channels, "WECOM_RECV_TIMEOUT", 0),
+        patch("websockets.sync.client.connect", return_value=ws) as connect,
+        patch("channels.time.sleep", side_effect=KeyboardInterrupt) as sleep,
+        pytest.raises(KeyboardInterrupt),
+    ):
+        bot.listen(lambda *args, **kwargs: None)
+    assert connect.call_count == 1
+    assert [f["cmd"] for f in ws.sent] == ["aibot_subscribe", "ping", "ping"]
+    sleep.assert_called_once_with(1)
+
+
+def test_weixin_poll_and_reply_through_local_mock_server():
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            seen.append((self.path, self.headers.get("Authorization"), body))
+            if self.path == "/ilink/bot/getupdates":
+                data = {
+                    "ret": 0,
+                    "get_updates_buf": "cursor-1",
+                    "msgs": [
+                        {
+                            "message_type": 1,
+                            "message_id": 7,
+                            "from_user_id": "ou_test",
+                            "context_token": "reply-ctx",
+                            "item_list": [
+                                {"type": 1, "text_item": {"text": "/digest"}}
+                            ],
+                        }
+                    ],
+                }
+            else:
+                data = {"ret": 0}
+            payload = json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        ctx = CONTEXT | {"platform": "weixin_dm"}
+        base = f"http://127.0.0.1:{server.server_port}/ilink/bot/"
+        bot = create_channel(ctx, {"bot_token": "private-token", "api_base": base})
+        calls = []
+
+        def deliver(context, kind, event_id, **kwargs):
+            calls.append((context, kind, event_id, kwargs))
+            bot.send(DIGEST, reply_token=kwargs["reply_token"])
+            raise KeyboardInterrupt
+
+        with pytest.raises(KeyboardInterrupt):
+            bot.listen(deliver)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert calls == [(ctx, "interaction", "7", {"reply_token": "reply-ctx"})]
+    assert [path for path, _, _ in seen] == [
+        "/ilink/bot/getupdates",
+        "/ilink/bot/sendmessage",
+    ]
+    assert all(auth == "Bearer private-token" for _, auth, _ in seen)
+    message = seen[1][2]["msg"]
+    assert message["to_user_id"] == "ou_test"
+    assert message["context_token"] == "reply-ctx"
+    assert "受限文件名" in message["item_list"][0]["text_item"]["text"]
+
+
+def test_channel_endpoint_overrides_reject_insecure_hosts():
+    with pytest.raises(ValueError, match="地址"):
+        create_channel(
+            CONTEXT | {"platform": "weixin_dm"},
+            {"bot_token": "t", "api_base": "http://example.org/ilink/bot/"},
+        )
+    for url in ("ws://example.org/ws", "wss://user:pw@example.org/ws"):
+        with pytest.raises(ValueError, match="地址"):
+            create_channel(
+                CONTEXT | {"platform": "wecom_group"},
+                {"bot_id": "id", "secret": "s", "ws_url": url},
+            )
+
+
+def test_self_runtime_end_to_end_against_local_hub_and_weixin_mock():
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            seen.append((self.path, self.headers.get("Authorization"), body))
+            if self.path == "/api/v1/mcp":
+                params = body["params"]
+                if params["name"] == "steward_resolve_context":
+                    result = {
+                        "runtime": {
+                            "binding_id": "binding-1",
+                            "max_agent_hops": 2,
+                            "realtime_broadcast_enabled": False,
+                            "cron_digest_expr": None,
+                        },
+                        "allowed_tools": ["drawer_recent_digest"],
+                        "tool_drawer_ids": {"drawer_recent_digest": ["d-1"]},
+                    }
+                else:
+                    result = {"items": [{"title": "微信端到端简报"}]}
+                data = {
+                    "jsonrpc": "2.0",
+                    "id": body["id"],
+                    "result": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": json.dumps(result, ensure_ascii=False),
+                            }
+                        ]
+                    },
+                }
+            elif self.path == "/api/v1/channel-runtime/deliveries/claim":
+                data = {"claimed": True, "delivery_id": "log-1", "status": "claimed"}
+            elif self.path == "/api/v1/channel-runtime/deliveries/log-1/report":
+                data = {
+                    "delivery_id": "log-1",
+                    "status": body["status"],
+                    "delivered_at": "2026-12-19T00:00:00Z",
+                }
+            else:
+                data = {"ret": 0}
+            payload = json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        ctx = CONTEXT | {"platform": "weixin_dm"}
+        bridge = RuntimeBridge(base, "runtime-token", webhook_secret="")
+        bridge.channel = create_channel(
+            ctx,
+            {
+                "bot_token": "private-token",
+                "api_base": base + "/ilink/bot/",
+            },
+        )
+        assert bridge.deliver(ctx, "interaction", "msg-7", reply_token="reply-ctx")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert [path for path, _, _ in seen] == [
+        "/api/v1/mcp",
+        "/api/v1/channel-runtime/deliveries/claim",
+        "/api/v1/mcp",
+        "/ilink/bot/sendmessage",
+        "/api/v1/channel-runtime/deliveries/log-1/report",
+    ]
+    assert seen[0][1] == "Bearer runtime-token"
+    assert seen[0][2]["params"]["name"] == "steward_resolve_context"
+    claim = seen[1][2]
+    assert claim == {
+        "binding_id": "binding-1",
+        "kind": "interaction",
+        "event_id": "msg-7",
+        "dedupe_key": f"interaction:msg-7:{ctx['target_mount_id']}",
+        "summary": "抽屉变更简报",
+    }
+    assert seen[2][2]["params"]["name"] == "drawer_recent_digest"
+    assert seen[2][2]["params"]["_meta"]["steward"] == ctx
+    assert seen[3][1] == "Bearer private-token"
+    sent = seen[3][2]["msg"]
+    assert sent["to_user_id"] == "ou_test"
+    assert sent["context_token"] == "reply-ctx"
+    assert "微信端到端简报" in sent["item_list"][0]["text_item"]["text"]
+    assert seen[4][1] == "Bearer runtime-token"
+    assert seen[4][2] == {"status": "sent"}
 
 
 def test_mailbox_uses_verified_target_and_peek():
