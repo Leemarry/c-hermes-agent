@@ -400,7 +400,8 @@ export function buildWizardRequest(draft: WizardDraft): WizardBuildResult {
     if (!modelId) {
       return { ok: false, error: "请填写模型名称", payload: null };
     }
-    if (!isApiProtocol(draft.custom_api_protocol)) {
+    const apiProtocol = draft.custom_api_protocol || "openai_chat";
+    if (!isApiProtocol(apiProtocol)) {
       return { ok: false, error: "请选择模型接口协议", payload: null };
     }
     const temperature = parseOptionalTemperature(draft.custom_temperature);
@@ -414,7 +415,7 @@ export function buildWizardRequest(draft: WizardDraft): WizardBuildResult {
     const override: Record<string, unknown> = {
       base_url: baseUrl,
       model_id: modelId,
-      api_protocol: draft.custom_api_protocol,
+      api_protocol: apiProtocol,
     };
     if (temperature.value !== undefined) override.temperature = temperature.value;
     if (maxTokens.value !== undefined) override.max_tokens = maxTokens.value;
@@ -490,7 +491,7 @@ export function buildAgentModelUpdate(form: ModelFormState): ModelUpdateResult {
   }
   const temperature = parseOptionalTemperature(form.temperature);
   if (!temperature.ok) {
-    return { ok: false, error: "temperature 需在 0–1 或 0–2 之间", payload: null };
+    return { ok: false, error: "temperature 需在 0–2 之间", payload: null };
   }
   const maxTokens = parseOptionalMaxTokens(form.max_tokens);
   if (!maxTokens.ok) {
@@ -544,7 +545,7 @@ export function channelOptions(capabilities: SystemCapabilities | null | undefin
 
 export function findFeishuChannel(agent: AgentHubItem | null | undefined) {
   if (!agent) return null;
-  const list = agent.channels || agent.channel_accounts || [];
+  const list = [...(agent.channels || []), ...(agent.channel_accounts || [])];
   return (
     list.find((channel) => channel.platform === "feishu") ||
     list.find((channel) => channel.platform === "feishu_group" || channel.platform === "feishu_bot") ||

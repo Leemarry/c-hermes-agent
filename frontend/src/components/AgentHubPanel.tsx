@@ -5,8 +5,9 @@ import {
 } from "lucide-react";
 import { AgentsConsole } from "@/components/AgentsConsole";
 import { AgentFeishuModal, type AgentFeishuMode } from "@/components/AgentFeishuModal";
+import { AgentWizardModal } from "@/components/AgentWizardModal";
 import {
-  CHANNEL_STATUS_TONE, MODEL_SOURCE_LABEL, SCENARIO_CARDS, SKILL_OPTIONS, buildAgentModelUpdate, buildMcpSnippet,
+  SCENARIO_CARDS, buildAgentModelUpdate, buildMcpSnippet,
   buildScenarioGrants, canManageDelegation, channelOptions, enabledGrantScopes, feishuChannelDisplay,
   findFeishuChannel, modelFormFromAgent, modelSourceLabel, rolePreset, scenarioEnabled, scenarioPartial,
   type ModelFormState,
@@ -282,7 +283,30 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
   };
 
   const openWizard = () => {
-    toast.info("三步新建助手向导将在下一提交接入");
+    setWizardOpen(true);
+  };
+
+  const handleWizardCreated = useCallback(
+    (created: AgentHubItem) => {
+      setAgents((prev) => {
+        const exists = prev.some((agent) => agent.id === created.id);
+        return exists ? prev.map((agent) => (agent.id === created.id ? created : agent)) : [...prev, created];
+      });
+      setSelectedId(created.id);
+      void loadHub(created.id, true);
+    },
+    [loadHub]
+  );
+
+  const handleWizardGoChat = () => {
+    setWizardOpen(false);
+    if (onOpenChat) onOpenChat();
+    else toast.info("请从左侧导航进入「对话」查看（站内对话待接入）");
+  };
+
+  const handleWizardGoChannel = (agent: AgentHubItem) => {
+    setWizardOpen(false);
+    setFeishuTarget({ agentId: agent.id, mode: "scan" });
   };
 
   const userLabel = (userId: string | null) => {
@@ -444,8 +468,12 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                   type="button"
                   aria-expanded={customOpen}
                   onClick={() => {
-                    setCustomOpen((open) => !open);
-                    patchModel({ mode: "custom" });
+                    if (modelForm.mode === "custom") {
+                      setCustomOpen((open) => !open);
+                    } else {
+                      patchModel({ mode: "custom" });
+                      setCustomOpen(true);
+                    }
                   }}
                   disabled={!canManage || savingModel}
                   className={cn(
@@ -907,6 +935,21 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
           initialMode={feishuTarget.mode}
           onClose={() => setFeishuTarget(null)}
           onChanged={() => loadHub(feishuAgent.id, true)}
+        />
+      )}
+
+      {wizardOpen && (
+        <AgentWizardModal
+          token={token}
+          currentUser={currentUser}
+          accessibleDrawers={accessibleDrawers}
+          providers={providers}
+          presets={presets}
+          capabilities={capabilities}
+          onClose={() => setWizardOpen(false)}
+          onCreated={handleWizardCreated}
+          onGoChat={handleWizardGoChat}
+          onGoChannel={handleWizardGoChannel}
         />
       )}
     </div>
