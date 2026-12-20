@@ -13,8 +13,7 @@ interface Props {
   initialMode?: AgentFeishuMode;
   onClose: () => void;
   onChanged?: () => void | Promise<void>;
-  onConfigureGroup?: (chat: FeishuChat, mountId: string) => void;
-}
+  onConfigureGroup?: (chat: FeishuChat, mountId: string) => void;}
 
 export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, onChanged, onConfigureGroup }: Props) {
   const [result, setResult] = useState<FeishuResult | null>(null);
@@ -51,15 +50,13 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
         setResult((prev) =>
           data.state === "waiting" && data.session_id === prev?.session_id
             ? { ...data, qr_png: data.qr_png ?? prev.qr_png }
-            : data
-        );
+            : data);
         setManual(false);
         setUnlink(false);
         if (data.state === "linked" && command.action !== "chats") {
           setBusy("chats");
           const groups = await api.bindAgentChannel(token, agent.mount_id, "feishu", { action: "chats" });
-          if (current === generation.current) setResult(groups);
-        }
+          if (current === generation.current) setResult(groups);}
         if (!["status", "poll", "chats"].includes(command.action)) notifyChanged();
       } catch (err) {
         if (current !== generation.current) return;
@@ -67,28 +64,22 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
         if (apiError.status === 503) {
           setUnavailable(true);
           setResult(null);
-          return;
-        }
+          return;}
         if (
           command.action === "confirm" ||
           command.action === "cancel" ||
           (command.action === "poll" && /失效|过期|已变化/.test(apiError.message || ""))
         ) {
-          setResult(null);
-        }
+          setResult(null);}
         setError(apiError.message || "操作失败，请重试");
       } finally {
-        if (current === generation.current) setBusy(null);
-      }
-    },
-    [token, agent.mount_id, notifyChanged]
-  );
+        if (current === generation.current) setBusy(null);}},
+    [token, agent.mount_id, notifyChanged]);
 
   useEffect(() => {
     void run({ action: "status" });
     return () => {
-      generation.current++;
-    };
+      generation.current++;};
   }, [run]);
 
   useEffect(() => {
@@ -99,8 +90,7 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
     } else if (initialMode === "manual" && result.state === "idle") {
       setManual(true);
     } else if (initialMode === "chats" && result.state === "linked") {
-      void run({ action: "chats" });
-    }
+      void run({ action: "chats" });}
   }, [result, busy, initialMode, run]);
 
   useEffect(() => {
@@ -108,8 +98,7 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
     const sessionId = result.session_id;
     const handle = window.setTimeout(
       () => void run({ action: "poll", session_id: sessionId }),
-      Math.max(2, result.interval ?? 5) * 1000
-    );
+      Math.max(2, result.interval ?? 5) * 1000);
     return () => window.clearTimeout(handle);
   }, [result, busy, run]);
 
@@ -119,14 +108,11 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
     if (result?.session_id) {
       void api
         .bindAgentChannel(token, agent.mount_id, "feishu", { action: "cancel", session_id: result.session_id })
-        .catch(() => {});
-    }
-    onClose();
-  };
+        .catch(() => {});}
+    onClose();};
 
   const visibleChats: FeishuChat[] = (result?.chats || []).filter((chat) =>
-    `${chat.name} ${chat.chat_id}`.toLowerCase().includes(filter.trim().toLowerCase())
-  );
+    `${chat.name} ${chat.chat_id}`.toLowerCase().includes(filter.trim().toLowerCase()));
 
   const generatePairCode = async () => {
     setPairBusy(true);
@@ -138,17 +124,13 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
     } catch (err) {
       setPairError((err as Error).message || "生成配对码失败，请重试");
     } finally {
-      setPairBusy(false);
-    }
-  };
+      setPairBusy(false);}};
 
   const copyPairCmd = async () => {
     if (!pairCode) return;
     if (await copyToClipboard(pairCode.command)) {
       setPairCopied(true);
-      window.setTimeout(() => setPairCopied(false), 1800);
-    }
-  };
+      window.setTimeout(() => setPairCopied(false), 1800);}};
 
   return (
     <Modal label="飞书机器人" className="max-h-[90vh] max-w-lg space-y-4 oa r4 bw p-6" onClose={close}>
@@ -181,8 +163,7 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
         <Button onClick={() => void run({ action: "status" })}>重新检查</Button>
       ))}
 
-      {!unavailable && result?.state === "idle" && (
-        <>
+      {!unavailable && result?.state === "idle" && (<>
           <p className="tm c6">
             关联飞书应用机器人后，可选择它已加入的群。扫码新建或关联已有机器人都会通过当前助手的独立通道完成绑定。
           </p>
@@ -192,8 +173,7 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
                 icon={<QrCode className="hx wx" />}
                 loading={busy === "scan"}
                 disabled={!!busy}
-                onClick={() => void run({ action: "scan" })}
-              >
+                onClick={() => void run({ action: "scan" })}>
                 扫码新建
               </Button>
               <Button
@@ -201,9 +181,7 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
                 disabled={!!busy}
                 onClick={() => {
                   setManual(true);
-                  setError("");
-                }}
-              >
+                  setError("");}}>
                 关联已有机器人
               </Button>
             </div>
@@ -219,10 +197,7 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
                 void run({
                   action: "verify",
                   app_id: String(fields.get("app_id")).trim(),
-                  app_secret: String(fields.get("app_secret")).trim(),
-                });
-              }}
-            >
+                  app_secret: String(fields.get("app_secret")).trim(),});}}>
               <p className="tx c5">
                 在飞书开放平台的「凭证与基础信息」中查看。请确认应用已启用机器人能力，并停用同一应用的其他长连接。
               </p>
@@ -239,16 +214,11 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
                   disabled={!!busy}
                   onClick={() => {
                     setManual(false);
-                    setError("");
-                  }}
-                >
+                    setError("");}}>
                   返回
                 </Button>
               </div>
-            </form>
-          )}
-        </>
-      )}
+            </form>)}</>)}
 
       {!unavailable && result?.state === "waiting" && (
         <div className="space-y-2 tcc">
@@ -259,12 +229,9 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
               width={240}
               height={240}
               alt="飞书新建机器人二维码"
-              src={"data:image/png;base64," + result.qr_png}
-            />
-          )}
+              src={"data:image/png;base64," + result.qr_png}/>)}
           <p className="tx c5">等待飞书确认，二维码约 {result.expires_in} 秒后过期</p>
-        </div>
-      )}
+        </div>)}
 
       {!unavailable && (result?.state === "ready" || result?.state === "linked") && (
         <div className="r3 s50 p-3">
@@ -275,36 +242,29 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
             </Badge>
           </div>
           <p className="m1 tx c5">{result.app_id}</p>
-        </div>
-      )}
+        </div>)}
 
       {!unavailable && result?.state === "ready" && (
-        <p className="tm c6">确认后将把凭据加密保存到后端并启动长连接；前端不会回显 App Secret。</p>
-      )}
+        <p className="tm c6">确认后将把凭据加密保存到后端并启动长连接；前端不会回显 App Secret。</p>)}
 
       {!unavailable && result?.session_id && (
         <div className="f g2 justify-end">
           <Button
             variant="outline"
             disabled={!!busy && busy !== "poll"}
-            onClick={() => void run({ action: "cancel", session_id: result.session_id! })}
-          >
+            onClick={() => void run({ action: "cancel", session_id: result.session_id! })}>
             取消
           </Button>
           {result.state === "ready" && (
             <Button
               loading={busy === "confirm"}
               disabled={!!busy}
-              onClick={() => void run({ action: "confirm", session_id: result.session_id! })}
-            >
+              onClick={() => void run({ action: "confirm", session_id: result.session_id! })}>
               确认关联
-            </Button>
-          )}
-        </div>
-      )}
+            </Button>)}
+        </div>)}
 
-      {!unavailable && result?.state === "linked" && (unlink ? (
-        <>
+      {!unavailable && result?.state === "linked" && (unlink ? (<>
           <p className="tm c7">解除关联会断开长连接并清除当前助手保存的飞书凭据。飞书应用和群授权配置会保留。</p>
           <div className="f g2">
             <Button variant="danger" loading={!!busy} onClick={() => void run({ action: "unlink" })}>
@@ -313,10 +273,8 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
             <Button variant="outline" disabled={!!busy} onClick={() => setUnlink(false)}>
               取消
             </Button>
-          </div>
-        </>
-      ) : (
-        <>
+          </div></>
+      ) : (<>
           <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/50 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -339,8 +297,7 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
                 <Button size="xs" variant="outline" icon={pairCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} onClick={() => void copyPairCmd()}>
                   {pairCopied ? "已复制" : "复制口令"}
                 </Button>
-              </div>
-            )}
+              </div>)}
           </div>
           <div className="f ic jb g2">
             <h4 className="f6 c9">机器人已加入的群</h4>
@@ -349,8 +306,7 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
               size="xs"
               loading={!!busy}
               icon={<RefreshCw className="hy wy" />}
-              onClick={() => void run({ action: "chats" })}
-            >
+              onClick={() => void run({ action: "chats" })}>
               刷新群列表
             </Button>
           </div>
@@ -362,9 +318,7 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
               aria-label="搜索飞书群"
               placeholder="搜索群名或群 ID"
               value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-          )}
+              onChange={(e) => setFilter(e.target.value)}/>)}
           <div className="max-h-56 space-y-2 oa">
             {!busy && !error && !result.chats.length && <p className="tm c5">机器人还没有加入可选的群。</p>}
             {visibleChats.map((chat) => (
@@ -381,12 +335,9 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
                       size="xs"
                       onClick={() => {
                         onConfigureGroup(chat, agent.mount_id);
-                        close();
-                      }}
-                    >
+                        close();}}>
                       去配置群白名单
-                    </Button>
-                  )}
+                    </Button>)}
                 </div>
               </div>
             ))}
@@ -394,10 +345,6 @@ export function AgentFeishuModal({ token, agent, initialMode = "menu", onClose, 
           {!unlink && (
             <Button variant="danger-outline" size="xs" disabled={!!busy} onClick={() => setUnlink(true)}>
               解除关联
-            </Button>
-          )}
-        </>
+            </Button>)}</>
       ))}
-    </Modal>
-  );
-}
+    </Modal>);}

@@ -1,64 +1,9 @@
 "use client";
-import React, {
-  useRef,
-} from "react";
-import {
-  Activity,
-  Bot,
-  Download,
-  KeyRound,
-  Link2,
-  Plug,
-  Plus,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-  Trash2,
-  Users,
-} from "lucide-react";
-import {
-  Badge,
-  Button,
-  Card,
-  EmptyState,
-  Field,
-  Input,
-  Select,
-  Skeleton,
-  Textarea,
-  cn,
-} from "@/components/ui";
-import type {
-  AgentPersona,
-  ChannelBinding,
-  Drawer,
-  StewardMount,
-} from "@/lib/types";
-import {
-  DEFAULT_MAX_AGENT_HOPS,
-  DRAWER_AGENT_TOKEN_ENV,
-  ROLE_PRESET_OPTIONS,
-  drawerTypeLabel,
-  formatHeartbeat,
-  isExportableRuntime,
-  isPersonaDisabled,
-  mountDisplayName,
-  mountPersonaWarning,
-  mountScopeLabel,
-  nextTabForKey,
-  personaName,
-  personaStatusLabel,
-  platformLabel,
-  responderNames,
-  rolePresetLabel,
-  runtimeLabel,
-  scopeLabel,
-  tokenName,
-  type CenterTab,
-  type ExportSummary,
-  type PersonaDraft,
-  type StewardData,
-} from "./stewardCenterLogic";
+import React, { useRef, } from "react";
+import { Activity, Bot, Download, KeyRound, Link2, Plug, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Users, } from "lucide-react";
+import { Badge, Button, Card, EmptyState, Field, Input, Select, Skeleton, Textarea, cn, } from "@/components/ui";
+import type { AgentPersona, ChannelBinding, Drawer, StewardMount, } from "@/lib/types";
+import { DEFAULT_MAX_AGENT_HOPS, DRAWER_AGENT_TOKEN_ENV, ROLE_PRESET_OPTIONS, drawerTypeLabel, formatHeartbeat, isExportableRuntime, isPersonaDisabled, mountDisplayName, mountPersonaWarning, mountScopeLabel, nextTabForKey, personaName, personaStatusLabel, platformLabel, responderNames, rolePresetLabel, runtimeLabel, scopeLabel, tokenName, type CenterTab, type ExportSummary, type PersonaDraft, type StewardData, } from "./stewardCenterLogic";
 
 
 export function StewardStatusNotice({
@@ -83,9 +28,7 @@ export function StewardStatusNotice({
           <Skeleton className="h-12 wf r2" />
           <Skeleton className="h-12 wf r2" />
         </div>
-      </Card>
-    );
-  }
+      </Card>);}
   if (kind === "forbidden") {
     return (
       <Card className="p-8 text-center" role="alert">
@@ -100,11 +43,8 @@ export function StewardStatusNotice({
             <Button variant="outline" icon={<RefreshCw className="h3 w3" />} onClick={onRetry}>
               重新检查权限
             </Button>
-          </div>
-        )}
-      </Card>
-    );
-  }
+          </div>)}
+      </Card>);}
   return (
     <Card className="p-6" role="alert">
       <div className="f is g3">
@@ -119,13 +59,10 @@ export function StewardStatusNotice({
               <Button variant="outline" icon={<RefreshCw className="h3 w3" />} onClick={onRetry}>
                 重试
               </Button>
-            </div>
-          )}
+            </div>)}
         </div>
       </div>
-    </Card>
-  );
-}
+    </Card>);}
 
 export function StewardTabs({
   tab,
@@ -137,20 +74,17 @@ export function StewardTabs({
   const tabRefs = useRef<Record<CenterTab, HTMLButtonElement | null>>({
     roles_mounts: null,
     bindings: null,
-    runtime: null,
-  });
+    runtime: null,});
   const tabs: Array<{ key: CenterTab; label: string }> = [
     { key: "roles_mounts", label: "组织角色与管家挂载" },
     { key: "bindings", label: "群 ↔ 抽屉白名单矩阵" },
-    { key: "runtime", label: "运行与投递日志" },
-  ];
+    { key: "runtime", label: "运行与投递日志" },];
   const onKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, current: CenterTab) => {
     const next = nextTabForKey(current, event.key);
     if (!next) return;
     event.preventDefault();
     onTabChange(next);
-    tabRefs.current[next]?.focus();
-  };
+    tabRefs.current[next]?.focus();};
   return (
     <div className="f r2 b b2 s50 p-1 tm" role="tablist" aria-label="管家挂载与通道中心分区">
       {tabs.map(({ key, label }) => {
@@ -159,8 +93,7 @@ export function StewardTabs({
           <button
             key={key}
             ref={(el) => {
-              tabRefs.current[key] = el;
-            }}
+              tabRefs.current[key] = el;}}
             id={`steward-tab-${key}`}
             type="button"
             role="tab"
@@ -171,16 +104,10 @@ export function StewardTabs({
             onKeyDown={(e) => onKeyDown(e, key)}
             className={cn(
               "ui-press r1 px-4 pv fm ta d1",
-              active ? "bw c9 ss ring-1 ring-slate-200/70" : "c6 ht9"
-            )}
-          >
+              active ? "bw c9 ss ring-1 ring-slate-200/70" : "c6 ht9")}>
             {label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
+          </button>);})}
+    </div>);}
 
 export function BindingMatrix({
   bindings,
@@ -195,9 +122,7 @@ export function BindingMatrix({
     return (
       <EmptyState icon={Link2}>
         <p className="tm">暂无群绑定，新增后在此查看群 ↔ 抽屉白名单矩阵。</p>
-      </EmptyState>
-    );
-  }
+      </EmptyState>);}
   return (
     <div className="mt-3 overflow-auto r2 b b2">
       <table className="wf text-left tx">
@@ -232,12 +157,9 @@ export function BindingMatrix({
                   <td
                     key={drawer.id}
                     className={cn("px-3 y2 tcc f6", bound ? "text-emerald-700" : "c4")}
-                    aria-label={`${binding.display_name} / ${drawer.name}：${bound ? "已绑定" : "未绑定"}`}
-                  >
+                    aria-label={`${binding.display_name} / ${drawer.name}：${bound ? "已绑定" : "未绑定"}`}>
                     {bound ? "✓" : "—"}
-                  </td>
-                );
-              })}
+                  </td>);})}
               <td className="px-3 y2">{mountDisplayName(mounts, binding.primary_broadcaster_mount_id)}</td>
               <td className="px-3 y2">{responderNames(mounts, binding.responder_mount_ids_json)}</td>
               <td className="px-3 y2 tabular-nums">{binding.max_agent_hops}</td>
@@ -248,9 +170,7 @@ export function BindingMatrix({
           ))}
         </tbody>
       </table>
-    </div>
-  );
-}
+    </div>);}
 
 export interface StewardCenterViewProps {
   data: StewardData;
@@ -277,8 +197,7 @@ export interface StewardCenterViewProps {
   onOpenEditBinding: (binding: ChannelBinding) => void;
   onRequestDisableBinding: (binding: ChannelBinding) => void;
   lastExport?: ExportSummary | null;
-  runtimePanel?: React.ReactNode;
-}
+  runtimePanel?: React.ReactNode;}
 
 export function StewardCenterView({
   data,
@@ -312,8 +231,7 @@ export function StewardCenterView({
     ? personas.find((persona) => persona.id === personaEditingId) || null
     : null;
   const personaSaving = busy === "persona" || Boolean(editingPersona && busy === `persona-${editingPersona.id}`);
-  return (
-    <>
+  return (<>
       <Card className="p-5">
         <div className="f fw is jb gap-4">
           <div>
@@ -331,18 +249,15 @@ export function StewardCenterView({
                 variant="primary"
                 size="md"
                 icon={<KeyRound className="h3 w3" />}
-                onClick={onOpenAuthorization}
-              >
+                onClick={onOpenAuthorization}>
                 前往 Web 授权台
-              </Button>
-            )}
+              </Button>)}
             <Button
               variant="outline"
               size="md"
               icon={<RefreshCw className={cn("h3 w3", refreshing && "animate-spin")} />}
               onClick={onRefresh}
-              disabled={refreshing}
-            >
+              disabled={refreshing}>
               刷新
             </Button>
           </div>
@@ -356,8 +271,7 @@ export function StewardCenterView({
           id="steward-panel-roles_mounts"
           role="tabpanel"
           aria-labelledby="steward-tab-roles_mounts"
-          className="v5"
-        >
+          className="v5">
           <Card className="p-5">
             <div className="f ic jb g2">
               <div>
@@ -393,8 +307,7 @@ export function StewardCenterView({
                             size="xs"
                             onClick={() => onEditPersona?.(persona)}
                             disabled={busy !== null}
-                            title="编辑该组织角色"
-                          >
+                            title="编辑该组织角色">
                             编辑
                           </Button>
                           <Button
@@ -402,8 +315,7 @@ export function StewardCenterView({
                             size="xs"
                             loading={toggleBusy}
                             onClick={() => onTogglePersona?.(persona)}
-                            disabled={busy !== null && !toggleBusy}
-                          >
+                            disabled={busy !== null && !toggleBusy}>
                             {disabled ? "启用" : "停用"}
                           </Button>
                           <Button
@@ -411,8 +323,7 @@ export function StewardCenterView({
                             size="xs"
                             icon={<Trash2 className="hy wy" />}
                             onClick={() => onRequestDeletePersona?.(persona)}
-                            disabled={busy !== null}
-                          >
+                            disabled={busy !== null}>
                             删除
                           </Button>
                         </div>
@@ -423,13 +334,9 @@ export function StewardCenterView({
                       {disabled && (
                         <p className="m1 tx text-amber-700">
                           已停用：绑定该角色的挂载已 Fail-Closed；启用后恢复。可先启用再编辑。
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                        </p>)}
+                    </div>);})}
+              </div>)}
             <form onSubmit={onCreatePersona} className="mt-4 border-t b1 pt-4 space-y-3">
               <div className="f fw ic jb g2">
                 <div>
@@ -437,8 +344,7 @@ export function StewardCenterView({
                   {editingPersona && (
                     <p className="tx c5">
                       正在编辑【{editingPersona.name}】：PUT 全量替换会保留未在本表单展示的模型、技能与抽屉等既有字段。
-                    </p>
-                  )}
+                    </p>)}
                 </div>
                 {editingPersona && (
                   <Button
@@ -446,11 +352,9 @@ export function StewardCenterView({
                     variant="outline"
                     size="xs"
                     onClick={onCancelPersonaEdit}
-                    disabled={busy !== null}
-                  >
+                    disabled={busy !== null}>
                     取消编辑
-                  </Button>
-                )}
+                  </Button>)}
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <Field label="角色名称">
@@ -460,18 +364,15 @@ export function StewardCenterView({
                     onChange={(e) => onPersonaDraftChange({ ...personaDraft, name: e.target.value })}
                     placeholder="例如：产品经理"
                     maxLength={120}
-                    disabled={busy !== null}
-                  />
+                    disabled={busy !== null}/>
                 </Field>
                 <Field label="角色预设 role_preset">
                   <Select
                     aria-label="角色预设"
                     value={personaDraft.role_preset}
                     onChange={(e) =>
-                      onPersonaDraftChange({ ...personaDraft, role_preset: e.target.value as PersonaDraft["role_preset"] })
-                    }
-                    disabled={busy !== null}
-                  >
+                      onPersonaDraftChange({ ...personaDraft, role_preset: e.target.value as PersonaDraft["role_preset"] })}
+                    disabled={busy !== null}>
                     {ROLE_PRESET_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
@@ -486,16 +387,14 @@ export function StewardCenterView({
                     value={personaDraft.system_prompt}
                     onChange={(e) => onPersonaDraftChange({ ...personaDraft, system_prompt: e.target.value })}
                     placeholder="描述该角色的职责与人设"
-                    disabled={busy !== null}
-                  />
+                    disabled={busy !== null}/>
                 </Field>
               </div>
               <Button
                 type="submit"
                 variant="dark"
                 loading={personaSaving}
-                disabled={busy !== null && !personaSaving}
-              >
+                disabled={busy !== null && !personaSaving}>
                 {editingPersona ? "保存角色修改" : "登记组织角色"}
               </Button>
             </form>
@@ -541,14 +440,12 @@ export function StewardCenterView({
                             <Button variant="primary-soft" size="xs" icon={<Plug className="hy wy" />}
                               onClick={() => onFeishu(mount)} disabled={busy !== null}>
                               飞书群机器人
-                            </Button>
-                          )}
+                            </Button>)}
                           <Button
                             variant="outline"
                             size="xs"
                             onClick={() => onOpenEditMount(mount)}
-                            disabled={busy !== null}
-                          >
+                            disabled={busy !== null}>
                             编辑
                           </Button>
                           <Button
@@ -558,8 +455,7 @@ export function StewardCenterView({
                             loading={exportBusy}
                             disabled={!exportable || (busy !== null && !exportBusy)}
                             title={exportable ? "导出该挂载的 Hermes / Muse 配置包 JSON" : "仅 Hermes / Muse 管家支持导出配置包"}
-                            onClick={() => onExportMount(mount)}
-                          >
+                            onClick={() => onExportMount(mount)}>
                             {exportBusy ? "导出中…" : "导出配置包"}
                           </Button>
                           {mount.status === "active" && (
@@ -568,21 +464,17 @@ export function StewardCenterView({
                               size="xs"
                               icon={<Trash2 className="hy wy" />}
                               onClick={() => onRequestDisableMount(mount)}
-                              disabled={busy !== null}
-                            >
+                              disabled={busy !== null}>
                               停用
-                            </Button>
-                          )}
+                            </Button>)}
                         </div>
                       </div>
                       <div className="m2 f fw ic gap-x-2 gap-y-1 tx c6">
                         <span>绑定角色：{personaName(personas, mount.persona_id)}</span>
                         {personaWarning === "disabled" && (
-                          <Badge tone="red">角色已停用 · 挂载 Fail-Closed</Badge>
-                        )}
+                          <Badge tone="red">角色已停用 · 挂载 Fail-Closed</Badge>)}
                         {personaWarning === "unknown" && (
-                          <Badge tone="red">未知角色 · 挂载 Fail-Closed</Badge>
-                        )}
+                          <Badge tone="red">未知角色 · 挂载 Fail-Closed</Badge>)}
                         <span>·</span>
                         <span>专用 Token：{tokenName(tokens, mount.service_agent_token_id)}（不展示密钥）</span>
                         <span>·</span>
@@ -598,9 +490,7 @@ export function StewardCenterView({
                           mount.allowed_scopes_json.map((scopeKey) => (
                             <Badge key={scopeKey} tone="blue">
                               {scopeLabel(scopes, scopeKey)}
-                            </Badge>
-                          ))
-                        )}
+                            </Badge>)))}
                       </div>
                       <div className="m1 f fw ic gap-1 tx">
                         <span className="c5">扩展槽位：</span>
@@ -610,15 +500,10 @@ export function StewardCenterView({
                           mount.allowed_extension_slots_json.map((slot) => (
                             <Badge key={slot} tone="purple">
                               {slot}
-                            </Badge>
-                          ))
-                        )}
+                            </Badge>)))}
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                    </div>);})}
+              </div>)}
             <div className="mt-3 r2 b border-amber-200 ba50 px-3 y2 tx text-amber-800">
               环境变量提示：导出后在运行环境中设置 <code className="fm">{DRAWER_AGENT_TOKEN_ENV}</code>（取自该挂载的专用 Agent Token，仅在签发时由 Web 授权台展示一次）。
             </div>
@@ -632,10 +517,8 @@ export function StewardCenterView({
                 <span className="c5">（文件：{lastExport.fileNames.join("、") || "无"}）</span>
               </div>
               <p className="m1 tx c5">{lastExport.envHint}</p>
-            </Card>
-          )}
-        </div>
-      )}
+            </Card>)}
+        </div>)}
 
       {tab === "bindings" && (
         <div id="steward-panel-bindings" role="tabpanel" aria-labelledby="steward-tab-bindings" className="v5">
@@ -653,14 +536,12 @@ export function StewardCenterView({
                 variant="primary"
                 icon={<Plus className="h3 w3" />}
                 onClick={onOpenCreateBinding}
-                disabled={busy !== null}
-              >
+                disabled={busy !== null}>
                 新增群绑定
               </Button>
             </div>
             {drawers.length === 0 && bindings.length > 0 && (
-              <p className="m2 tx c5">当前没有可绑定抽屉（个人、仅可发现及无权授权的协同抽屉已排除）。</p>
-            )}
+              <p className="m2 tx c5">当前没有可绑定抽屉（个人、仅可发现及无权授权的协同抽屉已排除）。</p>)}
             <BindingMatrix bindings={bindings} drawers={drawers} mounts={mounts} />
           </Card>
 
@@ -684,8 +565,7 @@ export function StewardCenterView({
                           variant="outline"
                           size="xs"
                           onClick={() => onOpenEditBinding(binding)}
-                          disabled={busy !== null}
-                        >
+                          disabled={busy !== null}>
                           编辑
                         </Button>
                         {binding.enabled && (
@@ -694,11 +574,9 @@ export function StewardCenterView({
                             size="xs"
                             icon={<Trash2 className="hy wy" />}
                             onClick={() => onRequestDisableBinding(binding)}
-                            disabled={busy !== null}
-                          >
+                            disabled={busy !== null}>
                             停用
-                          </Button>
-                        )}
+                          </Button>)}
                       </div>
                     </div>
                     <div className="m2 f fw ic gap-1 tx">
@@ -711,10 +589,7 @@ export function StewardCenterView({
                           return (
                             <Badge key={drawerId} tone={drawer?.drawer_type === "collab" ? "purple" : "blue"}>
                               {drawer ? drawer.name : "未知/不可绑定抽屉"}
-                            </Badge>
-                          );
-                        })
-                      )}
+                            </Badge>);}))}
                     </div>
                     <div className="m1 f fw ic gap-x-3 gap-y-1 tx c6">
                       <span>唯一主播报者：{mountDisplayName(mounts, binding.primary_broadcaster_mount_id)}</span>
@@ -735,21 +610,14 @@ export function StewardCenterView({
                   </div>
                 ))}
               </div>
-            </Card>
-          )}
-        </div>
-      )}
+            </Card>)}
+        </div>)}
 
       {tab === "runtime" && (
         <div
           id="steward-panel-runtime"
           role="tabpanel"
           aria-labelledby="steward-tab-runtime"
-          className="v5"
-        >
+          className="v5">
           {runtimePanel}
-        </div>
-      )}
-    </>
-  );
-}
+        </div>)}</>);}

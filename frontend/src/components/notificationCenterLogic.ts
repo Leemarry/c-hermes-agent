@@ -1,10 +1,4 @@
-import type {
-  Drawer,
-  NotificationEndpoint,
-  NotificationPreferences,
-  NotificationSubscriptionCreate,
-  NotificationSubscriptionItem,
-} from "@/lib/types";
+import type { Drawer, NotificationEndpoint, NotificationPreferences, NotificationSubscriptionCreate, NotificationSubscriptionItem, } from "@/lib/types";
 import { errorStatus, isForbiddenError, validateQuietHours } from "./stewardCenterLogic";
 
 const CRON_BOUNDS: Array<[number, number]> = [
@@ -12,8 +6,7 @@ const CRON_BOUNDS: Array<[number, number]> = [
   [0, 23],
   [1, 31],
   [1, 12],
-  [0, 7],
-];
+  [0, 7],];
 
 function isCronFieldValid(token: string, lo: number, hi: number): boolean {
   if (!token) return false;
@@ -36,12 +29,9 @@ function isCronFieldValid(token: string, lo: number, hi: number): boolean {
       start = Number(base);
       end = stepRaw !== undefined ? hi : start;
     } else {
-      return false;
-    }
-    if (start < lo || end > hi || start > end) return false;
-  }
-  return true;
-}
+      return false;}
+    if (start < lo || end > hi || start > end) return false;}
+  return true;}
 
 export function isValidCronExpression(expr: string): boolean {
   if (typeof expr !== "string") return false;
@@ -49,16 +39,14 @@ export function isValidCronExpression(expr: string): boolean {
   if (!trimmed) return false;
   const parts = trimmed.split(/\s+/);
   if (parts.length !== 5) return false;
-  return parts.every((part, idx) => isCronFieldValid(part, CRON_BOUNDS[idx][0], CRON_BOUNDS[idx][1]));
-}
+  return parts.every((part, idx) => isCronFieldValid(part, CRON_BOUNDS[idx][0], CRON_BOUNDS[idx][1]));}
 
 export function splitKeywords(raw: string): string[] {
   if (typeof raw !== "string") return [];
   return raw
     .split(/[,，、;；\n]+/)
     .map((item) => item.trim())
-    .filter(Boolean);
-}
+    .filter(Boolean);}
 
 export function normalizeKeywords(input: string | string[]): string[] {
   const raw = Array.isArray(input) ? input : splitKeywords(input);
@@ -66,32 +54,26 @@ export function normalizeKeywords(input: string | string[]): string[] {
   for (const item of raw) {
     if (typeof item !== "string") continue;
     const word = item.trim();
-    if (word && !result.includes(word)) result.push(word);
-  }
-  return result;
-}
+    if (word && !result.includes(word)) result.push(word);}
+  return result;}
 
 export function validateKeywords(input: string | string[]): string | null {
   const keywords = normalizeKeywords(input);
   if (keywords.some((word) => word.length > 64)) return "单个订阅关键字不能超过 64 个字符";
   if (keywords.length > 20) return "订阅关键字最多 20 个";
-  return null;
-}
+  return null;}
 
 export interface SubscriptionDraft {
   drawerId: string;
   keywordsText: string;
-  digestCron: string;
-}
+  digestCron: string;}
 
 export function createDefaultSubscriptionDraft(): SubscriptionDraft {
-  return { drawerId: "", keywordsText: "", digestCron: "" };
-}
+  return { drawerId: "", keywordsText: "", digestCron: "" };}
 
 export interface DraftValidation {
   ok: boolean;
-  error: string | null;
-}
+  error: string | null;}
 
 export function validateSubscriptionDraft(draft: SubscriptionDraft): DraftValidation {
   const keywordError = validateKeywords(draft.keywordsText || "");
@@ -100,11 +82,8 @@ export function validateSubscriptionDraft(draft: SubscriptionDraft): DraftValida
   if (cron && (cron.length > 64 || !isValidCronExpression(cron))) {
     return {
       ok: false,
-      error: "定时 Cron 须为五段格式（分 时 日 月 周，上海时间），例如 0 9 * * 1-5",
-    };
-  }
-  return { ok: true, error: null };
-}
+      error: "定时 Cron 须为五段格式（分 时 日 月 周，上海时间），例如 0 9 * * 1-5",};}
+  return { ok: true, error: null };}
 
 export function buildSubscriptionPayload(draft: SubscriptionDraft): NotificationSubscriptionCreate {
   const cron = (draft.digestCron || "").trim();
@@ -114,9 +93,7 @@ export function buildSubscriptionPayload(draft: SubscriptionDraft): Notification
     keywords_json: normalizeKeywords(draft.keywordsText || ""),
     urgency_threshold: "normal",
     channels_json: ["sse"],
-    digest_cron: cron || null,
-  };
-}
+    digest_cron: cron || null,};}
 
 export interface NotificationPreferencesApi {
   listSubscriptions(token: string): Promise<NotificationSubscriptionItem[]>;
@@ -127,8 +104,7 @@ export interface NotificationPreferencesApi {
   updateNotificationPreferences?: (
     token: string,
     payload: Omit<NotificationPreferences, "feishu_dm_paired">
-  ) => Promise<NotificationPreferences>;
-}
+  ) => Promise<NotificationPreferences>;}
 
 export interface NotificationPreferencesOutcome {
   ok: boolean;
@@ -136,14 +112,12 @@ export interface NotificationPreferencesOutcome {
   error: string | null;
   subscriptions: NotificationSubscriptionItem[];
   drawers: Drawer[];
-  preferences: NotificationPreferences;
-}
+  preferences: NotificationPreferences;}
 
 export interface NotificationActionOutcome {
   ok: boolean;
   forbidden: boolean;
-  error: string | null;
-}
+  error: string | null;}
 
 export function createDefaultNotificationPreferences(): NotificationPreferences {
   return {
@@ -152,17 +126,13 @@ export function createDefaultNotificationPreferences(): NotificationPreferences 
     forward_to_feishu_dm: false,
     muted_drawer_ids_json: [],
     throttle_window_minutes: 15,
-    quiet_hours_json: null,
-  };
-}
+    quiet_hours_json: null,};}
 
 export function validateNotificationPreferences(preferences: NotificationPreferences): string | null {
   const minutes = Number(preferences.throttle_window_minutes);
   if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
-    return "合并窗口须为 0–1440 的整数分钟";
-  }
-  return validateQuietHours(preferences.quiet_hours_json);
-}
+    return "合并窗口须为 0–1440 的整数分钟";}
+  return validateQuietHours(preferences.quiet_hours_json);}
 
 export function buildNotificationPreferencesPayload(
   preferences: NotificationPreferences
@@ -177,9 +147,7 @@ export function buildNotificationPreferencesPayload(
     quiet_hours_json:
       quiet && quiet.enabled
         ? { enabled: true, start: quiet.start.trim(), end: quiet.end.trim() }
-        : null,
-  };
-}
+        : null,};}
 
 export async function loadNotificationPreferences(
   apiClient: NotificationPreferencesApi,
@@ -191,8 +159,7 @@ export async function loadNotificationPreferences(
       apiClient.listDrawers(token),
       apiClient.getNotificationPreferences
         ? apiClient.getNotificationPreferences(token)
-        : Promise.resolve(null),
-    ]);
+        : Promise.resolve(null),]);
     const defaults = createDefaultNotificationPreferences();
     const quiet = loadedPreferences?.quiet_hours_json;
     const preferences: NotificationPreferences = loadedPreferences
@@ -205,8 +172,7 @@ export async function loadNotificationPreferences(
           quiet_hours_json:
             quiet && typeof quiet === "object" && typeof quiet.start === "string" && typeof quiet.end === "string"
               ? { enabled: Boolean(quiet.enabled), start: quiet.start, end: quiet.end }
-              : null,
-        }
+              : null,}
       : defaults;
     return {
       ok: true,
@@ -214,8 +180,7 @@ export async function loadNotificationPreferences(
       error: null,
       subscriptions: Array.isArray(subscriptions) ? subscriptions.slice() : [],
       drawers: Array.isArray(drawerRes?.accessible) ? drawerRes.accessible.slice() : [],
-      preferences,
-    };
+      preferences,};
   } catch (err) {
     const message = (err as Error)?.message || "加载通知订阅失败";
     return {
@@ -224,10 +189,7 @@ export async function loadNotificationPreferences(
       error: message,
       subscriptions: [],
       drawers: [],
-      preferences: createDefaultNotificationPreferences(),
-    };
-  }
-}
+      preferences: createDefaultNotificationPreferences(),};}}
 
 export async function saveNotificationPreferences(
   apiClient: NotificationPreferencesApi,
@@ -237,16 +199,13 @@ export async function saveNotificationPreferences(
   const validationError = validateNotificationPreferences(preferences);
   if (validationError) return { ok: false, forbidden: false, error: validationError };
   if (!apiClient.updateNotificationPreferences) {
-    return { ok: false, forbidden: false, error: "当前会话暂不支持保存通知偏好" };
-  }
+    return { ok: false, forbidden: false, error: "当前会话暂不支持保存通知偏好" };}
   try {
     await apiClient.updateNotificationPreferences(token, buildNotificationPreferencesPayload(preferences));
     return { ok: true, forbidden: false, error: null };
   } catch (err) {
     const message = (err as Error)?.message || "保存通知偏好失败";
-    return { ok: false, forbidden: isForbiddenError(message, errorStatus(err)), error: message };
-  }
-}
+    return { ok: false, forbidden: isForbiddenError(message, errorStatus(err)), error: message };}}
 
 export async function createNotificationSubscription(
   apiClient: NotificationPreferencesApi,
@@ -260,9 +219,7 @@ export async function createNotificationSubscription(
     return { ok: true, forbidden: false, error: null };
   } catch (err) {
     const message = (err as Error)?.message || "保存通知订阅失败";
-    return { ok: false, forbidden: isForbiddenError(message, errorStatus(err)), error: message };
-  }
-}
+    return { ok: false, forbidden: isForbiddenError(message, errorStatus(err)), error: message };}}
 
 export async function removeNotificationSubscription(
   apiClient: NotificationPreferencesApi,
@@ -274,9 +231,7 @@ export async function removeNotificationSubscription(
     return { ok: true, forbidden: false, error: null };
   } catch (err) {
     const message = (err as Error)?.message || "删除通知订阅失败";
-    return { ok: false, forbidden: isForbiddenError(message, errorStatus(err)), error: message };
-  }
-}
+    return { ok: false, forbidden: isForbiddenError(message, errorStatus(err)), error: message };}}
 
 export function maskEndpointUrl(raw: unknown): string {
   if (typeof raw !== "string" || !raw.trim()) return "***";
@@ -285,24 +240,20 @@ export function maskEndpointUrl(raw: unknown): string {
     if (!parsed.protocol || !parsed.host) return "***";
     return `${parsed.protocol}//${parsed.host}/***`;
   } catch {
-    return "***";
-  }
-}
+    return "***";}}
 
 export function maskEmail(raw: unknown): string {
   if (typeof raw !== "string" || !raw.trim()) return "未填接收邮箱";
   const trimmed = raw.trim();
   const at = trimmed.indexOf("@");
   if (at <= 0 || at === trimmed.length - 1) return "***";
-  return `${trimmed.slice(0, 1)}***@${trimmed.slice(at + 1)}`;
-}
+  return `${trimmed.slice(0, 1)}***@${trimmed.slice(at + 1)}`;}
 
 export function endpointChannelLabel(channelType: string): string {
   if (channelType === "webhook") return "自定义 Webhook";
   if (channelType === "feishu_bot") return "飞书机器人";
   if (channelType === "email") return "企业邮箱";
-  return channelType;
-}
+  return channelType;}
 
 export function endpointSummary(endpoint: NotificationEndpoint): string {
   const cfg =
@@ -310,18 +261,14 @@ export function endpointSummary(endpoint: NotificationEndpoint): string {
       ? endpoint.target_config_json
       : {};
   if (endpoint.channel_type === "webhook") {
-    return `${endpointChannelLabel(endpoint.channel_type)} · ${maskEndpointUrl(cfg.url)}`;
-  }
+    return `${endpointChannelLabel(endpoint.channel_type)} · ${maskEndpointUrl(cfg.url)}`;}
   if (endpoint.channel_type === "feishu_bot") {
-    return `${endpointChannelLabel(endpoint.channel_type)} · ${maskEndpointUrl(cfg.webhook_url ?? cfg.url)}`;
-  }
+    return `${endpointChannelLabel(endpoint.channel_type)} · ${maskEndpointUrl(cfg.webhook_url ?? cfg.url)}`;}
   if (endpoint.channel_type === "email") {
     const host = typeof cfg.smtp_host === "string" && cfg.smtp_host.trim() ? cfg.smtp_host.trim() : "未填 SMTP";
     const port = typeof cfg.smtp_port === "number" && Number.isFinite(cfg.smtp_port) ? `:${cfg.smtp_port}` : "";
-    return `${endpointChannelLabel(endpoint.channel_type)} · ${host}${port} → ${maskEmail(cfg.to_email)}`;
-  }
-  return endpointChannelLabel(endpoint.channel_type);
-}
+    return `${endpointChannelLabel(endpoint.channel_type)} · ${host}${port} → ${maskEmail(cfg.to_email)}`;}
+  return endpointChannelLabel(endpoint.channel_type);}
 
 export function deliveryStatusLabel(status: string): string {
   const labels: Record<string, string> = {
@@ -329,50 +276,41 @@ export function deliveryStatusLabel(status: string): string {
     queued: "排队中",
     delivered: "已送达",
     failed: "发送失败",
-    skipped: "已跳过",
-  };
-  return labels[status] || status;
-}
+    skipped: "已跳过",};
+  return labels[status] || status;}
 
 export function deliveryStatusTone(status: string): "green" | "red" | "amber" | "blue" | "gray" {
   if (status === "delivered") return "green";
   if (status === "failed") return "red";
   if (status === "queued") return "blue";
   if (status === "pending") return "amber";
-  return "gray";
-}
+  return "gray";}
 
 export function notificationChannelLabel(channel: string): string {
   const labels: Record<string, string> = {
     sse: "站内 SSE",
     webhook: "Webhook",
     feishu_bot: "飞书机器人",
-    email: "邮箱",
-  };
-  return labels[channel] || channel;
-}
+    email: "邮箱",};
+  return labels[channel] || channel;}
 
 export function subscriptionScopeLabel(
   subscription: Pick<NotificationSubscriptionItem, "drawer_id" | "drawer_name">
 ): string {
   if (subscription.drawer_name && subscription.drawer_name.trim()) return subscription.drawer_name.trim();
   if (subscription.drawer_id) return `抽屉 ${subscription.drawer_id.slice(0, 8)}…`;
-  return "全部我有权访问的抽屉";
-}
+  return "全部我有权访问的抽屉";}
 
 export function subscriptionKeywordsLabel(keywords: string[] | null | undefined): string {
   const list = normalizeKeywords(keywords || []);
-  return list.length > 0 ? list.join("、") : "不限关键字";
-}
+  return list.length > 0 ? list.join("、") : "不限关键字";}
 
 export function subscriptionChannelsLabel(channels: string[] | null | undefined): string {
   const list = Array.isArray(channels) ? channels.filter(Boolean) : [];
   if (list.length === 0) return "站内 SSE";
-  return list.map(notificationChannelLabel).join("、");
-}
+  return list.map(notificationChannelLabel).join("、");}
 
 export function subscriptionCronLabel(expr: string | null | undefined): string {
   const trimmed = (expr || "").trim();
   if (!trimmed) return "未设置定时（仅手动/实时）";
-  return `定时 ${trimmed}（上海时间）`;
-}
+  return `定时 ${trimmed}（上海时间）`;}

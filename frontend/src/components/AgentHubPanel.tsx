@@ -1,28 +1,16 @@
 "use client";
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  AlertTriangle, Bot, Check, ChevronDown, ChevronUp, Copy, IdCard, KeyRound, Library, Plus, RefreshCw, Save, ShieldCheck, Sparkles, Trash2, Users,
-} from "lucide-react";
+import { AlertTriangle, Bot, Check, ChevronDown, ChevronUp, Copy, IdCard, KeyRound, Library, Plus, RefreshCw, Save, ShieldCheck, Sparkles, Trash2, Users, } from "lucide-react";
 import { AgentsConsole } from "@/components/AgentsConsole";
 import { AgentWorkstationPanel } from "@/components/AgentWorkstationPanel";
 import { SkillLibraryPanel } from "@/components/SkillLibraryPanel";
 import { AgentFeishuModal, type AgentFeishuMode } from "@/components/AgentFeishuModal";
 import { AgentWizardModal } from "@/components/AgentWizardModal";
-import {
-  SCENARIO_CARDS, buildAgentModelUpdate, buildMcpSnippet,
-  buildScenarioGrantUpdates, canManageDelegation, channelOptions, drawerIdsFromGrants, enabledGrantScopes,
-  feishuChannelDisplay, findFeishuChannel, modelFormFromAgent, modelSourceLabel, rolePreset,
-  scenarioPartial, scenarioScopes, selectedScenariosFromGrants,
-  type ModelFormState,
-} from "@/components/agentHubLogic";
-import {
-  Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Skeleton, cn, copyToClipboard, useToast,
-} from "@/components/ui";
+import { SCENARIO_CARDS, buildAgentModelUpdate, buildMcpSnippet, buildScenarioGrantUpdates, canManageDelegation, channelOptions, drawerIdsFromGrants, enabledGrantScopes, feishuChannelDisplay, findFeishuChannel, modelFormFromAgent, modelSourceLabel, rolePreset, scenarioPartial, scenarioScopes, selectedScenariosFromGrants, type ModelFormState, } from "@/components/agentHubLogic";
+import { Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Skeleton, cn, copyToClipboard, useToast, } from "@/components/ui";
 import { api } from "@/lib/api";
 import { roleLabel } from "@/lib/displayLabels";
-import type {
-  AgentHubAssignmentRole, AgentHubItem, AiModelProvider, Drawer, FeishuChat, ModelPreset, SystemCapabilities, User,
-} from "@/lib/types";
+import type { AgentHubAssignmentRole, AgentHubItem, AiModelProvider, Drawer, FeishuChat, ModelPreset, SystemCapabilities, User, } from "@/lib/types";
 
 interface AgentHubPanelProps {
   token: string;
@@ -30,8 +18,7 @@ interface AgentHubPanelProps {
   users?: User[];
   accessibleDrawers?: Drawer[];
   onOpenChat?: () => void;
-  onConfigureGroup?: (chat: FeishuChat, mountId: string) => void;
-}
+  onConfigureGroup?: (chat: FeishuChat, mountId: string) => void;}
 type HubTab = "overview" | "permissions" | "skills" | "workstation" | "external" | "advanced";
 const ROLE_OPTIONS: AgentHubAssignmentRole[] = ["member", "owner", "admin"];
 const ASSIGNMENT_ROLE_LABEL: Record<string, string> = { member: "成员", owner: "拥有者", admin: "管理员" };
@@ -84,19 +71,15 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
         setAgents(rows);
         setSelectedId((current) => {
           const want = preferId !== undefined ? preferId : current;
-          return want && rows.some((agent) => agent.id === want) ? want : rows[0]?.id ?? null;
-        });
+          return want && rows.some((agent) => agent.id === want) ? want : rows[0]?.id ?? null;});
         setLoadError("");
       } catch (err) {
         const msg = (err as Error).message || "加载助手列表失败";
         setLoadError(msg);
         if (!silent) toast.error(msg);
       } finally {
-        if (!silent) setRefreshing(false);
-      }
-    },
-    [token, toast]
-  );
+        if (!silent) setRefreshing(false);}},
+    [token, toast]);
 
   useEffect(() => {
     let cancelled = false;
@@ -106,8 +89,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
         if (cancelled) return;
         setAgents(rows);
         setSelectedId((current) => (current && rows.some((agent) => agent.id === current) ? current : rows[0]?.id ?? null));
-        setLoadError("");
-      })
+        setLoadError("");})
       .catch((err) => { if (!cancelled) setLoadError((err as Error).message || "加载助手列表失败"); })
       .finally(() => { if (!cancelled) setLoading(false); });
     api.systemCapabilities(token).then((data) => { if (!cancelled) setCapabilities(data); }).catch(() => {});
@@ -135,9 +117,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
     for (const grant of grants) {
       const constraint = grant.constraint_json || {};
       if (grant.scope_key === "drawer:create_collab" && typeof constraint.max_carve_bytes === "number" && constraint.max_carve_bytes > 0) {
-        carve = String(Math.round((constraint.max_carve_bytes / 1024 ** 3) * 100) / 100);
-      }
-    }
+        carve = String(Math.round((constraint.max_carve_bytes / 1024 ** 3) * 100) / 100);}}
     setScenarioDrawerIds(drawerIdsFromGrants(grants));
     setDrawerTouched(false);
     setMaxCarveGb(carve);
@@ -156,8 +136,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
   const feishuAvailable = capabilities?.feishu_bot_qr_enabled === true;
   const feishuChannel = findFeishuChannel(selectedAgent);
   const boundChannels = [...(selectedAgent?.channels || []), ...(selectedAgent?.channel_accounts || [])].filter(
-    (channel, index, list) => channel.status !== "unconfigured" && list.findIndex((item) => item.id === channel.id) === index
-  );
+    (channel, index, list) => channel.status !== "unconfigured" && list.findIndex((item) => item.id === channel.id) === index);
   const feishuBound = feishuAvailable && !!feishuChannel && feishuChannel.status !== "unconfigured";
   const channelList = channelOptions(capabilities);
   const feishuAgent = feishuTarget ? agents.find((agent) => agent.id === feishuTarget.agentId) || null : null;
@@ -185,8 +164,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
       const msg = (err as Error).message || "保存模型失败";
       setModelError(msg);
       toast.error(msg);
-    } finally { setSavingModel(false); }
-  };
+    } finally { setSavingModel(false); }};
 
   const handleSaveGrants = async () => {
     if (!selectedAgent || savingGrants) return;
@@ -196,8 +174,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
     if (hasCollab) {
       const value = Number(maxCarveGb.trim() || "1");
       if (!Number.isFinite(value) || value <= 0) { setGrantError("划拨空间额度必须是大于 0 的数字（GB）"); return; }
-      maxCarveBytes = Math.round(value * 1024 ** 3);
-    }
+      maxCarveBytes = Math.round(value * 1024 ** 3);}
     const updates = buildScenarioGrantUpdates({
       selected: selectedScenarios,
       drawerIds: scenarioDrawerIds,
@@ -205,8 +182,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
       existingGrants,
       changedScenarios,
       drawerScopeKeys: drawerTouched ? scenarioScopes(selectedScenarios).filter((scope) => scope !== "drawer:create_collab") : undefined,
-      carveChanged: carveTouched,
-    });
+      carveChanged: carveTouched,});
     setGrantError("");
     if (updates.length === 0) { toast.info("授权配置未发生变化"); return; }
     setSavingGrants(true);
@@ -215,23 +191,20 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
         token, selectedAgent.service_agent_token_id,
         updates.map((grant) => ({
           scope_key: grant.scope_key, is_enabled: grant.is_enabled, constraint_json: grant.constraint_json, require_passphrase: grant.require_passphrase,
-        }))
-      );
+        })));
       toast.success(`已确认并保存【${selectedAgent.name}】的 ${updates.length} 项授权变更，立即对 AI 生效`);
       await loadHub(selectedAgent.id, true);
     } catch (err) {
       const msg = (err as Error).message || "保存授权失败";
       setGrantError(msg);
       toast.error(msg);
-    } finally { setSavingGrants(false); }
-  };
+    } finally { setSavingGrants(false); }};
 
   const handleCopyMcp = async () => {
     if (!(await copyToClipboard(mcpSnippet))) { toast.error("复制失败，请手动选择复制"); return; }
     setCopied(true);
     toast.success("已复制 MCP JSON 片段");
-    window.setTimeout(() => setCopied(false), 2000);
-  };
+    window.setTimeout(() => setCopied(false), 2000);};
 
   const handleAddAssignment = async () => {
     if (!selectedAgent || !assignUserId || assignmentBusy) return;
@@ -242,8 +215,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
       setAssignUserId("");
       await loadHub(selectedAgent.id, true);
     } catch (err) { toast.error((err as Error).message || "分配助手失败"); }
-    finally { setAssignmentBusy(null); }
-  };
+    finally { setAssignmentBusy(null); }};
 
   const handleRemoveAssignment = async (userId: string) => {
     if (!selectedAgent || assignmentBusy) return;
@@ -253,17 +225,14 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
       toast.success("已收回助手使用权");
       await loadHub(selectedAgent.id, true);
     } catch (err) { toast.error((err as Error).message || "收回助手失败"); }
-    finally { setAssignmentBusy(null); }
-  };
+    finally { setAssignmentBusy(null); }};
 
   const toggleScenario = (id: string, checked: boolean) => {
     setSelectedScenarios((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));
-    setChangedScenarios((prev) => (prev.includes(id) ? prev : [...prev, id]));
-  };
+    setChangedScenarios((prev) => (prev.includes(id) ? prev : [...prev, id]));};
   const toggleDrawerId = (id: string, checked: boolean) => {
     setDrawerTouched(true);
-    setScenarioDrawerIds((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));
-  };
+    setScenarioDrawerIds((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));};
   const openWizard = () => setWizardOpen(true);
 
   const handleWizardCreated = useCallback((created: AgentHubItem) => {
@@ -281,23 +250,19 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
       setDeleteOpen(false);
       await loadHub(null, true);
     } catch (err) { toast.error((err as Error).message || "删除助手失败"); }
-    finally { setDeleting(false); }
-  };
+    finally { setDeleting(false); }};
 
   const handleWizardGoChat = () => {
     setWizardOpen(false);
     if (onOpenChat) onOpenChat();
-    else toast.info("请在左侧导航进入「对话」并选择该助手开始站内对话");
-  };
+    else toast.info("请在左侧导航进入「对话」并选择该助手开始站内对话");};
   const handleWizardGoChannel = (agent: AgentHubItem) => {
     setWizardOpen(false);
-    setFeishuTarget({ agentId: agent.id, mode: "scan" });
-  };
+    setFeishuTarget({ agentId: agent.id, mode: "scan" });};
   const userLabel = (userId: string | null) => {
     if (!userId) return "当前账号";
     const found = users.find((item) => item.id === userId);
-    return found ? `${found.display_name} (@${found.username})` : userId.slice(0, 8);
-  };
+    return found ? `${found.display_name} (@${found.username})` : userId.slice(0, 8);};
 
   const tabs: Array<{ id: HubTab; label: string }> = [
     { id: "overview", label: "模型与通道" },
@@ -305,8 +270,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
     { id: "skills", label: "技能与模板库" },
     { id: "workstation", label: "白盒工位" },
     { id: "external", label: "外部接入 / 克隆 (MCP)" },
-    { id: "advanced", label: "分配与通知" },
-  ];
+    { id: "advanced", label: "分配与通知" },];
 
   return (
     <div className="ui-fade-in flex min-h-0 flex-col gap-3 lg:h-[calc(100vh-2rem)] xl:h-[calc(100vh-2.5rem)]">
@@ -347,15 +311,12 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                     {preset.label} · <span className={isConnected(agent) ? "text-emerald-600" : "text-slate-400"}>{isConnected(agent) ? "已接入通道" : "未接入通道"}</span>
                   </span>
                 </span>
-              </button>
-            );
-          })}
+              </button>);})}
           {!loading && (
             <button type="button" onClick={openWizard}
               className="flex shrink-0 items-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-white px-3 text-xs font-semibold text-blue-600 transition hover:border-blue-400 hover:bg-blue-50">
               <Plus className="h-3.5 w-3.5" /> 新建助手
-            </button>
-          )}
+            </button>)}
         </div>
       </Card>
 
@@ -419,8 +380,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                     <button type="button" aria-expanded={customOpen} disabled={!canManage || savingModel}
                       onClick={() => {
                         if (modelForm.mode === "custom") setCustomOpen((open) => !open);
-                        else { patchModel({ mode: "custom" }); setCustomOpen(true); }
-                      }}
+                        else { patchModel({ mode: "custom" }); setCustomOpen(true); }}}
                       className={cn(MODE_BTN, "flex items-center gap-1", modelForm.mode === "custom" ? "border-blue-400 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:border-blue-300")}>
                       独立自定义 Key {customOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                     </button>
@@ -436,10 +396,8 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                         </option>
                       ))}
                       {selectedProviderMissing && (
-                        <option value={modelForm.provider_id}>{selectedAgent.model.display_name || selectedAgent.model.provider_key || "当前绑定模型"}</option>
-                      )}
-                    </Select>
-                  )}
+                        <option value={modelForm.provider_id}>{selectedAgent.model.display_name || selectedAgent.model.provider_key || "当前绑定模型"}</option>)}
+                    </Select>)}
 
                   {modelForm.mode === "custom" && (
                     <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3">
@@ -453,8 +411,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                             <option value="">选择预设自动填入接口地址与模型名</option>
                             {presets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
                           </Select>
-                        </Field>
-                      )}
+                        </Field>)}
                       <Field label="接口地址 Base URL">
                         <Input className="ui-input-sm" value={modelForm.base_url} onChange={(event) => patchModel({ base_url: event.target.value })} placeholder="https://api.example.com/v1" disabled={!canManage || savingModel} />
                       </Field>
@@ -487,8 +444,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                         <input type="checkbox" checked={modelForm.clear_api_key} onChange={(event) => patchModel({ clear_api_key: event.target.checked })} disabled={!canManage || savingModel} />
                         清空当前已保存的私有 Key（本表单不填写新 Key 时生效）
                       </label>
-                    </div>
-                  )}
+                    </div>)}
 
                   <Button className="w-full" size="md" icon={<Save className="h-4 w-4" />} loading={savingModel} disabled={!canManage} onClick={() => void handleSaveModel()}>
                     保存并启用
@@ -509,8 +465,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                           <div>模型：{selectedAgent.model.model_id || "未设置"}{selectedAgent.model.api_protocol ? ` · 协议：${selectedAgent.model.api_protocol}` : ""}</div>
                           <div>{selectedAgent.has_api_key ? `私有 Key：${selectedAgent.api_key_masked || "已加密保存"}` : "未保存独立私有 Key（继承租户模型池凭据或未配置）"}</div>
                           <div>连通性检测请由管理员在「管理后台 → 模型池」进行。</div>
-                        </div>
-                      )}
+                        </div>)}
                     </div>
                     {!canManage && <p className="text-[11px] text-amber-700">仅 Agent 拥有者或管理员可配置模型，当前账号为只读查看。</p>}
                     {modelError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700">{modelError}</p>}
@@ -542,11 +497,8 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                               selectedChannel === platform ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:border-blue-200")}>
                             <span className={cn("h-1.5 w-1.5 rounded-full", channel.status === "connected" ? "bg-emerald-500" : "bg-amber-500")} />
                             {channel.account_label || channel.external_app_id || (isFeishu ? "飞书机器人" : channel.platform)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                          </button>);})}
+                    </div>)}
 
                   <Select aria-label="选择通道平台" className="ui-input-sm" value={selectedChannel} onChange={(event) => setSelectedChannel(event.target.value)}>
                     {channelList.map((option) => (
@@ -579,24 +531,19 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                             </div>
                           </div>
                           {!feishuAvailable && <Badge tone="gray">未配置飞书</Badge>}
-                        </div>
-                      )}
+                        </div>)}
                       {feishuBound && (
-                        <p className="mt-2 text-[11px] text-slate-500">每个助手可独立绑定自己的飞书机器人；同一个飞书账号也能同时私聊多个助手。</p>
-                      )}
+                        <p className="mt-2 text-[11px] text-slate-500">每个助手可独立绑定自己的飞书机器人；同一个飞书账号也能同时私聊多个助手。</p>)}
                       {feishuBound && feishuChannel!.last_error && (
-                        <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700">最近错误：{feishuChannel!.last_error}</p>
-                      )}
+                        <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700">最近错误：{feishuChannel!.last_error}</p>)}
                       {feishuAvailable && (
                         <div className="mt-2.5 flex flex-wrap gap-1.5">
                           <Button size="xs" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan" })}>扫码新建</Button>
                           <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "manual" })}>关联已有机器人</Button>
                           <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "chats" })}>已接入群列表</Button>
-                        </div>
-                      )}
+                        </div>)}
                       {!feishuBound && feishuAvailable && (
-                        <p className="mt-2 text-[11px] text-slate-500">尚未绑定机器人：可扫码新建一个飞书机器人，或关联已有应用机器人。</p>
-                      )}
+                        <p className="mt-2 text-[11px] text-slate-500">尚未绑定机器人：可扫码新建一个飞书机器人，或关联已有应用机器人。</p>)}
                     </div>
                   ) : (
                     <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
@@ -604,15 +551,13 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                       {selectedChannel === "weixin" && "个人微信（非企业账号，可选）：仅用于个人微信号接收消息，需管理员先开通对应通道服务。"}
                       {selectedChannel === "email" && "邮箱：待管理员在后台配置企业 SMTP 发信凭证后开通。"}
                       {["qq", "dingtalk", "yuanbao"].includes(selectedChannel) && "该平台敬请期待，后续版本将直接在此下拉菜单中开放配置。"}
-                    </div>
-                  )}
+                    </div>)}
 
                   <p className="mt-auto rounded-lg bg-slate-50 px-3 py-2 text-[11px] leading-5 text-slate-500">
                     群↔抽屉白名单、唯一主播报者与投递日志在「管理后台 → 通道与日志」配置；群聊不会读取任何人的个人私有抽屉。
                   </p>
                 </Card>
-              </div>
-            )}
+              </div>)}
 
             {activeTab === "permissions" && (
               <Card className="space-y-3 p-4">
@@ -639,9 +584,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                           </span>
                           <span className="mt-0.5 block text-xs text-slate-600">{card.description}</span>
                         </span>
-                      </label>
-                    );
-                  })}
+                      </label>);})}
                 </div>
                 <div className="grid gap-3 lg:grid-cols-2">
                   <div className="rounded-xl border border-slate-200 p-3">
@@ -686,11 +629,9 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                   {fineGrainedOpen && (
                     <div className="mt-3">
                       <AgentsConsole token={token} mode="scopes_only" lockedTokenId={selectedAgent.service_agent_token_id} lockedTokenLabel={selectedAgent.name} onGrantsSaved={() => void loadHub(selectedAgent.id, true)} />
-                    </div>
-                  )}
+                    </div>)}
                 </div>
-              </Card>
-            )}
+              </Card>)}
 
             {activeTab === "skills" && (
               <SkillLibraryPanel
@@ -698,9 +639,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                 currentUser={currentUser}
                 agents={agents}
                 initialDistillMountId={distillMountId}
-                onCloned={() => { setDistillMountId(null); void loadHub(selectedAgent.id, true); }}
-              />
-            )}
+                onCloned={() => { setDistillMountId(null); void loadHub(selectedAgent.id, true); }}/>)}
 
             {activeTab === "workstation" && (
               <AgentWorkstationPanel
@@ -709,9 +648,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                 currentUser={currentUser}
                 accessibleDrawers={accessibleDrawers}
                 onBack={() => setActiveTab("overview")}
-                onDistill={() => { setDistillMountId(selectedAgent.mount_id); setActiveTab("skills"); }}
-              />
-            )}
+                onDistill={() => { setDistillMountId(selectedAgent.mount_id); setActiveTab("skills"); }}/>)}
 
             {activeTab === "external" && (
               <div className="space-y-3">
@@ -731,8 +668,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                   </p>
                   <AgentsConsole token={token} mode="tokens" />
                 </Card>
-              </div>
-            )}
+              </div>)}
 
             {activeTab === "advanced" && (
               <div className="space-y-3">
@@ -759,15 +695,13 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                         </Field>
                       </div>
                       <Button icon={<Plus className="h-4 w-4" />} loading={assignmentBusy === "add"} disabled={!assignUserId || assignmentBusy !== null} onClick={() => void handleAddAssignment()}>分配使用权</Button>
-                    </div>
-                  )}
+                    </div>)}
                   <div className="mt-3 space-y-1.5">
                     {(selectedAgent.assignments || []).map((assignment) => (
                       <div key={assignment.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
                         <div><span className="font-medium text-slate-800">{userLabel(assignment.user_id)}</span><span className="ml-2 text-xs text-slate-500">{ASSIGNMENT_ROLE_LABEL[assignment.role] || assignment.role}</span></div>
                         {isSuperAdmin && (
-                          <Button size="xs" variant="danger-outline" loading={assignmentBusy === assignment.user_id} disabled={assignmentBusy !== null} onClick={() => void handleRemoveAssignment(assignment.user_id)}>收回</Button>
-                        )}
+                          <Button size="xs" variant="danger-outline" loading={assignmentBusy === assignment.user_id} disabled={assignmentBusy !== null} onClick={() => void handleRemoveAssignment(assignment.user_id)}>收回</Button>)}
                       </div>
                     ))}
                     {(selectedAgent.assignments || []).length === 0 && <p className="text-xs text-slate-500">暂无分配记录</p>}
@@ -784,13 +718,10 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
                       </div>
                     </div>
                     <Button size="xs" variant="danger-outline" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => setDeleteOpen(true)}>删除助手</Button>
-                  </Card>
-                )}
-              </div>
-            )}
+                  </Card>)}
+              </div>)}
           </div>
-        </div>
-      )}
+        </div>)}
 
       {deleteOpen && selectedAgent && (
         <Modal onClose={() => { if (!deleting) setDeleteOpen(false); }} label="确认删除助手">
@@ -807,8 +738,7 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
               <Button variant="danger" loading={deleting} icon={<Trash2 className="h-4 w-4" />} onClick={() => void handleDeleteAgent()}>确认删除</Button>
             </div>
           </div>
-        </Modal>
-      )}
+        </Modal>)}
 
       {feishuTarget && feishuAgent && (
         <AgentFeishuModal
@@ -817,14 +747,9 @@ export function AgentHubPanel({ token, currentUser, users = [], accessibleDrawer
           initialMode={feishuTarget.mode}
           onClose={() => setFeishuTarget(null)}
           onChanged={() => loadHub(feishuAgent.id, true)}
-          onConfigureGroup={currentUser.global_role === "super_admin" ? onConfigureGroup : undefined}
-        />
-      )}
+          onConfigureGroup={currentUser.global_role === "super_admin" ? onConfigureGroup : undefined}/>)}
 
       {wizardOpen && (
         <AgentWizardModal token={token} currentUser={currentUser} accessibleDrawers={accessibleDrawers} providers={providers} presets={presets} capabilities={capabilities}
-          onClose={() => setWizardOpen(false)} onCreated={handleWizardCreated} onGoChat={handleWizardGoChat} onGoChannel={handleWizardGoChannel} />
-      )}
-    </div>
-  );
-}
+          onClose={() => setWizardOpen(false)} onCreated={handleWizardCreated} onGoChat={handleWizardGoChat} onGoChannel={handleWizardGoChannel} />)}
+    </div>);}

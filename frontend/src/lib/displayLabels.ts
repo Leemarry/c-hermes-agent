@@ -2,22 +2,19 @@ export const ROLE_LABELS: Record<string, string> = {
   super_admin: "总监管",
   sub_admin: "分监管",
   auditor: "审计员",
-  employee: "员工",
-};
+  employee: "员工",};
 
 export const ACCESS_ROLE_LABELS: Record<string, string> = {
   owner: "抽屉主",
   maintainer: "维护者",
   editor: "协作者（可上传）",
   viewer_download: "只读可下载",
-  viewer_preview: "仅在线预览",
-};
+  viewer_preview: "仅在线预览",};
 
 export const GOVERNANCE_MODE_LABELS: Record<string, string> = {
   none: "无额外监管",
   single_tier: "单级监管",
-  two_tier: "二级监管（分监管初审→总监管终审）",
-};
+  two_tier: "二级监管（分监管初审→总监管终审）",};
 
 export const STATUS_LABELS: Record<string, string> = {
   pending: "待审批",
@@ -30,8 +27,7 @@ export const STATUS_LABELS: Record<string, string> = {
   committed: "已合入",
   candidate_pending: "待审候选",
   success: "成功",
-  denied: "已拦截",
-};
+  denied: "已拦截",};
 
 export const EVENT_TYPE_LABELS: Record<string, string> = {
   "access.request_created": "新的访问申请",
@@ -46,8 +42,7 @@ export const EVENT_TYPE_LABELS: Record<string, string> = {
   "wiki.updated": "Wiki 已更新",
   "alert.conflict_detected": "检测到内容冲突",
   "digest.periodic": "周期简报",
-  "system.connected": "实时通道已连接",
-};
+  "system.connected": "实时通道已连接",};
 
 const labelOf = (labels: Record<string, string>, value: string) => labels[value] || value;
 

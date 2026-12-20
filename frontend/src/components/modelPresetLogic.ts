@@ -12,11 +12,8 @@ export function presetFields(preset?: ModelPreset) {
     slot: vision ? "vision_vlm" as const : "text_llm" as const,
     supportsVision: vision,
     isLocalPrivate: false,
-    apiKey: "",
-  };
-}
+    apiKey: "",};}
 
 export function providerKey(value: string) {
   const key = value.trim().replaceAll(" ", "_");
-  return key.startsWith("custom_") ? key : "custom_" + key;
-}
+  return key.startsWith("custom_") ? key : "custom_" + key;}

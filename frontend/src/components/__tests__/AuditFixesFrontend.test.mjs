@@ -37,3 +37,14 @@ test("Wiki 详情展示反向链接并可跳转，后端批量返回 backlinks",
   assert.match(wikiRoute, /backlinks = \[/);
   assert.match(wikiRoute, /collection_acl_clause\(WikiPage, acl\)/);
 });
+
+test("窄屏自适应：侧边栏在 <1024px 折叠为横向顶栏并强制收起抽屉树", () => {
+  const page = read("src/app/page.tsx");
+  const css = read("src/app/globals.css");
+  assert.match(page, /matchMedia\("\(max-width: 1023px\)"\)/);
+  assert.match(page, /app-sidebar/);
+  assert.match(page, /app-nav-label/);
+  assert.match(page, /aria-label="切换抽屉"/);
+  assert.match(css, /@media \(max-width: 1023px\)/);
+  assert.match(css, /\.app-sidebar\s*\{[^}]*flex-direction:\s*row/);
+});

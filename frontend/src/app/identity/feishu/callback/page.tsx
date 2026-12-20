@@ -4,13 +4,7 @@ import { AlertCircle, CheckCircle2, Link2 } from "lucide-react";
 import { Badge, Card, Spinner, btnClass } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { ExternalIdentityLink } from "@/lib/types";
-import {
-  completeFeishuCallback,
-  formatVerifiedAt,
-  identityPlatformLabel,
-  maskExternalId,
-  type CompleteConnectOutcome,
-} from "@/components/identityLinkLogic";
+import { completeFeishuCallback, formatVerifiedAt, identityPlatformLabel, maskExternalId, type CompleteConnectOutcome, } from "@/components/identityLinkLogic";
 
 const TOKEN_STORAGE_KEY = "dh_jwt";
 
@@ -31,18 +25,15 @@ export default function FeishuIdentityCallbackPage() {
         window.history.replaceState({}, "", window.location.pathname);
       } catch {
         // History API unavailable: still avoid persisting the one-time code anywhere else.
-      }
-    }
+      }}
     const search = searchRef.current || "";
     if (!outcomeRef.current) {
       let token = "";
       try {
         token = window.localStorage.getItem(TOKEN_STORAGE_KEY) || "";
       } catch {
-        token = "";
-      }
-      outcomeRef.current = completeFeishuCallback(api, token, search);
-    }
+        token = "";}
+      outcomeRef.current = completeFeishuCallback(api, token, search);}
     outcomeRef.current
       .then((outcome) => {
         if (!active) return;
@@ -50,19 +41,15 @@ export default function FeishuIdentityCallbackPage() {
           setLink(outcome.link);
           setMessage(null);
           setPhase("success");
-          return;
-        }
+          return;}
         setMessage(outcome.error || "完成飞书身份绑定失败");
-        setPhase(outcome.unauthenticated ? "unauthenticated" : "error");
-      })
+        setPhase(outcome.unauthenticated ? "unauthenticated" : "error");})
       .catch(() => {
         if (!active) return;
         setMessage("完成飞书身份绑定失败，请返回工作台重新发起连接。");
-        setPhase("error");
-      });
+        setPhase("error");});
     return () => {
-      active = false;
-    };
+      active = false;};
   }, []);
 
   return (
@@ -79,8 +66,7 @@ export default function FeishuIdentityCallbackPage() {
               <h1 className="f7 c9">正在校验飞书授权并绑定身份…</h1>
               <p className="m1 tm c6">授权码仅使用一次，请勿关闭或刷新页面。</p>
             </div>
-          </div>
-        )}
+          </div>)}
 
         {phase === "success" && link && (
           <div role="status" className="m4">
@@ -102,8 +88,7 @@ export default function FeishuIdentityCallbackPage() {
                 返回工作台
               </a>
             </div>
-          </div>
-        )}
+          </div>)}
 
         {(phase === "error" || phase === "unauthenticated") && (
           <div role="alert" className="m4">
@@ -124,13 +109,10 @@ export default function FeishuIdentityCallbackPage() {
                 返回工作台
               </a>
             </div>
-          </div>
-        )}
+          </div>)}
 
         <p className="m2 tx c5">
           回调地址：<code className="fm">/identity/feishu/callback</code>；页面不会展示或保存授权码 code 与 state。
         </p>
       </Card>
-    </main>
-  );
-}
+    </main>);}

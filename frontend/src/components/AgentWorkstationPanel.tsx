@@ -1,8 +1,6 @@
 "use client";
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  ArrowLeft, Brain, CalendarClock, ClipboardList, Copy, IdCard, RefreshCw, ShieldCheck, Sparkles, Trash2, Wrench,
-} from "lucide-react";
+import { ArrowLeft, Brain, CalendarClock, ClipboardList, Copy, IdCard, RefreshCw, ShieldCheck, Sparkles, Trash2, Wrench, } from "lucide-react";
 import { InsightRulesPanel } from "@/components/InsightRulesPanel";
 import { Badge, Button, Card, EmptyState, Input, Skeleton, cn, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -15,8 +13,7 @@ const TABS: Array<{ key: WorkstationTab; label: string }> = [
   { key: "skills", label: "技能栏" },
   { key: "schedules", label: "日程与巡检" },
   { key: "memories", label: "记忆本" },
-  { key: "duty_logs", label: "值班日志" },
-];
+  { key: "duty_logs", label: "值班日志" },];
 
 const SOURCE_LABEL: Record<string, string> = { builtin: "内置", cloned: "克隆", custom: "自定义" };
 const SOURCE_TONE: Record<string, string> = { builtin: "sky", cloned: "purple", custom: "gray" };
@@ -27,8 +24,7 @@ interface AgentWorkstationPanelProps {
   currentUser?: User;
   accessibleDrawers?: Drawer[];
   onBack?: () => void;
-  onDistill?: () => void;
-}
+  onDistill?: () => void;}
 
 export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBack, onDistill }: AgentWorkstationPanelProps) {
   const toast = useToast();
@@ -56,8 +52,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
       if (!silent) toast.error(msg);
     } finally {
       if (!silent) setRefreshing(false);
-      setLoading(false);
-    }
+      setLoading(false);}
   }, [token, mountId, toast]);
 
   useEffect(() => { setLoading(true); setData(null); void load(); }, [load]);
@@ -71,8 +66,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
       setData({ ...data, skills: res.skills });
       toast.success("技能栏已更新");
     } catch (err) { toast.error((err as Error).message || "更新技能栏失败"); }
-    finally { setSavingSkills(false); }
-  };
+    finally { setSavingSkills(false); }};
 
   const addMemory = async () => {
     if (!data || addingMemory) return;
@@ -85,8 +79,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
       toast.success("已写入记忆本（仅你本人可见）");
       await load(true);
     } catch (err) { toast.error((err as Error).message || "写入记忆本失败"); }
-    finally { setAddingMemory(false); }
-  };
+    finally { setAddingMemory(false); }};
 
   const forgetMemory = async (noteId: string) => {
     if (!data || forgettingId) return;
@@ -96,20 +89,16 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
       toast.success("已精准遗忘该条记忆并写入审计");
       await load(true);
     } catch (err) { toast.error((err as Error).message || "遗忘记忆失败"); }
-    finally { setForgettingId(null); }
-  };
+    finally { setForgettingId(null); }};
 
   if (loading) {
-    return <Card className="space-y-3 p-4"><Skeleton className="h-10 w-1/3" /><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></Card>;
-  }
+    return <Card className="space-y-3 p-4"><Skeleton className="h-10 w-1/3" /><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></Card>;}
   if (loadError && !data) {
     return (
       <Card className="space-y-3 p-4">
         <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{loadError}</p>
         <Button onClick={() => void load()}>重试加载</Button>
-      </Card>
-    );
-  }
+      </Card>);}
   if (!data) return null;
 
   const { identity, skills, schedules, memories, duty_logs } = data;
@@ -182,11 +171,9 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
                     </span>
                   </li>
                 ))}
-              </ul>
-            )}
+              </ul>)}
           </Card>
-        </div>
-      )}
+        </div>)}
 
       {tab === "skills" && (
         <Card className="space-y-3 p-4">
@@ -212,8 +199,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
                   <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-500">待 P1 适配器接入</p>
                 </div>
               ))}
-            </div>
-          )}
+            </div>)}
           {data.is_owner && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
               <label className="text-xs font-semibold text-slate-700">编辑技能列表（逗号分隔的技能 ID）</label>
@@ -221,11 +207,9 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
                 <Input className="ui-input-sm flex-1" value={skillText} onChange={(event) => setSkillText(event.target.value)} placeholder="kb.search, contract_check, wiki.cite" />
                 <Button size="sm" loading={savingSkills} icon={<Sparkles className="h-3.5 w-3.5" />} onClick={() => void saveSkills()}>保存技能栏</Button>
               </div>
-            </div>
-          )}
+            </div>)}
           {!data.is_owner && <p className="text-[11px] text-amber-700">技能栏仅助手主人可编辑。</p>}
-        </Card>
-      )}
+        </Card>)}
 
       {tab === "schedules" && (
         <div className="space-y-3">
@@ -245,8 +229,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
                     {data.is_owner && rule.last_finding_summary && <p className="mt-1 rounded bg-white px-1.5 py-1 text-slate-600">最近发现：{rule.last_finding_summary}</p>}
                   </div>
                 ))}
-              </div>
-            )}
+              </div>)}
             {schedules.channel_cron_digests.length > 0 && (
               <div className="rounded-xl border border-slate-200 p-2.5">
                 <p className="text-xs font-semibold text-slate-800">通道定时摘要</p>
@@ -258,12 +241,10 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
                     </li>
                   ))}
                 </ul>
-              </div>
-            )}
+              </div>)}
           </Card>
           <InsightRulesPanel token={token} mountId={mountId} accessibleDrawers={accessibleDrawers} compact readOnly={!data.is_owner} />
-        </div>
-      )}
+        </div>)}
 
       {tab === "memories" && (
         <Card className="space-y-3 p-4">
@@ -280,8 +261,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
               {memories.note || "记忆本仅助手主人本人可见"}（当前为受限只读态，无法查看或修改任何记忆条目）
             </div>
-          ) : (
-            <>
+          ) : (<>
               {memories.items.length === 0 ? <p className="text-xs text-slate-500">记忆本还是空的，告诉助手你的偏好与长期约定。</p> : (
                 <ul className="space-y-1.5">
                   {memories.items.map((memory) => (
@@ -291,12 +271,10 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
                         <p className="mt-1 text-[10px] text-slate-400">{memory.source === "assistant" ? "助手记录" : "主人记录"} · {memory.created_at ? new Date(memory.created_at).toLocaleString() : "-"}</p>
                       </div>
                       {data.is_owner && (
-                        <Button size="xs" variant="danger-outline" icon={<Trash2 className="h-3 w-3" />} loading={forgettingId === memory.id} onClick={() => void forgetMemory(memory.id)}>遗忘</Button>
-                      )}
+                        <Button size="xs" variant="danger-outline" icon={<Trash2 className="h-3 w-3" />} loading={forgettingId === memory.id} onClick={() => void forgetMemory(memory.id)}>遗忘</Button>)}
                     </li>
                   ))}
-                </ul>
-              )}
+                </ul>)}
               {data.is_owner ? (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <label className="text-xs font-semibold text-slate-700">新增记忆</label>
@@ -306,11 +284,8 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
                   </div>
                 </div>
               ) : <p className="text-[11px] text-amber-700">仅助手主人本人可以写入或遗忘记忆。</p>}
-              {memories.note && <p className="text-[11px] text-slate-500">{memories.note}</p>}
-            </>
-          )}
-        </Card>
-      )}
+              {memories.note && <p className="text-[11px] text-slate-500">{memories.note}</p>}</>)}
+        </Card>)}
 
       {tab === "duty_logs" && (
         <Card className="space-y-3 p-4">
@@ -344,14 +319,9 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
                       {Object.entries(log.detail).map(([key, value]) => (
                         <span key={key} className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">{key}: {String(value)}</span>
                       ))}
-                    </div>
-                  )}
+                    </div>)}
                 </li>
               ))}
-            </ul>
-          )}
-        </Card>
-      )}
-    </div>
-  );
-}
+            </ul>)}
+        </Card>)}
+    </div>);}

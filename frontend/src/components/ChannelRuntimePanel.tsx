@@ -2,27 +2,9 @@
 import React from "react";
 import { Activity, Inbox, RefreshCw, ShieldAlert } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Select, Skeleton, cn } from "@/components/ui";
-import type {
-  ChannelBinding,
-  ChannelDeliveryLog,
-  ChannelRuntimeStatus,
-  StewardMount,
-} from "@/lib/types";
+import type { ChannelBinding, ChannelDeliveryLog, ChannelRuntimeStatus, StewardMount, } from "@/lib/types";
 import { mountDisplayName, platformLabel } from "./stewardCenterLogic";
-import {
-  RUNTIME_SWITCH_ENV,
-  deliveryBindingName,
-  deliveryKindLabel,
-  deliveryStatsLine,
-  deliveryStatusLabel,
-  deliveryStatusTone,
-  filterDeliveries,
-  formatDeliveryTime,
-  runtimeEnabledLabel,
-  runtimeEnabledTone,
-  runtimePlatformLabels,
-  truncateSummary,
-} from "./channelRuntimeLogic";
+import { RUNTIME_SWITCH_ENV, deliveryBindingName, deliveryKindLabel, deliveryStatsLine, deliveryStatusLabel, deliveryStatusTone, filterDeliveries, formatDeliveryTime, runtimeEnabledLabel, runtimeEnabledTone, runtimePlatformLabels, truncateSummary, } from "./channelRuntimeLogic";
 
 export interface ChannelRuntimePanelProps {
   status: ChannelRuntimeStatus | null;
@@ -34,8 +16,7 @@ export interface ChannelRuntimePanelProps {
   error: string | null;
   forbidden?: boolean;
   onFilterChange: (bindingId: string | null) => void;
-  onRefresh: () => void;
-}
+  onRefresh: () => void;}
 
 function DeliveryTable({
   deliveries,
@@ -58,17 +39,12 @@ function DeliveryTable({
           <Button variant="outline" size="xs" onClick={onClearFilter}>
             查看全部绑定
           </Button>
-        </EmptyState>
-      );
-    }
+        </EmptyState>);}
     return (
       <EmptyState icon={Inbox}>
         <p className="tm">暂无通道投递记录（总开关关闭或尚未产生播报 / 简报时属正常）。</p>
-      </EmptyState>
-    );
-  }
-  return (
-    <>
+      </EmptyState>);}
+  return (<>
       <div className="m2 tx c5">{deliveryStatsLine(deliveries)}</div>
       <div className="mt-1 overflow-auto r2 b b2">
         <table className="wf text-left tx">
@@ -108,21 +84,15 @@ function DeliveryTable({
                   <td className="px-3 y2 max-w-xs">
                     <div className="tr">{summary || "—"}</div>
                     {errorText && (
-                      <div className="mt-1 t1 break-words text-red-600">{errorText}</div>
-                    )}
+                      <div className="mt-1 t1 break-words text-red-600">{errorText}</div>)}
                   </td>
                   <td className="px-3 y2 whitespace-nowrap">
                     {mounts ? mountDisplayName(mounts, log.mount_id) : "—"}
                   </td>
-                </tr>
-              );
-            })}
+                </tr>);})}
           </tbody>
         </table>
-      </div>
-    </>
-  );
-}
+      </div></>);}
 
 export function ChannelRuntimePanel({
   status,
@@ -140,8 +110,7 @@ export function ChannelRuntimePanel({
   const filterMissing =
     Boolean(filterBindingId) && !bindings.some((binding) => binding.id === filterBindingId);
   const clearFilter = () => onFilterChange(null);
-  return (
-    <>
+  return (<>
       <Card className="p-5" aria-busy={loading || undefined}>
         <div className="f fw is jb gap-3">
           <div>
@@ -157,8 +126,7 @@ export function ChannelRuntimePanel({
             size="md"
             icon={<RefreshCw className={cn("h3 w3", loading && "animate-spin")} />}
             onClick={onRefresh}
-            disabled={loading}
-          >
+            disabled={loading}>
             刷新日志
           </Button>
         </div>
@@ -188,9 +156,7 @@ export function ChannelRuntimePanel({
                   runtimePlatformLabels(status).map((label) => (
                     <Badge key={label} tone="sky">
                       {label}
-                    </Badge>
-                  ))
-                )}
+                    </Badge>)))}
               </div>
             </div>
             <div className="r2 b b2 p-3">
@@ -219,12 +185,10 @@ export function ChannelRuntimePanel({
             className="w-56"
             value={filterBindingId ?? ""}
             onChange={(e) => onFilterChange(e.target.value || null)}
-            disabled={loading && bindings.length === 0}
-          >
+            disabled={loading && bindings.length === 0}>
             <option value="">全部绑定</option>
             {filterMissing && filterBindingId && (
-              <option value={filterBindingId}>未知/已移除绑定</option>
-            )}
+              <option value={filterBindingId}>未知/已移除绑定</option>)}
             {bindings.map((binding) => (
               <option key={binding.id} value={binding.id}>
                 {binding.display_name}
@@ -236,8 +200,7 @@ export function ChannelRuntimePanel({
         {error && (
           <div
             role="alert"
-            className="m3 f fw ic jb g2 r2 b border-red-200 y2 tm text-red-700"
-          >
+            className="m3 f fw ic jb g2 r2 b border-red-200 y2 tm text-red-700">
             <span className="f ic g2">
               <ShieldAlert className="h3 w3" />
               {forbidden
@@ -248,12 +211,10 @@ export function ChannelRuntimePanel({
               variant="outline"
               size="xs"
               icon={<RefreshCw className="hy wy" />}
-              onClick={onRefresh}
-            >
+              onClick={onRefresh}>
               重试
             </Button>
-          </div>
-        )}
+          </div>)}
 
         {loading ? (
           <div className="m3 v2">
@@ -267,10 +228,5 @@ export function ChannelRuntimePanel({
             bindings={bindings}
             mounts={mounts}
             filtered={Boolean(filterBindingId)}
-            onClearFilter={clearFilter}
-          />
-        )}
-      </Card>
-    </>
-  );
-}
+            onClearFilter={clearFilter}/>)}
+      </Card></>);}

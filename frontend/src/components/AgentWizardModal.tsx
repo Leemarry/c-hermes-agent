@@ -1,17 +1,10 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Bot, Check, MessageSquare, Plus, Sparkles } from "lucide-react";
-import {
-  ROLE_PRESET_CARDS, SCENARIO_CARDS, SKILL_OPTIONS, WIZARD_PROGRESS_STEPS, applyRolePreset, buildWizardRequest,
-  rolePreset, type WizardDraft,
-} from "@/components/agentHubLogic";
-import {
-  Badge, Button, CloseButton, Field, Input, Modal, Select, Spinner, Textarea, cn,
-} from "@/components/ui";
+import { ROLE_PRESET_CARDS, SCENARIO_CARDS, SKILL_OPTIONS, WIZARD_PROGRESS_STEPS, applyRolePreset, buildWizardRequest, rolePreset, type WizardDraft, } from "@/components/agentHubLogic";
+import { Badge, Button, CloseButton, Field, Input, Modal, Select, Spinner, Textarea, cn, } from "@/components/ui";
 import { api } from "@/lib/api";
-import type {
-  AgentHubItem, AgentHubWizardRequest, AgentRolePreset, AiModelProvider, Drawer, ModelPreset, SystemCapabilities, User,
-} from "@/lib/types";
+import type { AgentHubItem, AgentHubWizardRequest, AgentRolePreset, AiModelProvider, Drawer, ModelPreset, SystemCapabilities, User, } from "@/lib/types";
 
 interface AgentWizardModalProps {
   token: string;
@@ -23,8 +16,7 @@ interface AgentWizardModalProps {
   onClose: () => void;
   onCreated: (agent: AgentHubItem) => void;
   onGoChat: (agent: AgentHubItem) => void;
-  onGoChannel: (agent: AgentHubItem) => void;
-}
+  onGoChannel: (agent: AgentHubItem) => void;}
 
 const initialPreset = applyRolePreset("default");
 
@@ -69,16 +61,14 @@ export function AgentWizardModal({
   useEffect(() => {
     mountedRef.current = true;
     return () => {
-      mountedRef.current = false;
-    };
+      mountedRef.current = false;};
   }, []);
 
   const textProviders = providers.filter((provider) => provider.capability_slot === "text_llm");
 
   const handleClose = () => {
     if (phase === "running") return;
-    onClose();
-  };
+    onClose();};
 
   const selectRole = (id: AgentRolePreset) => {
     const applied = applyRolePreset(id);
@@ -87,20 +77,16 @@ export function AgentWizardModal({
     setAvatar(applied.avatar);
     setSystemPrompt(applied.system_prompt);
     setSelectedSkills(applied.bound_skill_ids_json);
-    setStepError("");
-  };
+    setStepError("");};
 
   const toggleSkill = (id: string, checked: boolean) => {
-    setSelectedSkills((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));
-  };
+    setSelectedSkills((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));};
 
   const toggleScenario = (id: string, checked: boolean) => {
-    setScenarioIds((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));
-  };
+    setScenarioIds((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));};
 
   const toggleDrawer = (id: string, checked: boolean) => {
-    setDrawerIds((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));
-  };
+    setDrawerIds((prev) => (checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id)));};
 
   const buildDraft = (): WizardDraft => ({
     name,
@@ -120,8 +106,7 @@ export function AgentWizardModal({
     scenario_ids: scenarioIds,
     drawer_ids: drawerIds,
     max_carve_gb: maxCarveGb,
-    confirmed_in_web: confirmed,
-  });
+    confirmed_in_web: confirmed,});
 
   const runCreate = async (payload: AgentHubWizardRequest) => {
     setStep(3);
@@ -137,19 +122,15 @@ export function AgentWizardModal({
     } catch (err) {
       if (!mountedRef.current) return;
       setSubmitError((err as Error).message || "创建助手失败，请重试");
-      setPhase("error");
-    }
-  };
+      setPhase("error");}};
 
   const handleSubmit = () => {
     const built = buildWizardRequest(buildDraft());
     if (!built.ok || !built.payload) {
       setStepError(built.error || "请检查助手创建参数");
-      return;
-    }
+      return;}
     setStepError("");
-    void runCreate(built.payload);
-  };
+    void runCreate(built.payload);};
 
   const handleRetry = () => {
     const built = buildWizardRequest(buildDraft());
@@ -157,19 +138,15 @@ export function AgentWizardModal({
       setStepError(built.error || "请检查助手创建参数");
       setPhase("idle");
       setStep(2);
-      return;
-    }
-    void runCreate(built.payload);
-  };
+      return;}
+    void runCreate(built.payload);};
 
   const nextFromStep1 = () => {
     if (!name.trim()) {
       setStepError("请先填写助手名称");
-      return;
-    }
+      return;}
     setStepError("");
-    setStep(2);
-  };
+    setStep(2);};
 
   const hasCollab = scenarioIds.includes("collab");
   const selectedRole = rolePreset(rolePresetId);
@@ -178,8 +155,7 @@ export function AgentWizardModal({
     <Modal
       label="新建助手"
       className="max-h-[92vh] max-w-3xl overflow-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
-      onClose={handleClose}
-    >
+      onClose={handleClose}>
       <div className="flex items-center justify-between gap-3">
         <div>
           <h3 className="flex items-center gap-2 text-lg font-bold text-slate-900">
@@ -204,9 +180,7 @@ export function AgentWizardModal({
               key={label}
               className={cn(
                 "flex flex-1 items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold",
-                active ? "border-blue-400 bg-blue-50 text-blue-700" : finished ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-white text-slate-500"
-              )}
-            >
+                active ? "border-blue-400 bg-blue-50 text-blue-700" : finished ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-white text-slate-500")}>
               <span className={cn(
                 "flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px]",
                 active ? "bg-blue-600 text-white" : finished ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-600"
@@ -214,9 +188,7 @@ export function AgentWizardModal({
                 {finished ? <Check className="h-3 w-3" /> : number}
               </span>
               <span className="truncate">{label}</span>
-            </div>
-          );
-        })}
+            </div>);})}
       </div>
 
       {step === 1 && (
@@ -236,17 +208,13 @@ export function AgentWizardModal({
                   onClick={() => selectRole(card.id)}
                   className={cn(
                     "rounded-xl border p-3 text-left transition",
-                    active ? "border-blue-500 bg-blue-50 shadow-sm" : "border-slate-200 bg-white hover:border-blue-300"
-                  )}
-                >
+                    active ? "border-blue-500 bg-blue-50 shadow-sm" : "border-slate-200 bg-white hover:border-blue-300")}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-bold text-slate-900">{card.label}</span>
                     {active && <Badge tone="blue">已选择</Badge>}
                   </div>
                   <p className="mt-1 text-xs text-slate-500">{card.description}</p>
-                </button>
-              );
-            })}
+                </button>);})}
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="助手名称">
@@ -266,8 +234,7 @@ export function AgentWizardModal({
               下一步：技能、抽屉与授权
             </Button>
           </div>
-        </div>
-      )}
+        </div>)}
 
       {step === 2 && (
         <div className="mt-5 space-y-5">
@@ -288,22 +255,17 @@ export function AgentWizardModal({
                     key={skill.id}
                     className={cn(
                       "flex cursor-pointer items-start gap-2 rounded-xl border p-3 text-sm transition",
-                      checked ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white hover:border-blue-200"
-                    )}
-                  >
+                      checked ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white hover:border-blue-200")}>
                     <input
                       type="checkbox"
                       className="mt-1"
                       checked={checked}
-                      onChange={(event) => toggleSkill(skill.id, event.target.checked)}
-                    />
+                      onChange={(event) => toggleSkill(skill.id, event.target.checked)}/>
                     <span>
                       <span className="block font-semibold text-slate-800">{skill.label}</span>
                       <span className="mt-0.5 block text-xs text-slate-500">{skill.description}</span>
                     </span>
-                  </label>
-                );
-              })}
+                  </label>);})}
             </div>
           </section>
 
@@ -313,8 +275,7 @@ export function AgentWizardModal({
               <Select
                 value={modelProviderId}
                 onChange={(event) => setModelProviderId(event.target.value)}
-                disabled={useCustomModel}
-              >
+                disabled={useCustomModel}>
                 <option value="">继承租户默认推荐模型</option>
                 {textProviders.map((provider) => (
                   <option key={provider.id} value={provider.id}>
@@ -327,8 +288,7 @@ export function AgentWizardModal({
             {!useCustomModel && capabilities && !capabilities.has_default_text_model && textProviders.length === 0 && (
               <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
                 当前租户尚未配置默认文本模型；可先创建后由管理员配置，或勾选下方「独立自定义 Key」当场指定模型。
-              </p>
-            )}
+              </p>)}
             <label className="flex items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={useCustomModel} onChange={(event) => setUseCustomModel(event.target.checked)} />
               改用独立自定义 Key 模型（仅作用于本助手）
@@ -344,17 +304,13 @@ export function AgentWizardModal({
                         if (preset) {
                           setCustomBaseUrl(preset.base_url);
                           setCustomModelId(preset.model_id);
-                          setCustomApiProtocol(preset.api_protocol);
-                        }
-                      }}
-                    >
+                          setCustomApiProtocol(preset.api_protocol);}}}>
                       <option value="">选择预设自动填入接口地址与模型名</option>
                       {presets.map((preset) => (
                         <option key={preset.id} value={preset.id}>{preset.name}</option>
                       ))}
                     </Select>
-                  </Field>
-                )}
+                  </Field>)}
                 <Field label="接口地址 Base URL">
                   <Input value={customBaseUrl} onChange={(event) => setCustomBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" />
                 </Field>
@@ -381,8 +337,7 @@ export function AgentWizardModal({
                   </Field>
                 </div>
                 <p className="text-xs text-slate-500">是否允许私有模型 Key 由租户策略决定；如被禁止，后端会明确拦截并提示。</p>
-              </div>
-            )}
+              </div>)}
           </section>
 
           <section className="space-y-3">
@@ -398,9 +353,7 @@ export function AgentWizardModal({
                     key={card.id}
                     className={cn(
                       "flex cursor-pointer gap-3 rounded-xl border p-3 transition",
-                      checked ? "border-blue-400 bg-blue-50" : "border-slate-200 bg-white hover:border-blue-300"
-                    )}
-                  >
+                      checked ? "border-blue-400 bg-blue-50" : "border-slate-200 bg-white hover:border-blue-300")}>
                     <input type="checkbox" className="mt-1" checked={checked} onChange={(event) => toggleScenario(card.id, event.target.checked)} />
                     <span>
                       <span className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-900">
@@ -409,17 +362,14 @@ export function AgentWizardModal({
                       </span>
                       <span className="mt-0.5 block text-xs text-slate-600">{card.description}</span>
                     </span>
-                  </label>
-                );
-              })}
+                  </label>);})}
             </div>
             {hasCollab && (
               <div className="max-w-xs">
                 <Field label="建协同空间最大划拨额度（GB）">
                   <Input type="number" min={0.1} step={0.1} value={maxCarveGb} onChange={(event) => setMaxCarveGb(event.target.value)} />
                 </Field>
-              </div>
-            )}
+              </div>)}
             <div className="rounded-xl border border-slate-200 p-4">
               <div className="text-sm font-semibold text-slate-900">可访问抽屉（可选）</div>
               <p className="mt-0.5 text-xs text-slate-500">
@@ -436,10 +386,7 @@ export function AgentWizardModal({
                         <input type="checkbox" checked={checked} onChange={(event) => toggleDrawer(drawer.id, event.target.checked)} />
                         <span className="truncate">{drawer.name}</span>
                         <span className="ml-auto text-xs text-slate-400">{drawer.drawer_type}</span>
-                      </label>
-                    );
-                  })
-                )}
+                      </label>);}))}
               </div>
             </div>
             <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
@@ -449,8 +396,7 @@ export function AgentWizardModal({
               </span>
             </label>
             {scenarioIds.length > 0 && !confirmed && (
-              <p className="text-xs text-amber-700">已勾选授权场景，必须同时勾选上方显式确认后才能创建。</p>
-            )}
+              <p className="text-xs text-amber-700">已勾选授权场景，必须同时勾选上方显式确认后才能创建。</p>)}
           </section>
 
           {stepError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{stepError}</p>}
@@ -462,8 +408,7 @@ export function AgentWizardModal({
               创建助手并自动就绪
             </Button>
           </div>
-        </div>
-      )}
+        </div>)}
 
       {step === 3 && (
         <div className="mt-6 space-y-5">
@@ -481,8 +426,7 @@ export function AgentWizardModal({
                 ) : phase === "error" ? (
                   <span className="flex h-6 w-6 items-center justify-center rounded-full bg-red-100 text-red-600 text-xs font-bold">!</span>
                 ) : (
-                  <Spinner className="h-5 w-5 text-blue-600" />
-                )}
+                  <Spinner className="h-5 w-5 text-blue-600" />)}
                 <span className="font-medium text-slate-800">{label}</span>
                 <span className="ml-auto text-xs text-slate-500">
                   {phase === "done" ? "已完成" : phase === "error" ? "未完成" : "进行中…"}
@@ -492,11 +436,9 @@ export function AgentWizardModal({
           </div>
 
           {phase === "running" && (
-            <p className="text-sm text-slate-500">正在调用后端原子创建接口，请稍候（此过程不会伪造成功结果）。</p>
-          )}
+            <p className="text-sm text-slate-500">正在调用后端原子创建接口，请稍候（此过程不会伪造成功结果）。</p>)}
 
-          {phase === "error" && (
-            <>
+          {phase === "error" && (<>
               <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">{submitError || "创建助手失败，请重试"}</p>
               <div className="flex flex-wrap justify-end gap-2">
                 <Button variant="outline" icon={<ArrowLeft className="h-4 w-4" />} onClick={() => { setSubmitError(""); setPhase("idle"); setStep(2); }}>
@@ -505,12 +447,9 @@ export function AgentWizardModal({
                 <Button icon={<Plus className="h-4 w-4" />} onClick={handleRetry}>
                   重试创建
                 </Button>
-              </div>
-            </>
-          )}
+              </div></>)}
 
-          {phase === "done" && createdAgent && (
-            <>
+          {phase === "done" && createdAgent && (<>
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
                 <div className="flex items-center gap-2 text-lg font-bold text-emerald-800">
                   <Check className="h-5 w-5" /> 已就绪！
@@ -534,17 +473,11 @@ export function AgentWizardModal({
               </div>
               <p className="text-center text-xs text-slate-500">
                 当前账号：{currentUser.display_name} · 创建人设 → 绑定模型 → 初始化授权与技能 均由后端原子接口完成
-              </p>
-            </>
-          )}
+              </p></>)}
 
           {phase === "done" && !createdAgent && (
             <p role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
               未收到后端返回的创建结果，请返回重试。
-            </p>
-          )}
-        </div>
-      )}
-    </Modal>
-  );
-}
+            </p>)}
+        </div>)}
+    </Modal>);}

@@ -10,8 +10,7 @@ interface Props {
   token: string;
   users: User[];
   groups: UserGroup[];
-  onRefreshAll?: () => Promise<void>;
-}
+  onRefreshAll?: () => Promise<void>;}
 
 const EDITABLE_ROLES = ["tenant_admin", "sub_admin", "auditor", "employee"] as const;
 
@@ -35,8 +34,7 @@ export function RbacPermissionsCard({ token, users, groups, onRefreshAll }: Prop
     let alive = true;
     api.getRbacConfig(token).then(
       (data) => { if (alive) { applyConfig(data); setLoading(false); } },
-      (err) => { if (alive) { setLoading(false); toast.error((err as Error).message || "加载 RBAC 配置失败"); } },
-    );
+      (err) => { if (alive) { setLoading(false); toast.error((err as Error).message || "加载 RBAC 配置失败"); } },);
     return () => { alive = false; };
   }, [token, applyConfig, toast]);
 
@@ -53,9 +51,7 @@ export function RbacPermissionsCard({ token, users, groups, onRefreshAll }: Prop
     } catch (err) {
       toast.error((err as Error).message || "保存角色权限失败");
     } finally {
-      setSaving(null);
-    }
-  };
+      setSaving(null);}};
 
   const saveGroup = async (group: UserGroup) => {
     if (saving) return;
@@ -69,19 +65,15 @@ export function RbacPermissionsCard({ token, users, groups, onRefreshAll }: Prop
     } catch (err) {
       toast.error((err as Error).message || "保存用户组权限失败");
     } finally {
-      setSaving(null);
-    }
-  };
+      setSaving(null);}};
 
   if (loading) {
-    return <Card className="p-5"><Skeleton className="h-6 w-48" /><Skeleton className="mt-3 h-28 wf" /></Card>;
-  }
+    return <Card className="p-5"><Skeleton className="h-6 w-48" /><Skeleton className="mt-3 h-28 wf" /></Card>;}
   if (!config) return null;
 
   const lockedReason = (key: string) => {
     const meta = config.catalog.find((item) => item.key === key);
-    return meta?.redline_locked ? "红线锁死：仅总监管拥有，任何模板都无法下放" : "";
-  };
+    return meta?.redline_locked ? "红线锁死：仅总监管拥有，任何模板都无法下放" : "";};
 
   return (
     <div className="space-y-5">
@@ -119,11 +111,8 @@ export function RbacPermissionsCard({ token, users, groups, onRefreshAll }: Prop
                           aria-label={`${roleLabel(role)}-${perm.label}`}
                           disabled={locked}
                           checked={!locked && checked}
-                          onChange={(e) => setRoles((prev) => ({ ...prev, [role]: togglePerm(prev[role] || [], perm.key, e.target.checked) }))}
-                        />
-                      </td>
-                    );
-                  })}
+                          onChange={(e) => setRoles((prev) => ({ ...prev, [role]: togglePerm(prev[role] || [], perm.key, e.target.checked) }))}/>
+                      </td>);})}
                 </tr>
               ))}
             </tbody>
@@ -170,9 +159,7 @@ export function RbacPermissionsCard({ token, users, groups, onRefreshAll }: Prop
                         <label key={u.id} className={cn("f cp ic g1.5 r2 b px-2 py-1 tx", checked ? "border-blue-300 bg-blue-50 text-blue-800" : "b2 text-slate-600")}>
                           <input type="checkbox" checked={checked} onChange={(e) => setGroupMembers((prev) => ({ ...prev, [group.id]: togglePerm(prev[group.id] || [], u.id, e.target.checked) }))} />
                           {u.display_name} (@{u.username})
-                        </label>
-                      );
-                    })}
+                        </label>);})}
                   </div>
                 </div>
                 <div className="mt-3">
@@ -185,16 +172,11 @@ export function RbacPermissionsCard({ token, users, groups, onRefreshAll }: Prop
                         <label key={perm.key} title={locked ? lockedReason(perm.key) : perm.desc} className={cn("f cp ic g1.5 r2 b px-2 py-1 tx", locked && "cursor-not-allowed opacity-50", checked ? "border-indigo-300 bg-indigo-50 text-indigo-800" : "b2 text-slate-600")}>
                           <input type="checkbox" disabled={locked} checked={!locked && checked} onChange={(e) => setGroupPerms((prev) => ({ ...prev, [group.id]: togglePerm(prev[group.id] || [], perm.key, e.target.checked) }))} />
                           {perm.label}
-                        </label>
-                      );
-                    })}
+                        </label>);})}
                   </div>
                 </div>
               </div>
             ))}
-          </div>
-        )}
+          </div>)}
       </Card>
-    </div>
-  );
-}
+    </div>);}

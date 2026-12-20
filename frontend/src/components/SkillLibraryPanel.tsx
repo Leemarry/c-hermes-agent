@@ -15,8 +15,7 @@ interface SkillLibraryPanelProps {
   currentUser: User;
   agents?: AgentHubItem[];
   initialDistillMountId?: string | null;
-  onCloned?: (result: SkillCloneResult) => void;
-}
+  onCloned?: (result: SkillCloneResult) => void;}
 
 export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMountId, onCloned }: SkillLibraryPanelProps) {
   const toast = useToast();
@@ -49,8 +48,7 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
 
   useEffect(() => {
     if (!agents) {
-      api.listAgentHub(token).then((rows) => setMyAgents(Array.isArray(rows) ? rows : [])).catch(() => {});
-    }
+      api.listAgentHub(token).then((rows) => setMyAgents(Array.isArray(rows) ? rows : [])).catch(() => {});}
   }, [agents, token]);
 
   const load = useCallback(async (silent = false) => {
@@ -69,8 +67,7 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
       setError(msg);
       if (!silent) toast.error(msg);
     } finally {
-      if (!silent) setRefreshing(false);
-    }
+      if (!silent) setRefreshing(false);}
   }, [token, viewMode, mine, category, q, toast]);
 
   useEffect(() => {
@@ -106,8 +103,7 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
       setPreview(res); setDraft(res.draft); setRedactedApplied(true);
       toast.success("已自动替换手机号 / 邮箱 / 密钥 / 敏感关键词为占位符");
     } catch (err) { toast.error((err as Error).message || "脱敏预览失败"); }
-    finally { setDistillBusy(false); }
-  };
+    finally { setDistillBusy(false); }};
 
   const findings: SkillFinding[] = preview?.findings || [];
   const blocking = preview?.has_blocking_secret === true;
@@ -125,14 +121,12 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
         role_preset: draft.role_preset, role_md_template: draft.role_md_template,
         skills_json: draft.skills_json, quick_prompts_json: draft.quick_prompts_json, patrol_templates_json: draft.patrol_templates_json,
         recommended_model_slot: draft.recommended_model_slot, tags_json: draft.tags_json,
-        confirm_redacted: confirmRedacted || redactedApplied, submit_for_review: forReview,
-      });
+        confirm_redacted: confirmRedacted || redactedApplied, submit_for_review: forReview,});
       toast.success(forReview ? "已提交公司技能库审核" : "已保存为草稿");
       setDistillOpen(false);
       await load(true);
     } catch (err) { toast.error((err as Error).message || "保存技能包失败"); }
-    finally { setSaving(false); }
-  };
+    finally { setSaving(false); }};
 
   const submitClone = async () => {
     if (!cloneTarget || cloneBusy) return;
@@ -145,8 +139,7 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
       onCloned?.(res);
       await load(true);
     } catch (err) { toast.error((err as Error).message || "克隆助手失败"); }
-    finally { setCloneBusy(false); }
-  };
+    finally { setCloneBusy(false); }};
 
   const review = async (pkg: SkillPackage, decision: "approve" | "reject" | "archive") => {
     if (reviewBusy) return;
@@ -154,24 +147,21 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
     if (decision !== "approve") {
       const input = typeof window !== "undefined" ? window.prompt(decision === "reject" ? "驳回原因（可选）" : "归档说明（可选）", "") : "";
       if (input === null) return;
-      note = input;
-    }
+      note = input;}
     setReviewBusy(pkg.id);
     try {
       await api.reviewSkillPackage(token, pkg.id, decision, note);
       toast.success(decision === "approve" ? "已通过并上架" : decision === "reject" ? "已驳回" : "已归档下架");
       await load(true);
     } catch (err) { toast.error((err as Error).message || "审核操作失败"); }
-    finally { setReviewBusy(null); }
-  };
+    finally { setReviewBusy(null); }};
 
   const removeOwn = async (pkg: SkillPackage) => {
     try {
       await api.deleteSkillPackage(token, pkg.id);
       toast.success(pkg.status === "draft" || pkg.status === "rejected" ? "已删除草稿" : "已归档下架");
       await load(true);
-    } catch (err) { toast.error((err as Error).message || "操作失败"); }
-  };
+    } catch (err) { toast.error((err as Error).message || "操作失败"); }};
 
   const distillCandidates = useMemo(() => myAgents.filter((agent) => agent.mount_id), [myAgents]);
 
@@ -188,8 +178,7 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
             {canSubmit && (
               <Button size="xs" icon={<FlaskConical className="h-3.5 w-3.5" />} disabled={distillCandidates.length === 0} onClick={() => { const first = distillCandidates[0]?.mount_id || ""; if (first) void openDistill(first); else toast.info("请先创建一个自己的助手"); }}>
                 从我的助手蒸馏
-              </Button>
-            )}
+              </Button>)}
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -213,8 +202,7 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
               <option value="published">已上架</option>
               <option value="pending_review">待审核投稿</option>
               <option value="all">全部状态</option>
-            </Select>
-          )}
+            </Select>)}
         </div>
         {error && <p role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-700">{error}</p>}
       </Card>
@@ -245,33 +233,23 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
                   <span className="rounded-full bg-slate-100 px-2 py-0.5">v{pkg.version_num}</span>
                 </div>
                 {stripped.length > 0 && (
-                  <p className="flex items-start gap-1 text-[10px] text-emerald-700"><ShieldCheck className="mt-0.5 h-3 w-3 shrink-0" /> 已剥离私密字段：{stripped.join("、")}</p>
-                )}
+                  <p className="flex items-start gap-1 text-[10px] text-emerald-700"><ShieldCheck className="mt-0.5 h-3 w-3 shrink-0" /> 已剥离私密字段：{stripped.join("、")}</p>)}
                 {pkg.tags_json?.length > 0 && <div className="flex flex-wrap gap-1">{pkg.tags_json.slice(0, 6).map((tag) => <span key={tag} className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] text-blue-700">#{tag}</span>)}</div>}
                 {pkg.review_note && <p className="rounded-lg bg-amber-50 px-2 py-1 text-[11px] text-amber-800">审核意见：{pkg.review_note}</p>}
                 <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1">
                   {pkg.status === "published" && (
-                    <Button size="xs" icon={<CopyPlus className="h-3.5 w-3.5" />} onClick={() => { setCloneTarget(pkg); setCloneName(`${pkg.name}分身`); setCloneResult(null); }}>一键克隆</Button>
-                  )}
-                  {canReview && pkg.status === "pending_review" && (
-                    <>
+                    <Button size="xs" icon={<CopyPlus className="h-3.5 w-3.5" />} onClick={() => { setCloneTarget(pkg); setCloneName(`${pkg.name}分身`); setCloneResult(null); }}>一键克隆</Button>)}
+                  {canReview && pkg.status === "pending_review" && (<>
                       <Button size="xs" icon={<CheckCircle2 className="h-3.5 w-3.5" />} loading={reviewBusy === pkg.id} onClick={() => void review(pkg, "approve")}>通过</Button>
-                      <Button size="xs" variant="outline" disabled={reviewBusy === pkg.id} onClick={() => void review(pkg, "reject")}>驳回</Button>
-                    </>
-                  )}
+                      <Button size="xs" variant="outline" disabled={reviewBusy === pkg.id} onClick={() => void review(pkg, "reject")}>驳回</Button></>)}
                   {canReview && pkg.status === "published" && <Button size="xs" variant="outline" disabled={reviewBusy === pkg.id} onClick={() => void review(pkg, "archive")}>下架</Button>}
                   {(isOwn && (pkg.status === "draft" || pkg.status === "rejected")) && (
-                    <Button size="xs" variant="danger" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => void removeOwn(pkg)}>删除草稿</Button>
-                  )}
+                    <Button size="xs" variant="danger" icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => void removeOwn(pkg)}>删除草稿</Button>)}
                   {isOwn && (pkg.status === "draft" || pkg.status === "rejected") && pkg.source_mount_id && (
-                    <Button size="xs" variant="outline" onClick={() => void openDistill(pkg.source_mount_id!)}>继续编辑</Button>
-                  )}
+                    <Button size="xs" variant="outline" onClick={() => void openDistill(pkg.source_mount_id!)}>继续编辑</Button>)}
                 </div>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+              </Card>);})}
+        </div>)}
 
       {distillOpen && (
         <Modal onClose={() => { if (!saving && !distillBusy) setDistillOpen(false); }} label="蒸馏为岗位模板" className="max-w-3xl">
@@ -283,8 +261,7 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
               </div>
               <Button size="xs" variant="outline" onClick={() => setDistillOpen(false)} disabled={saving || distillBusy}>关闭</Button>
             </div>
-            {distillBusy && !preview ? <Skeleton className="h-36 w-full" /> : !preview || !draft ? <p className="text-xs text-slate-500">正在读取助手配置…</p> : (
-              <>
+            {distillBusy && !preview ? <Skeleton className="h-36 w-full" /> : !preview || !draft ? <p className="text-xs text-slate-500">正在读取助手配置…</p> : (<>
                 <Field label="来源助手（仅可蒸馏本人拥有或有管理权限的助手）">
                   <Select className="ui-input-sm" value={distillMountId} disabled={distillBusy || saving} onChange={(event) => { const id = event.target.value; if (id) { setDistillMountId(id); setPreview(null); setDraft(null); setDistillBusy(true); api.distillPreview(token, id, false).then((res) => { setPreview(res); setDraft(res.draft); setRedactedApplied(false); setConfirmRedacted(false); }).catch((err) => toast.error((err as Error).message || "蒸馏预览失败")).finally(() => setDistillBusy(false)); } }}>
                     {distillCandidates.map((agent) => <option key={agent.mount_id} value={agent.mount_id}>{agent.name}</option>)}
@@ -305,8 +282,7 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
                     </ul>
                   </div>
                 ) : (
-                  <p className="flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 p-2 text-[11px] text-emerald-800"><ShieldCheck className="h-3.5 w-3.5" /> 敏感扫描通过：未发现手机号、邮箱、密钥、Token 或敏感关键词。</p>
-                )}
+                  <p className="flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 p-2 text-[11px] text-emerald-800"><ShieldCheck className="h-3.5 w-3.5" /> 敏感扫描通过：未发现手机号、邮箱、密钥、Token 或敏感关键词。</p>)}
                 <div className="grid gap-2.5 sm:grid-cols-2">
                   <Field label="模板名称">
                     <Input className="ui-input-sm" value={draft.name} onChange={(event) => patchDraft({ name: event.target.value })} maxLength={120} />
@@ -338,12 +314,9 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
                 <div className="flex flex-wrap justify-end gap-2">
                   <Button variant="outline" loading={saving && !confirmRedacted} onClick={() => { setConfirmRedacted(true); void submitPackage(false); }} disabled={saving}>保存草稿</Button>
                   <Button icon={<Upload className="h-4 w-4" />} loading={saving} disabled={saving || blocking || !confirmRedacted} onClick={() => void submitPackage(true)}>提交审核</Button>
-                </div>
-              </>
-            )}
+                </div></>)}
           </div>
-        </Modal>
-      )}
+        </Modal>)}
 
       {cloneTarget && (
         <Modal onClose={() => { if (!cloneBusy) { setCloneTarget(null); setCloneResult(null); } }} label="克隆岗位助手" className="max-w-lg">
@@ -362,20 +335,14 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
                   <Button size="xs" onClick={() => { setCloneTarget(null); setCloneResult(null); }}>知道了</Button>
                 </div>
               </div>
-            ) : (
-              <>
+            ) : (<>
                 <Field label="新助手名称">
                   <Input className="ui-input-sm" value={cloneName} onChange={(event) => setCloneName(event.target.value)} maxLength={120} placeholder="例如：我的法务合同助手" />
                 </Field>
                 <div className="flex justify-end gap-2">
                   <Button variant="outline" onClick={() => setCloneTarget(null)} disabled={cloneBusy}>取消</Button>
                   <Button loading={cloneBusy} icon={<CopyPlus className="h-4 w-4" />} onClick={() => void submitClone()}>确认克隆</Button>
-                </div>
-              </>
-            )}
+                </div></>)}
           </div>
-        </Modal>
-      )}
-    </div>
-  );
-}
+        </Modal>)}
+    </div>);}

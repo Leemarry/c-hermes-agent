@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, Bell, CalendarClock, ChevronDown, ChevronUp, Clock, Play, Plus, RefreshCw, ShieldAlert, Trash2, Zap } from "lucide-react";
 import { Badge, Button, Card, Field, Input, Modal, Progress, Select, cn, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
-import type { ChannelBinding, Drawer, InsightRule, InsightRun, User } from "@/lib/types";
+import type { ChannelBinding, Drawer, InsightRule, InsightRun } from "@/lib/types";
 
 const STATUS_META: Record<string, { label: string; tone: string; hint: string }> = {
   silent: { label: "静默 · 无异常", tone: "gray", hint: "未命中关键词或 AI 判断无异常，未打扰你" },
@@ -12,28 +12,24 @@ const STATUS_META: Record<string, { label: string; tone: string; hint: string }>
   acl_denied: { label: "无权限跳过", tone: "amber", hint: "规则主人已失去抽屉访问权限，已自动停止" },
   skipped_privacy: { label: "隐私跳过", tone: "gray", hint: "抽屉关闭 AI 调用且未命中关键词，未外发模型" },
   error: { label: "运行异常", tone: "amber", hint: "助手停用或模型异常" },
-  never: { label: "尚未运行", tone: "gray", hint: "尚未执行过" },
-};
+  never: { label: "尚未运行", tone: "gray", hint: "尚未执行过" },};
 const CRON_PRESETS: Array<{ id: string; label: string; expr: string }> = [
   { id: "daily9", label: "每天 09:00", expr: "0 9 * * *" },
   { id: "workday9", label: "工作日 09:00", expr: "0 9 * * 1-5" },
   { id: "fri17", label: "每周五 17:00", expr: "0 17 * * 5" },
-  { id: "custom", label: "自定义 Cron", expr: "" },
-];
+  { id: "custom", label: "自定义 Cron", expr: "" },];
 const EVENT_TYPES: Array<{ id: string; label: string }> = [
   { id: "asset.uploaded", label: "文件上传" },
   { id: "asset.new_version", label: "文件改版" },
   { id: "drawer.file_published", label: "Wiki 更新/发布" },
-  { id: "alert.conflict_detected", label: "冲突检测" },
-];
+  { id: "alert.conflict_detected", label: "冲突检测" },];
 
 interface InsightRulesPanelProps {
   token: string;
   mountId?: string | null;
   accessibleDrawers?: Drawer[];
   compact?: boolean;
-  readOnly?: boolean;
-}
+  readOnly?: boolean;}
 
 export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, readOnly = false }: InsightRulesPanelProps) {
   const toast = useToast();
@@ -53,15 +49,13 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
   const [wizard, setWizard] = useState({
     name: "", triggerType: "event" as "event" | "cron", eventTypes: ["asset.uploaded", "asset.new_version"], cronPreset: "daily9", cronExpr: "0 9 * * *",
     drawerIds: [] as string[], keywords: "", prompt: "", threshold: "warning" as "info" | "warning" | "high", skipIfEmpty: true,
-    channels: ["in_app"] as string[], groupBindingId: "", cooldown: 30, dailyMax: 20, mountId: mountId || "",
-  });
+    channels: ["in_app"] as string[], groupBindingId: "", cooldown: 30, dailyMax: 20, mountId: mountId || "",});
 
   useEffect(() => { if (accessibleDrawers) setDrawers(accessibleDrawers); }, [accessibleDrawers]);
 
   useEffect(() => {
     if (!accessibleDrawers) {
-      api.listDrawers(token).then((res) => setDrawers(Array.isArray(res?.accessible) ? res.accessible : [])).catch(() => {});
-    }
+      api.listDrawers(token).then((res) => setDrawers(Array.isArray(res?.accessible) ? res.accessible : [])).catch(() => {});}
     api.listChannelBindings(token).then((rows) => setBindings(Array.isArray(rows) ? rows : [])).catch(() => setBindings([]));
     api.listAgentHub(token).then((rows) => {
       const items = (Array.isArray(rows) ? rows : []).filter((a) => a.mount_id && (a.owner_user_id === undefined || true));
@@ -75,8 +69,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
     try {
       const [ruleRows, runSummary] = await Promise.all([
         api.listInsightRules(token, mountId || undefined),
-        api.listInsightRuns(token, mountId ? { mount_id: mountId, limit: 50 } : { limit: 50 }),
-      ]);
+        api.listInsightRuns(token, mountId ? { mount_id: mountId, limit: 50 } : { limit: 50 }),]);
       setRules(Array.isArray(ruleRows) ? ruleRows : []);
       setTodayUsed(runSummary?.today_used || 0);
       setTodayCap(runSummary?.today_cap || 200);
@@ -97,9 +90,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
     setWizard((prev) => {
       const list = prev[key];
       const next = list.includes(value) ? list.filter((x) => x !== value) : [...list, value];
-      return { ...prev, [key]: next, ...(key === "drawerIds" && next.some((id) => drawers.find((d) => d.id === id)?.drawer_type === "personal") ? { groupBindingId: "", channels: prev.channels.filter((c) => c !== "group") } : {}) };
-    });
-  };
+      return { ...prev, [key]: next, ...(key === "drawerIds" && next.some((id) => drawers.find((d) => d.id === id)?.drawer_type === "personal") ? { groupBindingId: "", channels: prev.channels.filter((c) => c !== "group") } : {}) };});};
 
   const createRule = async () => {
     if (saving) return;
@@ -120,14 +111,12 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
         prompt_instruction: wizard.prompt.trim(), severity_threshold: wizard.threshold, skip_if_empty: wizard.skipIfEmpty,
         notify_channels_json: wizard.channels.length ? wizard.channels : ["in_app"],
         target_group_binding_id: personalSelected ? null : (wizard.groupBindingId || null),
-        cooldown_minutes: Number(wizard.cooldown) || 30, daily_max_runs: Number(wizard.dailyMax) || 20, is_enabled: true,
-      });
+        cooldown_minutes: Number(wizard.cooldown) || 30, daily_max_runs: Number(wizard.dailyMax) || 20, is_enabled: true,});
       toast.success("已创建洞察规则并启用");
       setWizardOpen(false);
       await load(true);
     } catch (err) { toast.error((err as Error).message || "创建规则失败"); }
-    finally { setSaving(false); }
-  };
+    finally { setSaving(false); }};
 
   const toggleRule = async (rule: InsightRule) => {
     if (busyId) return;
@@ -137,8 +126,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
       toast.success(!rule.is_enabled ? "已启用规则" : "已停用规则");
       await load(true);
     } catch (err) { toast.error((err as Error).message || "切换失败"); }
-    finally { setBusyId(null); }
-  };
+    finally { setBusyId(null); }};
 
   const runNow = async (rule: InsightRule) => {
     if (busyId) return;
@@ -150,21 +138,18 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
       await load(true);
       if (expandedId === rule.id) await loadRuns(rule.id);
     } catch (err) { toast.error((err as Error).message || "试跑失败"); }
-    finally { setBusyId(null); }
-  };
+    finally { setBusyId(null); }};
 
   const loadRuns = async (ruleId: string) => {
     try {
       const res = await api.listInsightRuns(token, { rule_id: ruleId, limit: 20 });
       setRuns((prev) => ({ ...prev, [ruleId]: res.items || [] }));
-    } catch { setRuns((prev) => ({ ...prev, [ruleId]: [] })); }
-  };
+    } catch { setRuns((prev) => ({ ...prev, [ruleId]: [] })); }};
 
   const toggleExpand = async (ruleId: string) => {
     if (expandedId === ruleId) { setExpandedId(null); return; }
     setExpandedId(ruleId);
-    if (!runs[ruleId]) await loadRuns(ruleId);
-  };
+    if (!runs[ruleId]) await loadRuns(ruleId);};
 
   const deleteRule = async (rule: InsightRule) => {
     if (busyId) return;
@@ -175,8 +160,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
       toast.success("规则已删除");
       await load(true);
     } catch (err) { toast.error((err as Error).message || "删除失败"); }
-    finally { setBusyId(null); }
-  };
+    finally { setBusyId(null); }};
 
   const budgetPct = todayCap > 0 ? Math.min(100, Math.round((todayUsed / todayCap) * 100)) : 0;
 
@@ -252,16 +236,10 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
                           </div>
                           {run.finding_summary && <p className="mt-0.5">{run.finding_summary}</p>}
                           <p className="mt-0.5 text-[10px] text-slate-400">估算用量 {run.estimated_tokens}</p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </Card>
-            );
-          })}
-        </div>
-      )}
+                        </div>);})}
+                  </div>)}
+              </Card>);})}
+        </div>)}
 
       {!readOnly && wizardOpen && (
         <Modal onClose={() => { if (!saving) setWizardOpen(false); }} label="新建洞察规则" className="max-w-2xl">
@@ -276,8 +254,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
                   <option value="">请选择助手</option>
                   {mounts.map((m) => <option key={m.mount_id} value={m.mount_id}>{m.name}</option>)}
                 </Select>
-              </Field>
-            )}
+              </Field>)}
             <section className="space-y-2 rounded-xl border border-slate-200 p-3">
               <p className="text-xs font-bold text-slate-800">① 什么时候触发？</p>
               <Field label="规则名称">
@@ -304,8 +281,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
                     {CRON_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
                   </Select>
                   <Input className="ui-input-sm" value={wizard.cronExpr} disabled={wizard.cronPreset !== "custom"} onChange={(event) => setWizard((prev) => ({ ...prev, cronExpr: event.target.value }))} placeholder="0 9 * * *" />
-                </div>
-              )}
+                </div>)}
             </section>
             <section className="space-y-1.5 rounded-xl border border-slate-200 p-3">
               <p className="text-xs font-bold text-slate-800">② 盯着哪个抽屉？</p>
@@ -358,8 +334,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
                   </Select>
                 </Field>
               ) : (
-                <p className="text-[11px] text-slate-500">{personalSelected ? "个人私有抽屉不能选择群播报。" : "暂无可用的授权群（管理员可在「通道与日志」开启群主动播报白名单）。"}</p>
-              )}
+                <p className="text-[11px] text-slate-500">{personalSelected ? "个人私有抽屉不能选择群播报。" : "暂无可用的授权群（管理员可在「通道与日志」开启群主动播报白名单）。"}</p>)}
               <Field label="单规则每日上限（次）">
                 <Input className="ui-input-sm" type="number" min={1} max={500} value={wizard.dailyMax} onChange={(event) => setWizard((prev) => ({ ...prev, dailyMax: Number(event.target.value) }))} />
               </Field>
@@ -369,8 +344,5 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
               <Button loading={saving} onClick={() => void createRule()}>保存并启用</Button>
             </div>
           </div>
-        </Modal>
-      )}
-    </div>
-  );
-}
+        </Modal>)}
+    </div>);}

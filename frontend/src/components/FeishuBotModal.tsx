@@ -11,8 +11,7 @@ interface Props {
   mount: StewardMount;
   bindings: ChannelBinding[];
   onClose: () => void;
-  onSelect: (chat: FeishuChat) => void;
-}
+  onSelect: (chat: FeishuChat) => void;}
 
 export function FeishuBotModal({ token, mount, bindings, onClose, onSelect }: Props) {
   const [result, setResult] = useState<FeishuResult | null>(null);
@@ -37,17 +36,14 @@ export function FeishuBotModal({ token, mount, bindings, onClose, onSelect }: Pr
       if (data.state === "linked" && command.action !== "chats") {
         setBusy("chats");
         const groups = await api.manageFeishu(token, mount.id, { action: "chats" });
-        if (current === generation.current) setResult(groups);
-      }
+        if (current === generation.current) setResult(groups);}
     } catch (err) {
       if (current !== generation.current) return;
       if (command.action === "poll" || command.action === "confirm" || command.action === "cancel") {
-        setResult(null);
-      }
+        setResult(null);}
       setError((err as Error).message || "操作失败，请重试");
     } finally {
-      if (current === generation.current) setBusy(null);
-    }
+      if (current === generation.current) setBusy(null);}
   }, [token, mount.id]);
 
   useEffect(() => {
@@ -67,10 +63,8 @@ export function FeishuBotModal({ token, mount, bindings, onClose, onSelect }: Pr
     if (busy === "confirm" || busy === "unlink") return;
     generation.current++;
     if (result?.session_id) {
-      void api.manageFeishu(token, mount.id, { action: "cancel", session_id: result.session_id }).catch(() => {});
-    }
-    onClose();
-  };
+      void api.manageFeishu(token, mount.id, { action: "cancel", session_id: result.session_id }).catch(() => {});}
+    onClose();};
 
   return (
     <Modal label="飞书群机器人" className="max-w-lg max-h-[90vh] oa r4 bw p-6 space-y-4" onClose={close}>
@@ -84,8 +78,7 @@ export function FeishuBotModal({ token, mount, bindings, onClose, onSelect }: Pr
       {error && <p role="alert" className="r2 br50 p-3 tm text-red-700">{error}</p>}
       {!result && (busy ? <p role="status">正在读取连接状态…</p> :
         <Button onClick={() => void run({ action: "status" })}>重新检查</Button>)}
-      {result?.state === "idle" && (
-        <>
+      {result?.state === "idle" && (<>
           <p className="tm c6">关联飞书应用机器人后，可选择它已加入的群。群自定义 Webhook 不支持接收提问。</p>
           {!manual ? (
             <div className="grid gap-3 sm:grid-cols-2">
@@ -111,18 +104,14 @@ export function FeishuBotModal({ token, mount, bindings, onClose, onSelect }: Pr
                 <Button type="submit" loading={!!busy}>验证机器人</Button>
                 <Button variant="outline" disabled={!!busy} onClick={() => { setManual(false); setError(""); }}>返回</Button>
               </div>
-            </form>
-          )}
-        </>
-      )}
+            </form>)}</>)}
       {result?.state === "waiting" && (
         <div className="text-center space-y-2">
           <p className="tm c7">用飞书手机端扫码，按提示创建机器人</p>
           {result.qr_png && <img className="mx-auto" width={240} height={240}
             alt="飞书新建机器人二维码" src={"data:image/png;base64," + result.qr_png} />}
           <p className="tx c5">等待飞书确认，二维码约 {result.expires_in} 秒后过期</p>
-        </div>
-      )}
+        </div>)}
       {(result?.state === "ready" || result?.state === "linked") && (
         <div className="r3 s50 p-3">
           <div className="f ic jb g2">
@@ -132,8 +121,7 @@ export function FeishuBotModal({ token, mount, bindings, onClose, onSelect }: Pr
             </Badge>
           </div>
           <p className="m1 tx c5">{result.app_id}</p>
-        </div>
-      )}
+        </div>)}
       {result?.state === "ready" && <p className="tm c6">确认后将保存凭据并启动长连接。已启用且授权给该挂载的飞书群将可通过 @ 机器人检索资料。</p>}
       {result?.session_id && (
         <div className="f g2 justify-end">
@@ -141,18 +129,14 @@ export function FeishuBotModal({ token, mount, bindings, onClose, onSelect }: Pr
             onClick={() => void run({ action: "cancel", session_id: result.session_id! })}>取消</Button>
           {result.state === "ready" && <Button loading={busy === "confirm"} disabled={!!busy}
             onClick={() => void run({ action: "confirm", session_id: result.session_id! })}>确认关联</Button>}
-        </div>
-      )}
-      {result?.state === "linked" && (unlink ? (
-        <>
+        </div>)}
+      {result?.state === "linked" && (unlink ? (<>
           <p className="tm c7">解除关联会断开长连接并清除保存的飞书凭据。飞书应用和群授权配置会保留。</p>
           <div className="f g2">
             <Button variant="danger" loading={!!busy} onClick={() => void run({ action: "unlink" })}>确认解除关联</Button>
             <Button variant="outline" disabled={!!busy} onClick={() => setUnlink(false)}>取消</Button>
-          </div>
-        </>
-      ) : (
-        <>
+          </div></>
+      ) : (<>
           <div className="f ic jb g2">
             <h4 className="f6 c9">选择机器人所在的群</h4>
             <Button variant="outline" size="xs" loading={!!busy} icon={<RefreshCw className="hy wy" />}
@@ -167,12 +151,8 @@ export function FeishuBotModal({ token, mount, bindings, onClose, onSelect }: Pr
               return <div className="f ic jb g2 r2 b b2 p-3" key={chat.chat_id}>
                 <div className="min-w-0"><p className="tm f6 truncate">{chat.name}</p><p className="tx c5 break-all">{chat.chat_id}</p></div>
                 <Button size="xs" disabled={!!busy} onClick={() => onSelect(chat)}>{exists ? "编辑绑定" : "选择群"}</Button>
-              </div>;
-            })}
+              </div>;})}
           </div>
-          <Button variant="danger-outline" size="xs" disabled={!!busy} onClick={() => setUnlink(true)}>解除关联</Button>
-        </>
+          <Button variant="danger-outline" size="xs" disabled={!!busy} onClick={() => setUnlink(true)}>解除关联</Button></>
       ))}
-    </Modal>
-  );
-}
+    </Modal>);}

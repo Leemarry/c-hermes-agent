@@ -9,8 +9,7 @@ id: string; name: string; description: string; drawer_type: "personal" | "collab
 visibility_mode: "hidden" | "discoverable" | "org_open"; join_policy: "private" | "invite_only" | "approval_required" | "auto_join";
 governance_mode: "none" | "single_tier" | "two_tier"; publish_policy: "auto_publish" | "post_audit" | "pre_audit";
 ai_privacy_mode: "cloud_allowed" | "local_only" | "disabled"; auto_compile_wiki: boolean; review_prompt?: string; status: string; acl_version: number;
-effective_role: string | null; capabilities: string[]; quota: QuotaSummary; created_at: string;
-}
+effective_role: string | null; capabilities: string[]; quota: QuotaSummary; created_at: string;}
 export interface DrawerGrant { id: string; subject_type: "user" | "department" | "group"; subject_id: string; subject_label: string; role: string; atomic_overrides: Record<string, boolean>; expires_at: string | null; created_at: string }
 export interface Collection { id: string; drawer_id: string; parent_id: string | null; name: string; collection_kind: "general" | "gallery" | "customer" | "worklog"; custom_schema_json: Record<string, unknown>; sort_order: number; has_access: boolean }
 export interface Asset {
@@ -22,12 +21,10 @@ vision_compression?: { compressed: boolean; original_bytes: number; vision_bytes
 classification?: { mode: string; collection_id: string | null; collection_name: string | null; reason: string };
 inherited_ai_cache?: boolean;
 text_summary?: string;
-review?: { status: string; prev_status?: string; decider_name?: string; note?: string; skipped_stage1?: boolean; decided_at?: string };
-};
+review?: { status: string; prev_status?: string; decider_name?: string; note?: string; skipped_stage1?: boolean; decided_at?: string };};
 related_wiki_refs?: Array<{ wiki_page_id: string; title: string; slug: string; drawer_id: string; drawer_name: string; is_same_drawer: boolean }>;
 publish_status: string; has_thumbnail: boolean; can_download: boolean; created_by: string; creator_name: string; created_at: string; updated_at: string;
-preview_url?: string | null; thumbnail_url?: string | null; download_url?: string | null;
-}
+preview_url?: string | null; thumbnail_url?: string | null; download_url?: string | null;}
 export interface PromoteCheckResult {
   status: "clear" | "identical_exists" | "origin_upgradeable" | "title_conflict";
   same_content: boolean;
@@ -35,77 +32,63 @@ export interface PromoteCheckResult {
   existing_title: string | null;
   existing_collection_id: string | null;
   existing_collection_name: string | null;
-  existing_version_num: number | null;
-}
+  existing_version_num: number | null;}
 export interface LineageInfo {
 origin_id: string; origin_filename: string; origin_uploader_id: string; origin_uploader_name: string; origin_drawer_id: string; origin_drawer_name: string;
 origin_channel: string; origin_sha256: string; origin_created_at: string;
 ancestry_chain: Array<{ asset_id: string; title: string; drawer_id: string; drawer_name: string; derivation_type: string; version_num: number; actor_name: string; created_at: string }>;
 versions: Array<{ id: string; version_num: number; blob_sha256: string; size_bytes: number; editor_user_id: string; editor_name: string; via_agent_id: string | null; commit_message: string; diff_summary: string; diff_patch: string; created_at: string }>;
 downstream_nodes?: Array<{ asset_id: string; title: string; drawer_id: string; drawer_name: string; derivation_type: string; version_num: number; publish_status: string | null; actor_name: string; created_at: string | null; can_view: boolean }>;
-relays?: AssetRelayInfo[];
-}
+relays?: AssetRelayInfo[];}
 export interface AccessRequest {
 id: string; drawer_id: string; drawer_name: string; applicant_user_id: string; applicant_name: string; requested_role: string;
-requested_expires_days: number | null; reason: string; status: string; decision_note: string; decided_via_agent_id: string | null; created_at: string; decided_at: string | null;
-}
+requested_expires_days: number | null; reason: string; status: string; decision_note: string; decided_via_agent_id: string | null; created_at: string; decided_at: string | null;}
 export interface AgentScope { scope_key: string; label: string; risk: "low" | "medium" | "high" | "critical"; default_enabled: boolean }
 export interface AgentTokenInfo {
 id: string; name: string; agent_type: string; is_active: boolean; last_used_at: string | null; expires_at: string | null; created_at: string;
-grants: Array<{ scope_key: string; is_enabled: boolean; constraint_json: Record<string, unknown>; require_passphrase: boolean; confirmed_in_web_at: string }>;
-}
+grants: Array<{ scope_key: string; is_enabled: boolean; constraint_json: Record<string, unknown>; require_passphrase: boolean; confirmed_in_web_at: string }>;}
 export interface AiModelProvider {
 id: string; provider_key: string; display_name: string; base_url: string; api_key_masked: string; api_protocol: string; model_id: string; model_name: string;
 capability_slot: "text_llm" | "vision_vlm" | "embedding"; supports_vision: boolean; is_local_private: boolean; is_default: boolean;
-last_test_status: string; last_test_message: string; last_tested_at: string | null; raw_config_json: Record<string, unknown>;
-}
+last_test_status: string; last_test_message: string; last_tested_at: string | null; raw_config_json: Record<string, unknown>;}
 export interface AuditEntry {
 id: string; occurred_at: string; actor_user_id: string | null; actor_name: string; auth_mode: string; agent_token_id: string | null; delegation_grant_id: string | null;
-action: string; target_type: string; target_id: string | null; drawer_id: string | null; origin_id: string | null; result: string; detail_json: Record<string, unknown>; ip_address: string;
-}
+action: string; target_type: string; target_id: string | null; drawer_id: string | null; origin_id: string | null; result: string; detail_json: Record<string, unknown>; ip_address: string;}
 export interface WikiPageSummary {
 id: string; drawer_id: string; collection_id: string | null; collection_name?: string | null; slug: string; title: string; page_type: string;
-locked_by_human: boolean; pending_candidates: number; excerpt: string; updated_at: string;
-}
+locked_by_human: boolean; pending_candidates: number; excerpt: string; updated_at: string;}
 export interface WikiPageDetail {
 id: string; drawer_id: string; collection_id: string | null; slug: string; title: string; page_type: string; content_md: string;
 locked_by_human: boolean; can_edit: boolean; updated_at: string;
 citations: Array<{ id: string; asset_id: string; asset_title: string; origin_id: string; origin_uploader_name: string; excerpt: string }>;
 backlinks?: Array<{ id: string; slug: string; title: string; updated_at: string }>;
-revisions: Array<{ id: string; revision_num: number; is_ai_generated: boolean; status: string; change_summary: string; diff_patch: string; content_md: string; created_at: string }>;
-}
+revisions: Array<{ id: string; revision_num: number; is_ai_generated: boolean; status: string; change_summary: string; diff_patch: string; content_md: string; created_at: string }>;}
 export interface SearchHit {
 hit_type: "wiki_page" | "chunk" | "asset" | "asset_share"; score: number; drawer_id: string; drawer_name: string; collection_id: string | null;
 wiki_page_id: string | null; asset_id: string | null; origin_id: string | null; origin_uploader_name?: string; title: string; excerpt: string; can_download: boolean; has_thumbnail: boolean;
-preview_url?: string | null; thumbnail_url?: string | null; download_url?: string | null;
-}
+preview_url?: string | null; thumbnail_url?: string | null; download_url?: string | null;}
 export interface ReviewAssessment {
 content_brief: string; kb_match_level: "high" | "medium" | "low" | "duplicate" | "irrelevant"; kb_match_label: string;
 matched_refs: string[]; recommendation: "approve" | "review" | "reject"; recommendation_label: string;
 stars: number; stars_text: string; reason: string; criteria_source?: "drawer" | "tenant" | "default"; source?: "llm" | "rule_fallback";
-assessed_version?: number; assessed_at?: string;
-}
+assessed_version?: number; assessed_at?: string;}
 export interface PromptTemplateItem {
 key: string; title: string; where_used: string; description: string;
 supports_drawer_override: boolean; default_text: string; custom_text: string;
-effective_text: string; source: "tenant" | "default";
-}
+effective_text: string; source: "tenant" | "default";}
 export interface PendingGovernanceData {
 pending_assets: Array<{ id: string; drawer_id: string; drawer_name: string; governance_mode: string; title: string; publish_status: string; creator_name: string; can_skip_stage1?: boolean; ai_summary?: string; review_assessment?: ReviewAssessment | null; created_at: string }>;
-pending_wiki_revisions: Array<{ revision_id: string; wiki_page_id: string; drawer_id: string; drawer_name: string; page_title: string; revision_num: number; change_summary: string; diff_patch: string; created_at: string }>;
-}
+pending_wiki_revisions: Array<{ revision_id: string; wiki_page_id: string; drawer_id: string; drawer_name: string; page_title: string; revision_num: number; change_summary: string; diff_patch: string; created_at: string }>;}
 export interface GovernanceHistoryItem {
 id: string; occurred_at: string; actor_name: string; auth_mode: string; auth_mode_label: string;
 target_type: string; target_id: string | null; target_title: string; drawer_name: string;
-status: string; status_label: string; skipped_stage1: boolean; note: string;
-}
+status: string; status_label: string; skipped_stage1: boolean; note: string;}
 export type NotificationDeliveryStatus = "pending" | "queued" | "delivered" | "failed" | "skipped";
 export interface NotificationEndpoint { id: string; channel_type: "webhook" | "feishu_bot" | "email"; target_config_json: Record<string, unknown>; is_enabled: boolean }
 export interface EventDeliveryItem { id: string; event_id: string; event_type: string; channel: string; delivery_status: string; payload_json: Record<string, unknown>; created_at: string }
 export interface NotificationInboxItem {
 id: string; event_id: string; event_type: string; is_read: boolean; created_at: string;
-payload_json: { event_id?: string; event_type?: string; summary?: string; urgency?: string; drawer_id?: string | null; context?: Record<string, unknown>; occurred_at?: string };
-}
+payload_json: { event_id?: string; event_type?: string; summary?: string; urgency?: string; drawer_id?: string | null; context?: Record<string, unknown>; occurred_at?: string };}
 export interface NotificationSummary { unread_count: number; pending_approvals_count: number; items: NotificationInboxItem[] }
 export interface NotificationSubscriptionItem { id: string; drawer_id: string | null; drawer_name?: string | null; collection_id?: string | null; keywords_json: string[]; urgency_threshold: string; channels_json: string[]; digest_cron: string | null; is_enabled: boolean }
 export interface NotificationSubscriptionCreate {
@@ -114,13 +97,11 @@ export interface NotificationSubscriptionCreate {
   keywords_json?: string[];
   urgency_threshold?: "normal" | "high" | "critical";
   channels_json?: Array<"sse" | "webhook" | "feishu_bot" | "email">;
-  digest_cron?: string | null;
-}
+  digest_cron?: string | null;}
 export interface QuietHoursConfig {
   enabled: boolean;
   start: string;
-  end: string;
-}
+  end: string;}
 export interface NotificationPreferences {
   receive_normal_events: boolean;
   forward_to_agent: boolean;
@@ -128,8 +109,7 @@ export interface NotificationPreferences {
   muted_drawer_ids_json: string[];
   throttle_window_minutes: number;
   quiet_hours_json: QuietHoursConfig | null;
-  feishu_dm_paired?: boolean;
-}
+  feishu_dm_paired?: boolean;}
 
 export type ChannelPlatform = "feishu_group" | "wecom_group" | "feishu_dm" | "weixin_dm" | "email";
 export type RuntimeType = "hermes" | "muse" | "custom" | "self_runtime";
@@ -150,8 +130,7 @@ export interface AgentPersonaCreate {
   bound_skill_ids_json?: string[];
   preferred_model_id?: string | null;
   default_drawer_ids_json?: string[];
-  allowed_extension_slots_json?: string[];
-}
+  allowed_extension_slots_json?: string[];}
 
 export interface AgentPersonaUpdate {
   name: string;
@@ -162,13 +141,11 @@ export interface AgentPersonaUpdate {
   preferred_model_id?: string | null;
   default_drawer_ids_json?: string[];
   allowed_extension_slots_json?: string[];
-  status: AgentPersonaStatus;
-}
+  status: AgentPersonaStatus;}
 
 export interface AgentPersona extends Required<AgentPersonaCreate> {
   id: string;
-  status: AgentPersonaStatus;
-}
+  status: AgentPersonaStatus;}
 
 export interface StewardMountWrite {
   name: string;
@@ -178,13 +155,11 @@ export interface StewardMountWrite {
   service_agent_token_id: string;
   allowed_scopes_json?: StewardScope[];
   allowed_extension_slots_json?: string[];
-  status?: "active" | "disabled";
-}
+  status?: "active" | "disabled";}
 
 export interface StewardMount extends Required<StewardMountWrite> {
   id: string;
-  last_heartbeat_at: string | null;
-}
+  last_heartbeat_at: string | null;}
 
 export interface ChannelBindingWrite {
   platform: ChannelPlatform;
@@ -204,47 +179,40 @@ export interface ChannelBindingWrite {
   overflow_policy?: "coalesce_digest" | "drop_silent" | "allow_all";
   quiet_hours_json?: QuietHoursConfig | null;
   urgent_bypass?: boolean;
-  enabled?: boolean;
-}
+  enabled?: boolean;}
 
 export interface ChannelBinding extends Required<ChannelBindingWrite> {
-  id: string;
-}
+  id: string;}
 
 export interface ExternalIdentityLink {
   user_id: string;
   platform: ChannelPlatform;
   external_user_id: string;
   id: string;
-  verified_at: string | null;
-}
+  verified_at: string | null;}
 
 export interface StewardExport {
   mount_id: string;
   runtime_type: "hermes" | "muse";
-  files: Record<string, string>;
-}
+  files: Record<string, string>;}
 
 export interface StewardResolveContextIn {
   platform: ChannelPlatform;
   external_chat_id: string;
   sender_external_id: string;
-  target_mount_id: string;
-}
+  target_mount_id: string;}
 
 export interface StewardContextOut {
   mode: StewardMode;
   drawer_ids: string[];
   allowed_tools: StewardTool[];
   tool_drawer_ids: Partial<Record<StewardTool, string[]>>;
-  allowed_extension_slots: string[];
-}
+  allowed_extension_slots: string[];}
 
 export interface DrawerRecentDigestIn {
   drawer_id?: string | null;
   since_hours?: number;
-  include_diff?: boolean;
-}
+  include_diff?: boolean;}
 
 export interface DigestItem {
   drawer_id: string;
@@ -256,16 +224,13 @@ export interface DigestItem {
   diff_summary: string | null;
   vision_summary: string | null;
   ocr_summary: string | null;
-  web_url: string;
-}
+  web_url: string;}
 
 export interface DrawerRecentDigestOut {
-  items: DigestItem[];
-}
+  items: DigestItem[];}
 
 export interface PendingApprovalsIn {
-  drawer_id?: string | null;
-}
+  drawer_id?: string | null;}
 
 export interface PendingApproval {
   drawer_id: string;
@@ -273,12 +238,10 @@ export interface PendingApproval {
   target_id: string;
   title: string;
   status: "pending" | "stage1_approved" | "pending_stage1" | "pending_stage2" | "candidate_pending";
-  created_at: string;
-}
+  created_at: string;}
 
 export interface PendingApprovalsOut {
-  items: PendingApproval[];
-}
+  items: PendingApproval[];}
 
 export type FeishuCommand =
   | { action: "status" | "scan" | "chats" | "unlink" }
@@ -295,8 +258,7 @@ export interface FeishuResult {
   bot_name: string | null;
   app_id: string | null;
   online: boolean;
-  chats: FeishuChat[];
-}
+  chats: FeishuChat[];}
 
 export type ChannelDeliveryKind = "broadcast" | "cron" | "interaction" | "ingest";
 export type ChannelDeliveryStatus = "claimed" | "sent" | "failed" | "skipped";
@@ -314,24 +276,20 @@ export interface ChannelDeliveryLog {
   summary: string;
   error: string | null;
   created_at: string;
-  delivered_at: string | null;
-}
+  delivered_at: string | null;}
 
 export interface ChannelRuntimeStatus {
   enabled: boolean;
   platforms: ChannelPlatform[];
-  active_bindings: number;
-}
+  active_bindings: number;}
 
 export interface FeishuOAuthStart {
   authorize_url: string;
-  expires_at: string;
-}
+  expires_at: string;}
 
 export interface FeishuOAuthComplete {
   code: string;
-  state: string;
-}
+  state: string;}
 
 export interface SystemCapabilities {
   feishu_oauth_enabled: boolean;
@@ -341,16 +299,14 @@ export interface SystemCapabilities {
   has_default_vision_model: boolean;
   has_default_embedding_model: boolean;
   demo_accounts_enabled: boolean;
-  tenant_name: string;
-}
+  tenant_name: string;}
 
 export interface ModelPreset {
   id: string;
   name: string;
   base_url: string;
   api_protocol: "openai_chat" | "openai_responses";
-  model_id: string;
-}
+  model_id: string;}
 
 export type AgentRolePreset = "default" | "pm" | "developer" | "designer" | "analyst" | "research" | "custom";
 export type AgentHubChannelStatus = "unconfigured" | "pending" | "connected" | "error";
@@ -374,12 +330,10 @@ export interface AgentHubModelSummary {
     temperature?: number;
     max_tokens?: number;
     top_p?: number;
-    [key: string]: unknown;
-  };
+    [key: string]: unknown;};
   has_api_key: boolean;
   api_key_masked: string | null;
-  model_override_json: Record<string, unknown>;
-}
+  model_override_json: Record<string, unknown>;}
 
 export interface AgentHubChannel {
   id: string;
@@ -392,8 +346,7 @@ export interface AgentHubChannel {
   last_heartbeat_at: string | null;
   last_error: string | null;
   created_at: string;
-  updated_at: string;
-}
+  updated_at: string;}
 
 export interface AgentHubAssignment {
   id: string;
@@ -401,8 +354,7 @@ export interface AgentHubAssignment {
   user_id: string;
   role: AgentHubAssignmentRole;
   assigned_by: string;
-  created_at: string;
-}
+  created_at: string;}
 
 export interface AgentHubDelegationGrant {
   id: string;
@@ -410,8 +362,7 @@ export interface AgentHubDelegationGrant {
   constraint_json: Record<string, unknown>;
   require_passphrase: boolean;
   is_enabled: boolean;
-  confirmed_in_web_at: string;
-}
+  confirmed_in_web_at: string;}
 
 export interface AgentHubItem {
   id: string;
@@ -444,15 +395,13 @@ export interface AgentHubItem {
   channel_accounts: AgentHubChannel[];
   channel_status: Record<string, string>;
   assignments: AgentHubAssignment[];
-  delegation_grants: AgentHubDelegationGrant[];
-}
+  delegation_grants: AgentHubDelegationGrant[];}
 
 export interface AgentHubWizardGrant {
   scope_key: string;
   constraint_json?: Record<string, unknown>;
   require_passphrase?: boolean;
-  drawer_ids?: string[];
-}
+  drawer_ids?: string[];}
 
 export interface AgentHubWizardRequest {
   name: string;
@@ -476,8 +425,7 @@ export interface AgentHubWizardRequest {
   token_name?: string;
   token_agent_type?: "hermes" | "muse" | "custom";
   token_expires_days?: number;
-  status?: "active" | "disabled";
-}
+  status?: "active" | "disabled";}
 
 export interface AgentHubModelUpdate {
   model_provider_id?: string | null;
@@ -489,13 +437,11 @@ export interface AgentHubModelUpdate {
   clear_api_key?: boolean;
   temperature?: number;
   max_tokens?: number;
-  top_p?: number;
-}
+  top_p?: number;}
 
 export interface AgentHubAssignmentWrite {
   user_id: string;
-  role?: AgentHubAssignmentRole;
-}
+  role?: AgentHubAssignmentRole;}
 
 export interface ChatCitation {
   title: string;
@@ -504,16 +450,14 @@ export interface ChatCitation {
   hit_type: string;
   asset_id: string | null;
   wiki_page_id: string | null;
-  excerpt: string;
-}
+  excerpt: string;}
 
 export interface ChatSession {
   id: string;
   mount_id: string;
   title: string;
   created_at: string;
-  updated_at: string;
-}
+  updated_at: string;}
 
 export interface ChatMessage {
   id: string;
@@ -521,8 +465,7 @@ export interface ChatMessage {
   content: string;
   citations: ChatCitation[];
   tool_calls: Array<Record<string, unknown>>;
-  created_at: string;
-}
+  created_at: string;}
 
 export type SkillPackageStatus = "draft" | "pending_review" | "published" | "rejected" | "archived";
 export interface SkillPackageSkill { id: string; title: string; content_md: string }
@@ -533,14 +476,12 @@ export interface SkillPackage {
   skills_json: SkillPackageSkill[]; quick_prompts_json: string[]; patrol_templates_json: SkillPatrolTemplate[];
   recommended_model_slot: string; redaction_report_json: Record<string, unknown>;
   status: SkillPackageStatus; reviewer_user_id: string | null; review_note: string; version_num: number; clone_count: number;
-  tags_json: string[]; created_at: string; updated_at: string; published_at: string | null;
-}
+  tags_json: string[]; created_at: string; updated_at: string; published_at: string | null;}
 export interface SkillFinding { type: string; excerpt: string; line: number }
 export interface DistillDraft {
   name: string; category: string; summary: string; role_preset: string; role_md_template: string;
   skills_json: SkillPackageSkill[]; quick_prompts_json: string[]; patrol_templates_json: SkillPatrolTemplate[];
-  recommended_model_slot: string; tags_json: string[];
-}
+  recommended_model_slot: string; tags_json: string[];}
 export interface DistillPreviewResult { draft: DistillDraft; stripped_fields: string[]; findings: SkillFinding[]; has_blocking_secret: boolean; source_mount_id: string }
 export interface SkillCloneResult { mount_id: string; package_id: string; assistant_name: string; clone_count: number; draft_rule_ids: string[]; next_steps: string[] }
 
@@ -552,13 +493,11 @@ export interface InsightRule {
   prompt_instruction: string; skill_id: string | null; severity_threshold: "info" | "warning" | "high"; skip_if_empty: boolean;
   notify_channels_json: string[]; target_group_binding_id: string | null; cooldown_minutes: number; daily_max_runs: number;
   is_enabled: boolean; last_run_at: string | null; last_finding_at: string | null; last_run_status: string;
-  today_runs: number; today_cap: number; created_at: string; updated_at: string;
-}
+  today_runs: number; today_cap: number; created_at: string; updated_at: string;}
 export interface InsightRun {
   id: string; rule_id: string; mount_id: string; owner_user_id: string; trigger_source: "event" | "cron" | "manual_test";
   asset_id: string | null; drawer_id: string | null; status: InsightRunStatus; severity: "none" | "info" | "warning" | "high";
-  finding_summary: string; estimated_tokens: number; created_at: string;
-}
+  finding_summary: string; estimated_tokens: number; created_at: string;}
 export interface InsightRunList { items: InsightRun[]; runs: InsightRun[]; today_used: number; today_cap: number; limit: number }
 
 export type RelayStatus = "sent" | "adopted" | "changes_requested" | "forwarded" | "retracted";
@@ -569,16 +508,14 @@ export interface AssetRelayInfo {
   sender_user_id: string; sender_name: string; recipient_user_id: string; recipient_name: string;
   target_drawer_id: string | null; forwarded_asset_id: string | null; relay_mode: RelayMode; risk_level: "low" | "medium" | "high";
   recommendation_note: string; status: RelayStatus; feedback_note: string; share_id: string | null;
-  created_at: string; responded_at: string | null; retracted_at: string | null;
-}
+  created_at: string; responded_at: string | null; retracted_at: string | null;}
 
 export interface WorkstationSkill { id: string; title: string; source: "builtin" | "cloned" | "custom"; adapter_status: string }
 export interface WorkstationRuleItem {
   id: string; name: string; trigger_type: InsightTriggerType; cron_expr: string | null; is_enabled: boolean;
   last_run_at: string | null; last_finding_at: string | null; last_run_status: string; last_finding_summary: string;
   today_runs: number; today_cap: number; next_run_estimate: string | null; severity_threshold: string;
-  prompt_instruction?: string; drawer_ids_json?: string[];
-}
+  prompt_instruction?: string; drawer_ids_json?: string[];}
 export interface WorkstationMemory { id: string; text: string; source: "user" | "assistant"; created_at: string }
 export interface WorkstationDutyLog { id: string; action: string; action_label: string; result: string; result_level: "success" | "denied"; occurred_at: string; auth_mode: string; drawer_id: string | null; drawer_name: string | null; detail: Record<string, unknown> }
 export interface WorkstationData {
@@ -588,10 +525,8 @@ export interface WorkstationData {
     feishu_status: { status: string; app_id_masked: string | null; last_heartbeat_at: string | null };
     role_preset: string; avatar: string; role_md_summary: string; model_label: string; model_source: string; isolation_level: string;
     authorized_drawers: Array<{ id: string; name: string; drawer_type: string; role: string | null }>;
-    harness_adapter: { version: string; runtime_type: string; adapter_status: string };
-  };
+    harness_adapter: { version: string; runtime_type: string; adapter_status: string };};
   skills: WorkstationSkill[];
   schedules: { rules: WorkstationRuleItem[]; channel_cron_digests: Array<{ id: string; platform: string; display_name: string; enabled: boolean; cron_digest_expr: string | null; next_run_estimate: string | null }> };
   memories: { restricted: boolean; items: WorkstationMemory[]; external_memory_status: string; note?: string };
-  duty_logs: { logs: WorkstationDutyLog[]; today_insight_runs: number; today_estimated_usage: number };
-}
+  duty_logs: { logs: WorkstationDutyLog[]; today_insight_runs: number; today_estimated_usage: number };}

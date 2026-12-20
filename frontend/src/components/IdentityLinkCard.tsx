@@ -4,15 +4,7 @@ import { Link2, RefreshCw, ShieldAlert, Trash2, Unlink } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Modal, Skeleton, cn, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { ExternalIdentityLink } from "@/lib/types";
-import {
-  FEISHU_CALLBACK_PATH,
-  formatVerifiedAt,
-  identityPlatformLabel,
-  loadIdentityLinks,
-  maskExternalId,
-  startFeishuConnect,
-  unlinkIdentity,
-} from "./identityLinkLogic";
+import { FEISHU_CALLBACK_PATH, formatVerifiedAt, identityPlatformLabel, loadIdentityLinks, maskExternalId, startFeishuConnect, unlinkIdentity, } from "./identityLinkLogic";
 
 export interface IdentityLinkPanelProps {
   links: ExternalIdentityLink[];
@@ -23,8 +15,7 @@ export interface IdentityLinkPanelProps {
   oauthEnabled?: boolean | null;
   onStart: () => void;
   onRefresh: () => void;
-  onRequestUnlink: (link: ExternalIdentityLink) => void;
-}
+  onRequestUnlink: (link: ExternalIdentityLink) => void;}
 
 export function IdentityLinkPanel({
   links,
@@ -56,8 +47,7 @@ export function IdentityLinkPanel({
             size="sm"
             icon={<RefreshCw className={cn("hy wy", loading && "animate-spin")} />}
             onClick={onRefresh}
-            disabled={loading || busy !== null}
-          >
+            disabled={loading || busy !== null}>
             刷新
           </Button>
           {oauthEnabled ? (
@@ -68,23 +58,20 @@ export function IdentityLinkPanel({
               loading={starting}
               onClick={onStart}
               disabled={loading || busy !== null || denied}
-              title={denied ? "当前登录会话无权管理身份绑定，请使用员工本人登录工作台" : undefined}
-            >
+              title={denied ? "当前登录会话无权管理身份绑定，请使用员工本人登录工作台" : undefined}>
               {starting ? "正在准备飞书授权…" : "一键连接我的飞书"}
             </Button>
           ) : (
             <span role="status" className="tx c5">
               {loading ? "正在检查飞书私聊…" : oauthEnabled === false ? "未配 OAuth：可到「我的助手 → 飞书机器人」生成 6 位配对码认领私聊" : "暂时无法检查飞书私聊，请刷新"}
-            </span>
-          )}
+            </span>)}
         </div>
       </div>
 
       {error && (
         <div
           role="alert"
-          className="m3 f fw ic jb g2 r2 b border-red-200 y2 tm text-red-700"
-        >
+          className="m3 f fw ic jb g2 r2 b border-red-200 y2 tm text-red-700">
           <span className="f ic g2">
             <ShieldAlert className="h3 w3" />
             <span>
@@ -96,8 +83,7 @@ export function IdentityLinkPanel({
           <Button variant="outline" size="xs" icon={<RefreshCw className="hy wy" />} onClick={onRefresh}>
             重试
           </Button>
-        </div>
-      )}
+        </div>)}
 
       {loading && links.length === 0 ? (
         <div className="m3 v2">
@@ -130,22 +116,18 @@ export function IdentityLinkPanel({
                 icon={<Unlink className="hy wy" />}
                 loading={busy === `unlink-${link.id}`}
                 disabled={busy !== null || denied}
-                onClick={() => onRequestUnlink(link)}
-              >
+                onClick={() => onRequestUnlink(link)}>
                 解除绑定
               </Button>
             </div>
           ))}
-        </div>
-      )}
+        </div>)}
 
       {oauthEnabled && <details className="m2 tx c5">
         <summary>了解授权与解绑</summary>
         回调地址：<code className="fm">{FEISHU_CALLBACK_PATH}</code>；授权码仅使用一次，不保存在浏览器中。解除绑定后该外部身份立即失效且不会被他人抢占。
       </details>}
-    </Card>
-  );
-}
+    </Card>);}
 
 export function IdentityLinkCard({ token }: { token: string }) {
   const toast = useToast();
@@ -167,8 +149,7 @@ export function IdentityLinkCard({ token }: { token: string }) {
       api.systemCapabilities(token).then(
         (caps) => typeof caps?.feishu_oauth_enabled === "boolean" ? caps.feishu_oauth_enabled : null,
         (err) => err?.status === 503 ? false : null
-      ),
-    ]);
+      ),]);
     if (current !== request.current) return;
     setOauthEnabled(enabled);
     if (outcome.ok) {
@@ -178,8 +159,7 @@ export function IdentityLinkCard({ token }: { token: string }) {
     } else {
       setError(outcome.error);
       setForbidden(outcome.forbidden);
-      if (outcome.forbidden) setLinks([]);
-    }
+      if (outcome.forbidden) setLinks([]);}
     setLoading(false);
   }, [token]);
 
@@ -196,19 +176,15 @@ export function IdentityLinkCard({ token }: { token: string }) {
       const outcome = await startFeishuConnect(api, token);
       if (outcome.unavailable) {
         setOauthEnabled(false);
-        return;
-      }
+        return;}
       if (outcome.ok && outcome.authorizeUrl) {
         window.location.assign(outcome.authorizeUrl);
-        return;
-      }
+        return;}
       setError(outcome.error);
       setForbidden(outcome.forbidden);
       toast.error(outcome.error || "发起飞书授权失败");
     } finally {
-      setBusy(null);
-    }
-  };
+      setBusy(null);}};
 
   const handleUnlinkConfirm = async () => {
     if (!confirmUnlink || busy) return;
@@ -225,15 +201,11 @@ export function IdentityLinkCard({ token }: { token: string }) {
       } else {
         setError(outcome.error);
         setForbidden(outcome.forbidden);
-        toast.error(outcome.error || "解除外部身份绑定失败");
-      }
+        toast.error(outcome.error || "解除外部身份绑定失败");}
     } finally {
-      setBusy(null);
-    }
-  };
+      setBusy(null);}};
 
-  return (
-    <>
+  return (<>
       <IdentityLinkPanel
         links={links}
         loading={loading}
@@ -243,16 +215,13 @@ export function IdentityLinkCard({ token }: { token: string }) {
         oauthEnabled={oauthEnabled}
         onStart={() => void handleStart()}
         onRefresh={() => void refresh()}
-        onRequestUnlink={setConfirmUnlink}
-      />
+        onRequestUnlink={setConfirmUnlink}/>
       {confirmUnlink && (
         <Modal
           label="确认解除外部身份绑定"
           className="max-w-sm r4 bw p-6"
           onClose={() => {
-            if (!busy) setConfirmUnlink(null);
-          }}
-        >
+            if (!busy) setConfirmUnlink(null);}}>
           <div className="f is g3">
             <div className="f h-10 w-10 s0 ic jc rf br50 text-red-600">
               <Trash2 className="h-5 w-5" />
@@ -271,13 +240,8 @@ export function IdentityLinkCard({ token }: { token: string }) {
             <Button
               variant="danger"
               loading={busy === `unlink-${confirmUnlink.id}`}
-              onClick={() => void handleUnlinkConfirm()}
-            >
+              onClick={() => void handleUnlinkConfirm()}>
               确认解除
             </Button>
           </div>
-        </Modal>
-      )}
-    </>
-  );
-}
+        </Modal>)}</>);}

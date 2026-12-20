@@ -12,8 +12,7 @@ token: string;
 mode?: "all" | "scopes_only" | "tokens" | "notify";
 lockedTokenId?: string | null;
 lockedTokenLabel?: string;
-onGrantsSaved?: () => void;
-}
+onGrantsSaved?: () => void;}
 const RISK_LABEL: Record<string, string> = { low: "低风险", medium: "中风险", high: "高风险", critical: "极高危" };
 const RISK_TONE: Record<string, string> = { low: "green", medium: "blue", high: "amber", critical: "red" };
 const AGENT_TYPE_LABEL: Record<string, string> = { hermes: "Hermes Agent", muse: "Muse", custom: "自定义 Agent" };
@@ -21,10 +20,8 @@ function formatLastUsed(value: string | null): string {
   if (!value) return "从未调用";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("zh-CN", { hour12: false });
-}
+  return date.toLocaleString("zh-CN", { hour12: false });}
 const EP_INPUT = "wf ui-input-sm";
-const SM: Record<string, string> = {};
 export function AgentsConsole({ token, mode = "all", lockedTokenId = null, lockedTokenLabel, onGrantsSaved }: Props) {
 const toast = useToast();
 const { busy, run: runBusy } = useBusy();
@@ -53,8 +50,7 @@ const selectToken = (tok: AgentTokenInfo) => {
 setSelectedTokenId(tok.id);
 setDraftScopes(Object.fromEntries(tok.grants.map((g) => [g.scope_key, g.is_enabled])));
 const maxBytes = tok.grants.find((g) => g.scope_key === "drawer:create_collab")?.constraint_json?.max_carve_bytes;
-setMaxCarveMb(typeof maxBytes === "number" ? String(Math.round(maxBytes / (1024 * 1024))) : "1024");
-};
+setMaxCarveMb(typeof maxBytes === "number" ? String(Math.round(maxBytes / (1024 * 1024))) : "1024");};
 const loadAll = async (preferId?: string | null) => {
 const needTokens = mode !== "notify";
 const needMatrix = mode === "all" || mode === "scopes_only";
@@ -65,16 +61,14 @@ needMatrix ? api.listAgentScopes(token) : Promise.resolve({ scopes: [] }),
 needTokens ? api.listAgentTokens(token) : Promise.resolve([]),
 needActivity ? api.listAgentActivity(token) : Promise.resolve([]),
 needNotify ? api.listNotificationEndpoints(token) : Promise.resolve([]),
-needNotify ? api.listDeliveries(token) : Promise.resolve([]),
-]);
+needNotify ? api.listDeliveries(token) : Promise.resolve([]),]);
 setLoadError(null);
 if (needMatrix) setScopes(sc.scopes);
 if (needTokens) setTokens(tks);
 if (needActivity) setActivity(act);
 if (needNotify) {
 setEndpoints(eps);
-setDeliveries(dels);
-}
+setDeliveries(dels);}
 if (!needTokens) return;
 const wantId = lockedTokenId || (preferId !== undefined ? preferId : selectedTokenId);
 const target = lockedTokenId
@@ -83,9 +77,7 @@ const target = lockedTokenId
 if (target) selectToken(target);
 else {
 setSelectedTokenId(null);
-setDraftScopes({});
-}
-};
+setDraftScopes({});}};
 useEffect(() => {
 let cancelled = false;
 (async () => {
@@ -96,23 +88,19 @@ await loadAll(lockedTokenId || undefined);
 if (!cancelled) {
 const msg = (err as Error).message || "加载 AI 授权台失败";
 setLoadError(msg);
-toast.error(msg);
-}
+toast.error(msg);}
 } finally {
-if (!cancelled) setLoading(false);
-}
+if (!cancelled) setLoading(false);}
 })();
 return () => {
 cancelled = true;
-if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-};
+if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);};
 }, [lockedTokenId, mode]);
 const handleCopy = async (kind: "token" | "json", text: string) => {
 if (!(await copyToClipboard(text))) return toast.error("复制失败，请手动选中文本复制");
 setCopied(kind);
 if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-copiedTimerRef.current = setTimeout(() => setCopied(null), 1800);
-};
+copiedTimerRef.current = setTimeout(() => setCopied(null), 1800);};
 const handleMint = (e: React.FormEvent) => {
 e.preventDefault();
 if (!newName.trim()) return toast.info("请先填写 Agent 凭证名称");
@@ -120,9 +108,7 @@ void runBusy("mint", async () => {
 const res = await api.createAgentToken(token, newName.trim(), newType);
 setMintedToken(res.raw_token);
 toast.success(`已生成凭证【${res.name}】，请在下方勾选并确认开放给 AI 的权限`);
-await loadAll(res.id);
-});
-};
+await loadAll(res.id);});};
 const handleSaveDelegation = () => {
 if (!selectedTokenId) return;
 void runBusy("delegate", async () => {
@@ -136,9 +122,7 @@ require_passphrase: false,
 await api.updateTokenDelegations(token, selectedTokenId, grants);
 toast.success("Web 授权配置已确认生效！您的 AI Agent 现已在勾选范围内获准代为执行与审批");
 await loadAll(selectedTokenId);
-onGrantsSaved?.();
-});
-};
+onGrantsSaved?.();});};
 const handleRevokeConfirm = () => {
 if (!confirmRevoke) return;
 const target = confirmRevoke;
@@ -146,9 +130,7 @@ void runBusy(`revoke-${target.id}`, async () => {
 await api.revokeAgentToken(token, target.id);
 setConfirmRevoke(null);
 toast.success(`已吊销凭证【${target.name}】，该 Agent 将立即无法访问任何资料`);
-await loadAll(null);
-});
-};
+await loadAll(null);});};
 const handleAddEndpoint = (e: React.FormEvent) => {
 e.preventDefault();
 const cfg =
@@ -159,21 +141,17 @@ setEpUrl("");
 setEpSecret("");
 setEpToEmail("");
 toast.success("主动通知通道已绑定成功");
-await loadAll(selectedTokenId);
-});
-};
+await loadAll(selectedTokenId);});};
 const handleDeleteEndpoint = (epId: string) =>
 runBusy(`del-ep-${epId}`, async () => {
 await api.deleteNotificationEndpoint(token, epId);
 toast.success("已删除该通知通道");
-await loadAll(selectedTokenId);
-});
+await loadAll(selectedTokenId);});
 const handleRunDigest = () =>
 runBusy("digest", async () => {
 const res = await api.runDigest(token);
 toast.success(`已触发主动简报推送：${res.summary.slice(0, 110)}`);
-await loadAll(selectedTokenId);
-});
+await loadAll(selectedTokenId);});
 const apiHost = typeof window !== "undefined" ? window.location.origin : "";
 const mcpSnippet = JSON.stringify(
 {
@@ -181,13 +159,9 @@ mcpServers: {
 "company-drawer-hub": {
 transport: "streamable-http",
 url: `${apiHost}/api/v1/mcp`,
-headers: { Authorization: `Bearer ${mintedToken || "<你的_dh_ag_token>"}` },
-},
-},
-},
+headers: { Authorization: `Bearer ${mintedToken || "<你的_dh_ag_token>"}` },},},},
 null,
-2
-);
+2);
 const endpointBusy = busy === "endpoint";
 const showHeader = mode === "all";
 const showTokens = mode === "all" || mode === "tokens";
@@ -213,8 +187,7 @@ return (
 {busy === "digest" ? "正在推送…" : "触发 24h 主动简报推送"}
 </Button>
 </div>
-</Card>
-)}
+</Card>)}
 {showTokens && mintedToken && (
 <div className="ui-slide-up r3 b border-amber-300 ba50 p-4 tm">
 <div className="f7 text-amber-900">请立即复制保存您的独立 Agent Token（仅展示一次）：</div>
@@ -223,13 +196,11 @@ return (
 <Button
 variant="outline" className="border-amber-300 bg-amber-600 cw hover:border-amber-400 hover:bg-amber-700"
 icon={copied === "token" ? <Check className="h3 w3" /> : <Copy className="h3 w3" />}
-onClick={() => void handleCopy("token", mintedToken)}
->
+onClick={() => void handleCopy("token", mintedToken)}>
 {copied === "token" ? "已复制" : "复制"}
 </Button>
 </div>
-</div>
-)}
+</div>)}
 {showNotify && <IdentityLinkCard token={token} />}
 {showNotify && <NotificationPreferencesCard token={token} />}
 <div className={cn("gd gc gap-5", mode === "all" ? "lg:grid-cols-3" : showTokens ? "lg:grid-cols-2" : "")}>
@@ -272,35 +243,26 @@ onKeyDown={(e) => {
 if (e.target !== e.currentTarget) return;
 if (e.key === "Enter" || e.key === " ") {
 e.preventDefault();
-selectToken(t);
-}
-}}
+selectToken(t);}}}
 className={cn(
 "cp r2 b p-3 ta d1",
-active ? "border-blue-500 bg-blue-50/60 ss" : "b2 hb3 hb0"
-)}
->
+active ? "border-blue-500 bg-blue-50/60 ss" : "b2 hb3 hb0")}>
 <div className="f ic jb g2">
 <span className="tr tm fm c9">{t.name}</span>
 {t.is_active ? (
 <button
 type="button" title="吊销 Token" aria-label={`吊销凭证 ${t.name}`}
 onClick={(e) => { e.stopPropagation(); setConfirmRevoke(t); }}
-className="ui-press r1 p-1 c4 tc hover:bg-red-50 hover:text-red-600"
->
+className="ui-press r1 p-1 c4 tc hover:bg-red-50 hover:text-red-600">
 <Trash2 className="hx wx" />
 </button>
 ) : (
-<span className="s0 rf s1 p1 y1 t1 c4">已吊销</span>
-)}
+<span className="s0 rf s1 p1 y1 t1 c4">已吊销</span>)}
 </div>
 <div className="m1 tx c5">
 类型：{AGENT_TYPE_LABEL[t.agent_type] || t.agent_type} · 最近调用：{formatLastUsed(t.last_used_at)} · 已开放 {t.grants.filter((g) => g.is_enabled).length} 项能力
 </div>
-</div>
-);
-})
-)}
+</div>);}))}
 </div>
 </Card>
 {showMcpCard && (
@@ -312,8 +274,7 @@ className="ui-press r1 p-1 c4 tc hover:bg-red-50 hover:text-red-600"
 <Button
 variant="ghost" size="xs" className="cb hbb hover:text-blue-700"
 icon={copied === "json" ? <Check className="h3 w3" /> : <Copy className="h3 w3" />}
-onClick={() => void handleCopy("json", mcpSnippet)}
->
+onClick={() => void handleCopy("json", mcpSnippet)}>
 {copied === "json" ? "已复制" : "复制 JSON"}
 </Button>
 </div>
@@ -321,10 +282,8 @@ onClick={() => void handleCopy("json", mcpSnippet)}
 <p className="t1 c5">
 SSE 实时订阅端点：<code>{apiHost}/api/v1/events/stream</code>（配套技能文档见仓库 <code>agent-kit/SKILL.md</code> 与 <code>sse_bridge.py</code>）
 </p>
-</Card>
-)}
-</div>
-)}
+</Card>)}
+</div>)}
 {(showMatrix || showNotify) && (
 <div className={cn("v5", mode === "all" ? "lg:col-span-2" : "")}>
 {showMatrix && (
@@ -361,14 +320,11 @@ return (
 key={s.scope_key}
 className={cn(
 "f cp is jb g3 r3 b p-3 ta d1 active:scale-[0.995]",
-checked ? "border-blue-300 bg-blue-50/50 ring-1 ring-blue-200/70" : "b2 hb3 hb0"
-)}
->
+checked ? "border-blue-300 bg-blue-50/50 ring-1 ring-blue-200/70" : "b2 hb3 hb0")}>
 <div className="f is g3">
 <input
 type="checkbox" checked={checked} onChange={(e) => setDraftScopes({ ...draftScopes, [s.scope_key]: e.target.checked })}
-className="m1 hx wx tt active:scale-90"
-/>
+className="m1 hx wx tt active:scale-90"/>
 <div>
 <div className="f fw ic g2">
 <span className="tm fm c9">{s.label}</span>
@@ -378,20 +334,15 @@ className="m1 hx wx tt active:scale-90"
 <div className="ui-fade-in m2 f ic g2 tx c6" onClick={(e) => e.preventDefault()}>
 <span>单次划拨配额上限 (MB):</span>
 <Input type="number" value={maxCarveMb} onChange={(e) => setMaxCarveMb(e.target.value)} className="ui-input-sm w-24" />
-</div>
-)}
+</div>)}
 </div>
 </div>
 <Badge tone={RISK_TONE[s.risk] || "blue"} className="s0 t1">
 {RISK_LABEL[s.risk] || s.risk}
 </Badge>
-</label>
-);
-})}
-</div>
-)}
-</Card>
-)}
+</label>);})}
+</div>)}
+</Card>)}
 {showNotify && (
 <Card className="space-y-4 p-5">
 <div className="f fw ic jb gap-3">
@@ -401,8 +352,7 @@ className="m1 hx wx tt active:scale-90"
 {mode === "notify" && (
 <Button variant="primary" size="sm" loading={busy === "digest"} icon={<Send className="h3 w3" />} onClick={() => void handleRunDigest()}>
 {busy === "digest" ? "正在推送…" : "触发 24h 主动简报推送"}
-</Button>
-)}
+</Button>)}
 </div>
 <form onSubmit={handleAddEndpoint} className="gd gc g2 sm:grid-cols-4">
 <Select value={epType} onChange={(e) => setEpType(e.target.value as typeof epType)} disabled={endpointBusy} className={EP_INPUT}>
@@ -410,19 +360,13 @@ className="m1 hx wx tt active:scale-90"
 <option value="webhook">自定义 Agent Webhook</option>
 <option value="email">企业邮箱 SMTP</option>
 </Select>
-{epType === "email" ? (
-<>
+{epType === "email" ? (<>
 <Input value={epSmtpHost} onChange={(e) => setEpSmtpHost(e.target.value)} disabled={endpointBusy} placeholder="SMTP 主机 (如 smtp.qq.com)" className={EP_INPUT} required />
-<Input value={epToEmail} onChange={(e) => setEpToEmail(e.target.value)} disabled={endpointBusy} placeholder="接收邮箱" className={EP_INPUT} required />
-</>
-) : (
-<>
+<Input value={epToEmail} onChange={(e) => setEpToEmail(e.target.value)} disabled={endpointBusy} placeholder="接收邮箱" className={EP_INPUT} required /></>
+) : (<>
 <Input value={epUrl} onChange={(e) => setEpUrl(e.target.value)} disabled={endpointBusy} placeholder="输入 HTTPS Webhook URL（公网地址）" className={cn(EP_INPUT, "sm:col-span-2")} required />
 {epType === "webhook" && (
-<Input value={epSecret} onChange={(e) => setEpSecret(e.target.value)} disabled={endpointBusy} placeholder="可选 HMAC 密钥" className={EP_INPUT} />
-)}
-</>
-)}
+<Input value={epSecret} onChange={(e) => setEpSecret(e.target.value)} disabled={endpointBusy} placeholder="可选 HMAC 密钥" className={EP_INPUT} />)}</>)}
 <Button type="submit" variant="dark" loading={endpointBusy}>绑定通道</Button>
 </form>
 {endpoints.length > 0 && (
@@ -432,14 +376,12 @@ className="m1 hx wx tt active:scale-90"
 <span className="min-w-0 tr">{endpointSummary(ep)}</span>
 <Button
 variant="ghost" size="xs" className="s0 text-red-500 hover:bg-red-50 hover:text-red-700"
-loading={busy === `del-ep-${ep.id}`} onClick={() => void handleDeleteEndpoint(ep.id)}
->
+loading={busy === `del-ep-${ep.id}`} onClick={() => void handleDeleteEndpoint(ep.id)}>
 删除
 </Button>
 </div>
 ))}
-</div>
-)}
+</div>)}
 <div className="border-t b1 pt-3">
 <div className="tx f6 c7">最近主动事件触达日志 ({deliveries.length})</div>
 <div className="m2 max-h-40 dv ds1 oa tx">
@@ -458,13 +400,10 @@ deliveries.slice(0, 15).map((d) => (
 <span className="ml-2 fm c8">{String(d.payload_json?.summary || d.event_type)}</span>
 </div>
 <Badge tone={deliveryStatusTone(d.delivery_status)} className="s0 t1">{deliveryStatusLabel(d.delivery_status)}</Badge>
-</div>
-))
-)}
+</div>)))}
 </div>
 </div>
-</Card>
-)}
+</Card>)}
 {showNotify && (
 <Card className="p-5">
 <h4 className="f ic g5 tm f6 c9">
@@ -490,14 +429,10 @@ activity.map((item) => (
 <Badge tone={item.result === "success" ? "green" : "red"} className="text-[11px]">{item.result}</Badge>
 <span className="text-slate-400">{new Date(item.occurred_at).toLocaleString()}</span>
 </div>
+</div>)))}
 </div>
-))
-)}
-</div>
-</Card>
-)}
-</div>
-)}
+</Card>)}
+</div>)}
 </div>
 {confirmRevoke && (
 <Modal label="确认吊销 Agent 凭证" className="max-w-sm r4 bw p-6" onClose={() => { if (busy !== `revoke-${confirmRevoke.id}`) setConfirmRevoke(null); }}>
@@ -516,8 +451,5 @@ activity.map((item) => (
 <Button variant="outline" disabled={busy === `revoke-${confirmRevoke.id}`} onClick={() => setConfirmRevoke(null)}>取消</Button>
 <Button variant="danger" loading={busy === `revoke-${confirmRevoke.id}`} onClick={() => void handleRevokeConfirm()}>确认吊销</Button>
 </div>
-</Modal>
-)}
-</div>
-);
-}
+</Modal>)}
+</div>);}

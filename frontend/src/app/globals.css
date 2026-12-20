@@ -126,117 +126,48 @@ input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:foc
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
 }
+
+/* < 1024px: collapse the sidebar into a compact horizontal top bar. */
+.app-nav-label { display: none; }
+@media (max-width: 1023px) {
+  .app-sidebar { width: 100%; height: auto; flex-direction: row; align-items: center; gap: 0.25rem; padding: 0.375rem 0.5rem; overflow-x: auto; border-right: 0; border-bottom: 1px solid #e2e8f0; }
+  .app-sidebar-head, .app-sidebar-user, .app-sidebar-status { display: none; }
+  .app-sidebar-body { flex-direction: row; flex: none; align-items: center; gap: 0.25rem; padding: 0; }
+  .app-sidebar-nav { flex-direction: row; width: auto; }
+  .app-nav-btn { width: auto; height: 2.25rem; padding: 0 0.5rem; gap: 0.25rem; }
+  .app-nav-label { font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .app-sidebar-foot { flex-direction: row; align-items: center; gap: 0.25rem; margin-left: auto; padding: 0; border-top: 0; }
+}
 @layer components{
-.ic{@apply items-center}
-.jb{@apply justify-between}
-.jc{@apply justify-center}
-.fw{@apply flex-wrap}
-.f1{@apply flex-1}
-.s0{@apply shrink-0}
-.tx{@apply text-xs}
-.tm{@apply text-sm}
-.t1{@apply text-[11px]}
-.t0{@apply text-[10px]}
-.f6{@apply font-semibold}
-.f7{@apply font-bold}
-.fm{@apply font-medium}
-.f0{@apply font-mono}
-.g2{@apply gap-2}
-.g3{@apply gap-3}
-.g5{@apply gap-1.5}
-.g1{@apply gap-1}
-.wf{@apply w-full}
-.h3{@apply h-3.5}
-.w3{@apply w-3.5}
-.tr{@apply truncate}
-.tl{@apply text-left}
-.tcc{@apply text-center}
-.oa{@apply overflow-auto}
-.oh{@apply overflow-hidden}
-.rf{@apply rounded-full}
-.r2{@apply rounded-lg}
-.r3{@apply rounded-xl}
-.r1{@apply rounded-md}
-.r4{@apply rounded-2xl}
-.b2{@apply border-slate-200}
-.b1{@apply border-slate-100}
-.p1{@apply px-1.5}
-.p2{@apply px-2}
-.p3{@apply px-3}
-.y1{@apply py-0.5}
-.y2{@apply py-2}
-.y3{@apply py-3}
-.pv{@apply py-1.5}
-.m1{@apply mt-1}
-.m2{@apply mt-2}
-.m4{@apply mt-4}
-.dv{@apply divide-y}
+.ic{@apply items-center} .jb{@apply justify-between} .jc{@apply justify-center} .fw{@apply flex-wrap}
+.f1{@apply flex-1} .s0{@apply shrink-0} .tx{@apply text-xs} .tm{@apply text-sm}
+.t1{@apply text-[11px]} .t0{@apply text-[10px]} .f6{@apply font-semibold} .f7{@apply font-bold}
+.fm{@apply font-medium} .f0{@apply font-mono} .g2{@apply gap-2} .g3{@apply gap-3}
+.g5{@apply gap-1.5} .g1{@apply gap-1} .wf{@apply w-full} .h3{@apply h-3.5}
+.w3{@apply w-3.5} .tr{@apply truncate} .tl{@apply text-left} .tcc{@apply text-center}
+.oa{@apply overflow-auto} .oh{@apply overflow-hidden} .rf{@apply rounded-full} .r2{@apply rounded-lg}
+.r3{@apply rounded-xl} .r1{@apply rounded-md} .r4{@apply rounded-2xl} .b2{@apply border-slate-200}
+.b1{@apply border-slate-100} .p1{@apply px-1.5} .p2{@apply px-2} .p3{@apply px-3}
+.y1{@apply py-0.5} .y2{@apply py-2} .y3{@apply py-3} .pv{@apply py-1.5}
+.m1{@apply mt-1} .m2{@apply mt-2} .m4{@apply mt-4} .dv{@apply divide-y}
 .ds1{@apply divide-slate-100}
 }
 
 @layer components{
-.c9{@apply text-slate-900}
-.c5{@apply text-slate-500}
-.c4{@apply text-slate-400}
-.c6{@apply text-slate-600}
-.c8{@apply text-slate-800}
-.c7{@apply text-slate-700}
-.c3{@apply text-slate-300}
-.cw{@apply text-white}
-.cb{@apply text-blue-600}
-.cb7{@apply text-blue-700}
-.ci6{@apply text-indigo-600}
-.ci7{@apply text-indigo-700}
-.ci8{@apply text-indigo-800}
-.cp7{@apply text-purple-700}
-.ce3{@apply text-emerald-300}
-.ca8{@apply text-amber-800}
-.ca7{@apply text-amber-700}
-.ca6{@apply text-amber-600}
-.bw{@apply bg-white}
-.s1{@apply bg-slate-100}
-.s50{@apply bg-slate-50}
-.s9{@apply bg-slate-900}
-.bb{@apply bg-blue-50}
-.bi50{@apply bg-indigo-50}
-.br50{@apply bg-red-50}
-.be50{@apply bg-emerald-50}
-.ba50{@apply bg-amber-50}
-.tc{@apply transition-colors}
-.ta{@apply transition-all}
-.tt{@apply transition-transform}
-.d1{@apply duration-150}
-.d2{@apply duration-200}
-.pe{@apply pointer-events-none}
-.gc{@apply grid-cols-1}
-.v1{@apply space-y-1}
-.v2{@apply space-y-2}
-.v3{@apply space-y-3}
-.v5{@apply space-y-5}
-.tw{@apply tracking-wider}
-.is{@apply items-start}
-.lr{@apply leading-relaxed}
-.ss{@apply shadow-sm}
-.up{@apply uppercase}
-.cp{@apply cursor-pointer}
-.as{@apply animate-spin}
-.f{@apply flex}
-.gd{@apply grid}
-.b{@apply border}
-.rd{@apply rounded}
-.hx{@apply h-4}
-.wx{@apply w-4}
-.hy{@apply h-3}
-.wy{@apply w-3}
-.hb1{@apply hover:bg-slate-100}
-.hb0{@apply hover:bg-slate-50}
-.hb7{@apply hover:bg-slate-50/70}
-.hb3{@apply hover:border-slate-300}
-.ht9{@apply hover:text-slate-900}
-.htw{@apply hover:text-white}
-.hbb{@apply hover:bg-blue-50}
-.ht6{@apply hover:text-slate-600}
-.hbi{@apply hover:bg-indigo-50}
-.ht8{@apply hover:text-slate-800}
-.hb2{@apply hover:border-slate-200}
+.c9{@apply text-slate-900} .c5{@apply text-slate-500} .c4{@apply text-slate-400} .c6{@apply text-slate-600}
+.c8{@apply text-slate-800} .c7{@apply text-slate-700} .c3{@apply text-slate-300} .cw{@apply text-white}
+.cb{@apply text-blue-600} .cb7{@apply text-blue-700} .ci6{@apply text-indigo-600} .ci7{@apply text-indigo-700}
+.ci8{@apply text-indigo-800} .cp7{@apply text-purple-700} .ce3{@apply text-emerald-300} .ca8{@apply text-amber-800}
+.ca7{@apply text-amber-700} .ca6{@apply text-amber-600} .bw{@apply bg-white} .s1{@apply bg-slate-100}
+.s50{@apply bg-slate-50} .s9{@apply bg-slate-900} .bb{@apply bg-blue-50} .bi50{@apply bg-indigo-50}
+.br50{@apply bg-red-50} .be50{@apply bg-emerald-50} .ba50{@apply bg-amber-50} .tc{@apply transition-colors}
+.ta{@apply transition-all} .tt{@apply transition-transform} .d1{@apply duration-150} .d2{@apply duration-200}
+.pe{@apply pointer-events-none} .gc{@apply grid-cols-1} .v1{@apply space-y-1} .v2{@apply space-y-2}
+.v3{@apply space-y-3} .v5{@apply space-y-5} .tw{@apply tracking-wider} .is{@apply items-start}
+.lr{@apply leading-relaxed} .ss{@apply shadow-sm} .up{@apply uppercase} .cp{@apply cursor-pointer}
+.as{@apply animate-spin} .f{@apply flex} .gd{@apply grid} .b{@apply border}
+.rd{@apply rounded} .hx{@apply h-4} .wx{@apply w-4} .hy{@apply h-3}
+.wy{@apply w-3} .hb1{@apply hover:bg-slate-100} .hb0{@apply hover:bg-slate-50} .hb7{@apply hover:bg-slate-50/70}
+.hb3{@apply hover:border-slate-300} .ht9{@apply hover:text-slate-900} .htw{@apply hover:text-white} .hbb{@apply hover:bg-blue-50}
+.ht6{@apply hover:text-slate-600} .hbi{@apply hover:bg-indigo-50} .ht8{@apply hover:text-slate-800} .hb2{@apply hover:border-slate-200}
 }

@@ -6,13 +6,11 @@ import { api } from "@/lib/api";
 import { presetFields, providerKey } from "./modelPresetLogic";
 import type { AiModelProvider, ModelPreset } from "@/lib/types";
 interface Props {
-token: string;
-}
+token: string;}
 const SLOT_LABELS: Record<string, string> = {
 text_llm: "文本与知识整理",
 vision_vlm: "图片识别",
-embedding: "语义检索",
-};
+embedding: "语义检索",};
 const DEFAULT_JSON = JSON.stringify({
   provider: "", base_url: "", api_key: "", api_protocol: "openai_chat",
   model: { id: "", name: "" }, capability_slot: "text_llm",
@@ -43,8 +41,7 @@ useEffect(() => {
   let active = true;
   api.modelPresets(token).then(
     (items) => { if (active) setPresets(items); },
-    () => { if (active) setPresets([]); },
-  );
+    () => { if (active) setPresets([]); },);
   return () => { active = false; };
 }, [token]);
 function choosePreset(id: string) {
@@ -60,8 +57,7 @@ function choosePreset(id: string) {
   setIsLocalPrivate(fields.isLocalPrivate);
   setApiKey(fields.apiKey);
   setShowKey(false);
-  setProbeResult(null);
-}
+  setProbeResult(null);}
 const loadProviders = async (silent = false) => {
 if (!silent) setLoading(true);
 try {
@@ -69,9 +65,7 @@ setProviders(await api.listModelProviders(token));
 } catch (err) {
 toast.error((err as Error).message || "加载模型列表失败");
 } finally {
-setLoading(false);
-}
-};
+setLoading(false);}};
 useEffect(() => {
 void loadProviders();
 }, []);
@@ -81,14 +75,11 @@ setBusy(key);
 try {
 await fn();
 } finally {
-setBusy(null);
-}
-};
+setBusy(null);}};
 const formPayload = {
   provider, base_url: baseUrl, api_key: apiKey, api_protocol: apiProtocol,
   model_id: modelId, model_name: modelName, capability_slot: slot,
-  supports_vision: supportsVision, is_local_private: isLocalPrivate,
-};
+  supports_vision: supportsVision, is_local_private: isLocalPrivate,};
 async function probe() {
   setProbeResult(null);
   try {
@@ -97,13 +88,10 @@ async function probe() {
     return result.status === "ok";
   } catch {
     setProbeResult({ status: "error", message: "连接失败，请检查服务地址和密钥。" });
-    return false;
-  }
-}
+    return false;}}
 function confirmUpdate(name: string) {
   const current = providers.find((p) => p.provider_key === providerKey(name));
-  return !current || window.confirm("即将更新已有模型「" + current.model_name + "」，使用它的助手也会受影响。确认更新？");
-}
+  return !current || window.confirm("即将更新已有模型「" + current.model_name + "」，使用它的助手也会受影响。确认更新？");}
 function switchMode(next: "form" | "json") {
   if (next === inputMode) return;
   if (inputMode === "json" && jsonInput !== DEFAULT_JSON &&
@@ -112,8 +100,7 @@ function switchMode(next: "form" | "json") {
   setProbeResult(null);
   setShowKey(false);
   setApiKey("");
-  setJsonInput(DEFAULT_JSON);
-}
+  setJsonInput(DEFAULT_JSON);}
 const handleSave = (asDefault: boolean) =>
 run(asDefault ? "save-default" : "save", async () => {
 try {
@@ -123,8 +110,7 @@ let parsed: Record<string, unknown>;
 try {
 parsed = JSON.parse(jsonInput);
 } catch {
-throw new Error("JSON 格式有误，请检查逗号或引号是否闭合");
-}
+throw new Error("JSON 格式有误，请检查逗号或引号是否闭合");}
 if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("请输入 JSON 对象");
 if (!confirmUpdate(String(parsed.provider || "custom_openai"))) return;
 parsed.is_default = asDefault || Boolean(parsed.is_default);
@@ -132,8 +118,7 @@ saved = await api.importModelJson(token, parsed);
 } else {
 if (!confirmUpdate(provider)) return;
 if (asDefault && !(await probe())) return;
-saved = await api.saveModelProvider(token, { ...formPayload, is_default: asDefault });
-}
+saved = await api.saveModelProvider(token, { ...formPayload, is_default: asDefault });}
 setApiKey("");
 setShowKey(false);
 setJsonInput(DEFAULT_JSON);
@@ -141,9 +126,7 @@ setProbeResult(null);
 toast.success(`已保存自定义模型 ${saved.provider_key} (${saved.model_name})`);
 await loadProviders(true);
 } catch (e) {
-toast.error(`保存失败：${(e as Error).message}`);
-}
-});
+toast.error(`保存失败：${(e as Error).message}`);}});
 const handleTestSaved = (p: AiModelProvider) =>
 run(`test-${p.id}`, async () => {
 try {
@@ -152,9 +135,7 @@ await loadProviders(true);
 if (updated.last_test_status === "ok") toast.success(`【${p.model_name}】连通性检测通过`);
 else toast.error(`【${p.model_name}】检测失败：${updated.last_test_message || updated.last_test_status}`);
 } catch (e) {
-toast.error((e as Error).message || "连通性检测失败");
-}
-});
+toast.error((e as Error).message || "连通性检测失败");}});
 const handleSetDefault = (p: AiModelProvider) =>
 run(`default-${p.id}`, async () => {
 try {
@@ -162,9 +143,7 @@ await api.setDefaultModel(token, p.id);
 toast.success(`已将【${p.model_name}】设为默认模型`);
 await loadProviders(true);
 } catch (e) {
-toast.error((e as Error).message || "设置默认模型失败");
-}
-});
+toast.error((e as Error).message || "设置默认模型失败");}});
 const formBusy = busy !== null;
 const incomplete = inputMode === "form" && ![provider, baseUrl, modelId, modelName].every((v) => v.trim());
 const custom = presetId === "custom_openai";
@@ -186,9 +165,7 @@ return (
 key={m} type="button" role="tab" aria-selected={inputMode === m} disabled={formBusy} onClick={() => switchMode(m)}
 className={cn(
 "ui-press r1 px-4 pv fm ta d1",
-inputMode === m ? "bw c9 ss ring-1 ring-slate-200/70" : "c6 ht9"
-)}
->
+inputMode === m ? "bw c9 ss ring-1 ring-slate-200/70" : "c6 ht9")}>
 {m === "form" ? "使用向导" : "高级 JSON"}
 </button>
 ))}
@@ -266,25 +243,20 @@ aria-label={showKey ? "隐藏 密钥" : "显示 密钥"} title={showKey ? "隐�
 <div className="ui-fade-in m4">
 <Textarea rows={11} value={jsonInput} onChange={(e) => setJsonInput(e.target.value)} disabled={formBusy}
 className="r3 bg-slate-950 p-4 f0 tx ce3 disabled:opacity-70" />
-</div>
-)}
+</div>)}
 {probeResult && (
 <div
 className={cn(
 "ui-fade-in m4 f ic g2 r2 b px-4 y2 tm",
-probeResult.status === "ok" ? "border-emerald-200 be50 text-emerald-800" : "border-red-200 br50 text-red-800"
-)}
->
+probeResult.status === "ok" ? "border-emerald-200 be50 text-emerald-800" : "border-red-200 br50 text-red-800")}>
 {probeResult.status === "ok" ? <CheckCircle2 className="hx wx s0" /> : <XCircle className="hx wx s0" />}
 <span>{probeResult.message}</span>
-</div>
-)}
+</div>)}
 <div className="mt-5 gd gc g3 sm:grid-cols-3">
 {inputMode === "form" && (
 <Button variant="outline" size="lg" disabled={formBusy || incomplete} loading={busy === "probe"} icon={<Activity className="hx wx" />} onClick={() => void run("probe", async () => { await probe(); })}>
 {busy === "probe" ? "正在检测连通性…" : "连通性检测"}
-</Button>
-)}
+</Button>)}
 <Button variant="primary-soft" size="lg" className="py-2.5" loading={busy === "save"} disabled={formBusy || incomplete} onClick={() => void handleSave(false)}>
 保存配置
 </Button>
@@ -341,15 +313,9 @@ model.id: {p.model_id} · {p.base_url} · Key: {p.api_key_masked || "未设置"}
 {!p.is_default && (
 <Button variant="dark" loading={busy === `default-${p.id}`} disabled={busy === `test-${p.id}`} onClick={() => void handleSetDefault(p)}>
 设为默认
-</Button>
-)}
+</Button>)}
 </div>
-</div>
-);
-})
-)}
+</div>);}))}
 </div>
 </Card>
-</div>
-);
-}
+</div>);}

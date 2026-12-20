@@ -1,29 +1,17 @@
-import type {
-ChatMessage, ChatSession, AccessRequest, AgentScope, AgentTokenInfo, AiModelProvider, Asset, AuditEntry, Collection, Department, Drawer, DrawerGrant,
-EventDeliveryItem, LineageInfo, NotificationEndpoint, NotificationPreferences, NotificationSubscriptionCreate, NotificationSubscriptionItem, NotificationSummary,
-PendingGovernanceData, PromoteCheckResult, SearchHit, User, UserGroup, WikiPageDetail, WikiPageSummary,
-AgentPersona, AgentPersonaCreate, AgentPersonaUpdate, ChannelBinding, ChannelBindingWrite, ChannelDeliveryLog, ChannelRuntimeStatus,
-ExternalIdentityLink, FeishuCommand, FeishuOAuthComplete, FeishuOAuthStart, FeishuResult, StewardExport,
-StewardMount, StewardMountWrite, SystemCapabilities, ModelPreset,
-AgentHubAssignment, AgentHubAssignmentWrite, AgentHubItem, AgentHubModelUpdate, AgentHubWizardRequest,
-SkillPackage, DistillPreviewResult, SkillCloneResult, InsightRule, InsightRun, InsightRunList, AssetRelayInfo, WorkstationData, WorkstationSkill,
-} from "./types";
+import type { ChatMessage, ChatSession, AccessRequest, AgentScope, AgentTokenInfo, AiModelProvider, Asset, AuditEntry, Collection, Department, Drawer, DrawerGrant, EventDeliveryItem, LineageInfo, NotificationEndpoint, NotificationPreferences, NotificationSubscriptionCreate, NotificationSubscriptionItem, NotificationSummary, PendingGovernanceData, PromoteCheckResult, SearchHit, User, UserGroup, WikiPageDetail, WikiPageSummary, AgentPersona, AgentPersonaCreate, AgentPersonaUpdate, ChannelBinding, ChannelBindingWrite, ChannelDeliveryLog, ChannelRuntimeStatus, ExternalIdentityLink, FeishuCommand, FeishuOAuthComplete, FeishuOAuthStart, FeishuResult, StewardExport, StewardMount, StewardMountWrite, SystemCapabilities, ModelPreset, AgentHubAssignment, AgentHubAssignmentWrite, AgentHubItem, AgentHubModelUpdate, AgentHubWizardRequest, SkillPackage, DistillPreviewResult, SkillCloneResult, InsightRule, InsightRun, InsightRunList, AssetRelayInfo, WorkstationData, WorkstationSkill, } from "./types";
 import { openSseStream } from "./sse";
 const API_BASE = "/api/v1";
 export function formatBytes(bytes: number): string {
 if (!bytes || bytes <= 0) return "0 B";
 const units = ["B", "KB", "MB", "GB", "TB"];
 const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 2)} ${units[i]}`;
-}
+return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 2)} ${units[i]}`;}
 export class ApiError extends Error {
 status: number;
 constructor(status: number, message: string) {
 super(message);
 this.name = "ApiError";
-this.status = status;
-}
-}
+this.status = status;}}
 async function req<T>(path: string, token: string | null, init: RequestInit = {}): Promise<T> {
 const headers = new Headers(init.headers || {});
 if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -35,10 +23,8 @@ try {
 const err = await resp.json();
 if (err?.detail) msg = typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail);
 } catch { /* non-json error body */ }
-throw new ApiError(resp.status, msg);
-}
-return (resp.status === 204 ? undefined : await resp.json()) as T;
-}
+throw new ApiError(resp.status, msg);}
+return (resp.status === 204 ? undefined : await resp.json()) as T;}
 const get = <T,>(t: string | null, path: string) => req<T>(path, t);
 const send = <T,>(method: string, t: string | null, path: string, body?: unknown) =>
 req<T>(path, t, { method, body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body) });
@@ -51,12 +37,10 @@ function qs(params: Record<string, string | boolean | undefined>): string {
 const sp = new URLSearchParams();
 for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "" && v !== false) sp.set(k, String(v));
 const s = sp.toString();
-return s ? `?${s}` : "";
-}
+return s ? `?${s}` : "";}
 export interface IngestResult {
 status: string; chunks_created: number; collection_id: string | null; collection_name: string | null;
-classification_mode?: string; auto_created_collection?: boolean; tags?: string[]; wiki_compiled?: boolean; wiki_page_id: string | null;
-}
+classification_mode?: string; auto_created_collection?: boolean; tags?: string[]; wiki_compiled?: boolean; wiki_page_id: string | null;}
 export const api = {
 systemCapabilities: (t: string) => get<SystemCapabilities>(t, "/system/capabilities"),
 modelPresets: (t: string) => get<ModelPreset[]>(t, "/admin/models/presets"),
@@ -90,14 +74,12 @@ form.append("file", file);
 if (collectionId) form.append("collection_id", collectionId);
 if (commitMessage) form.append("commit_message", commitMessage);
 if (notifyMode) form.append("notify_mode", notifyMode);
-return post<Asset>(t, `/drawers/${drawerId}/assets`, form);
-},
+return post<Asset>(t, `/drawers/${drawerId}/assets`, form);},
 uploadAssetVersion: (t: string, assetId: string, file: File, commitMessage: string) => {
 const form = new FormData();
 form.append("file", file);
 form.append("commit_message", commitMessage);
-return post<Asset>(t, `/assets/${assetId}/versions`, form);
-},
+return post<Asset>(t, `/assets/${assetId}/versions`, form);},
 triggerIngest: (t: string, assetId: string, compileWiki?: boolean) => post<IngestResult>(t, `/assets/${assetId}/ingest${compileWiki === undefined ? "" : `?compile_wiki=${compileWiki}`}`),
 updateAsset: (t: string, assetId: string, payload: { collection_id?: string | null; tags_json?: string[]; title?: string }) => patch<Asset>(t, `/assets/${assetId}`, payload),
 compileDrawerWiki: (t: string, drawerId: string, forceAll = false) =>
@@ -114,8 +96,7 @@ const resp = await fetch(`${API_BASE}/assets/${enc(assetId)}/content?download=tr
 if (!resp.ok) throw new ApiError(resp.status, `下载失败 (${resp.status})`);
 const blob = await resp.blob(); const url = URL.createObjectURL(blob);
 const a = document.createElement("a"); a.href = url; a.download = title || "download"; document.body.appendChild(a); a.click(); a.remove();
-setTimeout(() => URL.revokeObjectURL(url), 1500);
-},
+setTimeout(() => URL.revokeObjectURL(url), 1500);},
 listDrawerWiki: (t: string, drawerId: string) => get<WikiPageSummary[]>(t, `/drawers/${drawerId}/wiki`),
 getWikiPage: (t: string, pageId: string) => get<WikiPageDetail>(t, `/wiki/pages/${pageId}`),
 editWikiPage: (t: string, pageId: string, payload: { content_md: string; locked_by_human?: boolean; change_summary?: string }) => put<unknown>(t, `/wiki/pages/${pageId}`, payload),
@@ -219,5 +200,4 @@ revokeAssetShare: (t: string, assetId: string, shareId: string) => del<{ status:
 getWorkstation: (t: string, mountId: string) => get<WorkstationData>(t, `/agents-hub/${enc(mountId)}/workstation`),
 updateWorkstationSkills: (t: string, mountId: string, skillIds: string[]) => put<{ skills: WorkstationSkill[] }>(t, `/agents-hub/${enc(mountId)}/workstation/skills`, { skill_ids: skillIds }),
 addWorkstationMemory: (t: string, mountId: string, text: string, source: "user" | "assistant" = "user") => post<{ note: unknown; items: unknown[] }>(t, `/agents-hub/${enc(mountId)}/workstation/memories`, { text, source }),
-forgetWorkstationMemory: (t: string, mountId: string, noteId: string) => del<{ deleted: boolean; note_id: string; items: unknown[] }>(t, `/agents-hub/${enc(mountId)}/workstation/memories/${enc(noteId)}`),
-};
+forgetWorkstationMemory: (t: string, mountId: string, noteId: string) => del<{ deleted: boolean; note_id: string; items: unknown[] }>(t, `/agents-hub/${enc(mountId)}/workstation/memories/${enc(noteId)}`),};

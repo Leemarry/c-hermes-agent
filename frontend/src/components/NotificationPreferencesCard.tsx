@@ -4,19 +4,7 @@ import { Bell, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Field, Input, Select, Skeleton, cn, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { Drawer, NotificationPreferences, NotificationSubscriptionItem } from "@/lib/types";
-import {
-  createDefaultSubscriptionDraft,
-  createDefaultNotificationPreferences,
-  createNotificationSubscription,
-  loadNotificationPreferences,
-  removeNotificationSubscription,
-  saveNotificationPreferences,
-  subscriptionChannelsLabel,
-  subscriptionCronLabel,
-  subscriptionKeywordsLabel,
-  subscriptionScopeLabel,
-  type SubscriptionDraft,
-} from "./notificationCenterLogic";
+import { createDefaultSubscriptionDraft, createDefaultNotificationPreferences, createNotificationSubscription, loadNotificationPreferences, removeNotificationSubscription, saveNotificationPreferences, subscriptionChannelsLabel, subscriptionCronLabel, subscriptionKeywordsLabel, subscriptionScopeLabel, type SubscriptionDraft, } from "./notificationCenterLogic";
 import { THROTTLE_WINDOW_OPTIONS } from "./stewardCenterLogic";
 
 export interface NotificationPreferencesPanelProps {
@@ -35,8 +23,7 @@ export interface NotificationPreferencesPanelProps {
   onPreferencesChange?: (next: NotificationPreferences) => void;
   onSavePreferences?: () => void;
   preferencesBusy?: boolean;
-  preferencesError?: string | null;
-}
+  preferencesError?: string | null;}
 
 export function NotificationPreferencesPanel({
   subscriptions,
@@ -79,8 +66,7 @@ export function NotificationPreferencesPanel({
           size="sm"
           icon={<RefreshCw className={cn("hy wy", loading && "animate-spin")} />}
           onClick={onRefresh}
-          disabled={loading || busy !== null}
-        >
+          disabled={loading || busy !== null}>
           刷新
         </Button>
       </div>
@@ -98,24 +84,20 @@ export function NotificationPreferencesPanel({
           <Button variant="outline" size="xs" icon={<RefreshCw className="hy wy" />} onClick={onRefresh}>
             重试
           </Button>
-        </div>
-      )}
+        </div>)}
 
       <form
         className="m3 gd gc gap-3 sm:grid-cols-2"
         onSubmit={(event) => {
           event.preventDefault();
-          onSubmit();
-        }}
-      >
+          onSubmit();}}>
         <Field label="订阅范围">
           <Select
             aria-label="订阅范围"
             value={draft.drawerId}
             disabled={disabled}
             onChange={(event) => onDraftChange({ ...draft, drawerId: event.target.value })}
-            className="ui-input-sm"
-          >
+            className="ui-input-sm">
             <option value="">全部我有权访问的抽屉</option>
             {drawers.map((drawer) => (
               <option key={drawer.id} value={drawer.id}>
@@ -132,8 +114,7 @@ export function NotificationPreferencesPanel({
             disabled={disabled}
             placeholder="例如 0 9 * * 1-5（留空则仅手动/实时）"
             maxLength={64}
-            className="ui-input-sm"
-          />
+            className="ui-input-sm"/>
         </Field>
         <Field label="关注关键字（可选，用逗号分隔）" className="sm:col-span-2">
           <Input
@@ -142,8 +123,7 @@ export function NotificationPreferencesPanel({
             onChange={(event) => onDraftChange({ ...draft, keywordsText: event.target.value })}
             disabled={disabled}
             placeholder="例如：合同, 报价, 制度（留空表示不限关键字，最多 20 个）"
-            className="ui-input-sm"
-          />
+            className="ui-input-sm"/>
         </Field>
         <div className="f fw ic jb gap-3 sm:col-span-2">
           <p className="tx c5">
@@ -155,8 +135,7 @@ export function NotificationPreferencesPanel({
             size="md"
             loading={busy === "create"}
             disabled={disabled}
-            title={denied ? "当前登录会话无权管理通知订阅，请使用员工本人登录工作台" : undefined}
-          >
+            title={denied ? "当前登录会话无权管理通知订阅，请使用员工本人登录工作台" : undefined}>
             {busy === "create" ? "保存中…" : "保存订阅"}
           </Button>
         </div>
@@ -194,14 +173,12 @@ export function NotificationPreferencesPanel({
                   icon={<Trash2 className="hy wy" />}
                   loading={busy === `del-${sub.id}`}
                   disabled={busy !== null || denied}
-                  onClick={() => onDelete(sub.id)}
-                >
+                  onClick={() => onDelete(sub.id)}>
                   删除
                 </Button>
               </div>
             ))}
-          </div>
-        )}
+          </div>)}
       </div>
 
       <div className="m4 border-t b1 pt-4">
@@ -217,8 +194,7 @@ export function NotificationPreferencesPanel({
               <ShieldAlert className="h3 w3" />
               <span>{preferencesError}</span>
             </span>
-          </div>
-        )}
+          </div>)}
         <div className="m3 gd gc gap-3 sm:grid-cols-2">
           <div className="space-y-2">
             <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7">
@@ -226,8 +202,7 @@ export function NotificationPreferencesPanel({
                 type="checkbox"
                 checked={prefs.receive_normal_events}
                 onChange={(event) => updatePrefs({ receive_normal_events: event.target.checked })}
-                disabled={prefsDisabled}
-              />
+                disabled={prefsDisabled}/>
               允许接收普通变更提醒
             </label>
             <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7">
@@ -235,8 +210,7 @@ export function NotificationPreferencesPanel({
                 type="checkbox"
                 checked={prefs.forward_to_agent}
                 onChange={(event) => updatePrefs({ forward_to_agent: event.target.checked })}
-                disabled={prefsDisabled}
-              />
+                disabled={prefsDisabled}/>
               允许转推给我的外部助手（SSE）
             </label>
             <label className="f cp ic g2 r2 b b2 s50 px-3 y2 tx c7">
@@ -244,13 +218,11 @@ export function NotificationPreferencesPanel({
                 type="checkbox"
                 checked={prefs.forward_to_feishu_dm}
                 onChange={(event) => updatePrefs({ forward_to_feishu_dm: event.target.checked })}
-                disabled={prefsDisabled}
-              />
+                disabled={prefsDisabled}/>
               允许主动推送到我已配对的飞书私聊
             </label>
             {prefs.feishu_dm_paired === false && (
-              <p className="tx c5">请先在「我的助手 → 飞书机器人」用 6 位配对码认领私聊</p>
-            )}
+              <p className="tx c5">请先在「我的助手 → 飞书机器人」用 6 位配对码认领私聊</p>)}
           </div>
           <div className="space-y-3">
             <Field label="合并窗口">
@@ -259,8 +231,7 @@ export function NotificationPreferencesPanel({
                 value={String(prefs.throttle_window_minutes)}
                 disabled={prefsDisabled}
                 onChange={(event) => updatePrefs({ throttle_window_minutes: Number(event.target.value) })}
-                className="ui-input-sm"
-              >
+                className="ui-input-sm">
                 {THROTTLE_WINDOW_OPTIONS.map((minutes) => (
                   <option key={minutes} value={minutes}>
                     {minutes === 0 ? "0 分钟（即时）" : `${minutes} 分钟`}
@@ -276,11 +247,8 @@ export function NotificationPreferencesPanel({
                   updatePrefs({
                     quiet_hours_json: event.target.checked
                       ? { enabled: true, start: quiet?.start || "22:00", end: quiet?.end || "08:00" }
-                      : null,
-                  })
-                }
-                disabled={prefsDisabled}
-              />
+                      : null,})}
+                disabled={prefsDisabled}/>
               开启静音时段（上海时间 UTC+8）
             </label>
             {quiet && quiet.enabled && (
@@ -289,27 +257,22 @@ export function NotificationPreferencesPanel({
                   aria-label="静音开始时间"
                   value={quiet.start}
                   onChange={(event) =>
-                    updatePrefs({ quiet_hours_json: { ...quiet, start: event.target.value } })
-                  }
+                    updatePrefs({ quiet_hours_json: { ...quiet, start: event.target.value } })}
                   placeholder="22:00"
                   maxLength={5}
                   disabled={prefsDisabled}
-                  className="ui-input-sm"
-                />
+                  className="ui-input-sm"/>
                 <span className="tx c5">至</span>
                 <Input
                   aria-label="静音结束时间"
                   value={quiet.end}
                   onChange={(event) =>
-                    updatePrefs({ quiet_hours_json: { ...quiet, end: event.target.value } })
-                  }
+                    updatePrefs({ quiet_hours_json: { ...quiet, end: event.target.value } })}
                   placeholder="08:00"
                   maxLength={5}
                   disabled={prefsDisabled}
-                  className="ui-input-sm"
-                />
-              </div>
-            )}
+                  className="ui-input-sm"/>
+              </div>)}
           </div>
         </div>
         <div className="m3">
@@ -325,9 +288,7 @@ export function NotificationPreferencesPanel({
                     key={drawer.id}
                     className={cn(
                       "f cp ic jb g2 r2 b px-3 y2 tx ta d1",
-                      checked ? "border-blue-300 bb text-blue-800" : "b2 hover:bg-slate-50"
-                    )}
-                  >
+                      checked ? "border-blue-300 bb text-blue-800" : "b2 hover:bg-slate-50")}>
                     <span className="f ic g2 tr">
                       <input
                         type="checkbox"
@@ -336,18 +297,12 @@ export function NotificationPreferencesPanel({
                           updatePrefs({
                             muted_drawer_ids_json: event.target.checked
                               ? [...prefs.muted_drawer_ids_json, drawer.id]
-                              : prefs.muted_drawer_ids_json.filter((id) => id !== drawer.id),
-                          })
-                        }
-                        disabled={prefsDisabled}
-                      />
+                              : prefs.muted_drawer_ids_json.filter((id) => id !== drawer.id),})}
+                        disabled={prefsDisabled}/>
                       <span className="tr">{drawer.name}</span>
                     </span>
-                  </label>
-                );
-              })}
-            </div>
-          )}
+                  </label>);})}
+            </div>)}
         </div>
         <div className="m3 f fw ic jb gap-3">
           <p className="tx c5">偏好仅对本人生效，不改变群播报设置；AI 凭证无权修改。</p>
@@ -358,15 +313,12 @@ export function NotificationPreferencesPanel({
             loading={preferencesBusy}
             disabled={prefsDisabled}
             onClick={() => onSavePreferences?.()}
-            title={denied ? "当前登录会话无权管理通知偏好，请使用员工本人登录工作台" : undefined}
-          >
+            title={denied ? "当前登录会话无权管理通知偏好，请使用员工本人登录工作台" : undefined}>
             {preferencesBusy ? "保存中…" : "保存偏好"}
           </Button>
         </div>
       </div>
-    </Card>
-  );
-}
+    </Card>);}
 
 export function NotificationPreferencesCard({ token }: { token: string }) {
   const toast = useToast();
@@ -396,9 +348,7 @@ export function NotificationPreferencesCard({ token }: { token: string }) {
       setForbidden(outcome.forbidden);
       if (outcome.forbidden) {
         setSubscriptions([]);
-        setDrawers([]);
-      }
-    }
+        setDrawers([]);}}
     setLoading(false);
   }, [token]);
 
@@ -419,10 +369,8 @@ export function NotificationPreferencesCard({ token }: { token: string }) {
     } else {
       setError(outcome.error);
       if (outcome.forbidden) setForbidden(true);
-      toast.error(outcome.error || "保存通知订阅失败");
-    }
-    setBusy(null);
-  };
+      toast.error(outcome.error || "保存通知订阅失败");}
+    setBusy(null);};
 
   const handleDelete = async (id: string) => {
     if (busy || forbidden) return;
@@ -436,10 +384,8 @@ export function NotificationPreferencesCard({ token }: { token: string }) {
     } else {
       setError(outcome.error);
       if (outcome.forbidden) setForbidden(true);
-      toast.error(outcome.error || "删除通知订阅失败");
-    }
-    setBusy(null);
-  };
+      toast.error(outcome.error || "删除通知订阅失败");}
+    setBusy(null);};
 
   const handleSavePreferences = async () => {
     if (busy || forbidden) return;
@@ -454,10 +400,8 @@ export function NotificationPreferencesCard({ token }: { token: string }) {
     } else {
       setPreferencesError(outcome.error);
       if (outcome.forbidden) setForbidden(true);
-      toast.error(outcome.error || "保存通知偏好失败");
-    }
-    setBusy(null);
-  };
+      toast.error(outcome.error || "保存通知偏好失败");}
+    setBusy(null);};
 
   return (
     <NotificationPreferencesPanel
@@ -475,11 +419,7 @@ export function NotificationPreferencesCard({ token }: { token: string }) {
       preferences={preferences}
       onPreferencesChange={(next) => {
         setPreferences(next);
-        setPreferencesError(null);
-      }}
+        setPreferencesError(null);}}
       onSavePreferences={() => void handleSavePreferences()}
       preferencesBusy={busy === "prefs"}
-      preferencesError={preferencesError}
-    />
-  );
-}
+      preferencesError={preferencesError}/>);}

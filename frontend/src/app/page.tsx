@@ -1,9 +1,6 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
-import {
-Bell, Bot, Building2, Check, ClipboardCheck, Cpu, Eye, EyeOff, FolderLock, HardDrive, Lock, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Plug, Plus, RefreshCw,
-Search, Shield, User as UserIcon, Users,
-} from "lucide-react";
+import { Bell, Bot, Building2, Check, ClipboardCheck, Eye, EyeOff, FolderLock, HardDrive, Lock, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Plug, Plus, RefreshCw, Search, Shield, User as UserIcon, Users, } from "lucide-react";
 import { AgentHubPanel } from "@/components/AgentHubPanel";
 import { ApprovalsPanel, OrgAuditPanel } from "@/components/ApprovalsAndAuditPanel";
 import { ChatPanel } from "@/components/ChatPanel";
@@ -27,8 +24,7 @@ type AdminTab = "tenant_org" | "prompts" | "models" | "channels" | "audit";
 const DEMO_ACCOUNTS = [
 { label: "总监管 (admin)", username: "admin", password: "Admin@123456", badge: "全局配置 + 公共终审" },
 { label: "分监管 (subadmin)", username: "subadmin", password: "SubAdmin@123", badge: "公共大抽屉初审/治理" },
-{ label: "普通员工 (zhangsan)", username: "zhangsan", password: "User@123456", badge: "10G 个人 + 1G 协同" },
-];
+{ label: "普通员工 (zhangsan)", username: "zhangsan", password: "User@123456", badge: "10G 个人 + 1G 协同" },];
 const SHOW_DEMO_ACCOUNTS = process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS === "true";
 const AUTH_FAILURE_RE = /凭证|令牌|401|账号已被禁用/;
 function BootScreen({ label }: { label: string }) {
@@ -37,13 +33,10 @@ return (
 <div className="f h-12 w-12 ic jc r4 bg-white/10 cw shadow-lg"><HardDrive className="h-6 w-6" /></div>
 <div className="f ic g2 tm c3"><Spinner /> {label}</div>
 <Skeleton className="h-1.5 w-44 bg-white/10" />
-</div>
-);
-}
+</div>);}
 function Pane({ active, mounted, children }: { active: boolean; mounted: boolean; children: React.ReactNode }) {
 if (!mounted) return null;
-return <div aria-hidden={!active} className={active ? "ui-pane ui-pane-active" : "hidden"}>{children}</div>;
-}
+return <div aria-hidden={!active} className={active ? "ui-pane ui-pane-active" : "hidden"}>{children}</div>;}
 function UserCheckList({ users, selfId, selected, onChange, tone = "blue" }: { users: User[]; selfId: string; selected: string[]; onChange: (ids: string[]) => void; tone?: "blue" | "indigo" }) {
 return (
 <div className="m1 max-h-28 space-y-0.5 oa r2 b b2 p-2">
@@ -53,12 +46,8 @@ return (
 <label key={u.id} className={cn("f cp ic g2 rd p2 py-1 tx tc", checked ? (tone === "indigo" ? "bi50 ci8" : "bb text-blue-800") : "hover:bg-slate-50")}>
 <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked ? [...selected, u.id] : selected.filter((id) => id !== u.id))} />
 <span>{u.display_name} (@{u.username})</span>
-</label>
-);
-})}
-</div>
-);
-}
+</label>);})}
+</div>);}
 export default function HomePage() {
 const toast = useToast();
 const mainRef = useRef<HTMLElement | null>(null);
@@ -132,6 +121,11 @@ const refreshRef = useRef<(activeToken?: string) => Promise<void>>(async () => {
 const toggleRail = () => setRailExpanded((v) => { const next = !v; window.localStorage.setItem("dh_rail_expanded", next ? "1" : "0"); return next; });
 useEffect(() => {
 if (window.localStorage.getItem("dh_rail_expanded") === "1") setRailExpanded(true);
+const mq = window.matchMedia("(max-width: 1023px)");
+const collapse = () => { if (mq.matches) setRailExpanded(false); };
+collapse();
+mq.addEventListener("change", collapse);
+return () => mq.removeEventListener("change", collapse);
 }, []);
 useEffect(() => {
 const saved = window.localStorage.getItem("dh_jwt");
@@ -141,16 +135,14 @@ else setBooting(false);
 const loadNotifSummary = async (activeToken?: string) => {
 const t = activeToken || token;
 if (!t) return;
-try { setNotifSummary(await api.getNotificationSummary(t, 30)); } catch { /* ignore transient notification fetch errors */ }
-};
+try { setNotifSummary(await api.getNotificationSummary(t, 30)); } catch { /* ignore transient notification fetch errors */ }};
 const refreshAll = async (activeToken?: string) => {
 const t = activeToken || token;
 if (!t) return;
 setRefreshing(true);
 try {
 const [me, drawerData, userList, deptList, groupList, summary] = await Promise.all([
-api.me(t), api.listDrawers(t), api.listUsers(t), api.listDepartments(t), api.listGroups(t), api.getNotificationSummary(t, 30).catch(() => null),
-]);
+api.me(t), api.listDrawers(t), api.listUsers(t), api.listDepartments(t), api.listGroups(t), api.getNotificationSummary(t, 30).catch(() => null),]);
 setUser(me);
 setBootError(null);
 setAccessibleDrawers(drawerData.accessible);
@@ -170,10 +162,8 @@ if (url.searchParams.has("asset_id") || url.searchParams.has("wiki_page_id")) {
     setSelectedDrawerId(target.drawerId);
     if (target.pageId) setWikiJumpTarget({ drawerId: target.drawerId, pageId: target.pageId, nonce: Date.now() });
     if (target.assetId) setAssetJumpTarget({ drawerId: target.drawerId, assetId: target.assetId });
-    return;
-  }
-  toast.error("链接无效或没有访问该抽屉的权限");
-}
+    return;}
+  toast.error("链接无效或没有访问该抽屉的权限");}
 setSelectedDrawerId((id) => drawerData.accessible.some((d) => d.id === id) ? id : drawerData.accessible[0]?.id ?? null);
 } catch (err) {
 const msg = (err as Error).message || "网络异常，请稍后重试";
@@ -188,9 +178,7 @@ toast.error(msg);
 } else toast.error(`刷新数据失败：${msg}`);
 } finally {
 setRefreshing(false);
-setBooting(false);
-}
-};
+setBooting(false);}};
 refreshRef.current = refreshAll;
 useEffect(() => {
 if (token) void refreshAll(token);
@@ -210,8 +198,7 @@ backoffMs = Math.min(15000, Math.round(backoffMs * 1.6));
 reconnectTimer = setTimeout(() => {
 reconnectTimer = null;
 void connect();
-}, delay);
-};
+}, delay);};
 const connect = async () => {
 if (closed) return;
 controller = new AbortController();
@@ -220,8 +207,7 @@ await api.streamEvents(token, controller.signal, (eventName, data) => {
 if (eventName === "connected") {
 backoffMs = 2000;
 setSseStatus("connected");
-return;
-}
+return;}
 if (eventName !== "drawer_event") return;
 try {
 const payload = JSON.parse(data) as { event_type?: string; summary?: string; urgency?: string };
@@ -232,8 +218,7 @@ else toast.success(`抽屉动态：${text}`);
 setEventTick((n) => n + 1);
 void loadNotifSummary(token);
 if (["access.request_decided", "drawer.member_granted", "drawer.member_revoked", "drawer.file_published", "asset.promoted"].includes(et)) void refreshRef.current(token);
-} catch { /* ignore malformed event */ }
-});
+} catch { /* ignore malformed event */ }});
 if (!closed) scheduleReconnect();
 } catch (err) {
 if (closed) return;
@@ -242,11 +227,8 @@ window.localStorage.removeItem("dh_jwt");
 setToken(null);
 setUser(null);
 toast.error("登录已失效，请重新登录");
-return;
-}
-scheduleReconnect();
-}
-};
+return;}
+scheduleReconnect();}};
 void connect();
 const onVisible = () => { if (document.visibilityState === "visible") void loadNotifSummary(token); };
 document.addEventListener("visibilitychange", onVisible);
@@ -254,8 +236,7 @@ return () => {
 closed = true;
 document.removeEventListener("visibilitychange", onVisible);
 if (reconnectTimer) clearTimeout(reconnectTimer);
-if (controller) controller.abort();
-};
+if (controller) controller.abort();};
 }, [token]);
 const doLogin = async (key: string, u: string, p: string) => {
 if (loggingIn) return;
@@ -275,9 +256,7 @@ setShowPassword(false);
 } catch (err) {
 setLoginError((err as Error).message || "登录失败，请稍后重试");
 } finally {
-setLoggingIn(null);
-}
-};
+setLoggingIn(null);}};
 const handleLogout = () => {
 window.localStorage.removeItem("dh_jwt");
 setToken(null);
@@ -289,8 +268,7 @@ setLoginError(null);
 setBootError(null);
 setSection("workbench");
 setWorkbenchTab("drawer");
-setAdminTab("tenant_org");
-};
+setAdminTab("tenant_org");};
 const handleCreateCollab = async (e: React.FormEvent) => {
 e.preventDefault();
 if (!token || creatingCollab) return;
@@ -299,8 +277,7 @@ setCreatingCollab(true);
 try {
 const created = await api.createDrawer(token, {
 name: collabName.trim(), description: collabDesc, drawer_type: "collab", carve_quota_mb: Number(carveMb),
-visibility_mode: collabVisibility, join_policy: collabJoinPolicy, initial_member_ids: selectedInvitees, initial_member_role: inviteeRole,
-});
+visibility_mode: collabVisibility, join_policy: collabJoinPolicy, initial_member_ids: selectedInvitees, initial_member_role: inviteeRole,});
 setShowCreateCollab(false);
 setCollabName("");
 setCollabDesc("");
@@ -313,9 +290,7 @@ setWorkbenchTab("drawer");
 } catch (err) {
 toast.error((err as Error).message || "创建协同抽屉失败");
 } finally {
-setCreatingCollab(false);
-}
-};
+setCreatingCollab(false);}};
 const handleApplySubmit = async (e: React.FormEvent) => {
 e.preventDefault();
 if (!token || !applyTarget || applying) return;
@@ -328,9 +303,7 @@ setApplyReason("");
 } catch (err) {
 toast.error((err as Error).message || "提交申请失败");
 } finally {
-setApplying(false);
-}
-};
+setApplying(false);}};
 const handleCreatePublicDrawer = async (e: React.FormEvent) => {
 e.preventDefault();
 if (!token || creatingPublic) return;
@@ -343,8 +316,7 @@ try {
 const created = await api.createDrawer(token, {
 name: pubName.trim(), description: pubDesc, drawer_type: pubType, visibility_mode: vis, join_policy: join,
 governance_mode: pubGovMode, publish_policy: pubPublishPolicy, ai_privacy_mode: pubAiPrivacy, auto_compile_wiki: pubAutoWiki,
-initial_collections: initialCols, sub_admin_ids: pubSubAdmins, initial_member_ids: pubMembers, initial_member_role: pubMemberRole,
-});
+initial_collections: initialCols, sub_admin_ids: pubSubAdmins, initial_member_ids: pubMembers, initial_member_role: pubMemberRole,});
 setShowCreatePublic(false);
 setPubName("");
 setPubDesc("");
@@ -358,9 +330,7 @@ setWorkbenchTab("drawer");
 } catch (err) {
 toast.error((err as Error).message || "创建公共大抽屉失败");
 } finally {
-setCreatingPublic(false);
-}
-};
+setCreatingPublic(false);}};
 const handleOpenNotificationItem = async (item: NotificationInboxItem) => {
 if (!token) return;
 if (!item.is_read) {
@@ -368,8 +338,7 @@ setNotifSummary((prev) => ({
 ...prev, unread_count: Math.max(0, prev.unread_count - 1),
 items: prev.items.map((x) => (x.event_id === item.event_id ? { ...x, is_read: true } : x)),
 }));
-void api.markNotificationsRead(token, { event_ids: [item.event_id] });
-}
+void api.markNotificationsRead(token, { event_ids: [item.event_id] });}
 setInboxOpen(false);
 const et = item.event_type || "";
 const targetDrawerId = item.payload_json?.drawer_id;
@@ -378,13 +347,11 @@ else if (targetDrawerId && accessibleDrawers.some((d) => d.id === targetDrawerId
 setSelectedDrawerId(targetDrawerId);
 setWorkbenchTab("drawer");
 setSection("workbench");
-} else setSection("assistants");
-};
+} else setSection("assistants");};
 const handleMarkAllRead = async () => {
 if (!token) return;
 setNotifSummary((prev) => ({ ...prev, unread_count: 0, items: prev.items.map((x) => ({ ...x, is_read: true })) }));
-await api.markNotificationsRead(token, { mark_all: true });
-};
+await api.markNotificationsRead(token, { mark_all: true });};
 if (booting) return <BootScreen label="正在准备工作台…" />;
 if (token && !user && !bootError) return <BootScreen label="正在恢复工作台…" />;
 if (!token || !user) {
@@ -401,8 +368,7 @@ return (
 </div>
 {bootError && <div className="ui-fade-in r2 b border-amber-200 ba50 p-3 tx ca8">{bootError}</div>}
 {loginError && (
-<div key={loginError} role="alert" className="ui-shake r2 b border-red-200 br50 p-3 tx text-red-700">{loginError}</div>
-)}
+<div key={loginError} role="alert" className="ui-shake r2 b border-red-200 br50 p-3 tx text-red-700">{loginError}</div>)}
 <div className="space-y-3">
 <div>
 <label className="ui-label" htmlFor="login-username">用户名</label>
@@ -439,17 +405,12 @@ className={cn("f wf ic jb g3 r3 b p3 y2 tl tx ta d1",
 isBusy ? "border-blue-400 bb" : "b2 hover:border-blue-400 hbb active:scale-[0.99]", loggingIn !== null && !isBusy && "opacity-50")}>
 <span className="f6 c8">{acc.label}</span>
 {isBusy ? <span className="f ic g5 cb7"><Spinner className="h3 w3" /> 登录中…</span> : <span className="text-slate-500">{acc.badge}</span>}
-</button>
-);
-})}
+</button>);})}
 </div>
-</div>
-)}
+</div>)}
 </form>
 </div>
-</div>
-);
-}
+</div>);}
 const personalDrawers = accessibleDrawers.filter((d) => d.drawer_type === "personal");
 const collabDrawers = accessibleDrawers.filter((d) => d.drawer_type === "collab");
 const publicDrawers = accessibleDrawers.filter((d) => d.drawer_type === "company_public" || d.drawer_type === "department");
@@ -462,8 +423,7 @@ const navItems: Array<{ key: NavSection; label: string; icon: IconType }> = [
 { key: "chat", label: "对话", icon: MessageSquare },
 { key: "approvals", label: "待办", icon: ClipboardCheck },
 { key: "assistants", label: "我的助手", icon: Bot },
-...(isAdmin ? [{ key: "admin" as NavSection, label: "管理后台", icon: Shield }] : []),
-];
+...(isAdmin ? [{ key: "admin" as NavSection, label: "管理后台", icon: Shield }] : []),];
 const adminTabs = visibleAdminTabs(user);
 const activeAdminTab = resolveAdminTab(user, adminTab) as AdminTab;
 const statusText = sseStatus === "connected" ? "实时事件流已连接（秒级推送）" : sseStatus === "reconnecting" ? "实时通道重连中…" : "实时推送未连接";
@@ -478,37 +438,28 @@ return (
 <button key={d.id} type="button" onClick={() => { setSelectedDrawerId(d.id); setWorkbenchTab("drawer"); setSection("workbench"); }}
 className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition", active ? "bg-slate-100 font-semibold text-slate-900" : "text-slate-500 hover:bg-slate-50 hover:text-slate-800")}>
 <Icon className={cn("h-3.5 w-3.5 shrink-0", tone)} /><span className="truncate">{d.name}</span>
-</button>
-);
-};
+</button>);};
 const quota = user.master_quota;
 const usedPct = quota && quota.quota_limit_bytes > 0 ? Math.min(100, Math.round(((quota.used_bytes + quota.allocated_to_children_bytes) / quota.quota_limit_bytes) * 100)) : 0;
 const railIcon = "ui-press relative flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-60";
 const drawerGroups = [
 { title: "我的私有抽屉", items: personalDrawers, Icon: FolderLock, tone: "text-amber-500" },
 { title: "协同办公抽屉", items: collabDrawers, Icon: Users, tone: "text-emerald-500", empty: "可从 10G 中划出 1G 建协同", action: { label: "划空间建", title: "从个人空间划出配额新建协同抽屉", onClick: () => setShowCreateCollab(true), cls: "bg-blue-50 text-blue-600 hover:bg-blue-100" } },
-{ title: "公司公共大抽屉", items: publicDrawers, Icon: Building2, tone: "text-blue-500", action: user.global_role === "super_admin" ? { label: "建项目库", title: "以总监管权限新建公司级或部门级公共项目库", onClick: () => setShowCreatePublic(true), cls: "bg-indigo-50 text-indigo-600 hover:bg-indigo-100" } : undefined },
-];
+{ title: "公司公共大抽屉", items: publicDrawers, Icon: Building2, tone: "text-blue-500", action: user.global_role === "super_admin" ? { label: "建项目库", title: "以总监管权限新建公司级或部门级公共项目库", onClick: () => setShowCreatePublic(true), cls: "bg-indigo-50 text-indigo-600 hover:bg-indigo-100" } : undefined },];
 const shellStyle = { "--sidebar-w": railExpanded ? "232px" : "64px" } as React.CSSProperties;
 const unreadBadge = unread > 0 ? <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold leading-none text-white tabular-nums">{unread}</span> : null;
 return (
 <div className="flex h-screen flex-col overflow-hidden bg-[var(--bg-canvas)] lg:flex-row" style={shellStyle}>
 {refreshing && <div className="ui-top-progress" aria-hidden="true" />}
-<aside className={cn("relative z-30 flex shrink-0 flex-col border-b border-slate-200/80 bg-white/95 text-slate-700 shadow-[1px_0_0_rgba(15,23,42,0.03)] backdrop-blur transition-[width] duration-200 lg:h-screen lg:border-b-0 lg:border-r", railExpanded ? "w-full lg:w-[232px]" : "w-full lg:w-16")}>
-<div className={cn("flex h-14 shrink-0 items-center border-b border-slate-100", railExpanded ? "justify-between gap-2 px-3" : "justify-center gap-2 px-2")}>
-{railExpanded ? (
-<>
+<aside className={cn("app-sidebar relative z-30 flex shrink-0 flex-col border-b border-slate-200/80 bg-white/95 text-slate-700 shadow-[1px_0_0_rgba(15,23,42,0.03)] backdrop-blur transition-[width] duration-200 lg:h-screen lg:border-b-0 lg:border-r", railExpanded ? "w-full lg:w-[232px]" : "w-full lg:w-16")}>
+<div className={cn("app-sidebar-head flex h-14 shrink-0 items-center border-b border-slate-100", railExpanded ? "justify-between gap-2 px-3" : "justify-center gap-2 px-2")}>
+{railExpanded ? (<>
 <div className="flex min-w-0 items-center gap-2"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25"><HardDrive className="h-4 w-4" /></span><span className="truncate text-sm font-bold tracking-tight text-slate-900">Drawer Wiki Hub</span></div>
-<button type="button" onClick={toggleRail} title="折叠侧边栏" aria-label="折叠侧边栏" className="ui-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><PanelLeftClose className="h-4 w-4" /></button>
-</>
-) : (
-<>
-<button type="button" onClick={toggleRail} title="展开侧边栏" aria-label="展开侧边栏" className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25"><PanelLeftOpen className="h-4 w-4" /></button>
-<span className="text-sm font-bold text-slate-900 lg:hidden">Drawer Wiki Hub</span>
-</>
-)}
+<button type="button" onClick={toggleRail} title="折叠侧边栏" aria-label="折叠侧边栏" className="ui-press flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><PanelLeftClose className="h-4 w-4" /></button></>
+) : (<>
+<button type="button" onClick={toggleRail} title="展开侧边栏" aria-label="展开侧边栏" className="ui-press flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/25"><PanelLeftOpen className="h-4 w-4" /></button></>)}
 </div>
-<div className={cn("flex min-h-0 flex-1 flex-col", railExpanded ? "gap-3 p-3" : "items-center gap-2 px-2 py-3")}>
+<div className={cn("app-sidebar-body flex min-h-0 flex-1 flex-col", railExpanded ? "gap-3 p-3" : "items-center gap-2 px-2 py-3")}>
 {railExpanded ? (
 <div className="rounded-2xl border border-slate-100 bg-slate-50/80 p-2.5">
 <div className="flex items-center gap-2">
@@ -520,23 +471,19 @@ return (
 <div className="flex items-center justify-between text-[10px] text-slate-500"><span>个人主配额池 {formatBytes(quota.quota_limit_bytes)}</span><span>{usedPct}%</span></div>
 <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={usedPct} aria-label="个人主配额池已使用比例"><div className={cn("h-full rounded-full transition-all duration-500", usedPct >= 90 ? "bg-red-500" : usedPct >= 70 ? "bg-amber-500" : "bg-emerald-500")} style={{ width: `${usedPct}%` }} /></div>
 <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400"><span>私有 {formatBytes(quota.used_bytes)} · 协同 {formatBytes(quota.allocated_to_children_bytes)}</span><span className="font-medium text-emerald-600">余 {formatBytes(quota.available_bytes)}</span></div>
-</div>
-)}
+</div>)}
 </div>
 ) : (
-<button type="button" onClick={toggleRail} title={`${user.display_name} (@{user.username}) · ${roleLabel(user.global_role)}（点击展开侧边栏）`} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">{user.display_name.slice(0, 1)}</button>
-)}
-<nav className={cn("flex w-full flex-col gap-1", !railExpanded && "items-center")} aria-label="主导航">
+<button type="button" onClick={toggleRail} title={`${user.display_name} (@{user.username}) · ${roleLabel(user.global_role)}（点击展开侧边栏）`} className="app-sidebar-user flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">{user.display_name.slice(0, 1)}</button>)}
+<nav className={cn("app-sidebar-nav flex w-full flex-col gap-1", !railExpanded && "items-center")} aria-label="主导航">
 {navItems.map(({ key, label, icon: Icon }) => {
 const active = section === key;
 return (
 <button key={key} type="button" onClick={() => setSection(key)} aria-current={active ? "page" : undefined} title={railExpanded ? undefined : label}
-className={cn("ui-press relative flex items-center rounded-xl text-sm transition-colors", railExpanded ? "h-9 w-full gap-2.5 px-3" : "h-10 w-10 justify-center", active ? "bg-blue-50 font-semibold text-blue-700" : "text-slate-500 hover:bg-slate-100/80 hover:text-slate-900")}>
-<Icon className="h-4 w-4 shrink-0" />{railExpanded && <span className="flex-1 truncate text-left">{label}</span>}
+className={cn("app-nav-btn ui-press relative flex items-center rounded-xl text-sm transition-colors", railExpanded ? "h-9 w-full gap-2.5 px-3" : "h-10 w-10 justify-center", active ? "bg-blue-50 font-semibold text-blue-700" : "text-slate-500 hover:bg-slate-100/80 hover:text-slate-900")}>
+<Icon className="h-4 w-4 shrink-0" />{railExpanded ? <span className="flex-1 truncate text-left">{label}</span> : <span className="app-nav-label">{label}</span>}
 {key === "approvals" && pendingCount > 0 && <span className={railExpanded ? "rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums" : "absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold leading-none text-white"}>{pendingCount}</span>}
-</button>
-);
-})}
+</button>);})}
 </nav>
 {railExpanded && section === "workbench" && (
 <div className="min-h-0 flex-1 space-y-3 overflow-y-auto border-t border-slate-100 pt-3">
@@ -551,14 +498,11 @@ className={cn("ui-press relative flex items-center rounded-xl text-sm transition
 {discoverableDrawers.map((d) => (
 <button key={d.id} type="button" onClick={() => setApplyTarget(d)} className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-100 px-2 py-1.5 text-left text-xs text-slate-600 transition hover:border-slate-200 hover:bg-slate-50"><span className="flex min-w-0 items-center gap-1.5"><Lock className="h-3.5 w-3.5 shrink-0 text-amber-500" /><span className="truncate">{d.name}</span></span><span className="shrink-0 text-[10px] font-medium text-blue-600">申请</span></button>
 ))}
-</div></div>
-)}
+</div></div>)}
+</div>)}
 </div>
-)}
-</div>
-<div className={cn("shrink-0 border-t border-slate-100", railExpanded ? "space-y-2 p-3" : "flex flex-col items-center gap-1.5 px-2 py-3")}>
-{railExpanded ? (
-<>
+<div className={cn("app-sidebar-foot shrink-0 border-t border-slate-100", railExpanded ? "space-y-2 p-3" : "flex flex-col items-center gap-1.5 px-2 py-3")}>
+{railExpanded ? (<>
 <button type="button" onClick={openInbox} className="flex w-full items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-2.5 py-2 text-left transition hover:bg-slate-100">
 <span className={cn("h-2 w-2 shrink-0 rounded-full", statusDot)} /><span className="min-w-0 flex-1"><span className="block text-[11px] font-semibold text-slate-700">{statusShort}</span><span className="block text-[10px] text-slate-400">实时消息中心 · 点击查看通知</span></span>
 <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-500"><Bell className="h-4 w-4" />{unreadBadge}</span>
@@ -566,16 +510,12 @@ className={cn("ui-press relative flex items-center rounded-xl text-sm transition
 <div className="flex items-center gap-1">
 <button type="button" onClick={() => void refreshAll()} disabled={refreshing} title="刷新全部数据" aria-label="刷新全部数据" className="ui-press flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200/80 text-[11px] font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-800 disabled:opacity-60"><RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />刷新</button>
 <button type="button" onClick={handleLogout} className="ui-press flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200/80 text-[11px] font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-800"><LogOut className="h-3.5 w-3.5" />切换账号</button>
-</div>
-</>
-) : (
-<>
+</div></>
+) : (<>
 <button type="button" onClick={openInbox} title={`实时通知 · ${statusText}`} aria-label={`实时通知 · ${statusText}`} className={railIcon}><Bell className="h-4 w-4" />{unreadBadge}<span className={cn("absolute right-1 top-1 h-1.5 w-1.5 rounded-full", statusDot)} /></button>
-<span className="-mt-1 text-[9px] font-medium leading-none text-slate-400">{sseStatus === "connected" ? "在线" : sseStatus === "reconnecting" ? "重连中" : "离线"}</span>
+<span className="app-sidebar-status -mt-1 text-[9px] font-medium leading-none text-slate-400">{sseStatus === "connected" ? "在线" : sseStatus === "reconnecting" ? "重连中" : "离线"}</span>
 <button type="button" onClick={() => void refreshAll()} disabled={refreshing} title="刷新全部数据" aria-label="刷新全部数据" className={railIcon}><RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} /></button>
-<button type="button" onClick={handleLogout} title="切换账号" aria-label="切换账号" className={railIcon}><LogOut className="h-4 w-4" /></button>
-</>
-)}
+<button type="button" onClick={handleLogout} title="切换账号" aria-label="切换账号" className={railIcon}><LogOut className="h-4 w-4" /></button></>)}
 </div>
 </aside>
 {prefsModalOpen && (
@@ -588,10 +528,9 @@ className={cn("ui-press relative flex items-center rounded-xl text-sm transition
     <CloseButton onClick={() => setPrefsModalOpen(false)} />
   </div>
   <NotificationPreferencesCard token={token} />
-</Modal>
-)}
+</Modal>)}
 {inboxOpen && (
-<div className="ui-slide-up fixed left-[calc(var(--sidebar-w)+12px)] top-3 z-50 w-[min(360px,calc(100vw-5.5rem))] rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl">
+<div className="ui-slide-up fixed left-3 right-3 top-16 z-50 w-auto rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl lg:left-[calc(var(--sidebar-w)+12px)] lg:right-auto lg:top-3 lg:w-[min(360px,calc(100vw-5.5rem))]">
 <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
 <div className="min-w-0">
 <p className="text-sm font-bold text-slate-900">实时消息中心</p>
@@ -618,18 +557,21 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
 </div>
 <p className="mt-1 break-words leading-relaxed text-slate-700">{item.payload_json?.summary || eventTypeLabel(item.event_type)}</p>
 </div>
-</button>
-))
-)}
+</button>)))}
 </div>
-</div>
-)}
+</div>)}
 <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 lg:p-4 xl:p-5">
 <Pane active={section === "workbench"} mounted={alive("workbench")}>
 <div className="space-y-4">
   <PageHeader icon={Search} title="工作台" description="切换文件、图库与 LLM Wiki，或使用全库联邦检索快速定位资料。">
-    <Tabs<WorkbenchTab> label="工作台视图" value={workbenchTab} onChange={setWorkbenchTab}
-      items={[{ key: "drawer", label: "抽屉与知识库" }, { key: "search", label: "全库联邦检索" }]} />
+    <div className="flex flex-wrap items-center gap-2">
+      {accessibleDrawers.length > 0 && (
+        <Select aria-label="切换抽屉" className="ui-input-sm max-w-[180px] lg:hidden" value={selectedDrawerId || ""} onChange={(e) => { setSelectedDrawerId(e.target.value); setWorkbenchTab("drawer"); }}>
+          {accessibleDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </Select>)}
+      <Tabs<WorkbenchTab> label="工作台视图" value={workbenchTab} onChange={setWorkbenchTab}
+        items={[{ key: "drawer", label: "抽屉与知识库" }, { key: "search", label: "全库联邦检索" }]} />
+    </div>
   </PageHeader>
   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
     <StatTile label="可访问抽屉" value={accessibleDrawers.length} hint={`个人 ${personalDrawers.length} · 协同 ${collabDrawers.length} · 公共 ${publicDrawers.length}`} />
@@ -660,13 +602,10 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
           setWikiJumpTarget({ drawerId, pageId, nonce: Date.now() });
           setSelectedDrawerId(drawerId);
           setWorkbenchTab("drawer");
-          setSection("workbench");
-        }}
-        onRefreshAll={() => refreshAll()}
-      />
+          setSection("workbench");}}
+        onRefreshAll={() => refreshAll()}/>
     ) : (
-      <div className="ui-card p-8 text-center text-sm text-slate-500">暂无可访问的抽屉。你可以等待管理员授权，或在发现可申请抽屉后提交加入申请。</div>
-    )}
+      <div className="ui-card p-8 text-center text-sm text-slate-500">暂无可访问的抽屉。你可以等待管理员授权，或在发现可申请抽屉后提交加入申请。</div>)}
   </Pane>
 </div>
 </Pane>
@@ -686,9 +625,7 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
     onConfigureGroup={(chat, mountId) => {
       setPendingGroupBind({ chat, mountId });
       setAdminTab("channels");
-      setSection("admin");
-    }}
-  />
+      setSection("admin");}}/>
 </Pane>
 {isAdmin && (
 <Pane active={section === "admin"} mounted={alive("admin")}>
@@ -698,8 +635,7 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
   </PageHeader>
   {adminTabs.length === 0 ? (
     <div className="ui-card p-6 text-sm text-slate-500">当前角色拥有「进入管理后台」权限，但尚未勾选任何管理子标签。请联系总监管在「角色与菜单权限」中授权。</div>
-  ) : (
-  <>
+  ) : (<>
   <Pane active={activeAdminTab === "tenant_org"} mounted={alive("admin:tenant_org")}>
     <div className="space-y-5">
       <TenantOrgPanel token={token} currentUser={user} users={users} departments={departments} groups={groups} onRefreshAll={() => refreshAll()} canManageOrg={can("admin.org.manage")} />
@@ -721,21 +657,16 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
           currentUserId={user.id}
           onOpenAuthorization={() => setSection("assistants")}
           pendingGroupBind={pendingGroupBind}
-          onPendingGroupBindHandled={() => setPendingGroupBind(null)}
-        />
+          onPendingGroupBindHandled={() => setPendingGroupBind(null)}/>
       </div>
     ) : (
-      <div className="ui-card p-5 text-sm text-slate-600">需要「通道与群白名单配置」权限才能管理全局通道。</div>
-    )}
+      <div className="ui-card p-5 text-sm text-slate-600">需要「通道与群白名单配置」权限才能管理全局通道。</div>)}
   </Pane>
   <Pane active={activeAdminTab === "audit"} mounted={alive("admin:audit")}>
     <OrgAuditPanel token={token} currentUser={user} users={users} departments={departments} onRefreshAll={() => refreshAll()} />
-  </Pane>
-  </>
-  )}
+  </Pane></>)}
 </div>
-</Pane>
-)}
+</Pane>)}
 </main>
 {showCreateCollab && (
 <Modal label="从个人主空间划拨配额创建协同抽屉" className="max-w-lg r4 bw p-6" onClose={() => { if (!creatingCollab) setShowCreateCollab(false); }}>
@@ -778,8 +709,7 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
 </div>
 <Button type="submit" size="lg" loading={creatingCollab} className="wf f6">{creatingCollab ? "正在划拨并创建…" : "确认划拨并创建"}</Button>
 </form>
-</Modal>
-)}
+</Modal>)}
 {applyTarget && (
 <Modal label={`申请访问 ${applyTarget.name}`} className="max-w-md r4 bw p-6" onClose={() => { if (!applying) setApplyTarget(null); }}>
 <form onSubmit={handleApplySubmit} className="space-y-4">
@@ -795,8 +725,7 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
 <Textarea value={applyReason} onChange={(e) => setApplyReason(e.target.value)} rows={3} disabled={applying} required placeholder="请填写申请理由（将会推送给管理员或抽屉主的 AI Agent 审批）" />
 <Button type="submit" size="lg" loading={applying} className="wf f6">{applying ? "提交中…" : "提交访问申请"}</Button>
 </form>
-</Modal>
-)}
+</Modal>)}
 {showCreatePublic && user.global_role === "super_admin" && (
 <Modal label="新建公司 / 部门项目大抽屉" className="max-h-[90vh] max-w-2xl oa r4 bw p-6" onClose={() => { if (!creatingPublic) setShowCreatePublic(false); }}>
 <form onSubmit={handleCreatePublicDrawer} className="space-y-4">
@@ -879,8 +808,5 @@ className={cn("flex w-full items-start gap-2.5 rounded-lg px-2 py-2.5 text-left 
 </div>
 <Button type="submit" size="lg" loading={creatingPublic} className="wf f6">{creatingPublic ? "创建项目库中…" : "确认创建公司/部门项目大抽屉"}</Button>
 </form>
-</Modal>
-)}
-</div>
-);
-}
+</Modal>)}
+</div>);}

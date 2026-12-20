@@ -15,8 +15,7 @@ interface TenantOrgPanelProps {
   departments: Department[];
   groups: UserGroup[];
   onRefreshAll?: () => Promise<void>;
-  canManageOrg?: boolean;
-}
+  canManageOrg?: boolean;}
 
 export function TenantOrgPanel({ token, currentUser, users, departments, groups, onRefreshAll, canManageOrg }: TenantOrgPanelProps) {
   const toast = useToast();
@@ -47,8 +46,7 @@ export function TenantOrgPanel({ token, currentUser, users, departments, groups,
         display_name: displayName,
         department_id: deptId || null,
         global_role: role,
-        quota_limit_gb: Number(quotaGb),
-      });
+        quota_limit_gb: Number(quotaGb),});
       toast.success(`员工【${displayName}】创建成功，已自动开通 ${quotaGb} GB 个人空间与私有抽屉`);
       setUsername("");
       setEmail("");
@@ -58,33 +56,26 @@ export function TenantOrgPanel({ token, currentUser, users, departments, groups,
     } catch (err) {
       toast.error((err as Error).message || "创建员工失败");
     } finally {
-      setCreating(false);
-    }
-  };
+      setCreating(false);}};
 
   const userInputs: Array<[string, string, string, (v: string) => void]> = [
     [username, "登录用户名 (如 lisi)", "text", setUsername],
     [displayName, "员工姓名 (如 李四)", "text", setDisplayName],
     [email, "企业邮箱 (如 lisi@company.local)", "email", setEmail],
-    [password, "初始密码（至少 6 位）", "password", setPassword],
-  ];
+    [password, "初始密码（至少 6 位）", "password", setPassword],];
 
   useEffect(() => {
     let cancelled = false;
     api
       .systemCapabilities(token)
       .then((data) => {
-        if (!cancelled) setCapabilities(data);
-      })
+        if (!cancelled) setCapabilities(data);})
       .catch(() => {
-        if (!cancelled) setCapabilities(null);
-      })
+        if (!cancelled) setCapabilities(null);})
       .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+        if (!cancelled) setLoading(false);});
     return () => {
-      cancelled = true;
-    };
+      cancelled = true;};
   }, [token]);
 
   const departmentName = (id: string | null) =>
@@ -161,8 +152,7 @@ export function TenantOrgPanel({ token, currentUser, users, departments, groups,
                   required
                   className="py-1.5"
                   autoComplete={type === "password" ? "new-password" : undefined}
-                  minLength={type === "password" ? 6 : undefined}
-                />
+                  minLength={type === "password" ? 6 : undefined}/>
               ))}
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
@@ -184,8 +174,7 @@ export function TenantOrgPanel({ token, currentUser, users, departments, groups,
               </Button>
             </div>
           </form>
-        </Card>
-      )}
+        </Card>)}
 
       <Card className="p-5">
         <div className="f ic jb gap-2">
@@ -234,8 +223,7 @@ export function TenantOrgPanel({ token, currentUser, users, departments, groups,
               {users.length === 0 && (
                 <tr>
                   <td colSpan={5} className="p-5 tcc tx c5">暂无成员数据</td>
-                </tr>
-              )}
+                </tr>)}
             </tbody>
           </table>
         </div>
@@ -270,6 +258,4 @@ export function TenantOrgPanel({ token, currentUser, users, departments, groups,
           </div>
         </Card>
       </div>
-    </div>
-  );
-}
+    </div>);}

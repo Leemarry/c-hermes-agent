@@ -1,74 +1,23 @@
 "use client";
-import React, {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
-import {
-  Trash2,
-} from "lucide-react";
-import {
-  Button,
-  Modal,
-  useToast,
-} from "@/components/ui";
-import {
-  api,
-} from "@/lib/api";
-import type {
-  AgentPersona,
-  ChannelBinding,
-  FeishuChat,
-  StewardMount,
-} from "@/lib/types";
-import {
-  DRAWER_AGENT_TOKEN_ENV,
-  createDefaultBindingDraft,
-  createDefaultMountDraft,
-  createDefaultPersonaDraft,
-  deletePersonaAndReload,
-  disableBindingAndReload,
-  disableMountAndReload,
-  draftFromBinding,
-  draftFromMount,
-  draftFromPersona,
-  emptyStewardData,
-  feishuBindingEditor,
-  exportMountPackage,
-  loadStewardData,
-  mountTokenOptions,
-  saveBindingAndReload,
-  saveMountAndReload,
-  savePersonaAndReload,
-  togglePersonaAndReload,
-  triggerBrowserDownload,
-  type BindingDraft,
-  type CenterTab,
-  type ExportSummary,
-  type MountDraft,
-  type MutationOutcome,
-  type PersonaDraft,
-  type StewardData,
-} from "./stewardCenterLogic";
+import React, { useCallback, useEffect, useRef, useState, } from "react";
+import { Trash2, } from "lucide-react";
+import { Button, Modal, useToast, } from "@/components/ui";
+import { api, } from "@/lib/api";
+import type { AgentPersona, ChannelBinding, FeishuChat, StewardMount, } from "@/lib/types";
+import { DRAWER_AGENT_TOKEN_ENV, createDefaultBindingDraft, createDefaultMountDraft, createDefaultPersonaDraft, deletePersonaAndReload, disableBindingAndReload, disableMountAndReload, draftFromBinding, draftFromMount, draftFromPersona, emptyStewardData, feishuBindingEditor, exportMountPackage, loadStewardData, mountTokenOptions, saveBindingAndReload, saveMountAndReload, savePersonaAndReload, togglePersonaAndReload, triggerBrowserDownload, type BindingDraft, type CenterTab, type ExportSummary, type MountDraft, type MutationOutcome, type PersonaDraft, type StewardData, } from "./stewardCenterLogic";
 
 import { MountEditorModal, BindingEditorModal } from "./StewardEditors";
 import { StewardCenterView, StewardStatusNotice } from "./StewardCenterView";
 import { FeishuBotModal } from "./FeishuBotModal";
 import { ChannelRuntimePanel } from "./ChannelRuntimePanel";
-import {
-  emptyRuntimeData,
-  loadChannelRuntimeData,
-  type ChannelRuntimeData,
-} from "./channelRuntimeLogic";
+import { emptyRuntimeData, loadChannelRuntimeData, type ChannelRuntimeData, } from "./channelRuntimeLogic";
 
 export interface StewardCenterProps {
   token: string;
   currentUserId: string;
   onOpenAuthorization?: () => void;
   pendingGroupBind?: { chat: FeishuChat; mountId: string } | null;
-  onPendingGroupBindHandled?: () => void;
-}
+  onPendingGroupBindHandled?: () => void;}
 
 export function StewardCenter({
   token,
@@ -117,11 +66,9 @@ export function StewardCenter({
       } else {
         setRuntimeData(emptyRuntimeData());
         setRuntimeError(outcome.error);
-        setRuntimeForbidden(outcome.forbidden);
-      }
+        setRuntimeForbidden(outcome.forbidden);}
     } finally {
-      if (requestId === runtimeRequestRef.current) setRuntimeLoading(false);
-    }
+      if (requestId === runtimeRequestRef.current) setRuntimeLoading(false);}
   }, [token]);
 
   const applyLoadOutcome = (
@@ -132,21 +79,17 @@ export function StewardCenter({
       setData(outcome.data);
       setError(null);
       setStatus("ready");
-      return;
-    }
+      return;}
     if (outcome.forbidden) {
       setData(emptyStewardData());
       setError(outcome.error);
       setStatus("forbidden");
-      return;
-    }
+      return;}
     if (initial) {
       setError(outcome.error);
       setStatus("error");
     } else {
-      toast.error(outcome.error || "刷新管家挂载与通道中心失败");
-    }
-  };
+      toast.error(outcome.error || "刷新管家挂载与通道中心失败");}};
 
   useEffect(() => {
     let active = true;
@@ -157,8 +100,7 @@ export function StewardCenter({
       applyLoadOutcome(outcome, true);
     })();
     return () => {
-      active = false;
-    };
+      active = false;};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, currentUserId]);
 
@@ -170,9 +112,7 @@ export function StewardCenter({
       applyLoadOutcome(outcome, status !== "ready");
       if (outcome.ok && tab === "runtime") void loadRuntime(deliveryFilter);
     } finally {
-      setRefreshing(false);
-    }
-  };
+      setRefreshing(false);}};
 
   useEffect(() => {
     if (status !== "ready" || tab !== "runtime") return;
@@ -188,13 +128,11 @@ export function StewardCenter({
 
   const handleTabChange = (nextTab: CenterTab) => {
     if (nextTab === "runtime" && tab !== "runtime") setRuntimeLoading(true);
-    setTab(nextTab);
-  };
+    setTab(nextTab);};
 
   const handleDeliveryFilterChange = (bindingId: string | null) => {
     setRuntimeLoading(true);
-    setDeliveryFilter(bindingId);
-  };
+    setDeliveryFilter(bindingId);};
 
   const runMutation = async (
     key: string,
@@ -213,16 +151,12 @@ export function StewardCenter({
       } else {
         if (outcome.forbidden) {
           setError(outcome.error);
-          setStatus("forbidden");
-        }
-        toast.error(outcome.error || "操作失败，请稍后重试");
-      }
+          setStatus("forbidden");}
+        toast.error(outcome.error || "操作失败，请稍后重试");}
     } catch (err) {
       toast.error((err as Error)?.message || "操作失败，请稍后重试");
     } finally {
-      setBusy(null);
-    }
-  };
+      setBusy(null);}};
 
   const handleCreatePersona = (e: React.FormEvent) => {
     e.preventDefault();
@@ -234,22 +168,17 @@ export function StewardCenter({
       () => {
         setEditingPersona(null);
         setPersonaDraft(createDefaultPersonaDraft());
-        toast.success(editing ? "已保存组织角色修改" : "已登记组织共享角色");
-      }
-    );
-  };
+        toast.success(editing ? "已保存组织角色修改" : "已登记组织共享角色");});};
 
   const handleEditPersona = (persona: AgentPersona) => {
     if (busy) return;
     setEditingPersona(persona);
-    setPersonaDraft(draftFromPersona(persona));
-  };
+    setPersonaDraft(draftFromPersona(persona));};
 
   const handleCancelPersonaEdit = () => {
     if (busy) return;
     setEditingPersona(null);
-    setPersonaDraft(createDefaultPersonaDraft());
-  };
+    setPersonaDraft(createDefaultPersonaDraft());};
 
   const handleTogglePersona = (persona: AgentPersona) => {
     if (busy) return;
@@ -260,34 +189,25 @@ export function StewardCenter({
       () => {
         if (editingPersona?.id === persona.id) {
           setEditingPersona(null);
-          setPersonaDraft(createDefaultPersonaDraft());
-        }
-        toast.success(wasDisabled ? `已启用组织角色【${persona.name}】` : `已停用组织角色【${persona.name}】`);
-      }
-    );
-  };
+          setPersonaDraft(createDefaultPersonaDraft());}
+        toast.success(wasDisabled ? `已启用组织角色【${persona.name}】` : `已停用组织角色【${persona.name}】`);});};
 
   const handleRequestDeletePersona = (persona: AgentPersona) => {
     if (busy) return;
-    setConfirmDisable({ kind: "persona", id: persona.id, name: persona.name });
-  };
+    setConfirmDisable({ kind: "persona", id: persona.id, name: persona.name });};
 
   const openCreateMount = () => {
-    setMountEditor({ editingId: null, draft: createDefaultMountDraft() });
-  };
+    setMountEditor({ editingId: null, draft: createDefaultMountDraft() });};
 
   const openEditMount = (mount: StewardMount) => {
-    setMountEditor({ editingId: mount.id, draft: draftFromMount(mount) });
-  };
+    setMountEditor({ editingId: mount.id, draft: draftFromMount(mount) });};
 
   const closeMountEditor = () => {
     if (busy) return;
-    setMountEditor(null);
-  };
+    setMountEditor(null);};
 
   const updateMountDraft = (patch: Partial<MountDraft>) => {
-    setMountEditor((prev) => (prev ? { ...prev, draft: { ...prev.draft, ...patch } } : prev));
-  };
+    setMountEditor((prev) => (prev ? { ...prev, draft: { ...prev.draft, ...patch } } : prev));};
 
   const tokenOptions = mountTokenOptions(data.tokens, data.mounts, mountEditor?.editingId ?? null);
   const handleSaveMount = (e: React.FormEvent) => {
@@ -305,10 +225,7 @@ export function StewardCenter({
         }),
       () => {
         setMountEditor(null);
-        toast.success(editingId ? "已保存管家挂载修改" : "已登记管家挂载（默认按所选状态保存）");
-      }
-    );
-  };
+        toast.success(editingId ? "已保存管家挂载修改" : "已登记管家挂载（默认按所选状态保存）");});};
 
   const handleExportMount = async (mount: StewardMount) => {
     if (busy) return;
@@ -322,26 +239,20 @@ export function StewardCenter({
     } catch (err) {
       toast.error((err as Error)?.message || "导出配置包失败");
     } finally {
-      setBusy(null);
-    }
-  };
+      setBusy(null);}};
 
   const openCreateBinding = () => {
-    setBindingEditor({ editingId: null, draft: createDefaultBindingDraft() });
-  };
+    setBindingEditor({ editingId: null, draft: createDefaultBindingDraft() });};
 
   const openEditBinding = (binding: ChannelBinding) => {
-    setBindingEditor({ editingId: binding.id, draft: draftFromBinding(binding) });
-  };
+    setBindingEditor({ editingId: binding.id, draft: draftFromBinding(binding) });};
 
   const closeBindingEditor = () => {
     if (busy) return;
-    setBindingEditor(null);
-  };
+    setBindingEditor(null);};
 
   const updateBindingDraft = (patch: Partial<BindingDraft>) => {
-    setBindingEditor((prev) => (prev ? { ...prev, draft: { ...prev.draft, ...patch } } : prev));
-  };
+    setBindingEditor((prev) => (prev ? { ...prev, draft: { ...prev.draft, ...patch } } : prev));};
 
   const handleSaveBinding = (e: React.FormEvent) => {
     e.preventDefault();
@@ -356,18 +267,13 @@ export function StewardCenter({
         }),
       () => {
         setBindingEditor(null);
-        toast.success(editingId ? "已保存群绑定修改" : "已新增群绑定（默认按所选状态保存）");
-      }
-    );
-  };
+        toast.success(editingId ? "已保存群绑定修改" : "已新增群绑定（默认按所选状态保存）");});};
 
   const requestDisableMount = (mount: StewardMount) => {
-    setConfirmDisable({ kind: "mount", id: mount.id, name: mount.name });
-  };
+    setConfirmDisable({ kind: "mount", id: mount.id, name: mount.name });};
 
   const requestDisableBinding = (binding: ChannelBinding) => {
-    setConfirmDisable({ kind: "binding", id: binding.id, name: binding.display_name });
-  };
+    setConfirmDisable({ kind: "binding", id: binding.id, name: binding.display_name });};
 
   const confirmDisableAction = () => {
     if (!confirmDisable) return;
@@ -385,26 +291,19 @@ export function StewardCenter({
         setConfirmDisable(null);
         if (target.kind === "persona" && editingPersona?.id === target.id) {
           setEditingPersona(null);
-          setPersonaDraft(createDefaultPersonaDraft());
-        }
+          setPersonaDraft(createDefaultPersonaDraft());}
         toast.success(
           target.kind === "mount"
             ? `已停用管家挂载【${target.name}】`
             : target.kind === "binding"
               ? `已停用群绑定【${target.name}】`
-              : `已删除组织角色【${target.name}】`
-        );
-      }
-    );
-  };
+              : `已删除组织角色【${target.name}】`);});};
 
   if (status === "loading") return <StewardStatusNotice kind="loading" />;
   if (status === "forbidden") {
-    return <StewardStatusNotice kind="forbidden" message={error} onRetry={() => void handleRefresh()} />;
-  }
+    return <StewardStatusNotice kind="forbidden" message={error} onRetry={() => void handleRefresh()} />;}
   if (status === "error") {
-    return <StewardStatusNotice kind="error" message={error} onRetry={() => void handleRefresh()} />;
-  }
+    return <StewardStatusNotice kind="error" message={error} onRetry={() => void handleRefresh()} />;}
 
   return (
     <div className="ui-fade-in v5">
@@ -444,10 +343,7 @@ export function StewardCenter({
             error={runtimeError}
             forbidden={runtimeForbidden}
             onFilterChange={handleDeliveryFilterChange}
-            onRefresh={() => void loadRuntime(deliveryFilter)}
-          />
-        }
-      />
+            onRefresh={() => void loadRuntime(deliveryFilter)}/>}/>
       {feishuMount && (
         <FeishuBotModal
           token={token}
@@ -457,10 +353,7 @@ export function StewardCenter({
           onSelect={(chat) => {
             setFeishuMount(null);
             setTab("bindings");
-            setBindingEditor(feishuBindingEditor(chat, feishuMount.id, data.bindings));
-          }}
-        />
-      )}
+            setBindingEditor(feishuBindingEditor(chat, feishuMount.id, data.bindings));}}/>)}
       {mountEditor && (
         <MountEditorModal
           key={mountEditor.editingId || "new-mount"}
@@ -473,9 +366,7 @@ export function StewardCenter({
           onChange={updateMountDraft}
           onSubmit={handleSaveMount}
           onClose={closeMountEditor}
-          onOpenAuthorization={onOpenAuthorization}
-        />
-      )}
+          onOpenAuthorization={onOpenAuthorization}/>)}
       {bindingEditor && (
         <BindingEditorModal
           key={bindingEditor.editingId || "new-binding"}
@@ -486,17 +377,13 @@ export function StewardCenter({
           busy={busy !== null}
           onChange={updateBindingDraft}
           onSubmit={handleSaveBinding}
-          onClose={closeBindingEditor}
-        />
-      )}
+          onClose={closeBindingEditor}/>)}
       {confirmDisable && (
         <Modal
           label={confirmDisable.kind === "persona" ? "确认删除角色" : "确认停用"}
           className="max-w-sm r4 bw p-6"
           onClose={() => {
-            if (!busy) setConfirmDisable(null);
-          }}
-        >
+            if (!busy) setConfirmDisable(null);}}>
           <div className="f is g3">
             <div className="f h-10 w-10 s0 ic jc rf br50 text-red-600">
               <Trash2 className="h-5 w-5" />
@@ -523,13 +410,9 @@ export function StewardCenter({
             <Button
               variant="danger"
               loading={busy === `disable-${confirmDisable.kind}-${confirmDisable.id}`}
-              onClick={() => void confirmDisableAction()}
-            >
+              onClick={() => void confirmDisableAction()}>
               {confirmDisable.kind === "persona" ? "确认删除" : "确认停用"}
             </Button>
           </div>
-        </Modal>
-      )}
-    </div>
-  );
-}
+        </Modal>)}
+    </div>);}

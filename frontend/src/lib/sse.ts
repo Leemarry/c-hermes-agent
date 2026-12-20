@@ -1,7 +1,6 @@
 export interface SseEvent {
   event: string;
-  data: string;
-}
+  data: string;}
 
 export function createSseParser(): (chunk: string) => SseEvent[] {
   let buffer = "";
@@ -22,28 +21,22 @@ export function createSseParser(): (chunk: string) => SseEvent[] {
         let value = colon === -1 ? "" : line.slice(colon + 1);
         if (value.startsWith(" ")) value = value.slice(1);
         if (field === "event") eventName = value || "message";
-        else if (field === "data") dataLines.push(value);
-      }
+        else if (field === "data") dataLines.push(value);}
       if (dataLines.length > 0) events.push({ event: eventName, data: dataLines.join("\n") });
-      match = separator.exec(buffer);
-    }
-    return events;
-  };
-}
+      match = separator.exec(buffer);}
+    return events;};}
 
 export interface SseStreamOptions {
   headers: Record<string, string>;
   signal: AbortSignal;
-  onEvent: (event: SseEvent) => void;
-}
+  onEvent: (event: SseEvent) => void;}
 
 export async function openSseStream(url: string, options: SseStreamOptions): Promise<void> {
   const resp = await fetch(url, {
     method: "GET",
     headers: options.headers,
     cache: "no-store",
-    signal: options.signal,
-  });
+    signal: options.signal,});
   if (!resp.ok) {
     let message = `请求失败 (${resp.status})`;
     try {
@@ -52,8 +45,7 @@ export async function openSseStream(url: string, options: SseStreamOptions): Pro
     } catch { /* non-json error body */ }
     const error = new Error(message) as Error & { status?: number };
     error.status = resp.status;
-    throw error;
-  }
+    throw error;}
   if (!resp.body) throw new Error("浏览器不支持流式响应");
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
@@ -63,14 +55,9 @@ export async function openSseStream(url: string, options: SseStreamOptions): Pro
       const { value, done } = await reader.read();
       if (done) break;
       if (value && value.length > 0) {
-        for (const event of parse(decoder.decode(value, { stream: true }))) options.onEvent(event);
-      }
-    }
+        for (const event of parse(decoder.decode(value, { stream: true }))) options.onEvent(event);}}
     const tail = decoder.decode();
     if (tail) {
-      for (const event of parse(tail)) options.onEvent(event);
-    }
+      for (const event of parse(tail)) options.onEvent(event);}
   } finally {
-    reader.releaseLock();
-  }
-}
+    reader.releaseLock();}}

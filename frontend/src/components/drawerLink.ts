@@ -5,5 +5,4 @@ export function parseDrawerLink(search: string, accessible: { id: string }[]) {
   const assets = params.getAll("asset_id");
   const pages = params.getAll("wiki_page_id");
   if (assets.length + pages.length !== 1 || !(assets[0] || pages[0])) return null;
-  return { drawerId, assetId: assets[0] || null, pageId: pages[0] || null };
-}
+  return { drawerId, assetId: assets[0] || null, pageId: pages[0] || null };}

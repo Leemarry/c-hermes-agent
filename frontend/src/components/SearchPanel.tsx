@@ -7,14 +7,12 @@ import type { Drawer, SearchHit } from "@/lib/types";
 interface Props {
 token: string;
 accessibleDrawers: Drawer[];
-onOpenDrawer: (drawerId: string) => void;
-}
+onOpenDrawer: (drawerId: string) => void;}
 const HIT_LABELS: Record<string, string> = {
 wiki_page: "LLM Wiki 专题",
 chunk: "正文/图库 OCR 切片",
 asset: "文件/图库语义命中",
-asset_share: "单文件临时分享",
-};
+asset_share: "单文件临时分享",};
 const EXAMPLE_QUERIES = ["应收账款逾期", "客户拜访纪要", "产品发布会现场"];
 export function SearchPanel({ token, accessibleDrawers, onOpenDrawer }: Props) {
 const toast = useToast();
@@ -40,9 +38,7 @@ const msg = (err as Error).message || "检索失败，请稍后重试";
 setError(msg);
 toast.error(msg);
 } finally {
-setLoading(false);
-}
-};
+setLoading(false);}};
 return (
 <div className="ui-fade-in v5">
 <Card className="p-6">
@@ -61,8 +57,7 @@ placeholder="输入语义描述、客户名、图库画面内容或图片内文�
 <button type="button" aria-label="清空搜索关键词" onClick={() => setQuery("")}
 className="ui-press absolute right-2.5 top-2.5 r1 p-1 c4 transition hb1 ht6">
 <X className="h3 w3" />
-</button>
-)}
+</button>)}
 </div>
 <Select value={drawerFilter} onChange={(e) => setDrawerFilter(e.target.value)} aria-label="限定抽屉范围" disabled={loading} className="w-auto r3 py-2.5">
 <option value="">全部有权限抽屉</option>
@@ -83,22 +78,19 @@ className="ui-press rf b b2 s50 p3 py-1 tx c6 hover:border-blue-300 hbb hover:te
 </button>
 ))}
 </div>
-</div>
-)}
+</div>)}
 {!loading && searched && expandedTerms.length > 0 && (
 <div className="ui-fade-in mt-3 f fw ic g5 tx c6">
 <Sparkles className="h3 w3 text-purple-600" />
 <span>语义扩展检索词：</span>
 {expandedTerms.map((t) => <Badge key={t} tone="purple" className="text-[11px]">{t}</Badge>)}
-</div>
-)}
+</div>)}
 </Card>
 {error && !loading && (
 <div className="ui-fade-in f ic jb g3 r3 b border-red-200 br50 px-4 y3 tm text-red-700">
 <span className="f ic g2"><AlertCircle className="hx wx s0" /> {error}</span>
 <Button variant="danger-outline" size="xs" onClick={() => void executeSearch(query, drawerFilter)}>重试</Button>
-</div>
-)}
+</div>)}
 {loading ? (
 <Card className="p-5" aria-label="正在检索">
 <div className="mb-4 f ic g2 tm c5">
@@ -136,8 +128,7 @@ className="ui-press rf b b2 s50 p3 py-1 tx c6 hover:border-blue-300 hbb hover:te
 ) : h.has_thumbnail && h.asset_id ? (
 <img src={api.assetThumbUrl(h)} alt={h.title} className="h-full wf r2 object-cover" />
 ) : (
-<FileText className="hx wx c6" />
-)}
+<FileText className="hx wx c6" />)}
 </div>
 <div className="min-w-0 f1">
 <div className="f fw ic g2">
@@ -156,15 +147,11 @@ className="ui-press rf b b2 s50 p3 py-1 tx c6 hover:border-blue-300 hbb hover:te
 {h.asset_id && h.can_download && (
 <a href={api.assetDownloadUrl(h) || undefined} target="_blank" rel="noreferrer" className={btnClass("primary-soft", "sm")}>
 <Download className="h3 w3" /> 下载原件
-</a>
-)}
+</a>)}
 </div>
 </div>
 ))}
-</div>
-)}
+</div>)}
 </Card>
 ) : null}
-</div>
-);
-}
+</div>);}

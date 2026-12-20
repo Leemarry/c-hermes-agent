@@ -1,9 +1,6 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
-import {
-Archive, Bell, BellOff, BookOpen, Check, Download, Edit3, Eye, FileText, FolderPlus, GitBranch, GitCommit, Grid, History,
-Image as ImageIcon, List, Lock, RotateCcw, Search, Send, Share2, Shield, Sparkles, Trash2, Unlock, Upload, UserMinus, UserPlus,
-} from "lucide-react";
+import { Archive, Bell, BellOff, BookOpen, Check, Download, Edit3, Eye, FileText, FolderPlus, GitBranch, GitCommit, Grid, History, Image as ImageIcon, List, Lock, RotateCcw, Search, Send, Share2, Shield, Sparkles, Trash2, Unlock, Upload, UserMinus, UserPlus, } from "lucide-react";
 import { Badge, Button, Card, CloseButton, Field, Input, Modal, Progress, Select, Skeleton, Spinner, Textarea, btnClass, cn, useBusy, useToast } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
 import type { Asset, Collection, Department, Drawer, DrawerGrant, LineageInfo, PromoteCheckResult, User, UserGroup, WikiPageDetail, WikiPageSummary } from "@/lib/types";
@@ -11,15 +8,12 @@ interface Props {
 token: string; currentUser: User; drawer: Drawer; allAccessibleDrawers: Drawer[]; users: User[]; departments: Department[]; groups: UserGroup[]; eventTick?: number;
 initialTab?: "files" | "members" | "wiki"; initialWikiPageId?: string | null; onJumpToWiki?: (drawerId: string, wikiPageId: string) => void;
 initialAssetId?: string | null; onAssetJumpHandled?: () => void;
-onRefreshAll: () => Promise<void>;
-}
+onRefreshAll: () => Promise<void>;}
 const TYPE_LABEL: Record<string, string> = { personal: "个人私有", collab: "协同办公抽屉" };
 const ROLE_LABELS: Record<string, string> = {
-owner: "抽屉主 (Owner)", maintainer: "协管员 (Maintainer)", editor: "协作者 (Editor)", viewer_download: "可读可下载", viewer_preview: "仅在线预览 (禁下载)",
-};
+owner: "抽屉主 (Owner)", maintainer: "协管员 (Maintainer)", editor: "协作者 (Editor)", viewer_download: "可读可下载", viewer_preview: "仅在线预览 (禁下载)",};
 const PRIVACY: Record<string, [label: string, tone: string]> = {
-cloud_allowed: ["AI 隐私: 允许云端模型", "sky"], local_only: ["AI 隐私: 仅本地模型", "green"], disabled: ["AI 隐私: 已停用 AI", "gray"],
-};
+cloud_allowed: ["AI 隐私: 允许云端模型", "sky"], local_only: ["AI 隐私: 仅本地模型", "green"], disabled: ["AI 隐私: 已停用 AI", "gray"],};
 const REV_STATUS: Record<string, [string, string]> = { committed: ["已合入", "green"], candidate_pending: ["待审候选", "amber"], rejected: ["已驳回", "red"] };
 const CODE_BLOCK_CLS = "max-h-36 oa rd s9 p-2 t1 ce3";
 const MODAL_CLS = "max-w-md r4 bw p-6";
@@ -100,8 +94,7 @@ setWikiDetail(detail);
 setWikiDraftMd(detail.content_md);
 setWikiLockDraft(detail.locked_by_human);
 setEditingWiki(false);
-} catch (e) { toast.error((e as Error).message || "加载知识页失败"); } finally { setWikiLoading(false); }
-};
+} catch (e) { toast.error((e as Error).message || "加载知识页失败"); } finally { setWikiLoading(false); }};
 const loadWorkspace = async (silent = false, searchOverride?: string) => {
 if (silent) setRefreshing(true); else setLoading(true);
 try {
@@ -112,8 +105,7 @@ api.listAssets(token, drawer.id, selectedColId, (searchOverride ?? searchQ) || u
 api.listAssets(token, drawer.id, selectedColId, undefined, "submissions"),
 api.listDrawerWiki(token, drawer.id),
 canView ? api.listDrawerGrants(token, drawer.id) : Promise.resolve<DrawerGrant[]>([]),
-drawer.drawer_type !== "personal" ? api.listSubscriptions(token) : Promise.resolve([]),
-]);
+drawer.drawer_type !== "personal" ? api.listSubscriptions(token) : Promise.resolve([]),]);
 setCollections(cols);
 setAssets(assetList);
 setSubmissions(subList);
@@ -123,12 +115,10 @@ if (assetId) {
   onAssetJumpHandled?.();
   const target = assetList.find((a) => a.id === assetId);
   if (target) void openPreview(target);
-  else toast.error("文件不存在或无权访问");
-}
+  else toast.error("文件不存在或无权访问");}
 if (pageId) {
   pendingJump.current.pageId = null;
-  if (!wikiList.some((w) => w.id === pageId)) toast.error("知识页不存在或无权访问");
-}
+  if (!wikiList.some((w) => w.id === pageId)) toast.error("知识页不存在或无权访问");}
 setWikiPages(wikiList);
 setSubId(subs.find((s) => s.drawer_id === drawer.id && s.is_enabled)?.id ?? null);
 if (canView) setGrants(grantList);
@@ -140,8 +130,7 @@ await loadWikiDetail(targetId);
 } else { setSelectedWikiId(null); setWikiDetail(null); }
 } catch (e) {
 toast.error((e as Error).message || "加载抽屉内容失败");
-} finally { setLoading(false); setRefreshing(false); }
-};
+} finally { setLoading(false); setRefreshing(false); }};
 useEffect(() => { void loadWorkspace(); }, [drawer.id, selectedColId]);
 useEffect(() => { setNotifyMode("members"); }, [drawer.id]);
 useEffect(() => { if (eventTick > 0) void loadWorkspace(true); }, [eventTick]);
@@ -151,7 +140,6 @@ if (files.length === 0) return;
 if (uploadingRef.current) return toast.info("上一批文件还在上传中，请稍候");
 uploadingRef.current = true;
 let okCount = 0, autoCreated = false;
-const autoCols = new Set<string>();
 setUploadState({ total: files.length, current: 1, done: 0, name: files[0].name });
 try {
 for (let i = 0; i < files.length; i++) {
@@ -160,20 +148,17 @@ setUploadState({ total: files.length, current: i + 1, done: i, name: file.name }
 const created = await api.uploadAsset(token, drawer.id, file, selectedColId, "Web 控制台上传", notifyMode);
 if (created.publish_status !== "published") autoCreated = true;
 okCount++;
-setUploadState({ total: files.length, current: i + 1, done: i + 1, name: file.name });
-}
+setUploadState({ total: files.length, current: i + 1, done: i + 1, name: file.name });}
 toast.success(autoCreated ? `已提交 ${okCount} 个文件等待审批（后台正在做轻量识图摘要供审批员查阅，未过审不会进入公共列表）` : `已上传 ${okCount} 个文件，后台正在自动分类打标与建立索引`);
 await loadWorkspace(true);
 await onRefreshAll();
 } catch (err) {
 toast.error((err as Error).message || "上传失败");
 if (okCount > 0) await loadWorkspace(true);
-} finally { uploadingRef.current = false; setUploadState(null); }
-};
+} finally { uploadingRef.current = false; setUploadState(null); }};
 const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
 if (e.target.files?.length) await uploadBatchFiles(e.target.files);
-e.target.value = "";
-};
+e.target.value = "";};
 const handleUploadNewVersion = (asset: Asset, e: React.ChangeEvent<HTMLInputElement>) => {
 const file = e.target.files?.[0];
 if (!file) return;
@@ -183,41 +168,34 @@ const updated = await api.uploadAssetVersion(token, asset.id, file, `上传 v${a
 toast.success(updated.publish_status !== "published" ? `《${asset.title}》已提交新版 v${asset.current_version_num + 1} 并重新进入审批流程` : `《${asset.title}》已更新至 v${asset.current_version_num + 1}，后台正在更新索引`);
 await loadWorkspace(true);
 await onRefreshAll();
-} catch (err) { toast.error((err as Error).message || "上传新版本失败"); } finally { e.target.value = ""; }
-});
-};
+} catch (err) { toast.error((err as Error).message || "上传新版本失败"); } finally { e.target.value = ""; }});};
 const handleDeleteDraft = (asset: Asset) =>
 runBusy(`del-${asset.id}`, async () => {
 await api.deleteAsset(token, asset.id);
 toast.success(`已删除草稿《${asset.title}》并释放空间配额`);
 await loadWorkspace(true);
-await onRefreshAll();
-});
+await onRefreshAll();});
 const handleTriggerIngest = (asset: Asset) =>
 runBusy(`ingest-${asset.id}`, async () => {
 const res = await api.triggerIngest(token, asset.id, true);
 toast.success(`《${asset.title}》已完成分类索引与 Wiki 编译（生成 ${res.chunks_created} 个切片）`);
-await loadWorkspace(true);
-});
+await loadWorkspace(true);});
 const handleReclassifyAsset = (asset: Asset, newCollectionId: string) =>
 runBusy(`reclass-${asset.id}`, async () => {
 await api.updateAsset(token, asset.id, { collection_id: newCollectionId || null });
 toast.success(`已调整《${asset.title}》所属分类${newCollectionId ? ` → ${colNameById.get(newCollectionId) || ""}` : " → 未分类"}`);
-await loadWorkspace(true);
-});
+await loadWorkspace(true);});
 const handleToggleAutoWiki = () =>
 runBusy("auto-wiki", async () => {
 const next = !drawer.auto_compile_wiki;
 await api.updateDrawer(token, drawer.id, { auto_compile_wiki: next });
 toast.success(next ? "已开启「上传自动编译 Wiki」：后续上传将自动同步增量更新百科页" : "已切换为「轻量省流模式」：上传仅执行自动分类+打标+压缩识图+索引，按需再编译 Wiki");
-await onRefreshAll();
-});
+await onRefreshAll();});
 const handleCompileDrawerWiki = () =>
 runBusy("compile-wiki", async () => {
 const res = await api.compileDrawerWiki(token, drawer.id, false);
 toast.success(`Wiki 增量编译完成：新编译 ${res.compiled_count} 个文件，跳过已入编 ${res.skipped_count} 个文件`);
-await loadWorkspace(true);
-});
+await loadWorkspace(true);});
 const openPreview = async (asset: Asset) => {
 setPreviewAsset(asset);
 setPreviewText(null);
@@ -228,16 +206,13 @@ try {
 const res = await fetch(api.assetPreviewUrl(asset));
 if (!res.ok) throw new Error(`HTTP ${res.status}`);
 setPreviewText((await res.text()).slice(0, 50_000));
-} catch { setPreviewText("文本预览加载失败，请稍后重试"); } finally { setPreviewTextLoading(false); }
-}
-};
+} catch { setPreviewText("文本预览加载失败，请稍后重试"); } finally { setPreviewTextLoading(false); }}};
 const openLineage = async (assetId: string) => {
 setLineageAssetId(assetId);
 setLineageLoading(true);
 try { setLineageData(await api.traceLineage(token, assetId)); }
 catch (err) { toast.error((err as Error).message || "血缘溯源加载失败"); }
-finally { setLineageLoading(false); setLineageAssetId(null); }
-};
+finally { setLineageLoading(false); setLineageAssetId(null); }};
 const loadPromoteCols = async (targetDrawerId: string, sourceAssetId?: string) => {
 setPromoteDrawerId(targetDrawerId);
 setPromoteCols([]);
@@ -250,14 +225,12 @@ setPromoteColsLoading(true);
 try {
 const [cols, chk] = await Promise.all([
   api.listCollections(token, targetDrawerId),
-  assetIdToCheck ? api.checkPromoteConflict(token, assetIdToCheck, targetDrawerId) : Promise.resolve(null),
-]);
+  assetIdToCheck ? api.checkPromoteConflict(token, assetIdToCheck, targetDrawerId) : Promise.resolve(null),]);
 setPromoteCols(cols);
 setPromoteColId(chk?.existing_collection_id || cols[0]?.id || "");
 setPromoteCheck(chk);
 if (chk?.status === "title_conflict") setPromoteStrategy("merge_version");
-} catch (err) { toast.error((err as Error).message || "加载目标分类失败"); } finally { setPromoteColsLoading(false); }
-};
+} catch (err) { toast.error((err as Error).message || "加载目标分类失败"); } finally { setPromoteColsLoading(false); }};
 const openPromoteModal = (asset: Asset) => {
 setPromoteTarget(asset);
 setPromoteDrawerId("");
@@ -266,8 +239,7 @@ setPromoteColId("");
 setPromoteCheck(null);
 setPromoteStrategy("smart");
 const candidate = allAccessibleDrawers.find((d) => d.id !== drawer.id && d.capabilities.includes("upload"));
-if (candidate) void loadPromoteCols(candidate.id, asset.id);
-};
+if (candidate) void loadPromoteCols(candidate.id, asset.id);};
 const handlePromoteSubmit = () =>
 runBusy("promote", async () => {
 if (!promoteTarget) return;
@@ -279,30 +251,25 @@ const forked = await api.promoteAsset(token, promoteTarget.id, {
   target_drawer_id: promoteDrawerId,
   target_collection_id: promoteColId || null,
   conflict_strategy: strategy,
-  commit_message: promoteMsg,
-});
+  commit_message: promoteMsg,});
 if (strategy !== "reclassify_if_identical") {
-  await api.triggerIngest(token, forked.id);
-}
+  await api.triggerIngest(token, forked.id);}
 toast.success(
   strategy === "reclassify_if_identical"
     ? `已将目标抽屉现有《${promoteTarget.title}》移动至新子分类`
     : promoteCheck?.status === "origin_upgradeable"
     ? `已将《${promoteTarget.title}》同源升版为 v${forked.current_version_num}（含 Git Diff，复用 AI 缓存）`
-    : `已将《${promoteTarget.title}》投递至目标抽屉，完整保留最源头血缘并零成本复用 AI 提取缓存`
-);
+    : `已将《${promoteTarget.title}》投递至目标抽屉，完整保留最源头血缘并零成本复用 AI 提取缓存`);
 setPromoteTarget(null);
 await loadWorkspace(true);
-await onRefreshAll();
-});
+await onRefreshAll();});
 const openRelayModal = (asset: Asset) => {
 setRelayTarget(asset);
 setRelayUserIds([]);
 setRelayMode("temp_share");
 setRelayNoteText("");
 setRelayExpires("7");
-setRelayRiskConfirm(false);
-};
+setRelayRiskConfirm(false);};
 const handleRelaySubmit = () => {
 if (!relayTarget) return;
 if (relayUserIds.length === 0) { toast.info("请至少选择一位接收同事"); return; }
@@ -310,13 +277,10 @@ if (drawer.drawer_type === "personal" && !relayRiskConfirm) { toast.info("个人
 void runBusy("relay", async () => {
 const res = await api.createRelay(token, {
   asset_id: relayTarget.id, recipient_user_ids: relayUserIds, relay_mode: relayMode,
-  recommendation_note: relayNoteText.trim(), expires_days: Number(relayExpires) || 7, confirm_risk: relayRiskConfirm,
-});
+  recommendation_note: relayNoteText.trim(), expires_days: Number(relayExpires) || 7, confirm_risk: relayRiskConfirm,});
 toast.success(`已向 ${res.count} 位同事发出接力推荐（短码 #${res.items[0]?.short_code || ""}），对方可在待办/飞书卡片采纳、反馈或转发`);
 setRelayTarget(null);
-await onRefreshAll();
-});
-};
+await onRefreshAll();});};
 const handleCreateCollection = (e: React.FormEvent) => {
 e.preventDefault();
 if (!newColName.trim()) return toast.info("请输入新分类名称");
@@ -324,9 +288,7 @@ void runBusy("new-col", async () => {
 await api.createCollection(token, drawer.id, { name: newColName.trim(), collection_kind: newColKind });
 setNewColName("");
 toast.success(`已创建分类【${newColName.trim()}】`);
-await loadWorkspace(true);
-});
-};
+await loadWorkspace(true);});};
 const handleGrantSubmit = (e: React.FormEvent) => {
 e.preventDefault();
 if (!subjectId) return toast.info("请选择要授权的对象");
@@ -335,50 +297,42 @@ await api.upsertDrawerGrant(token, drawer.id, { subject_type: subjectType, subje
 toast.success("成员/组织授权已更新，权限即时生效");
 setSubjectId("");
 setGrantDays("");
-await loadWorkspace(true);
-});
-};
+await loadWorkspace(true);});};
 const handleKick = (grant: DrawerGrant) =>
 runBusy(`kick-${grant.id}`, async () => {
 await api.kickMember(token, drawer.id, grant.id);
 toast.success(`已踢除【${grant.subject_label}】，其本人及 AI 检索访问权限已毫秒级失效`);
-await loadWorkspace(true);
-});
+await loadWorkspace(true);});
 const handleDissolveConfirm = () =>
 runBusy("dissolve", async () => {
 const res = await api.dissolveDrawer(token, drawer.id);
 setConfirmDissolve(false);
 toast.success(`抽屉已解散，已回收 ${formatBytes(res.reclaimed_bytes)} 空间`);
-await onRefreshAll();
-});
+await onRefreshAll();});
 const handleSaveWikiEdit = () =>
 runBusy("wiki-save", async () => {
 if (!wikiDetail) return;
 await api.editWikiPage(token, wikiDetail.id, { content_md: wikiDraftMd, locked_by_human: wikiLockDraft, change_summary: wikiSummaryDraft });
 toast.success("Wiki 页面已保存新修订并刷新索引");
-await loadWorkspace(true);
-});
+await loadWorkspace(true);});
 const handleToggleWikiLock = () =>
 runBusy("wiki-lock", async () => {
 if (!wikiDetail) return;
 const nextLock = !wikiDetail.locked_by_human;
 await api.editWikiPage(token, wikiDetail.id, { content_md: wikiDetail.content_md, locked_by_human: nextLock, change_summary: nextLock ? "开启人工锁定保护" : "解除人工锁定" });
 toast.success(nextLock ? "已开启人工锁定：AI 后续仅能提交候选修订" : "已解除人工锁定：AI 可直接增量编译本页");
-await loadWikiDetail(wikiDetail.id);
-});
+await loadWikiDetail(wikiDetail.id);});
 const handleWikiCandidateDecision = (revId: string, decision: "approve" | "reject") =>
 runBusy(`cand-${revId}-${decision}`, async () => {
 await api.decideWikiCandidate(token, revId, decision, `Web 端${decision === "approve" ? "合入" : "驳回"}候选修订`);
 toast.success(decision === "approve" ? "已合入 AI 候选修订" : "已驳回候选修订");
-await loadWorkspace(true);
-});
+await loadWorkspace(true);});
 const handleWikiRollback = (revId: string) =>
 runBusy(`rollback-${revId}`, async () => {
 if (!wikiDetail) return;
 await api.rollbackWikiPage(token, wikiDetail.id, revId);
 toast.success("已回滚至所选历史修订");
-await loadWorkspace(true);
-});
+await loadWorkspace(true);});
 const runSearch = () => void runBusy("search", async () => void (await loadWorkspace(true)));
 const quotaPct = Math.min(100, Math.round(((drawer.quota.used_bytes + drawer.quota.allocated_to_children_bytes) / Math.max(1, drawer.quota.quota_limit_bytes)) * 100));
 const privacy = PRIVACY[drawer.ai_privacy_mode] || [`AI 隐私: ${drawer.ai_privacy_mode}`, "gray"];
@@ -405,8 +359,7 @@ return (
 {canConfigureDrawer && (
 <Button variant="outline" size="xs" className="rounded-full" loading={busy === "auto-wiki"} onClick={() => void handleToggleAutoWiki()}>
 {drawer.auto_compile_wiki ? "切回省流按需" : "开启自动编Wiki"}
-</Button>
-)}
+</Button>)}
 {drawer.drawer_type !== "personal" && (
 <Button variant={subId ? "primary" : "outline"} size="xs" className="rounded-full" loading={busy === "sub-drawer"} icon={subId ? <Bell className="hy wy" /> : <BellOff className="hy wy" />}
 onClick={() => void runBusy("sub-drawer", async () => {
@@ -417,12 +370,10 @@ toast.info(`已取消关注【${drawer.name}】实时动态`);
 } else {
 const res = await api.createSubscription(token, { drawer_id: drawer.id });
 setSubId(res.id);
-toast.success(`已订阅【${drawer.name}】实时变动推送`);
-}
+toast.success(`已订阅【${drawer.name}】实时变动推送`);}
 })}>
 {subId ? "已关注推送" : "关注动态推送"}
-</Button>
-)}
+</Button>)}
 </div>
 <p className="m1 tm c5">{drawer.description || "暂无抽屉说明"}</p>
 </div>
@@ -449,8 +400,7 @@ toast.success(`已订阅【${drawer.name}】实时变动推送`);
 ))}
 </div>
 {drawer.drawer_type === "collab" && drawer.owner_user_id === currentUser.id && (
-<Button variant="danger-outline" icon={<Trash2 className="h3 w3" />} onClick={() => setConfirmDissolve(true)}>解散并回收空间</Button>
-)}
+<Button variant="danger-outline" icon={<Trash2 className="h3 w3" />} onClick={() => setConfirmDissolve(true)}>解散并回收空间</Button>)}
 </div>
 </Card>
 {uploadState && (
@@ -464,8 +414,7 @@ toast.success(`已订阅【${drawer.name}】实时变动推送`);
 </div>
 <Progress value={Math.max(4, Math.round((uploadState.done / uploadState.total) * 100))} className="m2 h-1.5" />
 <div className="m1 t1 cb">上传完成后将自动触发 AI 分类、打标、检索切片与血缘建档，请勿关闭页面…</div>
-</div>
-)}
+</div>)}
 {tab === "files" && (
 <div className="ui-fade-in gd gc gap-4 lg:grid-cols-4">
 <Card className="p-4">
@@ -482,11 +431,8 @@ className={cn("f wf ic jb g2 r2 p3 y2 tl tm ta d1 active:scale-[0.99]", selected
 <div className="f s0 ic g1">
 {isAuto && <Badge tone="purple" className="rd px-1 y1 t0">AI自动</Badge>}
 <span className="t1 c4">{c.collection_kind}</span>
-</div>
-)}
-</button>
-);
-})}
+</div>)}
+</button>);})}
 </div>
 {canManageCol && (
 <form onSubmit={handleCreateCollection} className="m4 v2 border-t b1 pt-3">
@@ -498,21 +444,18 @@ className={cn("f wf ic jb g2 r2 p3 y2 tl tm ta d1 active:scale-[0.99]", selected
 </Select>
 <Button type="submit" variant="dark" size="xs" loading={busy === "new-col"}>添加</Button>
 </div>
-</form>
-)}
+</form>)}
 </Card>
 <div
 onDragEnter={(e) => { if (canUpload) { e.preventDefault(); setDragOver(true); } }}
 onDragOver={(e) => { if (canUpload) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
 onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false); }}
 onDrop={(e) => { if (!canUpload) return; e.preventDefault(); setDragOver(false); if (e.dataTransfer.files?.length) void uploadBatchFiles(e.dataTransfer.files); }}
-className={cn("relative r3 b bw p-4 ss ta d2 lg:col-span-3", dragOver ? "border-blue-400 bg-blue-50/40 ring-2 ring-blue-300/60" : "border-slate-200")}
->
+className={cn("relative r3 b bw p-4 ss ta d2 lg:col-span-3", dragOver ? "border-blue-400 bg-blue-50/40 ring-2 ring-blue-300/60" : "border-slate-200")}>
 {dragOver && (
 <div className="pe absolute inset-0 z-10 f ic jc r3 bg-blue-50/80 tm f6 cb7">
 <Upload className="mr-2 h-5 w-5" /> 松开鼠标，上传到当前抽屉
-</div>
-)}
+</div>)}
 <div className="mb-4 f fw ic jb g2">
 <div className="f f1 ic g2">
 <div className="relative max-w-sm f1">
@@ -521,8 +464,7 @@ className={cn("relative r3 b bw p-4 ss ta d2 lg:col-span-3", dragOver ? "border-
 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); runSearch(); } }} className="pv pl-8 pr-8" />
 {searchQ && (
 <CloseButton className="absolute right-1.5 top-1.5 p-1 [&>svg]:h-3.5 [&>svg]:w-3.5" label="清空搜索关键词"
-onClick={() => { setSearchQ(""); void runBusy("search", async () => void (await loadWorkspace(true, ""))); }} />
-)}
+onClick={() => { setSearchQ(""); void runBusy("search", async () => void (await loadWorkspace(true, ""))); }} />)}
 </div>
 <Button variant="outline" loading={busy === "search"} onClick={runSearch}>搜索</Button>
 {refreshing && <span className="f ic g1 tx c4"><Spinner className="hy wy" /> 同步中…</span>}
@@ -536,8 +478,7 @@ className={cn("ui-press r1 p-1.5 ta d1", viewMode === mode ? "s9 cw ss" : "c5 hb
 </button>
 ))}
 </div>
-{canUpload && (
-<>
+{canUpload && (<>
 <input ref={uploadInputRef} type="file" multiple className="hidden" onChange={handleUpload} />
 <Select
 aria-label="审批通过后通知"
@@ -545,22 +486,16 @@ title="若抽屉需要审批，将先只通知审批管理层；审批通过发�
 value={notifyMode}
 onChange={(e) => setNotifyMode(e.target.value as "silent" | "members" | "groups" | "members_and_groups")}
 disabled={uploading}
-className="ui-input-sm w-auto"
->
+className="ui-input-sm w-auto">
 <option value="members">通过后通知：管理与已订阅成员</option>
 <option value="silent">通过后通知：静默归档（不打扰）</option>
-{drawer.drawer_type !== "personal" && (
-<>
+{drawer.drawer_type !== "personal" && (<>
 <option value="groups">通过后通知：已授权群</option>
-<option value="members_and_groups">通过后通知：全公司成员与已授权群</option>
-</>
-)}
+<option value="members_and_groups">通过后通知：全公司成员与已授权群</option></>)}
 </Select>
 <Button variant="primary" size="md" loading={uploading} icon={<Upload className="hx wx" />} onClick={() => uploadInputRef.current?.click()}>
 {uploading ? `正在上传 ${uploadState?.current}/${uploadState?.total}…` : "上传图片 / 文档（支持多选）"}
-</Button>
-</>
-)}
+</Button></>)}
 </div>
 </div>
 {loading ? (
@@ -578,8 +513,7 @@ className="ui-input-sm w-auto"
 <FileText className="mx-auto mb-2 h-8 w-8 c3" />
 <div className="tm c4">当前分类暂无文件，可直接拖拽或点击右上角“上传图片 / 文档”。</div>
 {!drawer.auto_compile_wiki && (
-<div className="m1 tx c4">（默认开启轻量省流：自动压缩大图送 AI 识图 + 自动分类/新建子分类 + 自动打标，不自动消耗 Token 编译 Wiki）</div>
-)}
+<div className="m1 tx c4">（默认开启轻量省流：自动压缩大图送 AI 识图 + 自动分类/新建子分类 + 自动打标，不自动消耗 Token 编译 Wiki）</div>)}
 </div>
 ) : viewMode === "gallery" ? (
 <div className="gd grid-cols-2 g3 sm:grid-cols-3 md:grid-cols-4">
@@ -589,8 +523,7 @@ className="ui-input-sm w-auto"
 {a.has_thumbnail ? (
 <img src={api.assetThumbUrl(a)} alt={a.title} className="h-full wf object-cover tt duration-300 group-hover:scale-[1.04]" />
 ) : (
-<FileText className="h-10 w-10 c4 tt duration-300 group-hover:scale-110" />
-)}
+<FileText className="h-10 w-10 c4 tt duration-300 group-hover:scale-110" />)}
 <span className="pe absolute inset-0 f ic jc bg-slate-900/0 tx fm cw opacity-0 ta d2 group-hover:bg-slate-900/35 group-hover:opacity-100">
 <Eye className="mr-1 hx wx" /> 点击预览
 </span>
@@ -604,8 +537,7 @@ className="ui-input-sm w-auto"
 {a.tags_json.length > 0 && (
 <div className="mt-1.5 f fw g1">
 {a.tags_json.slice(0, 3).map((tag) => <span key={tag} className="rd bg-purple-50 px-1 y1 t0 cp7">#{tag}</span>)}
-</div>
-)}
+</div>)}
 <div className="mt-1.5 f justify-end">
 <button type="button" onClick={() => void openLineage(a.id)} className="ui-press rd p1 y1 t1 fm cb transition hbb">溯源</button>
 </div>
@@ -638,11 +570,9 @@ return (
 {isAutoCls && (
 <Badge tone="purple" className="rd p1 y1 t0">
 {clsMeta?.mode === "ai_created" || clsMeta?.mode === "rule_created" ? "AI自动新建分类" : "AI自动归类"}
-</Badge>
-)}
+</Badge>)}
 {visComp?.compressed && (
-<Badge tone="green" className="rd p1 y1 t0">识图压缩 {formatBytes(visComp.vision_bytes)} (原图 {formatBytes(visComp.original_bytes)})</Badge>
-)}
+<Badge tone="green" className="rd p1 y1 t0">识图压缩 {formatBytes(visComp.vision_bytes)} (原图 {formatBytes(visComp.original_bytes)})</Badge>)}
 {a.publish_status === "pending_stage1" && <Badge tone="amber" className="rd p1 y1 t1">待初审</Badge>}
 {a.publish_status === "pending_stage2" && <Badge tone="orange" className="rd p1 y1 t1">待终审</Badge>}
 {a.publish_status === "rejected" && <Badge tone="red" className="rd p1 y1 t1">已驳回</Badge>}
@@ -657,8 +587,7 @@ return (
 {a.tags_json.length > 0 && (
 <div className="f fw g1">
 {a.tags_json.map((tag) => <span key={tag} className="rd bg-purple-50 p1 y1 t0 cp7">#{tag}</span>)}
-</div>
-)}
+</div>)}
 {a.related_wiki_refs && a.related_wiki_refs.length > 0 && (
 <div className="f fw g1">
 {a.related_wiki_refs.map((ref) => (
@@ -671,26 +600,20 @@ onClick={() => {
     setSelectedWikiId(ref.wiki_page_id);
     void loadWikiDetail(ref.wiki_page_id);
   } else if (onJumpToWiki) {
-    onJumpToWiki(ref.drawer_id, ref.wiki_page_id);
-  }
-}}
+    onJumpToWiki(ref.drawer_id, ref.wiki_page_id);}}}
 className={cn(
   "ui-press rd p1 y1 t0 fm tc",
   ref.is_same_drawer
     ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-    : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-)}
-title={ref.is_same_drawer ? "点击在本抽屉打开对应 Wiki 知识页" : `点击跳转到【${ref.drawer_name}】查看已编译的 Wiki，无需重复编译`}
->
+    : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100")}
+title={ref.is_same_drawer ? "点击在本抽屉打开对应 Wiki 知识页" : `点击跳转到【${ref.drawer_name}】查看已编译的 Wiki，无需重复编译`}>
 {ref.is_same_drawer ? `已编入本库 Wiki：${ref.title}` : `已在【${ref.drawer_name}】编入 Wiki（点此直达）`}
 </button>
 ))}
-</div>
-)}
+</div>)}
 {meta?.vision_description && <p className="tr t1 c6">AI 识图：{meta.vision_description}</p>}
 {meta?.ocr_text && <p className="tr t1 ci7">OCR 文字：{meta.ocr_text}</p>}
-</div>
-)}
+</div>)}
 </div>
 </div>
 <div className="f fw ic g5">
@@ -699,16 +622,13 @@ title={ref.is_same_drawer ? "点击在本抽屉打开对应 Wiki 知识页" : `�
 onChange={(e) => void handleReclassifyAsset(a, e.target.value)} className="ui-input-sm w-auto py-1 tx">
 <option value="">未分类</option>
 {collections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-</Select>
-)}
+</Select>)}
 <Button size="xs" variant="outline" icon={<Eye className="h3 w3" />} onClick={() => void openPreview(a)}>预览</Button>
 {a.can_download ? (
 <a href={api.assetDownloadUrl(a) || undefined} target="_blank" rel="noreferrer" className={btnClass("outline", "xs")}><Download className="h3 w3" /> 下载</a>
 ) : (
-<span className="r1 s1 p2 py-1 t1 c4">禁下载</span>
-)}
-{canUpload && (
-<>
+<span className="r1 s1 p2 py-1 t1 c4">禁下载</span>)}
+{canUpload && (<>
 <label className={cn(btnClass("outline", "xs"), busyVersion && "pe opacity-55")}>
 {busyVersion ? <Spinner className="h3 w3" /> : <GitCommit className="h3 w3" />}
 {busyVersion ? "上传中…" : "传新版"}
@@ -717,19 +637,13 @@ onChange={(e) => void handleReclassifyAsset(a, e.target.value)} className="ui-in
 {a.publish_status === "published" && (
 a.related_wiki_refs?.some((r) => r.is_same_drawer)
 ? <span className="r1 bg-emerald-50 p2 py-1 t1 text-emerald-700">已入编 v{a.current_version_num}</span>
-: <Button size="xs" variant="purple-soft" loading={busy === `ingest-${a.id}`} icon={<Sparkles className="h3 w3" />} onClick={() => void handleTriggerIngest(a)}>编译 Wiki</Button>
-)}
-</>
-)}
+: <Button size="xs" variant="purple-soft" loading={busy === `ingest-${a.id}`} icon={<Sparkles className="h3 w3" />} onClick={() => void handleTriggerIngest(a)}>编译 Wiki</Button>)}</>)}
 {a.can_download && <Button size="xs" variant="primary-soft" icon={<Share2 className="h3 w3" />} onClick={() => openPromoteModal(a)}>投递到大抽屉</Button>}
 {a.can_download && <Button size="xs" variant="outline" icon={<Send className="h3 w3" />} onClick={() => openRelayModal(a)}>接力推荐</Button>}
 <Button size="xs" variant="indigo-soft" loading={lineageAssetId === a.id} icon={<GitBranch className="h3 w3" />} onClick={() => void openLineage(a.id)}>追寻最源头</Button>
 </div>
-</div>
-);
-})}
-</div>
-)}
+</div>);})}
+</div>)}
 </div>
 {submissions.length > 0 && (
 <div className="mt-4 r3 b border-amber-200 bg-amber-50/40 p-3.5">
@@ -769,21 +683,14 @@ return (
 {busyVer ? <Spinner className="h3 w3" /> : <GitCommit className="h3 w3" />}
 {busyVer ? "上传中…" : "传新版重审"}
 <input type="file" className="hidden" disabled={busyVer} onChange={(e) => handleUploadNewVersion(s, e)} />
-</label>
-)}
+</label>)}
 {canDeleteDraft && (
-<Button size="xs" variant="danger-outline" loading={busy === `del-${s.id}`} icon={<Trash2 className="h3 w3" />} onClick={() => void handleDeleteDraft(s)}>删除草稿</Button>
-)}
+<Button size="xs" variant="danger-outline" loading={busy === `del-${s.id}`} icon={<Trash2 className="h3 w3" />} onClick={() => void handleDeleteDraft(s)}>删除草稿</Button>)}
 </div>
-</div>
-);
-})}
-</div>
-)}
-</div>
-)}
-</div>
-)}
+</div>);})}
+</div>)}
+</div>)}
+</div>)}
 {tab === "wiki" && (
 <div className="ui-fade-in gd gc gap-4 lg:grid-cols-4">
 <Card className="p-4">
@@ -791,8 +698,7 @@ return (
 {canUpload && (
 <Button variant="purple-soft" className="mt-2.5 wf" loading={busy === "compile-wiki"} icon={<Sparkles className="h3 w3" />} onClick={() => void handleCompileDrawerWiki()}>
 一键编译未入编文件
-</Button>
-)}
+</Button>)}
 <div className="mt-3 v3">
 {loading ? (
 <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-11 wf r2" />)}</div>
@@ -817,9 +723,7 @@ className={cn("f wf ic jb g2 r2 p3 y2 tl tm ta d1 active:scale-[0.99]", selected
 </button>
 ))}
 </div>
-</div>
-))
-)}
+</div>)))}
 </div>
 </Card>
 <div className="space-y-4 lg:col-span-3">
@@ -834,8 +738,7 @@ className={cn("f wf ic jb g2 r2 p3 y2 tl tm ta d1 active:scale-[0.99]", selected
 </div>
 ) : !wikiDetail ? (
 <Card className="p-12 tcc tm c4">请上传文件或从左侧选择一篇 LLM Wiki 知识页阅读。</Card>
-) : (
-<>
+) : (<>
 <Card className="ui-fade-in p-5">
 <div className="f fw ic jb g3 border-b b1 pb-3">
 <div>
@@ -852,8 +755,7 @@ className={cn("f wf ic jb g2 r2 p3 y2 tl tm ta d1 active:scale-[0.99]", selected
 {wikiDetail.locked_by_human ? "解锁 AI 编译" : "锁定防覆盖"}
 </Button>
 <Button variant="dark" icon={<Edit3 className="h3 w3" />} onClick={() => setEditingWiki(!editingWiki)}>{editingWiki ? "取消编辑" : "在线编辑"}</Button>
-</div>
-)}
+</div>)}
 </div>
 {editingWiki ? (
 <div className="ui-fade-in m4 v3">
@@ -871,8 +773,7 @@ className={cn("f wf ic jb g2 r2 p3 y2 tl tm ta d1 active:scale-[0.99]", selected
 ) : (
 <pre className="m4 whitespace-pre-wrap r3 s50 p-4 font-sans tm lr c8">
 {wikiDetail.content_md || "（暂无正文，可能处于候选待审状态）"}
-</pre>
-)}
+</pre>)}
 </Card>
 {wikiDetail.citations.length > 0 && (
 <Card className="p-4">
@@ -889,8 +790,7 @@ className={cn("f wf ic jb g2 r2 p3 y2 tl tm ta d1 active:scale-[0.99]", selected
 </div>
 ))}
 </div>
-</Card>
-)}
+</Card>)}
 {(wikiDetail.backlinks?.length || 0) > 0 && (
 <Card className="p-4">
 <h4 className="tx f6 up tw c5">反向链接（引用了本页的其他知识页）</h4>
@@ -901,8 +801,7 @@ className={cn("f wf ic jb g2 r2 p3 y2 tl tm ta d1 active:scale-[0.99]", selected
 </button>
 ))}
 </div>
-</Card>
-)}
+</Card>)}
 <Card className="p-4">
 <h4 className="f ic g5 tx f6 up tw c5">
 <History className="h3 w3" /> 知识页修订历史与 AI 候选对比 ({wikiDetail.revisions.length})
@@ -920,28 +819,19 @@ return (
 <Badge tone={st[1]} className="rd p1 y1">{st[0]}</Badge>
 </div>
 <div className="f ic g2">
-{r.status === "candidate_pending" && canApprove && (
-<>
+{r.status === "candidate_pending" && canApprove && (<>
 <Button size="xs" variant="success" loading={busy === `cand-${r.id}-approve`} disabled={busy === `cand-${r.id}-reject`} icon={<Check className="hy wy" />} onClick={() => void handleWikiCandidateDecision(r.id, "approve")}>同意合入</Button>
-<Button size="xs" variant="danger-outline" loading={busy === `cand-${r.id}-reject`} disabled={busy === `cand-${r.id}-approve`} onClick={() => void handleWikiCandidateDecision(r.id, "reject")}>驳回</Button>
-</>
-)}
+<Button size="xs" variant="danger-outline" loading={busy === `cand-${r.id}-reject`} disabled={busy === `cand-${r.id}-approve`} onClick={() => void handleWikiCandidateDecision(r.id, "reject")}>驳回</Button></>)}
 {r.status === "committed" && wikiDetail.can_edit && (
-<Button size="xs" variant="outline" loading={busy === `rollback-${r.id}`} icon={<RotateCcw className="hy wy" />} onClick={() => void handleWikiRollback(r.id)}>回滚此版</Button>
-)}
+<Button size="xs" variant="outline" loading={busy === `rollback-${r.id}`} icon={<RotateCcw className="hy wy" />} onClick={() => void handleWikiRollback(r.id)}>回滚此版</Button>)}
 </div>
 </div>
 {r.diff_patch && <pre className={cn("mt-2", CODE_BLOCK_CLS)}>{r.diff_patch}</pre>}
+</div>);})}
 </div>
-);
-})}
+</Card></>)}
 </div>
-</Card>
-</>
-)}
-</div>
-</div>
-)}
+</div>)}
 {tab === "members" && (
 <div className="ui-fade-in gd gc gap-4 lg:grid-cols-3">
 <Card className="p-4 lg:col-span-2">
@@ -968,9 +858,7 @@ grants.map((g) => (
 {g.expires_at && <span className="ml-2 tx ca6">到期: {new Date(g.expires_at).toLocaleDateString()}</span>}
 </div>
 {canKick && <Button size="xs" variant="danger-outline" loading={busy === `kick-${g.id}`} icon={<UserMinus className="h3 w3" />} onClick={() => void handleKick(g)}>踢除</Button>}
-</div>
-))
-)}
+</div>)))}
 </div>
 </Card>
 {canManageMembers && (
@@ -1003,10 +891,8 @@ grants.map((g) => (
 </Field>
 <Button type="submit" size="md" loading={busy === "grant"} className="w-full">确认授权加入</Button>
 </form>
-</Card>
-)}
-</div>
-)}
+</Card>)}
+</div>)}
 {previewAsset && (
 <Modal label={`预览 ${previewAsset.title}`} onClose={() => setPreviewAsset(null)} className="f max-h-[90vh] max-w-4xl flex-col oh r4 bw">
 <div className="f ic jb border-b b2 px-5 y3">
@@ -1031,19 +917,14 @@ className={cn("mx-auto max-h-[55vh] r2 shadow transition-opacity duration-300", 
 <p className="t1 text-emerald-700">
 <b>识图传输压缩：</b>原图 {previewAsset.extracted_metadata_json.vision_compression.original_dimensions || "-"} ({formatBytes(previewAsset.extracted_metadata_json.vision_compression.original_bytes)}) →
 送视觉模型副本 {previewAsset.extracted_metadata_json.vision_compression.vision_dimensions || "-"} ({formatBytes(previewAsset.extracted_metadata_json.vision_compression.vision_bytes)})，MinIO 原图保持无损。
-</p>
-)}
+</p>)}
 {previewAsset.extracted_metadata_json?.vision_description && (
-<p className="text-slate-700"><b>画面内容：</b>{previewAsset.extracted_metadata_json.vision_description}</p>
-)}
+<p className="text-slate-700"><b>画面内容：</b>{previewAsset.extracted_metadata_json.vision_description}</p>)}
 {previewAsset.extracted_metadata_json?.ocr_text && (
-<div className="whitespace-pre-wrap r2 s50 p-2.5 c8"><b>OCR 提取文字：</b>{previewAsset.extracted_metadata_json.ocr_text}</div>
-)}
+<div className="whitespace-pre-wrap r2 s50 p-2.5 c8"><b>OCR 提取文字：</b>{previewAsset.extracted_metadata_json.ocr_text}</div>)}
 {previewAsset.tags_json.length > 0 && (
-<div className="f fw g5">{previewAsset.tags_json.map((tag) => <Badge key={tag} tone="purple" className="text-[11px]">#{tag}</Badge>)}</div>
-)}
-</div>
-)}
+<div className="f fw g5">{previewAsset.tags_json.map((tag) => <Badge key={tag} tone="purple" className="text-[11px]">#{tag}</Badge>)}</div>)}
+</div>)}
 </div>
 ) : previewTextLoading ? (
 <div className="f ic jc g2 py-16 tm c4"><Spinner className="h-5 w-5" /> 正在加载文本预览…</div>
@@ -1054,11 +935,9 @@ className={cn("mx-auto max-h-[55vh] r2 shadow transition-opacity duration-300", 
 ) : (
 <div className="py-12 tcc tm c5">
 该格式暂不支持浏览器内嵌渲染，{previewAsset.can_download ? "请点击下载原文件查看。" : "当前角色为仅预览权限。"}
+</div>)}
 </div>
-)}
-</div>
-</Modal>
-)}
+</Modal>)}
 {(lineageLoading || lineageData) && (
 <Modal label="最源头血缘溯源" onClose={() => { if (!lineageLoading) setLineageData(null); }} className="max-h-[90vh] max-w-3xl oa r4 bw p-6">
 <div className="f ic jb border-b b1 pb-3">
@@ -1094,8 +973,7 @@ className={cn("mx-auto max-h-[55vh] r2 shadow transition-opacity duration-300", 
 </div>
 ))}
 </div>
-{(lineageData.downstream_nodes?.length || 0) > 0 && (
-<>
+{(lineageData.downstream_nodes?.length || 0) > 0 && (<>
 <h5 className="mt-5 tm f6 c8">向下流转与接力状态（同源下游分支）</h5>
 <div className="m2 v2">
 {(lineageData.downstream_nodes || []).map((node) => (
@@ -1106,11 +984,8 @@ className={cn("mx-auto max-h-[55vh] r2 shadow transition-opacity duration-300", 
 </div>
 </div>
 ))}
-</div>
-</>
-)}
-{(lineageData.relays?.length || 0) > 0 && (
-<>
+</div></>)}
+{(lineageData.relays?.length || 0) > 0 && (<>
 <h5 className="mt-5 tm f6 c8">接力推荐记录</h5>
 <div className="m2 v2">
 {(lineageData.relays || []).map((relay) => (
@@ -1122,9 +997,7 @@ className={cn("mx-auto max-h-[55vh] r2 shadow transition-opacity duration-300", 
 </div>
 </div>
 ))}
-</div>
-</>
-)}
+</div></>)}
 <h5 className="mt-5 tm f6 c8">版本 Commit 与改动 Diff</h5>
 <div className="m2 v2">
 {lineageData.versions.map((v) => (
@@ -1138,10 +1011,8 @@ className={cn("mx-auto max-h-[55vh] r2 shadow transition-opacity duration-300", 
 </div>
 ))}
 </div>
-</div>
-)}
-</Modal>
-)}
+</div>)}
+</Modal>)}
 {promoteTarget && (
 <Modal label="投递分支快照" onClose={() => { if (busy !== "promote") setPromoteTarget(null); }} className={MODAL_CLS}>
 <div className="f ic jb">
@@ -1162,22 +1033,18 @@ className={cn(
 "rounded-xl border p-3 text-xs leading-relaxed",
 promoteCheck.status === "origin_upgradeable"
 ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-: "border-amber-200 bg-amber-50 text-amber-800"
-)}
->
+: "border-amber-200 bg-amber-50 text-amber-800")}>
 {promoteCheck.status === "identical_exists" && (
 <div>
 <b>防重复提醒：</b>目标抽屉已存在完全相同的《{promoteCheck.existing_title}》v{promoteCheck.existing_version_num}（位于【{promoteCheck.existing_collection_name || "未分类"}】）。
 {promoteColId && promoteColId !== promoteCheck.existing_collection_id
   ? "当前修改了目标分类，点击下方按钮将仅移动现有文件分类，不新建重复卡片。"
   : "请勿重复投递；如需调整归类，可在下方选择不同子分类。"}
-</div>
-)}
+</div>)}
 {promoteCheck.status === "origin_upgradeable" && (
 <div>
 <b>同源升版提示：</b>检测到目标抽屉已存在同源旧版 v{promoteCheck.existing_version_num}。本次投递将自动合并升版为 v{(promoteCheck.existing_version_num || 1) + 1} 并保留 Git Diff！
-</div>
-)}
+</div>)}
 {promoteCheck.status === "title_conflict" && (
 <div className="space-y-1.5">
 <div><b>同名不同源冲突：</b>目标抽屉已有同名《{promoteCheck.existing_title}》v{promoteCheck.existing_version_num}，请选择处理策略：</div>
@@ -1189,10 +1056,8 @@ promoteCheck.status === "origin_upgradeable"
 <input type="radio" name="pstrat" checked={promoteStrategy === "keep_both"} onChange={() => setPromoteStrategy("keep_both")} /> 另存独立副本（加来源后缀）
 </label>
 </div>
-</div>
-)}
-</div>
-)}
+</div>)}
+</div>)}
 <Field label="目标子分类">
 <Select value={promoteColId} disabled={promoteColsLoading || busy === "promote"} onChange={(e) => setPromoteColId(e.target.value)}>
 {promoteColsLoading ? <option value="">正在加载分类…</option> : promoteCols.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -1209,11 +1074,9 @@ loading={busy === "promote"}
 disabled={
   !promoteDrawerId ||
   promoteColsLoading ||
-  (promoteCheck?.status === "identical_exists" && (!promoteColId || promoteColId === promoteCheck.existing_collection_id))
-}
+  (promoteCheck?.status === "identical_exists" && (!promoteColId || promoteColId === promoteCheck.existing_collection_id))}
 icon={<Archive className="hx wx" />}
-onClick={() => void handlePromoteSubmit()}
->
+onClick={() => void handlePromoteSubmit()}>
 {busy === "promote"
   ? "正在处理投递…"
   : promoteCheck?.status === "identical_exists"
@@ -1225,8 +1088,7 @@ onClick={() => void handlePromoteSubmit()}
   : "确认投递"}
 </Button>
 </div>
-</Modal>
-)}
+</Modal>)}
 {relayTarget && (
 <Modal label="接力推荐" onClose={() => { if (busy !== "relay") setRelayTarget(null); }} className="max-h-[90vh] max-w-lg overflow-y-auto rounded-2xl bg-white p-6">
 <div className="flex items-center justify-between">
@@ -1238,8 +1100,7 @@ onClick={() => void handlePromoteSubmit()}
 <div className="mt-2 rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
 <b>高风险提醒：</b>当前是个人私有抽屉。推荐给他人会创建限时访问分享，请确认文件不含敏感信息；撤回后分享立即失效。
 <label className="mt-1.5 flex items-center gap-1.5 font-semibold"><input type="checkbox" checked={relayRiskConfirm} onChange={(e) => setRelayRiskConfirm(e.target.checked)} /> 我已确认风险并授权本次接力</label>
-</div>
-)}
+</div>)}
 <div className="mt-3 space-y-3">
 <Field label={`选择接收人（${relayUserIds.length} 人已选）`}>
 <div className="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2">
@@ -1268,8 +1129,7 @@ onClick={() => void handlePromoteSubmit()}
 </Field>
 <Button className="w-full" size="md" loading={busy === "relay"} icon={<Send className="h-4 w-4" />} disabled={relayUserIds.length === 0 || (drawer.drawer_type === "personal" && !relayRiskConfirm)} onClick={() => handleRelaySubmit()}>确认发出接力推荐</Button>
 </div>
-</Modal>
-)}
+</Modal>)}
 {confirmDissolve && (
 <Modal label="确认解散协同抽屉" onClose={() => { if (busy !== "dissolve") setConfirmDissolve(false); }} className="max-w-sm r4 bw p-6">
 <div className="f is g3">
@@ -1283,8 +1143,5 @@ onClick={() => void handlePromoteSubmit()}
 <Button variant="outline" disabled={busy === "dissolve"} onClick={() => setConfirmDissolve(false)}>再想想</Button>
 <Button variant="danger" loading={busy === "dissolve"} onClick={() => void handleDissolveConfirm()}>确认解散并回收</Button>
 </div>
-</Modal>
-)}
-</div>
-);
-}
+</Modal>)}
+</div>);}

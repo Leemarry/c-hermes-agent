@@ -21,16 +21,12 @@ export function PromptTemplatesCard({ token }: { token: string }) {
         setItems(rows);
         if (rows[0]) {
           setActiveKey(rows[0].key);
-          setDraft(rows[0].custom_text || "");
-        }
-        setLoading(false);
-      },
+          setDraft(rows[0].custom_text || "");}
+        setLoading(false);},
       () => {
         if (!alive) return;
         setItems([]);
-        setLoading(false);
-      },
-    );
+        setLoading(false);},);
     return () => { alive = false; };
   }, [token]);
 
@@ -38,8 +34,7 @@ export function PromptTemplatesCard({ token }: { token: string }) {
 
   const selectItem = (item: PromptTemplateItem) => {
     setActiveKey(item.key);
-    setDraft(item.custom_text || "");
-  };
+    setDraft(item.custom_text || "");};
 
   const save = (text: string) => {
     if (!active) return;
@@ -47,9 +42,7 @@ export function PromptTemplatesCard({ token }: { token: string }) {
       const updated = await api.savePromptTemplate(token, active.key, text.trim());
       setItems((prev) => prev.map((it) => (it.key === updated.key ? updated : it)));
       setDraft(updated.custom_text || "");
-      toast.success(updated.source === "tenant" ? `已更新「${updated.title}」全局模板` : `已恢复「${updated.title}」默认模板`);
-    });
-  };
+      toast.success(updated.source === "tenant" ? `已更新「${updated.title}」全局模板` : `已恢复「${updated.title}」默认模板`);});};
 
   return (
     <Card className="p-6">
@@ -73,14 +66,10 @@ export function PromptTemplatesCard({ token }: { token: string }) {
                   onClick={() => selectItem(item)}
                   className={cn(
                     "f ic g1.5 r2 b px-3 py-1.5 tx tc",
-                    selected ? "border-indigo-500 bg-indigo-50 c9 f6" : "b2 bg-white c6 hb3",
-                  )}
-                >
+                    selected ? "border-indigo-500 bg-indigo-50 c9 f6" : "b2 bg-white c6 hb3",)}>
                   <span>{item.title}</span>
                   <Badge tone={item.source === "tenant" ? "green" : "gray"}>{item.source === "tenant" ? "已自定义" : "默认"}</Badge>
-                </button>
-              );
-            })}
+                </button>);})}
           </div>
           {active && (
             <div className="r2 b b2 bg-slate-50/70 p-3 v2">
@@ -99,8 +88,7 @@ export function PromptTemplatesCard({ token }: { token: string }) {
                 maxLength={1500}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                placeholder={active.default_text}
-              />
+                placeholder={active.default_text}/>
               <div className="f fw ic jb g2">
                 <span className="t1 c5">留空或点「恢复默认」即使用上方灰字默认模板。</span>
                 <div className="f g2">
@@ -112,10 +100,6 @@ export function PromptTemplatesCard({ token }: { token: string }) {
                   </Button>
                 </div>
               </div>
-            </div>
-          )}
-        </div>
-      )}
-    </Card>
-  );
-}
+            </div>)}
+        </div>)}
+    </Card>);}

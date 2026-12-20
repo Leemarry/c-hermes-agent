@@ -13,11 +13,9 @@ type ApprovalView = "pending" | "history";
 
 const STATUS_TONE: Record<string, string> = {
   pending: "amber", pending_stage1: "amber", pending_stage2: "orange", approved: "green",
-  published: "green", committed: "green", rejected: "red", retracted: "gray", success: "green", denied: "red",
-};
+  published: "green", committed: "green", rejected: "red", retracted: "gray", success: "green", denied: "red",};
 const StatusBadge = ({ status }: { status: string }) => (
-  <Badge tone={STATUS_TONE[status] || "gray"}>{statusLabel(status)}</Badge>
-);
+  <Badge tone={STATUS_TONE[status] || "gray"}>{statusLabel(status)}</Badge>);
 const AUTH_MODE_LABEL: Record<string, string> = { web_session: "Web 本人", agent_token: "AI 代理", system_worker: "后台任务", signed_link: "短时链接" };
 const DIFF_CLS = "m2 max-h-32 oa rd s9 p-2 t1 ce3";
 
@@ -32,8 +30,7 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
   const [historyLoading, setHistoryLoading] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
   const configurableDrawers = accessibleDrawers.filter(
-    (d) => d.drawer_type !== "personal" && (d.capabilities.includes("approve_access") || d.capabilities.includes("manage_quota")),
-  );
+    (d) => d.drawer_type !== "personal" && (d.capabilities.includes("approve_access") || d.capabilities.includes("manage_quota")),);
   const [promptDrawerId, setPromptDrawerId] = useState("");
   const [promptDraft, setPromptDraft] = useState("");
   const [pendingSkills, setPendingSkills] = useState<SkillPackage[]>([]);
@@ -47,14 +44,12 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
   const forwardDrawers = accessibleDrawers.filter((d) => d.capabilities.includes("upload"));
   const RELAY_STATUS: Record<string, { label: string; tone: string }> = {
     sent: { label: "待处理", tone: "amber" }, adopted: { label: "已采纳", tone: "green" }, changes_requested: { label: "已提修改意见", tone: "orange" },
-    forwarded: { label: "已转发", tone: "blue" }, retracted: { label: "已撤回", tone: "gray" },
-  };
+    forwarded: { label: "已转发", tone: "blue" }, retracted: { label: "已撤回", tone: "gray" },};
   const activePromptDrawer = configurableDrawers.find((d) => d.id === promptDrawerId) || configurableDrawers[0] || null;
   useEffect(() => {
     if (activePromptDrawer) {
       if (promptDrawerId !== activePromptDrawer.id) setPromptDrawerId(activePromptDrawer.id);
-      setPromptDraft(activePromptDrawer.review_prompt || "");
-    }
+      setPromptDraft(activePromptDrawer.review_prompt || "");}
   }, [activePromptDrawer?.id, activePromptDrawer?.review_prompt]);
   const saveReviewPrompt = (text: string) => {
     if (!activePromptDrawer) return;
@@ -62,9 +57,7 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
       await api.updateDrawer(token, activePromptDrawer.id, { review_prompt: text.trim() });
       setPromptDraft(text.trim());
       toast.success(text.trim() ? "已保存该抽屉的 AI 审阅提示词" : "已恢复默认审阅规则");
-      await onRefreshAll();
-    });
-  };
+      await onRefreshAll();});};
 
   const load = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -73,8 +66,7 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
       setRequests(reqs);
       setGovData(gov);
     } catch (err) { toast.error((err as Error).message || "加载待审批事项失败"); } finally { setLoading(false); }
-    void loadExtras();
-  };
+    void loadExtras();};
 
   const loadExtras = async () => {
     setRelayLoading(true);
@@ -82,20 +74,17 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
       const [inboxRes, sentRes, skillRes] = await Promise.all([
         api.listRelayInbox(token).catch(() => [] as AssetRelayInfo[]),
         api.listRelaySent(token).catch(() => [] as AssetRelayInfo[]),
-        canReviewSkill ? api.listSkillPackages(token, { status: "pending_review" }).catch(() => [] as SkillPackage[]) : Promise.resolve([] as SkillPackage[]),
-      ]);
+        canReviewSkill ? api.listSkillPackages(token, { status: "pending_review" }).catch(() => [] as SkillPackage[]) : Promise.resolve([] as SkillPackage[]),]);
       setRelayInbox(Array.isArray(inboxRes) ? inboxRes : []);
       setRelaySent(Array.isArray(sentRes) ? sentRes : []);
       setPendingSkills(Array.isArray(skillRes) ? skillRes : []);
-    } finally { setRelayLoading(false); }
-  };
+    } finally { setRelayLoading(false); }};
 
   const reviewSkill = (pkg: SkillPackage, decision: "approve" | "reject" | "archive") =>
     run(`skill-${pkg.id}-${decision}`, async () => {
       await api.reviewSkillPackage(token, pkg.id, decision, decision === "approve" ? "Web 审核通过并上架" : decision === "reject" ? "Web 审核驳回" : "Web 下架");
       toast.success(decision === "approve" ? `已通过并上架《${pkg.name}》` : decision === "reject" ? `已驳回《${pkg.name}》` : `已下架《${pkg.name}》`);
-      await load(true);
-    });
+      await load(true);});
 
   const relayAction = (relay: AssetRelayInfo, kind: "adopt" | "feedback" | "forward" | "retract") => {
     if (relayBusy) return;
@@ -117,22 +106,19 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
         await onRefreshAll();
       } catch (err) { toast.error((err as Error).message || "接力操作失败"); }
       finally { setRelayBusy(null); }
-    })();
-  };
+    })();};
 
   const loadHistory = async () => {
     setHistoryLoading(true);
     try { setHistory(await api.listGovernanceHistory(token, 80)); }
     catch (err) { toast.error((err as Error).message || "加载已处理记录失败"); }
-    finally { setHistoryLoading(false); }
-  };
+    finally { setHistoryLoading(false); }};
 
   useEffect(() => { void load(); }, []);
   useEffect(() => {
     if (eventTick > 0) {
       void load(true);
-      if (view === "history") void loadHistory();
-    }
+      if (view === "history") void loadHistory();}
   }, [eventTick]);
   useEffect(() => { if (view === "history") void loadHistory(); }, [view]);
 
@@ -141,24 +127,21 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
       const res = await api.decideAccessRequest(token, req.id, { decision, note: decision === "approve" ? "Web 审批通过" : "Web 审批驳回" });
       toast.success(`访问申请单已处理：${statusLabel(res.status)}`);
       await load(true);
-      await onRefreshAll();
-    });
+      await onRefreshAll();});
   const decideAsset = (assetId: string, decision: "approve" | "reject", label?: string) =>
     run(`asset-${assetId}-${decision}`, async () => {
       await api.decideGovernanceAsset(token, assetId, decision, decision === "approve" ? (label || "Web 审批通过") : "Web 审批驳回");
       toast.success(decision === "approve" ? "已批准发布该内容" : "已驳回该投稿内容");
       await load(true);
       if (view === "history") await loadHistory();
-      await onRefreshAll();
-    });
+      await onRefreshAll();});
   const decideWiki = (revId: string, decision: "approve" | "reject") =>
     run(`wiki-${revId}-${decision}`, async () => {
       await api.decideWikiCandidate(token, revId, decision, `Web Wiki 审核：${decision}`);
       toast.success(decision === "approve" ? "已合入该 Wiki 候选修订" : "已驳回该 Wiki 候选修订");
       await load(true);
       if (view === "history") await loadHistory();
-      await onRefreshAll();
-    });
+      await onRefreshAll();});
 
   const governanceTotal = govData.pending_assets.length + govData.pending_wiki_revisions.length;
   const activeRelays = relayInbox.filter((r) => r.status === "sent" || r.status === "changes_requested").length;
@@ -169,9 +152,7 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
       <div className="f g2">
         <Button variant="success" size={size} icon={icon} loading={busy === apKey} disabled={busy === rjKey} onClick={() => onDecide("approve")}>{labels[0]}</Button>
         <Button variant="danger-outline" size={size} loading={busy === rjKey} disabled={busy === apKey} onClick={() => onDecide("reject")}>{labels[1]}</Button>
-      </div>
-    );
-  };
+      </div>);};
 
   return (
     <div className="ui-fade-in v5">
@@ -183,15 +164,12 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
           items={[
             { key: "pending", label: `待处理审批 (${pendingTotal})` },
             { key: "history", label: "已处理记录" },
-          ]}
-        />
+          ]}/>
         {view === "history" && (
-          <Button variant="outline" size="sm" loading={historyLoading} onClick={() => void loadHistory()}>刷新记录</Button>
-        )}
+          <Button variant="outline" size="sm" loading={historyLoading} onClick={() => void loadHistory()}>刷新记录</Button>)}
       </div>
 
-      {view === "pending" ? (
-        <>
+      {view === "pending" ? (<>
           <Card className="p-6">
             <h2 className="f ic g2 text-lg f7 c9">
               <ClipboardList className="h-5 w-5 cb" /> 抽屉访问申请审批 ({requests.length})
@@ -229,8 +207,7 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
               {configurableDrawers.length > 0 && (
                 <Button variant="outline" size="xs" icon={<SlidersHorizontal className="h3 w3" />} onClick={() => setPromptOpen((v) => !v)}>
                   {promptOpen ? "收起审阅提示词" : "配置 AI 审阅提示词"}
-                </Button>
-              )}
+                </Button>)}
             </div>
             {promptOpen && activePromptDrawer && (
               <div className="m3 r2 b b2 bg-slate-50/70 p-3 v2">
@@ -243,9 +220,7 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
                     onChange={(e) => {
                       const nextId = e.target.value;
                       setPromptDrawerId(nextId);
-                      setPromptDraft(configurableDrawers.find((d) => d.id === nextId)?.review_prompt || "");
-                    }}
-                  >
+                      setPromptDraft(configurableDrawers.find((d) => d.id === nextId)?.review_prompt || "");}}>
                     {configurableDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                 </div>
@@ -255,8 +230,7 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
                   maxLength={1200}
                   value={promptDraft}
                   onChange={(e) => setPromptDraft(e.target.value)}
-                  placeholder="留空则继承「管理后台 → 模型池 → AI 提示词模板中心」中的全局模板；仅当本抽屉有特殊标准时才填写。"
-                />
+                  placeholder="留空则继承「管理后台 → 模型池 → AI 提示词模板中心」中的全局模板；仅当本抽屉有特殊标准时才填写。"/>
                 <div className="f fw ic jb g2">
                   <span className="t1 c5">{activePromptDrawer.review_prompt ? "当前：本抽屉自定义规则" : "当前：继承全局模板 / 默认规则"} · 飞书点「AI 要点」会立即按新规则重评</span>
                   <div className="f g2">
@@ -264,15 +238,13 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
                     <Button variant="primary" size="xs" loading={busy === `prompt-${activePromptDrawer.id}`} onClick={() => void saveReviewPrompt(promptDraft)}>保存提示词</Button>
                   </div>
                 </div>
-              </div>
-            )}
+              </div>)}
             <div className="m4 v3">
               {loading ? (
                 <div className="space-y-2"><Skeleton className="h-16 wf r2" /><Skeleton className="h-16 wf r2" /></div>
               ) : governanceTotal === 0 ? (
                 <EmptyState icon={Inbox}>暂无待监管审核的文件投稿或 Wiki 候选改写</EmptyState>
-              ) : (
-                <>
+              ) : (<>
                   {govData.pending_assets.map((a) => {
                     const ra = a.review_assessment;
                     const starTone = !ra ? "gray" : ra.stars >= 4 ? "green" : ra.stars <= 2 ? "red" : "amber";
@@ -294,17 +266,13 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
                             <p>理由：{ra.reason}{ra.matched_refs?.length ? `（参考现有库：${ra.matched_refs.join("、")}）` : ""} · <span className="c4">{ra.criteria_source === "drawer" ? "本抽屉自定义规则" : ra.criteria_source === "tenant" ? "全局自定义模板" : "系统默认规则"}</span></p>
                           </div>
                         ) : (
-                          a.ai_summary && <p className="m1 tr t1 c6">内容摘要：{a.ai_summary}</p>
-                        )}
+                          a.ai_summary && <p className="m1 tr t1 c6">内容摘要：{a.ai_summary}</p>)}
                       </div>
                       {pair(
                         `asset-${a.id}`,
                         (d) => void decideAsset(a.id, d, a.can_skip_stage1 ? "总监管跳过初审直接终审发布" : "Web 审批通过"),
-                        [a.can_skip_stage1 ? "直接终审发布" : (a.publish_status === "pending_stage1" && a.governance_mode === "two_tier" ? "初审通过" : "批准发布"), "驳回"],
-                      )}
-                    </div>
-                    );
-                  })}
+                        [a.can_skip_stage1 ? "直接终审发布" : (a.publish_status === "pending_stage1" && a.governance_mode === "two_tier" ? "初审通过" : "批准发布"), "驳回"],)}
+                    </div>);})}
                   {govData.pending_wiki_revisions.map((w) => (
                     <div key={w.revision_id} className="r2 b border-indigo-200 bg-indigo-50/40 p-3 tx">
                       <div className="f fw ic jb g2">
@@ -318,9 +286,7 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
                       <p className="m1 c6">{w.change_summary}</p>
                       {w.diff_patch && <pre className={DIFF_CLS}>{w.diff_patch}</pre>}
                     </div>
-                  ))}
-                </>
-              )}
+                  ))}</>)}
             </div>
           </Card>
 
@@ -359,8 +325,7 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
                   </div>
                 ))}
               </div>
-            </Card>
-          )}
+            </Card>)}
 
           <Card className="p-6">
             <div className="f fw ic jb g2">
@@ -405,13 +370,10 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
                           <Button size="xs" variant="outline" icon={<Sparkles className="h-3 w-3" />} loading={relayBusy === `${relay.id}-feedback`} onClick={() => relayAction(relay, "feedback")}>提交修改意见</Button>
                           <Button size="xs" variant="outline" icon={<Forward className="h-3 w-3" />} loading={relayBusy === `${relay.id}-forward`} onClick={() => relayAction(relay, "forward")}>转发到目标抽屉</Button>
                         </div>
-                      </div>
-                    )}
+                      </div>)}
                     {relay.status === "forwarded" && <p className="mt-1 text-[11px] text-emerald-700">已转发到目标抽屉并保留最源头血缘与 Origin 记录。</p>}
                     {relay.status === "retracted" && <p className="mt-1 text-[11px] text-slate-500">发送人已撤回，限时分享已失效。</p>}
-                  </div>
-                );
-              })}
+                  </div>);})}
             </div>
           </Card>
 
@@ -434,14 +396,10 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
                       <p className="mt-1 text-[11px] text-slate-500">发给 {relay.recipient_name} · {new Date(relay.created_at).toLocaleString()}{relay.feedback_note ? ` · 对方意见：${relay.feedback_note}` : ""}</p>
                     </div>
                     {relay.status !== "retracted" && (
-                      <Button size="xs" variant="danger-outline" loading={relayBusy === `${relay.id}-retract`} onClick={() => relayAction(relay, "retract")}>撤回</Button>
-                    )}
-                  </div>
-                );
-              })}
+                      <Button size="xs" variant="danger-outline" loading={relayBusy === `${relay.id}-retract`} onClick={() => relayAction(relay, "retract")}>撤回</Button>)}
+                  </div>);})}
             </div>
-          </Card>
-        </>
+          </Card></>
       ) : (
         <Card className="p-6">
           <h3 className="f ic g2 text-base f7 c9">
@@ -472,11 +430,8 @@ export function ApprovalsPanel({ token, eventTick = 0, accessibleDrawers = [], c
               </tbody>
             </table>
           </div>
-        </Card>
-      )}
-    </div>
-  );
-}
+        </Card>)}
+    </div>);}
 
 export function OrgAuditPanel({ token }: OrgAuditProps) {
   const toast = useToast();
@@ -486,8 +441,7 @@ export function OrgAuditPanel({ token }: OrgAuditProps) {
     if (!silent) setLogsLoading(true);
     try { setLogs(await api.listAuditLogs(token, 100)); }
     catch (err) { toast.error((err as Error).message || "加载审计日志失败"); }
-    finally { setLogsLoading(false); }
-  };
+    finally { setLogsLoading(false); }};
   useEffect(() => { void loadLogs(); }, []);
   return (
     <div className="ui-fade-in v5">
@@ -525,6 +479,4 @@ export function OrgAuditPanel({ token }: OrgAuditProps) {
           </table>
         </div>
       </Card>
-    </div>
-  );
-}
+    </div>);}
