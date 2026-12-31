@@ -153,10 +153,10 @@ async def decide_and_enqueue_push(
 
 async def _post_feishu_push(*, mount_id: uuid.UUID, chat_id: str, text: str, approval_card: dict[str, Any] | None = None, relay_card: dict[str, Any] | None = None, idempotency_key: str | None = None) -> tuple[bool, str]:
     settings = get_settings()
-    if len(settings.hermes_feishu_key or '') < 32 or not settings.hermes_feishu_url:
+    if len(settings.effective_hermes_key or '') < 32 or not settings.effective_hermes_url:
         return (False, 'feishu_service_unconfigured')
-    url = settings.hermes_feishu_url.rstrip('/') + '/internal/push'
-    headers = {'Authorization': f'Bearer {settings.hermes_feishu_key}'}
+    url = settings.effective_hermes_url + '/internal/push'
+    headers = {'Authorization': f'Bearer {settings.effective_hermes_key}'}
     body: dict[str, Any] = {'mount_id': str(mount_id), 'chat_id': chat_id, 'text': redact_text(text)[:3200]}
     if approval_card:
         body['approval_card'] = approval_card

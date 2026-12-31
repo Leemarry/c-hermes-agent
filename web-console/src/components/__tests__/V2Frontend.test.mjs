@@ -917,7 +917,8 @@ test("导航与后台分区源码：4 组侧栏、动态业务模块、管理员
   assert.match(pageSource, /const isAdmin = canViewAdminPanel\(user\) \|\| user\.global_role === "super_admin";/);
   assert.match(pageSource, /const skillLibraryEnabled = Boolean\(systemCaps\?\.assistant_features\?\.skill_install\);/);
   assert.match(pageSource, /const bizModules = systemCaps\?\.biz_modules \?\? \[\];/);
-  assert.match(pageSource, /href=\{mod\.web_entry_url\}/);
+  assert.match(pageSource, /buildBizEmbedUrl\(activeBizModule\.web_entry_url/);
+  assert.match(pageSource, /href=\{activeBizModule\.web_entry_url\}/);
   assert.match(pageSource, /<Tabs<"todo" \| "relay">/);
   assert.match(pageSource, /<ApprovalsPanel\s+mode="relay"[\s\S]*?accessibleDrawers=\{accessibleDrawers\}/);
   for (const label of ["首页", "对话", "待办", "我的助手"]) {
@@ -966,19 +967,20 @@ test("快问页与新建向导：只读检索、来源跳转与真实成功门�
       "api.listChatMessages",
       "api.listChatSessions",
       "api.sendChatMessage",
+      "api.updateChatSession",
     ]
   );
   assert.doesNotMatch(chatSource, /fake|模拟回复|scrollIntoView|uploadAsset|附件|指令库|助手档案|群聊/);
-  assert.match(chatSource, /仅查询你可访问的知识库/);
-  assert.match(chatSource, /定时提醒、安装技能、修改文档或连接飞书/);
+  assert.match(chatSource, /只基于你有权限的文件回答/);
+  assert.match(chatSource, /内置 · 只读/);
   assert.match(chatSource, /选择知识库/);
   assert.match(chatSource, /accessibleDrawers\.map/);
   assert.match(chatSource, /messageLoadVersionRef\.current/);
-  assert.match(chatSource, /删除当前问答/);
+  assert.match(chatSource, /handleDeleteSession/);
   assert.match(chatSource, /onOpenDrawer/);
   assert.match(chatSource, /webkitSpeechRecognition/);
   assert.match(chatSource, /aria-label=\{listening \? "停止语音输入" : "开始语音输入"\}/);
-  assert.match(chatSource, /focus-within:border-blue-500/);
+  assert.match(chatSource, /focus-within:border-\[var\(--brand\)\]/);
 
   const emptyChatHtml = render(ChatPanel, { accessibleDrawers: [], loading: false });
   assert.match(emptyChatHtml, /还没有可用的知识范围/);
@@ -1086,7 +1088,8 @@ test("我的助手面板：源码覆盖模型切换、通道灰态、白话授�
   assert.match(panelSource, /已接入通道/);
   assert.match(panelSource, /未配置飞书/);
   assert.match(panelSource, /选择通道平台/);
-  assert.match(panelSource, /个人微信（非企业账号，可选）/);
+  assert.match(panelSource, /后续规划（敬请期待）/);
+  assert.match(panelSource, /个人微信（官方 weixin 插件/);
   assert.match(panelSource, /不需要在这里再新建【\{selectedAgent\.name\}】/);
   assert.match(panelSource, /role="tablist"/);
   assert.match(panelSource, /【\{selectedAgent\.name\}】可以做什么/);
@@ -1165,11 +1168,11 @@ test("我的助手面板：源码覆盖模型切换、通道灰态、白话授�
 
 test("飞书机器人弹窗：专用绑定接口、503 灰态与扫码/关联/群列表流程", () => {
   const modalSource = sourceOf("components", "AgentFeishuModal.tsx");
-  assert.match(modalSource, /api\.bindAgentChannel\(token, agent\.mount_id, "feishu", command\)/);
+  assert.match(modalSource, /api\.bindAgentChannel\(token, agent\.mount_id, platform, command\)/);
   assert.doesNotMatch(modalSource, /manageFeishu/);
   assert.match(modalSource, /apiError\.status === 503/);
   assert.match(modalSource, /setUnavailable\(true\)/);
-  assert.match(modalSource, /飞书机器人通道待管理员开通/);
+  assert.match(modalSource, /\{channelTitle\}通道待管理员开通/);
   assert.match(modalSource, /role="status"/);
   assert.match(modalSource, /扫码新建/);
   assert.match(modalSource, /关联已有机器人/);

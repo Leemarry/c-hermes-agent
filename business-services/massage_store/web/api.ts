@@ -111,6 +111,9 @@ async function request<T>(token: string, path: string, init: RequestInit = {}): 
   }
   const resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
   if (!resp.ok) {
+    if (resp.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("ms:auth-expired"));
+    }
     let message = `请求失败 (${resp.status})`;
     try {
       const data = await resp.json();

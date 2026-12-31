@@ -17,6 +17,8 @@ class BusinessSettings(BaseSettings):
     database_url: str = 'postgresql+asyncpg://drawer_hub:drawer_hub_secret@db:5432/drawer_hub_massage'
     kernel_base_url: str = 'http://api:8000'
     harness_base_url: str = 'http://harness:8200'
+    public_api_base_url: str = ''
+    public_web_entry_url: str = ''
     internal_service_token: str = 'dev-internal-service-token-change-me'
     request_timeout_seconds: float = 30.0
 

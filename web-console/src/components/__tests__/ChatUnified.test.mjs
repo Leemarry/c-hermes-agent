@@ -54,7 +54,7 @@ test("统一对话：默认快问助手、助手切换与全部有权限文件�
   assert.match(chatSource, /api\.listChatAssistants\(token\)/);
   assert.match(chatSource, /aria-label="选择对话助手"/);
   assert.match(chatSource, /选择对话助手/);
-  assert.match(chatSource, /（内置默认）/);
+  assert.match(chatSource, /内置 · 只读/);
   assert.match(chatSource, /全部有权限的文件柜/);
   assert.match(chatSource, /allAccessible: true/);
   assert.match(chatSource, /mountId: assistant\.mount_id/);
@@ -62,7 +62,7 @@ test("统一对话：默认快问助手、助手切换与全部有权限文件�
   assert.match(chatSource, /const ALL_SCOPE = "__all__"/);
   assert.match(chatSource, /selectedScopeId === ALL_SCOPE/);
   assert.match(chatSource, /STATUS_HINTS/);
-  assert.match(chatSource, /visibleSessions = sessions\.filter\(matchesAssistant\)/);
+  assert.match(chatSource, /visibleSessions = sessions\.filter\(\(session\) => matchesAssistant\(session\) && !session\.archived_at\)/);
   assert.match(chatSource, /由 \$\{selectedAssistant\.model_label\} 驱动/);
 
   const html = render(ChatPanel, {
@@ -71,8 +71,9 @@ test("统一对话：默认快问助手、助手切换与全部有权限文件�
     loading: false,
   });
   assert.match(html, /选择对话助手/);
-  assert.match(html, /快问（内置默认）/);
-  assert.match(html, /全部有权限的文件柜/);
+  assert.match(html, /快问/);
+  assert.match(html, /全部文件/);
+  assert.match(html, /新对话/);
   assert.match(html, /未配置默认模型/);
   assert.match(html, /公司制度库/);
   assert.match(html, /研发资料库/);
@@ -111,6 +112,7 @@ test("统一对话：ChatPanel 只发对话与助手列表请求，不直接发�
     "api.listChatMessages",
     "api.listChatSessions",
     "api.sendChatMessage",
+    "api.updateChatSession",
   ]);
   assert.doesNotMatch(chatSource, /updateAgentHubModel|addAgentAssignment|deleteAgentHub|uploadAsset/);
 });

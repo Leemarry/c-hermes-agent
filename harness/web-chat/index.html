@@ -130,7 +130,8 @@
           </div>
         </div>
         <label class="sr-only" for="token" style="position:absolute;left:-9999px">登录 Token</label>
-        <input id="token" class="token" type="password" autocomplete="off" placeholder="粘贴登录 Token" />
+        <input id="token" class="token" type="password" autocomplete="off" placeholder="粘贴登录 Token（未登录时使用）" hidden />
+        <a id="back-link" href="/" class="secondary" style="display:inline-flex;align-items:center;height:36px;padding:0 12px;border-radius:12px;border:1px solid rgba(0,0,0,0.09);background:rgba(255,255,255,0.82);color:#1d1d1f;font-size:13px;font-weight:600;text-decoration:none">返回工作台</a>
         <button id="refresh" class="secondary" type="button">刷新会话</button>
       </header>
 
@@ -160,6 +161,7 @@
 
     <script>
       const tokenEl = document.getElementById('token');
+      const backLinkEl = document.getElementById('back-link');
       const sessionsEl = document.getElementById('sessions');
       const messagesEl = document.getElementById('messages');
       const promptEl = document.getElementById('prompt');
@@ -169,10 +171,44 @@
       let currentSession = null;
       let messages = [];
 
-      tokenEl.value = localStorage.getItem('harness_token') || '';
+      const isEmbed = new URLSearchParams(window.location.search).get('embed') === '1' || (() => {
+        try { return window.self !== window.top; } catch { return true; }
+      })();
+      if (isEmbed) {
+        const headerEl = document.querySelector('header');
+        if (headerEl) headerEl.style.display = 'none';
+      }
+
+      function readStoredToken() {
+        const hash = window.location.hash || '';
+        if (hash.startsWith('#token=')) {
+          const hashToken = decodeURIComponent(hash.slice(7).split('&')[0] || '').trim();
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          if (hashToken) {
+            localStorage.setItem('harness_token', hashToken);
+            return hashToken;
+          }
+        }
+        return (localStorage.getItem('dh_jwt') || localStorage.getItem('harness_token') || '').trim();
+      }
+
+      function syncTokenVisibility() {
+        const hasToken = Boolean(tokenEl.value.trim());
+        tokenEl.hidden = hasToken || isEmbed;
+        if (backLinkEl) backLinkEl.style.display = isEmbed ? 'none' : 'inline-flex';
+      }
+
+      tokenEl.value = readStoredToken();
+      syncTokenVisibility();
       tokenEl.addEventListener('change', () => {
         localStorage.setItem('harness_token', tokenEl.value.trim());
+        syncTokenVisibility();
         loadSessions();
+      });
+      window.addEventListener('storage', () => {
+        tokenEl.value = (localStorage.getItem('dh_jwt') || localStorage.getItem('harness_token') || '').trim();
+        syncTokenVisibility();
+        if (tokenEl.value) loadSessions();
       });
 
       function setError(message) { errorEl.textContent = message || ''; }
@@ -188,6 +224,10 @@
           },
         });
         if (!response.ok) {
+          if (response.status === 401) {
+            tokenEl.hidden = isEmbed;
+            throw new Error('登录已过期，请返回工作台重新登录');
+          }
           let detail = '请求失败 (' + response.status + ')';
           try {
             const data = await response.json();
@@ -254,7 +294,7 @@
 
       async function loadSessions() {
         if (!tokenEl.value.trim()) {
-          setStatus('等待 Token');
+          setStatus('请先在工作台登录');
           return;
         }
         try {
@@ -280,7 +320,7 @@
         const prompt = promptEl.value.trim();
         if (!prompt) return;
         setError('');
-        if (!tokenEl.value.trim()) { setError('请先填写 Token'); return; }
+        if (!tokenEl.value.trim()) { setError('请先在工作台登录'); return; }
         sendBtn.disabled = true;
         setStatus('检索并生成中…');
         messages.push({ role: 'user', content: prompt });
@@ -325,7 +365,7 @@
         if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') send();
       });
       if (tokenEl.value.trim()) loadSessions();
-      else setStatus('等待 Token');
+      else setStatus('请先在工作台登录');
     </script>
   </body>
 </html>

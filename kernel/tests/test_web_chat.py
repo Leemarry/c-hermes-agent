@@ -404,3 +404,28 @@ async def test_unified_quick_ask_never_borrows_mount_key_and_keeps_no_memory(cli
     third = await client.post(url, headers=headers, json={'content': 'hello 第三问'})
     assert third.status_code == 200 and third.json()['status'] == 'fallback_search'
     assert len(called) == 2
+
+@pytest.mark.asyncio
+async def test_web_chat_session_rename_archive_and_isolation(client, db_session_factory):
+    admin_tok, _ = await login_user(client, 'admin', 'Admin@123456'); _, drawer_id, _, _, _, _ = await _seed_chat_fixture(db_session_factory)
+    created = await client.post('/api/v1/chat/sessions', headers=auth_headers(admin_tok), json={'drawer_ids': [str(drawer_id)], 'title': '新对话'})
+    assert created.status_code == 201; sid = created.json()['id']
+    assert created.json()['archived_at'] is None
+    renamed = await client.patch(f'/api/v1/chat/sessions/{sid}', headers=auth_headers(admin_tok), json={'title': '季度复盘'})
+    assert renamed.status_code == 200 and renamed.json()['title'] == '季度复盘'
+    assert (await client.patch(f'/api/v1/chat/sessions/{sid}', headers=auth_headers(admin_tok), json={'title': '  '})).status_code == 422
+    archived = await client.patch(f'/api/v1/chat/sessions/{sid}', headers=auth_headers(admin_tok), json={'archived': True})
+    assert archived.status_code == 200 and archived.json()['archived_at'] is not None
+    listed = (await client.get('/api/v1/chat/sessions', headers=auth_headers(admin_tok))).json()
+    assert all(row['id'] != sid for row in listed)
+    listed_all = (await client.get('/api/v1/chat/sessions?include_archived=true', headers=auth_headers(admin_tok))).json()
+    assert any(row['id'] == sid for row in listed_all)
+    restored = await client.patch(f'/api/v1/chat/sessions/{sid}', headers=auth_headers(admin_tok), json={'archived': False, 'title': '季度复盘 v2'})
+    assert restored.status_code == 200 and restored.json()['archived_at'] is None and restored.json()['title'] == '季度复盘 v2'
+    username = f'chat_patch_{uuid4().hex[:6]}'
+    u_resp = await client.post('/api/v1/org/users', headers=auth_headers(admin_tok), json={'username': username, 'email': f'{username}@company.local', 'password': 'Password123!', 'display_name': 'PatchOther', 'global_role': 'employee'})
+    assert u_resp.status_code in (200, 201), u_resp.text
+    other_tok, _ = await login_user(client, username, 'Password123!')
+    assert (await client.patch(f'/api/v1/chat/sessions/{sid}', headers=auth_headers(other_tok), json={'title': 'hijack'})).status_code == 404
+    assert (await client.delete(f'/api/v1/chat/sessions/{sid}', headers=auth_headers(admin_tok))).status_code == 204
+    assert (await client.get(f'/api/v1/chat/sessions/{sid}/messages', headers=auth_headers(admin_tok))).status_code == 404

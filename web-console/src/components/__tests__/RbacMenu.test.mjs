@@ -56,12 +56,12 @@ test("sub_admin 仅在被勾选 admin.prompts.manage 后才看到提示词模板
   assert.equal(logic.can(granted, "admin.models.manage"), false);
 });
 
-test("super_admin 拥有全部十一项后台标签，不再包含三端架构与商业规划", () => {
+test("super_admin 拥有全部十二项后台标签，不再包含三端架构与商业规划", () => {
   const superAdmin = { global_role: "super_admin" };
   const tabs = logic.visibleAdminTabs(superAdmin);
   assert.deepEqual(tabs.map((t) => t.key), [
     "overview", "models", "channels", "delivery", "grants", "storage", "insights",
-    "tenant_org", "rbac", "prompts", "audit",
+    "tenant_org", "rbac", "biz_modules", "prompts", "audit",
   ]);
   assert.equal(tabs.some((tab) => tab.key === "architecture" || tab.key === "business"), false);
   const overviewAuditor = { global_role: "auditor", permissions: ["admin.panel.view", "admin.audit.view"] };

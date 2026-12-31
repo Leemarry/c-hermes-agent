@@ -5,12 +5,12 @@ Kernel NEVER imports business code. It only reads declarative `module.yaml` file
 """
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from typing import Any
 
 import yaml
-from fastapi import Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,6 +25,10 @@ from app.biz_registry.contract import (
 )
 from app.core.config import get_settings
 
+logger = logging.getLogger(__name__)
+
+_DISK_MODULES: dict[str, BizModuleDefinition] = {}
+_DB_MODULES: dict[str, BizModuleDefinition] = {}
 _REGISTERED: dict[str, BizModuleDefinition] = {}
 _MANUAL_MODULES: dict[str, BizModuleDefinition] = {}
 _REGISTRY_SIGNATURE: tuple[tuple[str, float], ...] | None = None
@@ -50,8 +54,9 @@ def _module_yaml_files() -> list[Path]:
     return [path for path in files if path.is_file()]
 
 
-def _manifest_to_definition(path: Path) -> BizModuleDefinition:
-    data = yaml.safe_load(path.read_text(encoding='utf-8')) or {}
+def manifest_dict_to_definition(
+    data: dict[str, Any], *, fallback_id: str, base_dir: Path | None = None,
+) -> BizModuleDefinition:
     perms = tuple(
         BizPermissionSpec(
             key=str(p['key']), label=str(p.get('label') or p['key']),
@@ -87,21 +92,24 @@ def _manifest_to_definition(path: Path) -> BizModuleDefinition:
     )
     agent_raw = data.get('chat_agent')
     chat_agent = None
-    if isinstance(agent_raw, dict):
-        prompt_value = agent_raw.get('prompt_path') or 'agent/prompt.md'
-        prompt_rel = Path(str(prompt_value))
-        prompt_path = (path.parent / prompt_rel).resolve() if not prompt_rel.is_absolute() else prompt_rel
+    if isinstance(agent_raw, dict) and agent_raw.get('required_permission'):
+        prompt_path = None
+        if base_dir is not None:
+            prompt_value = agent_raw.get('prompt_path') or 'agent/prompt.md'
+            prompt_rel = Path(str(prompt_value))
+            resolved = (base_dir / prompt_rel).resolve() if not prompt_rel.is_absolute() else prompt_rel
+            prompt_path = resolved if resolved.exists() else None
         chat_agent = BizChatAgentSpec(
             id=str(agent_raw.get('id') or 'ops'),
             name=str(agent_raw.get('name') or data.get('name') or ''),
             description=str(agent_raw.get('description') or ''),
-            prompt_path=prompt_path if prompt_path.exists() else None,
+            prompt_path=prompt_path,
             required_permission=str(agent_raw['required_permission']),
             tool_names=tuple(agent_raw.get('tool_names') or ()),
         )
     mod = BizModuleDefinition(
-        id=str(data.get('id') or path.parent.name),
-        name=str(data.get('name') or path.parent.name),
+        id=str(data.get('id') or fallback_id),
+        name=str(data.get('name') or fallback_id),
         version=str(data.get('version') or '0.1.0'),
         table_prefix=str(data.get('table_prefix') or ''),
         api_base_url=str(data.get('api_base_url') or ''),
@@ -113,6 +121,18 @@ def _manifest_to_definition(path: Path) -> BizModuleDefinition:
     )
     validate_biz_module(mod)
     return mod
+
+
+def _manifest_to_definition(path: Path) -> BizModuleDefinition:
+    data = yaml.safe_load(path.read_text(encoding='utf-8')) or {}
+    return manifest_dict_to_definition(data, fallback_id=path.parent.name, base_dir=path.parent)
+
+
+def _rebuild_registered() -> None:
+    _REGISTERED.clear()
+    _REGISTERED.update(_DISK_MODULES)
+    _REGISTERED.update(_DB_MODULES)
+    _REGISTERED.update(_MANUAL_MODULES)
 
 
 def refresh_registry(force: bool = False) -> tuple[BizModuleDefinition, ...]:
@@ -131,11 +151,63 @@ def refresh_registry(force: bool = False) -> tuple[BizModuleDefinition, ...]:
                 raise ValueError(f'Duplicate business MCP tool name across services: {tool.name!r}')
             seen_tools.add(tool.name)
         registered[mod.id] = mod
-    _REGISTERED.clear()
-    _REGISTERED.update(registered)
-    _REGISTERED.update(_MANUAL_MODULES)
+    _DISK_MODULES.clear()
+    _DISK_MODULES.update(registered)
+    _rebuild_registered()
     _REGISTRY_SIGNATURE = signature
     return tuple(_REGISTERED.values())
+
+
+async def refresh_registry_from_db(db: AsyncSession) -> tuple[BizModuleDefinition, ...]:
+    """Merge active RegisteredService DB rows into the metadata registry (fail-closed on bad rows)."""
+    from app.models.registry import RegisteredService
+
+    refresh_registry()
+    rows = (await db.scalars(select(RegisteredService).where(RegisteredService.status == 'active'))).all()
+    loaded: dict[str, BizModuleDefinition] = {}
+    for row in rows:
+        payload = dict(row.manifest_json) if isinstance(row.manifest_json, dict) else {}
+        payload['id'] = row.service_id
+        payload['name'] = row.name or payload.get('name') or row.service_id
+        payload['version'] = row.version or payload.get('version') or '0.1.0'
+        payload['api_base_url'] = row.api_base_url or payload.get('api_base_url') or ''
+        payload['web_entry_url'] = row.web_entry_url or payload.get('web_entry_url') or ''
+        try:
+            loaded[row.service_id] = manifest_dict_to_definition(payload, fallback_id=row.service_id)
+        except Exception as exc:
+            logger.warning('Skipping invalid registered_services row %s: %s', row.service_id, exc)
+    _DB_MODULES.clear()
+    _DB_MODULES.update(loaded)
+    _rebuild_registered()
+    return tuple(_REGISTERED.values())
+
+
+def upsert_db_module_cache(module: BizModuleDefinition) -> None:
+    validate_biz_module(module)
+    _DB_MODULES[module.id] = module
+    _rebuild_registered()
+
+
+def list_registry_admin_view(tenant: Any) -> list[dict[str, Any]]:
+    """Return every known registered module and whether it is enabled for the given tenant."""
+    refresh_registry()
+    items: list[dict[str, Any]] = []
+    for mod in sorted(_REGISTERED.values(), key=lambda m: m.id):
+        in_db = mod.id in _DB_MODULES
+        in_disk = mod.id in _DISK_MODULES
+        source = 'db+disk' if (in_db and in_disk) else ('db' if in_db else ('disk' if in_disk else 'test'))
+        items.append({
+            'id': mod.id,
+            'name': mod.name,
+            'version': mod.version,
+            'api_base_url': mod.api_base_url,
+            'web_entry_url': mod.web_entry_url,
+            'source': source,
+            'menu_count': len(mod.menu),
+            'permission_count': len(mod.permissions),
+            'enabled': is_module_enabled_for_tenant(tenant, mod.id),
+        })
+    return items
 
 
 def load_registered_modules() -> tuple[BizModuleDefinition, ...]:
@@ -155,6 +227,8 @@ def register_module_for_testing(module: BizModuleDefinition) -> None:
 
 def reset_registry_for_testing() -> None:
     global _REGISTRY_SIGNATURE
+    _DISK_MODULES.clear()
+    _DB_MODULES.clear()
     _REGISTERED.clear()
     _MANUAL_MODULES.clear()
     _REGISTRY_SIGNATURE = None

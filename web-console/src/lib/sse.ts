@@ -1,8 +1,4 @@
-export interface SseEvent {
-  event: string;
-  data: string;
-}
-
+export interface SseEvent { event: string; data: string; }
 export function createSseParser(): (chunk: string) => SseEvent[] {
   let buffer = "";
   return (chunk: string) => {
@@ -30,20 +26,9 @@ export function createSseParser(): (chunk: string) => SseEvent[] {
     return events;
   };
 }
-
-export interface SseStreamOptions {
-  headers: Record<string, string>;
-  signal: AbortSignal;
-  onEvent: (event: SseEvent) => void;
-}
-
+export interface SseStreamOptions { headers: Record<string, string>; signal: AbortSignal; onEvent: (event: SseEvent) => void; }
 export async function openSseStream(url: string, options: SseStreamOptions): Promise<void> {
-  const resp = await fetch(url, {
-    method: "GET",
-    headers: options.headers,
-    cache: "no-store",
-    signal: options.signal,
-  });
+  const resp = await fetch(url, { method: "GET", headers: options.headers, cache: "no-store", signal: options.signal, });
   if (!resp.ok) {
     let message = `请求失败 (${resp.status})`;
     try {

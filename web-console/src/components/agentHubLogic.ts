@@ -7,7 +7,6 @@ import type {
   StewardScope,
   SystemCapabilities,
 } from "@/lib/types";
-
 export const ROLE_PRESET_CARDS: Array<{
   id: AgentRolePreset;
   label: string;
@@ -72,17 +71,8 @@ export const ROLE_PRESET_CARDS: Array<{
     defaultPrompt: "你是一名投研助理，擅长公司研究、财务要点提取、风险提示与投研纪要整理。",
     defaultSkills: ["kb.search", "file.read", "data.analyze", "wiki.cite"],
   },
-  {
-    id: "custom",
-    label: "自定义",
-    defaultName: "",
-    avatar: "custom",
-    description: "从空白开始，自己填写名称、人设提示词与技能。",
-    defaultPrompt: "",
-    defaultSkills: [],
-  },
+  { id: "custom", label: "自定义", defaultName: "", avatar: "custom", description: "从空白开始，自己填写名称、人设提示词与技能。", defaultPrompt: "", defaultSkills: [], },
 ];
-
 export const SKILL_OPTIONS: Array<{ id: string; label: string; description: string }> = [
   { id: "kb.search", label: "知识库检索", description: "在企业知识库与 Wiki 中检索资料" },
   { id: "wiki.cite", label: "Wiki 引用与溯源", description: "引用知识页并展示来源" },
@@ -95,7 +85,6 @@ export const SKILL_OPTIONS: Array<{ id: string; label: string; description: stri
   { id: "design.review", label: "设计评审", description: "检查视觉与交互一致性" },
   { id: "kb.vision", label: "图片与 OCR 识读", description: "理解图库画面与图片文字" },
 ];
-
 export const SCENARIO_CARDS: Array<{
   id: "lookup" | "knowledge" | "request" | "collab" | "approve" | "schedule" | "memory" | "skills" | "edit" | "submit";
   feature?: string;
@@ -104,34 +93,10 @@ export const SCENARIO_CARDS: Array<{
   scopes: string[];
   hint: string;
 }> = [
-  {
-    id: "lookup",
-    title: "查资料",
-    description: "帮我在我有权限的抽屉里找文件、读摘要和查看最源头来源。",
-    scopes: ["file:read"],
-    hint: "对应 file:read",
-  },
-  {
-    id: "knowledge",
-    title: "读知识库",
-    description: "帮我在企业 LLM Wiki 与知识库里检索并引用答案。",
-    scopes: ["kb:search"],
-    hint: "对应 kb:search",
-  },
-  {
-    id: "request",
-    title: "申请加入抽屉",
-    description: "允许它代表你向指定的可发现抽屉提交加入申请。",
-    scopes: ["access:request_join"],
-    hint: "独立申请授权",
-  },
-  {
-    id: "collab",
-    title: "建协同空间",
-    description: "允许它从我的个人配额里划出空间，创建小范围协同抽屉。",
-    scopes: ["drawer:create_collab"],
-    hint: "对应 drawer:create_collab",
-  },
+  { id: "lookup", title: "查资料", description: "帮我在我有权限的抽屉里找文件、读摘要和查看最源头来源。", scopes: ["file:read"], hint: "对应 file:read", },
+  { id: "knowledge", title: "读知识库", description: "帮我在企业 LLM Wiki 与知识库里检索并引用答案。", scopes: ["kb:search"], hint: "对应 kb:search", },
+  { id: "request", title: "申请加入抽屉", description: "允许它代表你向指定的可发现抽屉提交加入申请。", scopes: ["access:request_join"], hint: "独立申请授权", },
+  { id: "collab", title: "建协同空间", description: "允许它从我的个人配额里划出空间，创建小范围协同抽屉。", scopes: ["drawer:create_collab"], hint: "对应 drawer:create_collab", },
   {
     id: "approve",
     title: "代审批",
@@ -145,7 +110,6 @@ export const SCENARIO_CARDS: Array<{
   { id: "edit", title: "编辑个人及协同文件", description: "上传文件、写入新版本和移动文件。编辑还需勾选查资料。", hint: "保留历史版本", scopes: ["file:upload_personal"], feature: "document_write_version" },
   { id: "submit", title: "投递公共文件", description: "向公共文件夹提交文件或新版本，按文件夹规则审批。", hint: "遵循审批设置", scopes: ["file:submit_public"], feature: "document_write_version" },
 ];
-
 const STEWARD_SCOPE_SET = new Set([
   "assistant:schedule", "assistant:memory", "assistant:skills",
   "kb:search",
@@ -157,49 +121,20 @@ const STEWARD_SCOPE_SET = new Set([
   "governance:approve_access",
   "governance:approve_content",
 ]);
-
 export const WIZARD_PROGRESS_STEPS = ["选择角色并命名", "模型、抽屉与授权", "创建结果"];
-
-export const CHANNEL_STATUS_LABEL: Record<string, string> = {
-  unconfigured: "未接入",
-  pending: "配置中",
-  connected: "已接入",
-  error: "异常",
-};
-
-export const CHANNEL_STATUS_TONE: Record<string, string> = {
-  unconfigured: "gray",
-  pending: "amber",
-  connected: "green",
-  error: "red",
-};
-
-export const MODEL_SOURCE_LABEL: Record<string, string> = {
-  mount_provider: "独立模型池",
-  mount_override: "独立自定义 Key",
-  tenant_default: "继承租户默认",
-  none: "尚未配置",
-};
-
+export const CHANNEL_STATUS_LABEL: Record<string, string> = { unconfigured: "未接入", pending: "配置中", connected: "已接入", error: "异常", };
+export const CHANNEL_STATUS_TONE: Record<string, string> = { unconfigured: "gray", pending: "amber", connected: "green", error: "red", };
+export const MODEL_SOURCE_LABEL: Record<string, string> = { mount_provider: "独立模型池", mount_override: "独立自定义 Key", tenant_default: "继承租户默认", none: "尚未配置", };
 export function isAdminRole(role: string | null | undefined): boolean {
   return role === "super_admin" || role === "tenant_admin";
 }
-
 export function rolePreset(id: AgentRolePreset | string) {
   return ROLE_PRESET_CARDS.find((card) => card.id === id) || ROLE_PRESET_CARDS[0];
 }
-
 export function applyRolePreset(id: AgentRolePreset) {
   const card = rolePreset(id);
-  return {
-    role_preset: id,
-    name: card.defaultName,
-    avatar: card.avatar,
-    system_prompt: card.defaultPrompt,
-    bound_skill_ids_json: [...card.defaultSkills],
-  };
+  return { role_preset: id, name: card.defaultName, avatar: card.avatar, system_prompt: card.defaultPrompt, bound_skill_ids_json: [...card.defaultSkills], };
 }
-
 export function scenarioScopes(selectedIds: string[]): string[] {
   const wanted = new Set(selectedIds);
   const scopes: string[] = [];
@@ -211,24 +146,18 @@ export function scenarioScopes(selectedIds: string[]): string[] {
   }
   return scopes;
 }
-
 export function allScenarioScopeKeys(): string[] {
   return scenarioScopes(SCENARIO_CARDS.map((card) => card.id));
 }
-
 export function enabledGrantScopes(grants: AgentHubDelegationGrant[] | null | undefined): Set<string> {
-  return new Set(
-    (grants || []).filter((grant) => grant.is_enabled && grant.confirmed_in_web_at).map((grant) => grant.scope_key),
-  );
+  return new Set( (grants || []).filter((grant) => grant.is_enabled && grant.confirmed_in_web_at).map((grant) => grant.scope_key), );
 }
-
 export function scenarioEnabled(cardId: string, grants: AgentHubDelegationGrant[] | null | undefined): boolean {
   const card = SCENARIO_CARDS.find((item) => item.id === cardId);
   if (!card) return false;
   const enabled = enabledGrantScopes(grants);
   return card.scopes.every((scope) => enabled.has(scope));
 }
-
 export function scenarioPartial(cardId: string, grants: AgentHubDelegationGrant[] | null | undefined): boolean {
   const card = SCENARIO_CARDS.find((item) => item.id === cardId);
   if (!card) return false;
@@ -236,28 +165,16 @@ export function scenarioPartial(cardId: string, grants: AgentHubDelegationGrant[
   const count = card.scopes.filter((scope) => enabled.has(scope)).length;
   return count > 0 && count < card.scopes.length;
 }
-
 export interface ScenarioGrantUpdate {
-  scope_key: string;
-  is_enabled: boolean;
-  constraint_json: Record<string, unknown>;
-  require_passphrase: boolean;
+  scope_key: string; is_enabled: boolean; constraint_json: Record<string, unknown>; require_passphrase: boolean;
 }
-
 export interface ScenarioGrantBuildOptions {
-  selected: string[];
-  drawerIds?: string[] | null;
-  maxCarveBytes?: number | null;
-  existingGrants?: AgentHubDelegationGrant[];
-  changedScenarios?: string[];
-  drawerScopeKeys?: string[];
-  carveChanged?: boolean;
+  selected: string[]; drawerIds?: string[] | null; maxCarveBytes?: number | null; existingGrants?: AgentHubDelegationGrant[];
+  changedScenarios?: string[]; drawerScopeKeys?: string[]; carveChanged?: boolean;
 }
-
 export function selectedScenariosFromGrants(grants: AgentHubDelegationGrant[] | null | undefined): string[] {
   return SCENARIO_CARDS.filter((card) => scenarioEnabled(card.id, grants)).map((card) => card.id);
 }
-
 export function drawerIdsFromGrants(grants: AgentHubDelegationGrant[] | null | undefined): string[] {
   const ids: string[] = [];
   for (const grant of grants || []) {
@@ -270,31 +187,25 @@ export function drawerIdsFromGrants(grants: AgentHubDelegationGrant[] | null | u
   }
   return ids;
 }
-
 function stableSerialize(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableSerialize).join(",")}]`;
   if (value && typeof value === "object") {
     const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
-      .sort()
+    return `{${Object.keys(record) .sort()
       .map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`)
       .join(",")}}`;
   }
   return JSON.stringify(value) ?? "undefined";
 }
-
 export function buildScenarioGrants(options: ScenarioGrantBuildOptions): ScenarioGrantUpdate[] {
   const existing = new Map((options.existingGrants || []).map((grant) => [grant.scope_key, grant]));
   const selected = new Set(options.selected || []);
   const changedScenarios = new Set(options.changedScenarios || []);
   const cleanDrawers = Array.isArray(options.drawerIds) ? Array.from(new Set(options.drawerIds.filter(Boolean))) : null;
   const explicitDrawerScopes = Array.isArray(options.drawerScopeKeys) ? new Set(options.drawerScopeKeys) : null;
-
   const desiredEnabled = new Map<string, boolean>();
   for (const card of SCENARIO_CARDS) {
-    const existingRows = card.scopes
-      .map((scope) => existing.get(scope))
-      .filter((grant): grant is AgentHubDelegationGrant => Boolean(grant));
+    const existingRows = card.scopes .map((scope) => existing.get(scope)) .filter((grant): grant is AgentHubDelegationGrant => Boolean(grant));
     const enabledExisting = existingRows.filter((grant) => grant.is_enabled).length;
     const cardSelected = selected.has(card.id);
     let mode: "preserve" | "all_on" | "all_off";
@@ -311,13 +222,9 @@ export function buildScenarioGrants(options: ScenarioGrantBuildOptions): Scenari
     }
     for (const scope of card.scopes) {
       const previous = existing.get(scope);
-      desiredEnabled.set(
-        scope,
-        mode === "all_on" ? true : mode === "all_off" ? false : (previous?.is_enabled ?? false),
-      );
+      desiredEnabled.set( scope, mode === "all_on" ? true : mode === "all_off" ? false : (previous?.is_enabled ?? false), );
     }
   }
-
   return allScenarioScopeKeys().map((scopeKey) => {
     const previous = existing.get(scopeKey);
     const constraint: Record<string, unknown> = { ...(previous?.constraint_json || {}) };
@@ -344,15 +251,9 @@ export function buildScenarioGrants(options: ScenarioGrantBuildOptions): Scenari
         }
       }
     }
-    return {
-      scope_key: scopeKey,
-      is_enabled: nowEnabled,
-      constraint_json: constraint,
-      require_passphrase: previous?.require_passphrase ?? false,
-    };
+    return { scope_key: scopeKey, is_enabled: nowEnabled, constraint_json: constraint, require_passphrase: previous?.require_passphrase ?? false, };
   });
 }
-
 export function buildScenarioGrantUpdates(options: ScenarioGrantBuildOptions): ScenarioGrantUpdate[] {
   const existing = new Map((options.existingGrants || []).map((grant) => [grant.scope_key, grant]));
   return buildScenarioGrants(options).filter((grant) => {
@@ -365,46 +266,22 @@ export function buildScenarioGrantUpdates(options: ScenarioGrantBuildOptions): S
     );
   });
 }
-
 export function isStewardScope(scope: string): scope is StewardScope {
   return STEWARD_SCOPE_SET.has(scope);
 }
-
 export interface WizardDraft {
-  name: string;
-  role_preset: AgentRolePreset;
-  avatar: string;
-  system_prompt: string;
-  bound_skill_ids_json: string[];
-  default_drawer_ids_json: string[];
-  use_custom_model?: boolean;
-  model_provider_id?: string | null;
-  personal_model_id?: string | null;
-  custom_base_url?: string;
-  custom_model_id?: string;
-  custom_api_protocol?: "openai_chat" | "openai_responses";
-  custom_api_key?: string;
-  custom_temperature?: string;
-  custom_max_tokens?: string;
-  scenario_ids: string[];
-  drawer_ids?: string[] | null;
-  max_carve_gb?: string;
-  confirmed_in_web: boolean;
+  name: string; role_preset: AgentRolePreset; avatar: string; system_prompt: string; bound_skill_ids_json: string[]; default_drawer_ids_json: string[];
+  use_custom_model?: boolean; model_provider_id?: string | null; personal_model_id?: string | null; custom_base_url?: string; custom_model_id?: string;
+  custom_api_protocol?: "openai_chat" | "openai_responses"; custom_api_key?: string; custom_temperature?: string; custom_max_tokens?: string;
+  scenario_ids: string[]; drawer_ids?: string[] | null; max_carve_gb?: string; confirmed_in_web: boolean;
 }
-
-export interface WizardBuildResult {
-  ok: boolean;
-  error: string | null;
-  payload: AgentHubWizardRequest | null;
-}
-
+export interface WizardBuildResult { ok: boolean; error: string | null; payload: AgentHubWizardRequest | null; }
 function parseOptionalTemperature(raw: string | undefined): { ok: boolean; value?: number } {
   if (raw === undefined || raw.trim() === "") return { ok: true };
   const value = Number(raw);
   if (!Number.isFinite(value) || value < 0 || value > 2) return { ok: false };
   return { ok: true, value };
 }
-
 function parseOptionalMaxTokens(raw: string | undefined): { ok: boolean; value?: number } {
   if (raw === undefined || raw.trim() === "") return { ok: true };
   const value = Number(raw);
@@ -413,7 +290,6 @@ function parseOptionalMaxTokens(raw: string | undefined): { ok: boolean; value?:
   }
   return { ok: true, value };
 }
-
 function isHttpUrl(value: string): boolean {
   try {
     const parsed = new URL(value.trim());
@@ -422,20 +298,16 @@ function isHttpUrl(value: string): boolean {
     return false;
   }
 }
-
 function isApiProtocol(value: string | undefined): value is "openai_chat" | "openai_responses" {
   return value === "openai_chat" || value === "openai_responses";
 }
-
 export function buildWizardRequest(draft: WizardDraft): WizardBuildResult {
   const name = draft.name.trim();
   if (!name) {
     return { ok: false, error: "请填写助手名称", payload: null };
   }
   const validScenarios = new Set(SCENARIO_CARDS.map((card) => card.id));
-  const invalidScenario = draft.scenario_ids.find(
-    (id) => !validScenarios.has(id as (typeof SCENARIO_CARDS)[number]["id"]),
-  );
+  const invalidScenario = draft.scenario_ids.find( (id) => !validScenarios.has(id as (typeof SCENARIO_CARDS)[number]["id"]), );
   if (invalidScenario) {
     return { ok: false, error: "存在未知的授权场景", payload: null };
   }
@@ -443,7 +315,6 @@ export function buildWizardRequest(draft: WizardDraft): WizardBuildResult {
   if (scopes.length > 0 && !draft.confirmed_in_web) {
     return { ok: false, error: "必须在 Web 页面显式确认授权", payload: null };
   }
-
   let maxCarveBytes: number | null = null;
   if (scopes.includes("drawer:create_collab")) {
     const raw = draft.max_carve_gb === undefined || draft.max_carve_gb.trim() === "" ? "1" : draft.max_carve_gb.trim();
@@ -453,7 +324,6 @@ export function buildWizardRequest(draft: WizardDraft): WizardBuildResult {
     }
     maxCarveBytes = Math.round(value * 1024 * 1024 * 1024);
   }
-
   const drawerIds = Array.from(new Set((draft.drawer_ids || []).filter(Boolean)));
   const delegationGrants = scopes.map((scopeKey) => {
     const constraint: Record<string, unknown> = {};
@@ -463,13 +333,8 @@ export function buildWizardRequest(draft: WizardDraft): WizardBuildResult {
     if (scopeKey === "drawer:create_collab" && maxCarveBytes !== null) {
       constraint.max_carve_bytes = maxCarveBytes;
     }
-    return {
-      scope_key: scopeKey,
-      constraint_json: constraint,
-      require_passphrase: false,
-    };
+    return { scope_key: scopeKey, constraint_json: constraint, require_passphrase: false, };
   });
-
   const payload: AgentHubWizardRequest = {
     name,
     mount_scope: "user_personal_hosted",
@@ -486,7 +351,6 @@ export function buildWizardRequest(draft: WizardDraft): WizardBuildResult {
     entry_modes_json: ["dm", "group"],
     status: "active",
   };
-
   if (draft.use_custom_model) {
     const baseUrl = (draft.custom_base_url || "").trim();
     const modelId = (draft.custom_model_id || "").trim();
@@ -508,11 +372,7 @@ export function buildWizardRequest(draft: WizardDraft): WizardBuildResult {
     if (!maxTokens.ok) {
       return { ok: false, error: "max_tokens 需为 1–200000 的整数", payload: null };
     }
-    const override: Record<string, unknown> = {
-      base_url: baseUrl,
-      model_id: modelId,
-      api_protocol: apiProtocol,
-    };
+    const override: Record<string, unknown> = { base_url: baseUrl, model_id: modelId, api_protocol: apiProtocol, };
     if (temperature.value !== undefined) override.temperature = temperature.value;
     if (maxTokens.value !== undefined) override.max_tokens = maxTokens.value;
     const apiKey = (draft.custom_api_key || "").trim();
@@ -532,19 +392,10 @@ export function buildWizardRequest(draft: WizardDraft): WizardBuildResult {
   }
   return { ok: true, error: null, payload };
 }
-
 export interface ModelFormState {
-  mode: "pool" | "custom";
-  provider_id: string;
-  base_url: string;
-  model_id: string;
-  api_protocol: "openai_chat" | "openai_responses";
-  api_key: string;
-  clear_api_key: boolean;
-  temperature: string;
-  max_tokens: string;
+  mode: "pool" | "custom"; provider_id: string; base_url: string; model_id: string; api_protocol: "openai_chat" | "openai_responses"; api_key: string;
+  clear_api_key: boolean; temperature: string; max_tokens: string;
 }
-
 export function modelFormFromAgent(agent: AgentHubItem | null | undefined): ModelFormState {
   const model = agent?.model;
   const params = model?.parameters || {};
@@ -562,35 +413,14 @@ export function modelFormFromAgent(agent: AgentHubItem | null | undefined): Mode
     max_tokens: params.max_tokens === undefined || params.max_tokens === null ? "" : String(params.max_tokens),
   };
 }
-
-export interface ModelUpdateResult {
-  ok: boolean;
-  error: string | null;
-  payload: AgentHubModelUpdate | null;
-}
-
+export interface ModelUpdateResult { ok: boolean; error: string | null; payload: AgentHubModelUpdate | null; }
 export function buildAgentModelUpdate(form: ModelFormState): ModelUpdateResult {
   if (form.mode === "pool") {
     const trimmed = form.provider_id.trim();
     if (trimmed.startsWith("my:")) {
-      return {
-        ok: true,
-        error: null,
-        payload: {
-          model_provider_id: null,
-          personal_model_id: trimmed.slice(3),
-        },
-      };
+      return { ok: true, error: null, payload: { model_provider_id: null, personal_model_id: trimmed.slice(3), }, };
     }
-    return {
-      ok: true,
-      error: null,
-      payload: {
-        model_provider_id: trimmed || null,
-        model_override_json: {},
-        clear_api_key: true,
-      },
-    };
+    return { ok: true, error: null, payload: { model_provider_id: trimmed || null, model_override_json: {}, clear_api_key: true, }, };
   }
   const baseUrl = form.base_url.trim();
   const modelId = form.model_id.trim();
@@ -616,38 +446,22 @@ export function buildAgentModelUpdate(form: ModelFormState): ModelUpdateResult {
   if (form.clear_api_key && apiKey) {
     return { ok: false, error: "不可同时清空与填写新的私有 Key", payload: null };
   }
-  const override: Record<string, unknown> = {
-    base_url: baseUrl,
-    model_id: modelId,
-    api_protocol: form.api_protocol,
-  };
+  const override: Record<string, unknown> = { base_url: baseUrl, model_id: modelId, api_protocol: form.api_protocol, };
   if (temperature.value !== undefined) override.temperature = temperature.value;
   if (maxTokens.value !== undefined) override.max_tokens = maxTokens.value;
-  const payload: AgentHubModelUpdate = {
-    model_provider_id: null,
-    model_override_json: override,
-  };
+  const payload: AgentHubModelUpdate = { model_provider_id: null, model_override_json: override, };
   if (apiKey) payload.api_key = apiKey;
   if (form.clear_api_key) payload.clear_api_key = true;
   return { ok: true, error: null, payload };
 }
-
 export interface ChannelOption {
-  platform: "feishu" | "wecom" | "weixin" | "email" | "qq" | "dingtalk" | "yuanbao";
-  label: string;
-  state: "available" | "pending_admin" | "coming_soon";
-  statusText: string;
+  platform: "feishu" | "wecom" | "weixin" | "email" | "qq" | "dingtalk" | "yuanbao"; label: string;
+  state: "available" | "pending_admin" | "coming_soon"; statusText: string;
 }
-
 export function channelOptions(capabilities: SystemCapabilities | null | undefined): ChannelOption[] {
   const feishuAvailable = capabilities?.feishu_bot_qr_enabled === true;
   return [
-    {
-      platform: "feishu",
-      label: "飞书机器人",
-      state: feishuAvailable ? "available" : "pending_admin",
-      statusText: feishuAvailable ? "可用" : "待管理员开通",
-    },
+    { platform: "feishu", label: "飞书机器人", state: feishuAvailable ? "available" : "pending_admin", statusText: feishuAvailable ? "可用" : "待管理员开通", },
     { platform: "wecom", label: "企微", state: "pending_admin", statusText: "待管理员开通" },
     { platform: "weixin", label: "个人微信", state: "pending_admin", statusText: "待管理员开通" },
     { platform: "email", label: "邮箱", state: "pending_admin", statusText: "待管理员开通" },
@@ -656,7 +470,6 @@ export function channelOptions(capabilities: SystemCapabilities | null | undefin
     { platform: "yuanbao", label: "元宝", state: "coming_soon", statusText: "敬请期待" },
   ];
 }
-
 export function findFeishuChannel(agent: AgentHubItem | null | undefined) {
   if (!agent) return null;
   const list = [...(agent.channels || []), ...(agent.channel_accounts || [])];
@@ -666,11 +479,9 @@ export function findFeishuChannel(agent: AgentHubItem | null | undefined) {
     null
   );
 }
-
 export function channelStatusSummary(status: string): { label: string; tone: string } {
   return { label: CHANNEL_STATUS_LABEL[status] || status, tone: CHANNEL_STATUS_TONE[status] || "gray" };
 }
-
 export function feishuChannelDisplay(
   agent: AgentHubItem | null | undefined,
   capabilities: SystemCapabilities | null | undefined,
@@ -688,11 +499,9 @@ export function feishuChannelDisplay(
     detail: channel?.account_label || channel?.external_app_id || "",
   };
 }
-
 export function modelSourceLabel(source: string | null | undefined): string {
   return MODEL_SOURCE_LABEL[source || ""] || "尚未配置";
 }
-
 export function activeModelDisplay(
   model: AgentHubItem["model"] | null | undefined,
 ): { name: string; active: boolean; statusLabel: string } {
@@ -703,13 +512,8 @@ export function activeModelDisplay(
     const label = model.personal_model_name ? `${model.personal_model_name} · ${model.model_id}` : model.model_id;
     return { name: label, active: true, statusLabel: "当前助手应用中" };
   }
-  return {
-    name: model.display_name || model.model_name || model.model_id,
-    active: true,
-    statusLabel: "当前助手应用中",
-  };
+  return { name: model.display_name || model.model_name || model.model_id, active: true, statusLabel: "当前助手应用中", };
 }
-
 export function isModelFormDirty(form: ModelFormState, agent: AgentHubItem | null | undefined): boolean {
   if (!agent) return false;
   const saved = modelFormFromAgent(agent);
@@ -725,7 +529,6 @@ export function isModelFormDirty(form: ModelFormState, agent: AgentHubItem | nul
     form.clear_api_key
   );
 }
-
 export function buildMcpSnippet(apiHost: string, rawTokenPlaceholder = "<你的_dh_ag_token>"): string {
   const origin = apiHost.replace(/\/+$/, "");
   return JSON.stringify(
@@ -742,7 +545,6 @@ export function buildMcpSnippet(apiHost: string, rawTokenPlaceholder = "<你的_
     2,
   );
 }
-
 export function canManageDelegation(
   agent: AgentHubItem | null | undefined,
   currentUserId: string,

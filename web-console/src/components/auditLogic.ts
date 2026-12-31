@@ -1,12 +1,9 @@
 import type { AuditEntry } from "@/lib/types";
-
 export type AuditSource = "" | "web" | "agent" | "other";
-
 export function auditSource(row: AuditEntry): Exclude<AuditSource, ""> {
   if (row.agent_token_id || row.auth_mode === "agent_api" || row.auth_mode === "agent_mcp") return "agent";
   return row.auth_mode === "web_session" ? "web" : "other";
 }
-
 export function auditCsv(rows: AuditEntry[]): string {
   const encodeCell = (value: string | null) => {
     const text = value ?? "";

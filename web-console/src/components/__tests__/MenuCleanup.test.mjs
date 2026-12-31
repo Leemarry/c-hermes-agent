@@ -21,7 +21,8 @@ test("W5 侧栏 4 组与后台 4 组、业务模块动态入口", () => {
   }
   assert.ok(!nav.includes('label: "文件柜"'), "duplicate 文件柜 menu should be removed");
   assert.match(page, /const bizModules = systemCaps\?\.biz_modules \?\? \[\];/);
-  assert.match(page, /href=\{mod\.web_entry_url\}/);
+  assert.match(page, /buildBizEmbedUrl\(activeBizModule\.web_entry_url/);
+  assert.match(page, /href=\{activeBizModule\.web_entry_url\}/);
   assert.match(page, /visibleAdminTabGroups\(user\)/);
   assert.doesNotMatch(page, /section === "relay"|label: "分享与跨部门接力"/);
 });

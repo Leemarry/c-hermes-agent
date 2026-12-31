@@ -1,6 +1,6 @@
 # 项目白皮书 · 企业抽屉式知识协同中枢
 
-> **版本**：v5.1 · 白皮书 / 开发文档分家版（2026-12-31）
+> **版本**：v5.2 · 白皮书 / 开发文档分家版 + 界面设计语言定调（2026-12-31）
 > **地位**：`docs/whitepaper/` 是项目**大方向**的唯一最高依据——定位、领域模型、三层架构、安全红线、路线、术语与理解图。细节功能实现不写在这里，写到 [`../development/`](../development/README.md)。
 > **修改权限（硬规则）**：**未经用户明确确认，任何 AI / 开发者不得修改本文件夹内任何文件（含 HTML）**。需要改动时先向用户提交修改提案（哪一章、改什么、为什么），用户明确确认后才能落笔；规则见 [`AGENTS.md`](../../AGENTS.md) §0。
 > **配套**：开发规则见 [`AGENTS.md`](../../AGENTS.md)；需求功能 / 契约 / 实现细节 / 交接见 [开发文档目录](../development/README.md)；理解图（HTML）见 [第 08 章 · 三层解耦理解图](./08-three-layer-diagrams.html)，在线版：[三层解耦理解图](https://4m0ewjuwybq92.doubao.link/app/app_17n0ftu6nbw)。
@@ -17,6 +17,7 @@
 | 06 | [06-roadmap.md](./06-roadmap.md) | P0–P4 迁移路线、P1 开工前前置设计、未来功能池、永久禁做 |
 | 07 | [07-glossary.md](./07-glossary.md) | 术语表 + 产品叫法 ↔ 代码表 / 字段对照 |
 | 08 | [08-three-layer-diagrams.html](./08-three-layer-diagrams.html) | 6 张理解图与 2026-12-31 全部拍板（在线版同链接） |
+| 09 | [09-ui-design-language.md](./09-ui-design-language.md) | 系统级界面设计语言定调：气质、色彩 / 图标 / 文案纪律、动效标准、去后台化红线、组件复用与代码减法、手机端 Web/PWA 策略 |
 
 细节章节已移出白皮书，放到 [`docs/development/`](../development/README.md)：
 
@@ -45,3 +46,4 @@
 - 2026-12-31 v4.1：AI 可读命名（`kernel/` · `harness/` · `web-console/` · `business-services/` · `contracts/` · `shared-libs/` · `integrations/`）+ 命名铁律 + 旧名映射；补充部署形态（多租户 schema 就绪的私有化单实例，非 SaaS）。
 - 2026-12-31 v5：白皮书拆成 `docs/whitepaper/` 按书分章（01–16），旧 `WHITEPAPER.md`、`00`、`20`、`V3-BLUEPRINT`、`11`、`22`、`backlog`、`v1-retrospective` 等散落 / 过期文档删除；`01–04`、`16`、`21` 收编为第 09–14 章。
 - 2026-12-31 v5.1：白皮书只保留项目大方向（01–07 + 08 理解图）；原第 08–15 章细化为 `docs/development/` 01–08，新增交接文档 09；明确「白皮书未经用户确认不得修改」与「开发前必须先问清并制定计划」，过期空目录清理收尾。
+- 2026-12-31 v5.2：按用户指令新增 [第 09 章 · 界面设计语言](./09-ui-design-language.md)——系统级视觉与体验定调（克制 / 留白 / 秩序 / 温度、去后台化 100%、动效 Token 化、组件复用与前端源码减量 ≥15%、「旁聊」即新会话、桌面双栏非抽屉、手机端响应式 Web + PWA 为唯一基线）；界面与文档禁用品牌对标文案。

@@ -7,7 +7,7 @@ class QuotaSummary(BaseModel):
     pool_id: uuid.UUID; pool_type: str; quota_limit_bytes: int; allocated_to_children_bytes: int; used_bytes: int; available_bytes: int
 
 class UserOut(BaseModel):
-    id: uuid.UUID; username: str; email: str; display_name: str; department_id: uuid.UUID | None; global_role: str; status: str
+    id: uuid.UUID; tenant_id: uuid.UUID | None = None; username: str; email: str; display_name: str; department_id: uuid.UUID | None; global_role: str; status: str
     created_at: datetime; master_quota: QuotaSummary | None = None; permissions: list[str] = Field(default_factory=list)
 
 class RbacPermissionsPayload(BaseModel):

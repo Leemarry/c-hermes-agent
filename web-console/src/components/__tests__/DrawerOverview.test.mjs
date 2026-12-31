@@ -62,9 +62,9 @@ test("drawer overview renders accessible drawer counts and actual quota, with op
     onCreate() {},
     onAsk() {},
   });
-  assert.match(html, /知识抽屉总览/);
-  assert.match(html, /全部抽屉 \(4\)/);
-  assert.match(html, /部门 \/ 公司公共 \(2\)/);
+  assert.match(html, /知识抽屉</);
+  assert.match(html, /全部<span[^>]*>4<\/span>/);
+  assert.match(html, /公共<span[^>]*>2<\/span>/);
   assert.match(html, /已用 256\.00 MB \/ 1\.00 GB/);
   assert.match(html, /已划拨 128\.00 MB/);
   assert.match(html, /width:25%/);
@@ -84,7 +84,7 @@ test("discoverable drawers are excluded from accessible counts and show only an 
   });
   assert.match(html, /aria-label="申请加入可申请研发库"/);
   assert.doesNotMatch(html, /重复的抽屉|不展示的研发库详情|仅邀请抽屉/);
-  assert.match(html, /全部抽屉 \(1\)/);
+  assert.match(html, /全部<span[^>]*>1<\/span>/);
 });
 
 test("recent updates hide content from revoked, merely discoverable and collection-scoped drawers", () => {
@@ -108,8 +108,8 @@ test("recent updates hide content from revoked, merely discoverable and collecti
 
 test("empty content and capabilities stay empty", () => {
   const html = render();
-  assert.match(html, /此分类暂无可访问的抽屉/);
-  assert.match(html, /暂无抽屉更新通知/);
+  assert.match(html, /这里还没有内容/);
+  assert.match(html, /暂无更新/);
   assert.match(html, /暂无新动态/);
   assert.doesNotMatch(html, /个人空间|新建抽屉|上传图片|问助手|查看待办/);
 });

@@ -47,6 +47,11 @@ class ChatMessageCreate(BaseModel):
     content: str = Field(..., min_length=1, max_length=4000)
 
 
+class ChatSessionUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    archived: bool | None = None
+
+
 def _stored_drawer_ids(session: WebChatSession) -> list[str]:
     raw = session.drawer_ids_json
     if not isinstance(raw, list):
@@ -64,6 +69,7 @@ def _serialize_session(row: WebChatSession) -> dict:
         'title': row.title,
         'mount_id': str(row.mount_id) if row.mount_id else None,
         'module_agent_id': row.module_agent_id,
+        'archived_at': row.archived_at,
         'created_at': row.created_at,
         'updated_at': row.updated_at,
     }
@@ -295,6 +301,7 @@ async def _resolve_all_accessible_drawers(db: AsyncSession, principal: AuthPrinc
 @router.get('/sessions')
 async def list_chat_sessions(
     drawer_id: uuid.UUID | None = Query(default=None),
+    include_archived: bool = Query(default=False),
     principal: AuthPrincipal = Depends(require_web_session),
     db: AsyncSession = Depends(get_db),
 ):
@@ -302,6 +309,8 @@ async def list_chat_sessions(
         WebChatSession.tenant_id == principal.tenant_id,
         WebChatSession.user_id == principal.user.id,
     )
+    if not include_archived:
+        stmt = stmt.where(WebChatSession.archived_at.is_(None))
     if drawer_id is not None:
         stmt = stmt.where(WebChatSession.drawer_ids_json.contains([str(drawer_id)]))
     rows = (await db.execute(stmt.order_by(WebChatSession.updated_at.desc()).limit(60))).scalars().all()
@@ -481,6 +490,7 @@ async def send_chat_message(
     db.add(user_msg)
     if session.title in ('新问题', '新对话'):
         session.title = prompt_text[:28]
+    session.archived_at = None
     session.updated_at = datetime.now(timezone.utc)
     await db.flush()
 
@@ -548,6 +558,27 @@ async def send_chat_message(
         'model_label': turn['model_label'],
         'status': turn['status'],
     }
+
+
+@router.patch('/sessions/{session_id}')
+async def update_chat_session(
+    session_id: uuid.UUID,
+    body: ChatSessionUpdate,
+    principal: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    session = await _get_session(db, principal, session_id)
+    if body.title is not None:
+        next_title = body.title.strip()
+        if not next_title:
+            raise HTTPException(status_code=422, detail='会话名称不能为空')
+        session.title = next_title[:160]
+    if body.archived is not None:
+        session.archived_at = datetime.now(timezone.utc) if body.archived else None
+    session.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(session)
+    return _serialize_session(session)
 
 
 @router.delete('/sessions/{session_id}', status_code=status.HTTP_204_NO_CONTENT)

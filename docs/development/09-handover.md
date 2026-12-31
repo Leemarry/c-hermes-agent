@@ -13,6 +13,15 @@
 - **AI 代码地图**：新增 [开发 11 · AI 代码地图](./11-ai-code-map.md) 与 [开发 12 · 代码审查记录](./12-code-review-2026-12-31.md)，所有遗留问题已在 12 第 4 节列明。
 - **未变红线**：白皮书未改；未 push；未部署远端；P1 旧 Kernel 过渡代码与旧 `ChatPanel` 仍保留（见 12 §4）。
 
+## 0.1 2026-12-31 第三轮：UI 设计系统 v4、极端减法与代码减量
+
+- **设计定调**：经用户明确确认，白皮书新增 [第 09 章 · 界面设计语言](../whitepaper/09-ui-design-language.md)（README 升 v5.2）；[开发 13](./13-ui-design-system.md) 重写为 v4 规范（Token / 动效 / 组件 / 反例 / 行数预算 / 门禁）；`14`、`15` 目录与文档改名去品牌词并重写，历史审计数据留档 `proof/audit-results.prev.json`。
+- **品牌词清理**：`web-console/src`、`docs/development`、设计规范与文件名中的 Apple / 苹果 / MUSE 参考词清零；保留协议枚举 `"muse"`（界面统一显示「外部 Agent」）与 `api-muse` 协议示例；白皮书其它历史章节与 `vendor/`、`tools/muse_control` 等第三方工具名未动。
+- **前端**：`globals.css` 重写为品牌中立 Token 与统一动效曲线/时长（press / quick / enter / panel / exit，尊重 `prefers-reduced-motion`）；`ui.tsx` 新增复用件 `Icon` / `InfoTip` / `SessionItem`，Toast 加无 Provider 兜底；`ChatPanel` 会话支持新建 / 重命名 / 归档 / 恢复 / 删除 + rAF 丝滑吐字 + 停止生成；桌面 ≥1280 点击条目「聊一聊」以 `ui-split-pane` 动画展开左排（非抽屉），<1280 全屏滑入；删除所有常驻折叠手柄与「旁聊」概念；窄屏改为顶部仅当前项胶囊 + 底部 5 项胶囊主导航；响应式 Web + PWA（`manifest.ts` / `icon-*.png` / `sw.js`）。
+- **后端**：`WebChatSession.archived_at` + `PATCH /api/v1/chat/sessions/{id}`（`title` / `archived`），`GET /api/v1/chat/sessions?include_archived=true`；迁移 `20261231_chat_session_archive`（head），基线测试修订列表与 head 同步；`test_web_chat.py` 12 + `test_unified_chat_unit.py` 4 = **16 passed**，`test_v3_database_baseline.py` **5 passed**（QA 专用库 `cp_regression_test`）。
+- **代码量**：`web-console/src` 非测试 `.ts/.tsx/.css` 由 **19,033 → 15,772 行（−17.1%）**，低于目标上限 16,178。
+- **验证**：`tsc --noEmit` 通过；组件测试 **127 pass / 0 fail**；`npm run build` 与 `verify:build` 通过；CDP 五断点验收 **138 / 138**（见 [`14-ui-layout-handoff/proof/README.md`](./14-ui-layout-handoff/proof/README.md)）。未 push、未部署远端、未跑 Kernel 全量回归。
+
 ## 1. 当前阶段
 
 - **P0 文档定稿：已完成**（2026-12-31）。
@@ -32,7 +41,7 @@
 
 | 服务 | 目录 | 端口 | 数据库 / 迁移版本表 | 说明 |
 | --- | --- | --- | --- | --- |
-| Kernel API/worker | `kernel/` | 8000 | `drawer_hub` / `alembic_version`（head `20261231_registered_services`） | 底座真相源；旧 Harness 过渡兼容仍在 |
+| Kernel API/worker | `kernel/` | 8000 | `drawer_hub` / `alembic_version`（head `20261231_chat_session_archive`） | 底座真相源；旧 Harness 过渡兼容仍在 |
 | Harness | `harness/` | 8200 | `drawer_hub_harness` / `alembic_version_harness` | 快问 + 会话 + `/chat` 页面；经 HTTP 调 Kernel |
 | Web Console | `web-console/` | 3100（容器 3000） | — | 底座工作台 + 业务菜单薄跳转 |
 | 业务服务 `massage_store` API | `business-services/massage_store/api` | 8300 | `drawer_hub_massage` / `alembic_version_biz_massage_store` | 独立样板；无跨层 import |

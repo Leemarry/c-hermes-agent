@@ -371,7 +371,7 @@ def _hub_base() -> str:
     return (os.getenv('DRAWER_HUB_URL') or DEFAULT_HUB_URL).strip().rstrip('/') or DEFAULT_HUB_URL
 
 def _service_headers() -> dict[str, str]:
-    return {'X-FEISHU-SERVICE-KEY': os.getenv('HERMES_FEISHU_KEY', '')}
+    return {'X-FEISHU-SERVICE-KEY': os.getenv('HERMES_AGENT_KEY') or os.getenv('HERMES_FEISHU_KEY', '')}
 
 def resolve_runtime_token(mount_id: str, token_hash: str | None) -> tuple[str, str] | None:
     if not token_hash or not TOKEN_HASH_RE.fullmatch(token_hash):
@@ -589,10 +589,12 @@ class FeishuBots:
                 return reply(502, error='send_failed')
 
 def create_app(home=None):
-    key = os.getenv('HERMES_FEISHU_KEY', '')
+    key = os.getenv('HERMES_AGENT_KEY') or os.getenv('HERMES_FEISHU_KEY', '')
     if len(key) < 32:
-        raise RuntimeError('Configure HERMES_FEISHU_KEY (at least 32 characters)')
+        raise RuntimeError('Configure HERMES_AGENT_KEY or HERMES_FEISHU_KEY (at least 32 characters)')
     root = Path(home) if home is not None else Path(os.environ['HERMES_HOME']); bots = FeishuBots(root, key)
+    from weixin_service import WeixinBots
+    wx_bots = WeixinBots(root, key, resolve_runtime_token=resolve_runtime_token)
 
     from hermes_runtime import HermesRuntime
     runtime = HermesRuntime(root.parent / 'assistants', int(os.getenv('ASSISTANT_TIMEOUT_SECONDS', '900')))
@@ -602,10 +604,15 @@ def create_app(home=None):
     async def lifespan(app):
         features.update(await runtime.capabilities())
         await bots.start()
+        await wx_bots.start()
         try:
             yield
         finally:
+            await wx_bots.stop_all()
             await bots.stop_all()
+
+    async def healthz(request):
+        return JSONResponse({'status': 'ok', 'service': 'hermes-agent', 'channels': ['feishu', 'weixin']}, headers={'Cache-Control': 'no-store'})
 
     async def manage(request):
         headers = request.headers
@@ -620,6 +627,22 @@ def create_app(home=None):
                 return reply(403)
             return await bots.manage(mount, token_hash, body)
         except Exception:
+            return reply(502)
+
+    async def manage_weixin(request):
+        headers = request.headers
+        if not secrets.compare_digest(headers.get('authorization', ''), 'Bearer ' + key):
+            return reply(401)
+        token_hash = headers.get('x-token-hash', '')
+        if not TOKEN_HASH_RE.match(token_hash):
+            return reply(403)
+        try:
+            mount = str(UUID(headers['x-mount-id'])); body = await request.json()
+            if not isinstance(body, dict):
+                return reply(403)
+            return await wx_bots.manage(mount, token_hash, body)
+        except Exception:
+            logger.warning('weixin manage failed', exc_info=True)
             return reply(502)
 
     async def push(request):
@@ -682,5 +705,7 @@ def create_app(home=None):
             logger.warning('assistant execution failed: %s', type(exc).__name__)
             return reply(502)
 
-    return Starlette(routes=[Route('/internal/workspace', workspace, methods=['POST']), Route('/internal/turn', turn, methods=['POST']),
-                             Route('/internal/capabilities', capabilities), Route('/manage', manage, methods=['POST']), Route('/internal/push', push, methods=['POST'])], lifespan=lifespan)
+    return Starlette(routes=[Route('/healthz', healthz),
+                             Route('/internal/workspace', workspace, methods=['POST']), Route('/internal/turn', turn, methods=['POST']),
+                             Route('/internal/capabilities', capabilities), Route('/manage', manage, methods=['POST']),
+                             Route('/manage/weixin', manage_weixin, methods=['POST']), Route('/internal/push', push, methods=['POST'])], lifespan=lifespan)

@@ -6,6 +6,7 @@
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000",
+    "verify:build": "node scripts/verify-build-single-router.mjs",
     "lint": "next lint"
   },
   "dependencies": {

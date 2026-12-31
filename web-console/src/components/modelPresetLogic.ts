@@ -1,5 +1,4 @@
 import type { ModelPreset } from "@/lib/types";
-
 export function presetFields(preset?: ModelPreset) {
   const custom = !preset || preset.id === "custom_openai";
   const vision = preset?.id === "qwen_vl";
@@ -15,7 +14,6 @@ export function presetFields(preset?: ModelPreset) {
     apiKey: "",
   };
 }
-
 export function providerKey(value: string) {
   const key = value.trim().replaceAll(" ", "_");
   return key.startsWith("custom_") ? key : "custom_" + key;

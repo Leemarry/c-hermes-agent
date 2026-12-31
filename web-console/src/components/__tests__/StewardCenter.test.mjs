@@ -675,7 +675,7 @@ test("导出配置包：下载数据、环境变量提示与运行时限制", as
 
   await assert.rejects(
     () => logic.exportMountPackage(api, "tk", { id: "m-custom", name: "自定义管家", runtime_type: "custom" }),
-    /仅 Hermes \/ Muse/
+    /仅外部 Agent/
   );
   assert.equal(logic.isExportableRuntime("muse"), true);
   assert.equal(logic.isExportableRuntime("custom"), false);
@@ -691,7 +691,7 @@ test("导出配置包：下载数据、环境变量提示与运行时限制", as
   };
   const html = render(StewardCenterView, viewProps({ data, tab: "roles_mounts" }));
   assert.match(html, /导出配置包/);
-  assert.match(html, /仅 Hermes \/ Muse/);
+  assert.match(html, /仅外部 Agent/);
   assert.doesNotMatch(html, /DRAWER_AGENT_TOKEN|Agent Token|runtime_type/);
   assert.match(html, /从未心跳/);
 });

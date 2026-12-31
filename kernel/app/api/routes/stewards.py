@@ -306,22 +306,22 @@ async def manage_feishu(mount_id: uuid.UUID, request: Request, response: Respons
     if command.action not in ('status', 'unlink', 'cancel'):
         _ensure_token_usable(token)
     config = get_settings()
-    if len(config.hermes_feishu_key) < 32:
-        raise HTTPException(503, '请配置 HERMES_FEISHU_KEY 并启动 hermes-feishu 服务')
+    if len(config.effective_hermes_key) < 32:
+        raise HTTPException(503, '请配置 HERMES_AGENT_KEY 并启动 hermes-agent 服务')
     payload = command.model_dump(mode='json', exclude_none=True)
     if command.app_secret:
         payload['app_secret'] = command.app_secret.get_secret_value()
-    headers = {'Authorization': f'Bearer {config.hermes_feishu_key}', 'X-Mount-ID': str(mount_id), 'X-Token-Hash': token.token_hash if token else ''}
+    headers = {'Authorization': f'Bearer {config.effective_hermes_key}', 'X-Mount-ID': str(mount_id), 'X-Token-Hash': token.token_hash if token else ''}
     actor_id = principal.user.id; await db.commit()
     try:
         async with httpx.AsyncClient(timeout=35, trust_env=False) as client:
-            result = await client.post(config.hermes_feishu_url.rstrip('/') + '/manage', headers=headers, json=payload)
+            result = await client.post(config.effective_hermes_url + '/manage', headers=headers, json=payload)
         if result.status_code != 200:
-            messages = {401: '请核对两个服务的 HERMES_FEISHU_KEY', 403: '此 Hermes 服务的专用 Token 与当前挂载不匹配', 409: '关联状态已变化，请重新打开机器人设置', 410: '二维码或确认会话已失效，请重新开始', 422: '飞书未能验证机器人，请检查应用凭据、机器人能力和发布状态', 424: '无法读取群列表，请检查群信息权限和应用发布状态后刷新'}
+            messages = {401: '请核对两个服务的 HERMES_AGENT_KEY', 403: '此 Hermes 服务的专用 Token 与当前挂载不匹配', 409: '关联状态已变化，请重新打开机器人设置', 410: '二维码或确认会话已失效，请重新开始', 422: '飞书未能验证机器人，请检查应用凭据、机器人能力和发布状态', 424: '无法读取群列表，请检查群信息权限和应用发布状态后刷新'}
             raise HTTPException(502, messages.get(result.status_code, '飞书服务暂不可用，请稍后重试'))
         output = FeishuResult.model_validate(result.json())
     except (httpx.HTTPError, ValueError):
-        raise HTTPException(502, '无法连接飞书接入服务，请检查 hermes-feishu 配置') from None
+        raise HTTPException(502, '无法连接 hermes-agent 服务，请检查配置') from None
     if command.action not in ('status', 'poll'):
         await record_audit(db, action=f'steward.feishu_{command.action}', target_type='steward_mount', actor_user_id=actor_id, target_id=mount_id, detail_json={'feishu_state': output.state})
         await db.commit()

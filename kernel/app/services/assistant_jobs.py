@@ -123,12 +123,12 @@ def available_features(runtime_features, registered_tools):
 
 async def plugin_features(registered_tools):
     cfg = get_settings()
-    if len(cfg.hermes_feishu_key) < 32:
+    if len(cfg.effective_hermes_key) < 32:
         return {}
     try:
         async with httpx.AsyncClient(timeout=2, trust_env=False, follow_redirects=False) as client:
-            response = await client.get(cfg.hermes_feishu_url.rstrip('/') + '/internal/capabilities',
-                        headers={'Authorization': 'Bearer ' + cfg.hermes_feishu_key})
+            response = await client.get(cfg.effective_hermes_url + '/internal/capabilities',
+                        headers={'Authorization': 'Bearer ' + cfg.effective_hermes_key})
             features = response.raise_for_status().json()['features']
             return available_features(features, registered_tools)
     except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError):
@@ -137,12 +137,12 @@ async def plugin_features(registered_tools):
 
 async def plugin_workspace(mount, action, value):
     cfg = get_settings()
-    if len(cfg.hermes_feishu_key) < 32:
+    if len(cfg.effective_hermes_key) < 32:
         raise HTTPException(503, '助手未连接')
     try:
         async with httpx.AsyncClient(timeout=45, trust_env=False, follow_redirects=False) as client:
-            response = await client.post(cfg.hermes_feishu_url.rstrip('/') + '/internal/workspace',
-                        headers={'Authorization': 'Bearer ' + cfg.hermes_feishu_key},
+            response = await client.post(cfg.effective_hermes_url + '/internal/workspace',
+                        headers={'Authorization': 'Bearer ' + cfg.effective_hermes_key},
                         json={'tenant_id': str(mount.tenant_id), 'mount_id': str(mount.id), 'action': action, 'value': value})
             if response.status_code == 422:
                 raise HTTPException(422, '助手无法完成操作，请刷新后检查条目')
@@ -155,11 +155,11 @@ async def plugin_workspace(mount, action, value):
 
 async def run_plugin(*, tenant_id, context, token_hash, prompt, key, reminder):
     cfg = get_settings()
-    if len(cfg.hermes_feishu_key) < 32:
+    if len(cfg.effective_hermes_key) < 32:
         raise RuntimeError('未启用助手插件')
     async with httpx.AsyncClient(timeout=cfg.assistant_timeout_seconds + 10, trust_env=False, follow_redirects=False) as client:
-        response = await client.post(cfg.hermes_feishu_url.rstrip('/') + '/internal/turn',
-            headers={'Authorization': 'Bearer ' + cfg.hermes_feishu_key, 'X-Token-Hash': token_hash},
+        response = await client.post(cfg.effective_hermes_url + '/internal/turn',
+            headers={'Authorization': 'Bearer ' + cfg.effective_hermes_key, 'X-Token-Hash': token_hash},
             json={'tenant_id': str(tenant_id), 'context': context.model_dump(mode='json'), 'prompt': prompt, 'key': key, 'reminder': reminder})
         response.raise_for_status()
         value = response.json().get('content')

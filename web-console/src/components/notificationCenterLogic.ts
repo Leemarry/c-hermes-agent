@@ -6,15 +6,7 @@ import type {
   NotificationSubscriptionItem,
 } from "@/lib/types";
 import { errorStatus, isForbiddenError, validateQuietHours } from "./stewardCenterLogic";
-
-const CRON_BOUNDS: Array<[number, number]> = [
-  [0, 59],
-  [0, 23],
-  [1, 31],
-  [1, 12],
-  [0, 7],
-];
-
+const CRON_BOUNDS: Array<[number, number]> = [ [0, 59], [0, 23], [1, 31], [1, 12], [0, 7], ];
 function isCronFieldValid(token: string, lo: number, hi: number): boolean {
   if (!token) return false;
   for (const part of token.split(",")) {
@@ -42,7 +34,6 @@ function isCronFieldValid(token: string, lo: number, hi: number): boolean {
   }
   return true;
 }
-
 export function isValidCronExpression(expr: string): boolean {
   if (typeof expr !== "string") return false;
   const trimmed = expr.trim();
@@ -51,15 +42,10 @@ export function isValidCronExpression(expr: string): boolean {
   if (parts.length !== 5) return false;
   return parts.every((part, idx) => isCronFieldValid(part, CRON_BOUNDS[idx][0], CRON_BOUNDS[idx][1]));
 }
-
 export function splitKeywords(raw: string): string[] {
   if (typeof raw !== "string") return [];
-  return raw
-    .split(/[,，、;；\n]+/)
-    .map((item) => item.trim())
-    .filter(Boolean);
+  return raw .split(/[,，、;；\n]+/) .map((item) => item.trim()) .filter(Boolean);
 }
-
 export function normalizeKeywords(input: string | string[]): string[] {
   const raw = Array.isArray(input) ? input : splitKeywords(input);
   const result: string[] = [];
@@ -70,42 +56,26 @@ export function normalizeKeywords(input: string | string[]): string[] {
   }
   return result;
 }
-
 export function validateKeywords(input: string | string[]): string | null {
   const keywords = normalizeKeywords(input);
   if (keywords.some((word) => word.length > 64)) return "单个订阅关键字不能超过 64 个字符";
   if (keywords.length > 20) return "订阅关键字最多 20 个";
   return null;
 }
-
-export interface SubscriptionDraft {
-  drawerId: string;
-  keywordsText: string;
-  digestCron: string;
-}
-
+export interface SubscriptionDraft { drawerId: string; keywordsText: string; digestCron: string; }
 export function createDefaultSubscriptionDraft(): SubscriptionDraft {
   return { drawerId: "", keywordsText: "", digestCron: "" };
 }
-
-export interface DraftValidation {
-  ok: boolean;
-  error: string | null;
-}
-
+export interface DraftValidation { ok: boolean; error: string | null; }
 export function validateSubscriptionDraft(draft: SubscriptionDraft): DraftValidation {
   const keywordError = validateKeywords(draft.keywordsText || "");
   if (keywordError) return { ok: false, error: keywordError };
   const cron = (draft.digestCron || "").trim();
   if (cron && (cron.length > 64 || !isValidCronExpression(cron))) {
-    return {
-      ok: false,
-      error: "定时 Cron 须为五段格式（分 时 日 月 周，上海时间），例如 0 9 * * 1-5",
-    };
+    return { ok: false, error: "定时 Cron 须为五段格式（分 时 日 月 周，上海时间），例如 0 9 * * 1-5", };
   }
   return { ok: true, error: null };
 }
-
 export function buildSubscriptionPayload(draft: SubscriptionDraft): NotificationSubscriptionCreate {
   const cron = (draft.digestCron || "").trim();
   const drawerId = (draft.drawerId || "").trim();
@@ -117,34 +87,18 @@ export function buildSubscriptionPayload(draft: SubscriptionDraft): Notification
     digest_cron: cron || null,
   };
 }
-
 export interface NotificationPreferencesApi {
   listSubscriptions(token: string): Promise<NotificationSubscriptionItem[]>;
   listDrawers(token: string): Promise<{ accessible: Drawer[]; discoverable?: Drawer[] }>;
   createSubscription(token: string, payload: NotificationSubscriptionCreate): Promise<{ id: string }>;
-  deleteSubscription(token: string, id: string): Promise<void>;
-  getNotificationPreferences?: (token: string) => Promise<NotificationPreferences>;
-  updateNotificationPreferences?: (
-    token: string,
-    payload: Omit<NotificationPreferences, "feishu_dm_paired">,
-  ) => Promise<NotificationPreferences>;
+  deleteSubscription(token: string, id: string): Promise<void>; getNotificationPreferences?: (token: string) => Promise<NotificationPreferences>;
+  updateNotificationPreferences?: ( token: string, payload: Omit<NotificationPreferences, "feishu_dm_paired">, ) => Promise<NotificationPreferences>;
 }
-
 export interface NotificationPreferencesOutcome {
-  ok: boolean;
-  forbidden: boolean;
-  error: string | null;
-  subscriptions: NotificationSubscriptionItem[];
-  drawers: Drawer[];
+  ok: boolean; forbidden: boolean; error: string | null; subscriptions: NotificationSubscriptionItem[]; drawers: Drawer[];
   preferences: NotificationPreferences;
 }
-
-export interface NotificationActionOutcome {
-  ok: boolean;
-  forbidden: boolean;
-  error: string | null;
-}
-
+export interface NotificationActionOutcome { ok: boolean; forbidden: boolean; error: string | null; }
 export function createDefaultNotificationPreferences(): NotificationPreferences {
   return {
     receive_normal_events: true,
@@ -155,7 +109,6 @@ export function createDefaultNotificationPreferences(): NotificationPreferences 
     quiet_hours_json: null,
   };
 }
-
 export function validateNotificationPreferences(preferences: NotificationPreferences): string | null {
   const minutes = Number(preferences.throttle_window_minutes);
   if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
@@ -163,7 +116,6 @@ export function validateNotificationPreferences(preferences: NotificationPrefere
   }
   return validateQuietHours(preferences.quiet_hours_json);
 }
-
 export function buildNotificationPreferencesPayload(
   preferences: NotificationPreferences,
 ): Omit<NotificationPreferences, "feishu_dm_paired"> {
@@ -178,7 +130,6 @@ export function buildNotificationPreferencesPayload(
       quiet && quiet.enabled ? { enabled: true, start: quiet.start.trim(), end: quiet.end.trim() } : null,
   };
 }
-
 export async function loadNotificationPreferences(
   apiClient: NotificationPreferencesApi,
   token: string,
@@ -224,7 +175,6 @@ export async function loadNotificationPreferences(
     };
   }
 }
-
 export async function saveNotificationPreferences(
   apiClient: NotificationPreferencesApi,
   token: string,
@@ -243,7 +193,6 @@ export async function saveNotificationPreferences(
     return { ok: false, forbidden: isForbiddenError(message, errorStatus(err)), error: message };
   }
 }
-
 export async function createNotificationSubscription(
   apiClient: NotificationPreferencesApi,
   token: string,
@@ -259,7 +208,6 @@ export async function createNotificationSubscription(
     return { ok: false, forbidden: isForbiddenError(message, errorStatus(err)), error: message };
   }
 }
-
 export async function removeNotificationSubscription(
   apiClient: NotificationPreferencesApi,
   token: string,
@@ -273,7 +221,6 @@ export async function removeNotificationSubscription(
     return { ok: false, forbidden: isForbiddenError(message, errorStatus(err)), error: message };
   }
 }
-
 export function maskEndpointUrl(raw: unknown): string {
   if (typeof raw !== "string" || !raw.trim()) return "***";
   try {
@@ -284,7 +231,6 @@ export function maskEndpointUrl(raw: unknown): string {
     return "***";
   }
 }
-
 export function maskEmail(raw: unknown): string {
   if (typeof raw !== "string" || !raw.trim()) return "未填接收邮箱";
   const trimmed = raw.trim();
@@ -292,14 +238,12 @@ export function maskEmail(raw: unknown): string {
   if (at <= 0 || at === trimmed.length - 1) return "***";
   return `${trimmed.slice(0, 1)}***@${trimmed.slice(at + 1)}`;
 }
-
 export function endpointChannelLabel(channelType: string): string {
   if (channelType === "webhook") return "自定义 Webhook";
   if (channelType === "feishu_bot") return "飞书机器人";
   if (channelType === "email") return "企业邮箱";
   return channelType;
 }
-
 export function endpointSummary(endpoint: NotificationEndpoint): string {
   const cfg =
     endpoint.target_config_json && typeof endpoint.target_config_json === "object" ? endpoint.target_config_json : {};
@@ -316,18 +260,10 @@ export function endpointSummary(endpoint: NotificationEndpoint): string {
   }
   return endpointChannelLabel(endpoint.channel_type);
 }
-
 export function deliveryStatusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    pending: "待发送",
-    queued: "排队中",
-    delivered: "已送达",
-    failed: "发送失败",
-    skipped: "已跳过",
-  };
+  const labels: Record<string, string> = { pending: "待发送", queued: "排队中", delivered: "已送达", failed: "发送失败", skipped: "已跳过", };
   return labels[status] || status;
 }
-
 export function deliveryStatusTone(status: string): "green" | "red" | "amber" | "blue" | "gray" {
   if (status === "delivered") return "green";
   if (status === "failed") return "red";
@@ -335,17 +271,10 @@ export function deliveryStatusTone(status: string): "green" | "red" | "amber" | 
   if (status === "pending") return "amber";
   return "gray";
 }
-
 export function notificationChannelLabel(channel: string): string {
-  const labels: Record<string, string> = {
-    sse: "站内 SSE",
-    webhook: "Webhook",
-    feishu_bot: "飞书机器人",
-    email: "邮箱",
-  };
+  const labels: Record<string, string> = { sse: "站内 SSE", webhook: "Webhook", feishu_bot: "飞书机器人", email: "邮箱", };
   return labels[channel] || channel;
 }
-
 export function subscriptionScopeLabel(
   subscription: Pick<NotificationSubscriptionItem, "drawer_id" | "drawer_name">,
 ): string {
@@ -353,18 +282,15 @@ export function subscriptionScopeLabel(
   if (subscription.drawer_id) return `抽屉 ${subscription.drawer_id.slice(0, 8)}…`;
   return "全部我有权访问的抽屉";
 }
-
 export function subscriptionKeywordsLabel(keywords: string[] | null | undefined): string {
   const list = normalizeKeywords(keywords || []);
   return list.length > 0 ? list.join("、") : "不限关键字";
 }
-
 export function subscriptionChannelsLabel(channels: string[] | null | undefined): string {
   const list = Array.isArray(channels) ? channels.filter(Boolean) : [];
   if (list.length === 0) return "站内 SSE";
   return list.map(notificationChannelLabel).join("、");
 }
-
 export function subscriptionCronLabel(expr: string | null | undefined): string {
   const trimmed = (expr || "").trim();
   if (!trimmed) return "未设置定时（仅手动/实时）";

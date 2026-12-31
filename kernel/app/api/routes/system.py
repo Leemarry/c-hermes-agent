@@ -6,7 +6,7 @@ from typing import Annotated; from fastapi import APIRouter, Depends; from pydan
 from sqlalchemy import select; from sqlalchemy.ext.asyncio import AsyncSession; from app.api.deps import require_web_session, require_super_admin
 from app.services.assistant_jobs import plugin_features
 from app.api.routes.mcp import get_mcp_tools
-from app.biz_registry.loader import visible_biz_modules_for_user
+from app.biz_registry.loader import refresh_registry_from_db, visible_biz_modules_for_user
 from app.core.config import get_settings; from app.db.session import get_db; from app.models.tenant import Tenant
 from app.models.wiki_and_ai import AiModelProvider; from app.services.admin_rbac_service import resolve_user_permissions; from app.services.permission_service import AuthPrincipal
 router = APIRouter(prefix='/system', tags=['System Capabilities']); DB = Annotated[AsyncSession, Depends(get_db)]
@@ -80,5 +80,6 @@ async def capabilities(db: DB, principal: Web) -> SystemCapabilitiesOut:
     tenant_name = tenant.name if tenant is not None else ''; slots = await _model_slots(db, principal.tenant_id)
     tools = {item['name'] for item in get_mcp_tools()}
     user_perms = set(await resolve_user_permissions(db, principal.user))
+    await refresh_registry_from_db(db)
     biz_modules = visible_biz_modules_for_user(tenant, user_perms, is_super_admin=principal.user.global_role == 'super_admin')
-    return SystemCapabilitiesOut(assistant_features=await plugin_features(tools), biz_modules=biz_modules, feishu_oauth_enabled=_feishu_oauth_enabled(), feishu_bot_qr_enabled=bool(settings.enable_channel_runtime) and len(settings.hermes_feishu_key) >= 32, channel_runtime_enabled=bool(settings.enable_channel_runtime), has_default_text_model='text_llm' in slots, has_default_vision_model='vision_vlm' in slots or 'vision_text_llm' in slots, has_default_embedding_model='embedding' in slots, demo_accounts_enabled=bool(settings.bootstrap_seed_demo_users), tenant_name=tenant_name)
+    return SystemCapabilitiesOut(assistant_features=await plugin_features(tools), biz_modules=biz_modules, feishu_oauth_enabled=_feishu_oauth_enabled(), feishu_bot_qr_enabled=bool(settings.enable_channel_runtime) and len(settings.effective_hermes_key) >= 32, channel_runtime_enabled=bool(settings.enable_channel_runtime), has_default_text_model='text_llm' in slots, has_default_vision_model='vision_vlm' in slots or 'vision_text_llm' in slots, has_default_embedding_model='embedding' in slots, demo_accounts_enabled=bool(settings.bootstrap_seed_demo_users), tenant_name=tenant_name)

@@ -37,6 +37,33 @@ body {
   padding: 22px 24px 48px;
 }
 
+.ms-shell-embed {
+  max-width: none;
+  padding: 12px 16px 28px;
+}
+
+.ms-shell-embed .ms-tabs {
+  margin-top: 0;
+}
+
+.ms-back-link {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--ms-ink);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.ms-back-link:hover {
+  background: #fff;
+}
+
 .ms-topbar {
   position: sticky;
   top: 14px;

@@ -1,23 +1,15 @@
 import type { AgentScope, AgentTokenInfo } from "@/lib/types";
-
 export type DrawerLimits = Record<string, string[] | undefined>;
-const features: Record<string, string> = {
-  "assistant:schedule": "feishu_schedule",
-  "assistant:skills": "skill_install",
-  "assistant:memory": "memory_write",
-};
-
+const features: Record<string, string> = { "assistant:schedule": "feishu_schedule", "assistant:skills": "skill_install", "assistant:memory": "memory_write", };
 export function scopeAvailable(scope: string, active?: Record<string, boolean>) {
   return !scope.startsWith("assistant:") || active?.[features[scope]] === true;
 }
-
 export function drawerLimits(grants: AgentTokenInfo["grants"]): DrawerLimits {
   return Object.fromEntries(grants.map(({ scope_key, constraint_json }) => {
     const ids = constraint_json.drawer_ids;
     return [scope_key, ids === undefined ? undefined : Array.isArray(ids) ? ids.filter(id => typeof id === "string") : []];
   }));
 }
-
 export function confirmedGrants(scopes: AgentScope[], previous: AgentTokenInfo["grants"],
   enabled: Record<string, boolean>, limits: DrawerLimits, quota: string) {
   const visible = new Set(scopes.map(scope => scope.scope_key));
@@ -39,9 +31,7 @@ export function confirmedGrants(scopes: AgentScope[], previous: AgentTokenInfo["
     }
     return { scope_key, is_enabled, constraint_json, require_passphrase: old?.require_passphrase ?? false };
   });
-  return [...confirmed, ...previous.filter(grant =>
-    grant.scope_key.startsWith("assistant:") && !visible.has(grant.scope_key)
-  ).map(grant => ({
+  return [...confirmed, ...previous.filter(grant => grant.scope_key.startsWith("assistant:") && !visible.has(grant.scope_key) ).map(grant => ({
     scope_key: grant.scope_key,
     is_enabled: grant.is_enabled,
     constraint_json: { ...grant.constraint_json },

@@ -18,6 +18,9 @@
 | 10 | [10-three-layer-independence-cleanup-plan.md](./10-three-layer-independence-cleanup-plan.md) | 已确认执行计划：三层独立化（P1 Harness + P2 业务服务）与代码清理整理 |
 | 11 | [11-ai-code-map.md](./11-ai-code-map.md) | **AI 代码地图**：进程/端口/目录职责、路由地图、数据流、表隔离、代码查询姿势与改前检查清单 |
 | 12 | [12-code-review-2026-12-31.md](./12-code-review-2026-12-31.md) | 2026-12-31 代码审查与整改记录：Docker 清理、Harness 重构、UI 设计系统 v2、模型连通性实测、残留债务 |
+| 13 | [13-ui-design-system.md](./13-ui-design-system.md) | UI 设计系统 v4（系统级设计语言）：Design Token、动效曲线、组件复用、去后台化负面清单与代码减量预算 |
+| 14 | [14-ui-layout-handoff/README.md](./14-ui-layout-handoff/README.md) | 界面壳体（一级 Rail / 二级导航 / 双排联动）现状与多断点验收证据 |
+| 15 | [15-workspace-feature-notes.md](./15-workspace-feature-notes.md) | 工作台后续功能池（本轮不实现） |
 
 ## 规则
 

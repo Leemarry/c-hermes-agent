@@ -12,7 +12,7 @@ from app.api.routes.models_admin import _probe_openai_endpoint
 from app.services.admin_rbac_service import resolve_user_permissions
 from app.db.session import get_db
 from app.models import AgentAssignment, AgentChannelAccount, AgentDelegationGrant, AgentPersona, AgentToken, AiModelProvider, ChannelBinding, Drawer, ExternalIdentityLink, StewardMount, Tenant, User, UserModelProfile
-from app.schemas.steward import Contract, EntryModes, FeishuCommand, FeishuResult, Ids, Name, Names, RuntimeType, StewardScope, get_steward_scope_keys
+from app.schemas.steward import Contract, EntryModes, FeishuCommand, FeishuResult, WeixinResult, Ids, Name, Names, RuntimeType, StewardScope, get_steward_scope_keys
 from app.services.audit_service import record_audit
 from app.services.steward_service import check_mount_quota
 from app.services.steward_runtime_service import uses_private_provider
@@ -24,7 +24,7 @@ RESPONSE_ONLY_OVERRIDE_KEYS = {'has_api_key', 'api_key_masked', 'api_key_encrypt
 ACTIVE_CHANNEL_STATUSES = ('pending', 'connected', 'error'); RESERVING_CHANNEL_ACTIONS = ('scan', 'verify', 'confirm')
 ROLE_PRESETS = Literal['default', 'pm', 'developer', 'designer', 'analyst', 'research', 'custom']
 EXECUTION_AGENT_TYPES = Literal['hermes', 'muse', 'custom']
-CHANNEL_PLATFORMS = {'feishu': 'feishu', 'feishu_group': 'feishu', 'feishu_bot': 'feishu', 'lark': 'feishu'}
+CHANNEL_PLATFORMS = {'feishu': 'feishu', 'feishu_group': 'feishu', 'feishu_bot': 'feishu', 'lark': 'feishu', 'weixin': 'weixin', 'wechat': 'weixin', 'weixin_dm': 'weixin'}
 
 def _unique(values: list) -> list:
     if len(values) != len(set(values)):
@@ -534,7 +534,7 @@ async def test_my_model(body: UserModelProfileTest, response: Response, db: DB, 
     return {'status': status_str, 'message': redact_text(msg)}
 
 def _require_feishu_service(request: Request) -> None:
-    expected = get_settings().hermes_feishu_key or ''; provided = request.headers.get('x-feishu-service-key', '')
+    expected = get_settings().effective_hermes_key or ''; provided = request.headers.get('x-feishu-service-key', '')
     if len(expected) < 32 or not provided or (not secrets.compare_digest(provided, expected)):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='内部服务鉴权失败')
 
@@ -681,13 +681,17 @@ async def delete_agent(mount_id: uuid.UUID, request: Request, db: DB, principal:
     token = await db.scalar(select(AgentToken).where(AgentToken.tenant_id == principal.tenant_id, AgentToken.id == mount.service_agent_token_id).with_for_update())
     accounts = (await db.scalars(select(AgentChannelAccount).where(AgentChannelAccount.tenant_id == principal.tenant_id, AgentChannelAccount.mount_id == mount.id))).all()
     config = get_settings(); feishu_cleanup_ok: bool | None = None
-    if any((row.platform == 'feishu' for row in accounts)) and token is not None and (len(config.hermes_feishu_key) >= 32):
-        try:
-            async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
-                unlink_resp = await client.post(config.hermes_feishu_url.rstrip('/') + '/manage', headers={'Authorization': f'Bearer {config.hermes_feishu_key}', 'X-Mount-ID': str(mount.id), 'X-Token-Hash': token.token_hash}, json={'action': 'unlink'})
-            feishu_cleanup_ok = unlink_resp.status_code == 200
-        except httpx.HTTPError:
-            feishu_cleanup_ok = False; logger.warning('hermes-feishu unlink failed during agent delete mount=%s', mount.id)
+    if len(config.effective_hermes_key) >= 32 and token is not None:
+        for ch_plat, ch_path in (('feishu', '/manage'), ('weixin', '/manage/weixin')):
+            if any((row.platform == ch_plat for row in accounts)):
+                try:
+                    async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
+                        unlink_resp = await client.post(config.effective_hermes_url + ch_path, headers={'Authorization': f'Bearer {config.effective_hermes_key}', 'X-Mount-ID': str(mount.id), 'X-Token-Hash': token.token_hash}, json={'action': 'unlink'})
+                    feishu_cleanup_ok = unlink_resp.status_code == 200 if ch_plat == 'feishu' else feishu_cleanup_ok
+                except httpx.HTTPError:
+                    if ch_plat == 'feishu':
+                        feishu_cleanup_ok = False
+                    logger.warning('hermes-agent %s unlink failed during agent delete mount=%s', ch_plat, mount.id)
     now = _now()
     revoked = await db.execute(update(AgentDelegationGrant).where(AgentDelegationGrant.tenant_id == principal.tenant_id, AgentDelegationGrant.agent_token_id == mount.service_agent_token_id, AgentDelegationGrant.revoked_at.is_(None)).values(is_enabled=False, revoked_at=now))
     if token is not None:
@@ -1077,7 +1081,7 @@ def _desired_channel_status(command: FeishuCommand, output: FeishuResult) -> str
     return result
 
 @router.post('/{mount_id}/channels/{platform}/bind')
-async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, response: Response, db: DB, principal: Web) -> FeishuResult:
+async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, response: Response, db: DB, principal: Web) -> FeishuResult | WeixinResult:
     normalized_platform = _normalize_platform(platform); mount = await _get_mount(db, principal, mount_id, manage=True)
     raw_body = await request.body()
     if len(raw_body) > 100000:
@@ -1094,14 +1098,14 @@ async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, res
     if command.action in RESERVING_CHANNEL_ACTIONS and (not token.token_secret_encrypted):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='该助手的运行时令牌不可用，请删除后重新创建助手再绑定飞书')
     config = get_settings()
-    if len(config.hermes_feishu_key) < 32:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail='请配置 HERMES_FEISHU_KEY 并启动 hermes-feishu 服务')
+    if len(config.effective_hermes_key) < 32:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail='请配置 HERMES_AGENT_KEY 并启动 hermes-agent 服务')
     payload = command.model_dump(mode='json', exclude_none=True)
     if command.app_secret:
         payload['app_secret'] = command.app_secret.get_secret_value()
     tenant_id = principal.tenant_id; mount_uuid = mount.id; token_uuid = token.id; token_hash = token.token_hash
     actor_id = principal.user.id; actor_ip = principal.ip_address
-    headers = {'Authorization': f'Bearer {config.hermes_feishu_key}', 'X-Mount-ID': str(mount_uuid), 'X-Token-Hash': token_hash}
+    headers = {'Authorization': f'Bearer {config.effective_hermes_key}', 'X-Mount-ID': str(mount_uuid), 'X-Token-Hash': token_hash}
     reservation: _ChannelReservation | None = None
     if command.action in RESERVING_CHANNEL_ACTIONS:
         reservation = await _reserve_channel_slot(db, tenant_id=tenant_id, mount_id=mount_uuid, platform=normalized_platform)
@@ -1109,15 +1113,17 @@ async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, res
         await db.commit()
     try:
         try:
+            target_path = '/manage/weixin' if normalized_platform == 'weixin' else '/manage'
             async with httpx.AsyncClient(timeout=35, trust_env=False) as client:
-                result = await client.post(config.hermes_feishu_url.rstrip('/') + '/manage', headers=headers, json=payload)
+                result = await client.post(config.effective_hermes_url + target_path, headers=headers, json=payload)
             if result.status_code != 200:
-                messages = {401: '请核对两个服务的 HERMES_FEISHU_KEY', 403: '此 Hermes 服务的专用 Token 与当前挂载不匹配', 409: '关联状态已变化，请重新打开机器人设置', 410: '二维码或确认会话已失效，请重新开始', 422: '飞书未能验证机器人，请检查应用凭据、机器人能力和发布状态', 424: '无法读取群列表，请检查群信息权限和应用发布状态后刷新'}
-                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=messages.get(result.status_code, '飞书服务暂不可用，请稍后重试'))
-            output = FeishuResult.model_validate(result.json())
+                messages = {401: '请核对两个服务的 HERMES_AGENT_KEY', 403: '此 Hermes 服务的专用 Token 与当前挂载不匹配', 409: '关联状态已变化，请重新打开设置', 410: '二维码或确认会话已失效，请重新开始', 422: '平台未能验证机器人，请检查应用凭据、机器人能力和发布状态', 424: '无法读取群列表，请检查群信息权限和应用发布状态后刷新'}
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=messages.get(result.status_code, '通道服务暂不可用，请稍后重试'))
+            schema_cls = WeixinResult if normalized_platform == 'weixin' else FeishuResult
+            output = schema_cls.model_validate(result.json())
         except (httpx.HTTPError, ValueError) as exc:
-            logger.warning('hermes-feishu call failed action=%s err=%s', command.action, type(exc).__name__)
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail='无法连接飞书接入服务，请检查 hermes-feishu 配置') from None
+            logger.warning('hermes-agent call failed platform=%s action=%s err=%s', normalized_platform, command.action, type(exc).__name__)
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail='无法连接 hermes-agent 服务，请检查配置') from None
     except Exception:
         await _release_channel_reservation(db, reservation); raise
     desired_status = _desired_channel_status(command, output)
@@ -1168,6 +1174,35 @@ async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, res
                 except IntegrityError:
                     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该飞书应用已绑定其他助手') from None
                 channel_status = row.status
+        # Auto-pair the Web-authenticated owner's personal WeChat DM immediately upon QR confirm
+        ext_wx_user = getattr(output, 'external_user_id', None) if normalized_platform == 'weixin' else None
+        if command.action == 'confirm' and output.state == 'linked' and ext_wx_user:
+            owner_user = await db.scalar(select(User).where(User.id == principal.user.id, User.tenant_id == tenant_id, User.status == 'active'))
+            if owner_user is not None:
+                now = _now()
+                link = await db.scalar(select(ExternalIdentityLink).where(ExternalIdentityLink.tenant_id == tenant_id, ExternalIdentityLink.platform == 'weixin_dm', ExternalIdentityLink.external_user_id == ext_wx_user))
+                if link is None:
+                    link = ExternalIdentityLink(tenant_id=tenant_id, user_id=owner_user.id, platform='weixin_dm', external_user_id=ext_wx_user, verified_at=now)
+                    db.add(link); await db.flush()
+                elif link.user_id == owner_user.id:
+                    link.verified_at = now
+                if link.user_id == owner_user.id:
+                    active_drawers = (await db.scalars(select(Drawer).where(Drawer.tenant_id == tenant_id, Drawer.status == 'active', Drawer.ai_privacy_mode != 'disabled'))).all()
+                    acc_ids: list[str] = []
+                    for d in active_drawers:
+                        acc = await resolve_drawer_access(db, owner_user, d)
+                        if acc.has_access and not acc.via_audit_ticket:
+                            acc_ids.append(str(d.id))
+                    binding = await db.scalar(select(ChannelBinding).where(ChannelBinding.tenant_id == tenant_id, ChannelBinding.platform == 'weixin_dm', ChannelBinding.external_chat_id == ext_wx_user))
+                    if binding is None:
+                        db.add(ChannelBinding(tenant_id=tenant_id, platform='weixin_dm', external_chat_id=ext_wx_user, external_identity_link_id=link.id, display_name=f'{owner_user.display_name} 个人微信'[:120], bound_drawer_ids_json=acc_ids, owner_mode='external_steward', primary_broadcaster_mount_id=mount_uuid, responder_mount_ids_json=[str(mount_uuid)], max_agent_hops=2, realtime_broadcast_enabled=False, allow_ingest_files=False, enabled=True))
+                    elif binding.external_identity_link_id == link.id:
+                        responders = list(binding.responder_mount_ids_json or [])
+                        if str(mount_uuid) not in responders:
+                            responders.append(str(mount_uuid))
+                        binding.responder_mount_ids_json = responders
+                        binding.bound_drawer_ids_json = list(dict.fromkeys([*(binding.bound_drawer_ids_json or []), *acc_ids]))
+                        binding.enabled = True
         if command.action not in ('status', 'poll'):
             await record_audit(db, action=f'agent_hub.channel_{command.action}', target_type='steward_mount', target_id=mount_uuid, actor_user_id=actor_id, tenant_id=tenant_id, agent_token_id=token_uuid, detail_json={'platform': normalized_platform, 'feishu_state': output.state, 'channel_status': channel_status}, ip_address=actor_ip)
         await db.commit()

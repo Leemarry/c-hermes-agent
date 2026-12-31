@@ -206,6 +206,14 @@ class FeishuResult(BaseModel):
     app_id: str | None = Field(default=None, pattern='^cli_[A-Za-z0-9_-]{1,96}$'); online: bool = False
     chats: list[FeishuChat] = Field(default_factory=list)
 
+class WeixinResult(BaseModel):
+    state: Literal['idle', 'waiting', 'ready', 'linked']; session_id: UUID | None = None
+    qr_png: str | None = Field(default=None, max_length=100000, pattern='^[a-zA-Z0-9+/]+=*$'); expires_in: int | None = None
+    interval: int | None = None; bot_name: str | None = Field(default=None, max_length=255)
+    app_id: str | None = Field(default=None, max_length=160); online: bool = False
+    external_user_id: str | None = Field(default=None, max_length=255)
+    chats: list[FeishuChat] = Field(default_factory=list)
+
 class StewardResolveContextIn(Contract):
     platform: Platform; external_chat_id: ExternalId; sender_external_id: ExternalId; target_mount_id: UUID
 

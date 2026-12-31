@@ -1,100 +1,83 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import {
-  BookOpen,
-  Check,
-  ClipboardList,
-  FileCheck,
-  Forward,
-  History,
-  Inbox,
-  Library,
-  RefreshCw,
-  Send,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-} from "lucide-react";
-import { Badge, Button, Card, EmptyState, Input, Select, Skeleton, Tabs, useBusy, useToast } from "@/components/ui";
+import { BookOpen, Check, ClipboardList, FileCheck, Forward, History, Inbox, Library, RefreshCw, Send, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Badge, Button, Card, EmptyState, Field, Input, Select, Skeleton, Tabs, Textarea, cn, useBusy, useToast, type IconType } from "@/components/ui";
 import { auditCsv, auditSource, type AuditSource } from "@/components/auditLogic";
 import { PermissionRequestModal } from "@/components/AgentHubModals";
 import { can } from "@/components/rbacLogic";
 import { api } from "@/lib/api";
 import { accessRoleLabel, governanceModeLabel, statusLabel } from "@/lib/displayLabels";
 import type {
-  AccessRequest,
-  AssetRelayInfo,
-  AuditEntry,
-  Department,
-  Drawer,
-  GovernanceHistoryItem,
-  PendingGovernanceData,
-  PermissionRequestItem,
-  SkillPackage,
-  User,
+  AccessRequest, AssetRelayInfo, AuditEntry, Department, Drawer, GovernanceHistoryItem,
+  PendingGovernanceData, PermissionRequestItem, SkillPackage, User,
 } from "@/lib/types";
-
 interface ApprovalsProps {
-  token: string;
-  mode?: "all" | "relay";
-  eventTick?: number;
-  accessibleDrawers?: Drawer[];
-  currentUser?: User;
-  users?: User[];
-  onRefreshAll: () => Promise<void>;
-  onOpenPromptsAdmin?: () => void;
-  onOpenAuditAdmin?: () => void;
-  onOpenAssistants?: () => void;
+  token: string; mode?: "all" | "relay"; eventTick?: number; accessibleDrawers?: Drawer[];
+  currentUser?: User; users?: User[]; onRefreshAll: () => Promise<void>;
+  onOpenPromptsAdmin?: () => void; onOpenAuditAdmin?: () => void; onOpenAssistants?: () => void;
 }
-interface OrgAuditProps {
-  token: string;
-  currentUser?: User;
-  users?: User[];
-  departments?: Department[];
-  onRefreshAll?: () => Promise<void>;
-}
+interface OrgAuditProps { token: string; currentUser?: User; users?: User[]; departments?: Department[]; onRefreshAll?: () => Promise<void>; }
 type ApprovalView = "pending" | "history";
-
 const STATUS_TONE: Record<string, string> = {
-  pending: "amber",
-  pending_stage1: "amber",
-  pending_stage2: "orange",
-  approved: "green",
-  published: "green",
-  committed: "green",
-  rejected: "red",
-  retracted: "gray",
-  success: "green",
-  denied: "red",
+  pending: "amber", pending_stage1: "amber", pending_stage2: "orange", approved: "green", published: "green",
+  committed: "green", rejected: "red", retracted: "gray", success: "green", denied: "red",
 };
-const StatusBadge = ({ status }: { status: string }) => (
-  <Badge tone={STATUS_TONE[status] || "gray"}>{statusLabel(status)}</Badge>
+const StatusBadge = ({ status }: { status: string }) => <Badge tone={STATUS_TONE[status] || "gray"}>{statusLabel(status)}</Badge>;
+const AUTH_MODE_LABEL: Record<string, string> = { web_session: "Web 本人", agent_api: "AI 代操作 · API", agent_mcp: "AI 代操作 · MCP", system_worker: "后台任务", signed_link: "短时链接", };
+const AUDIT_DENIED_LABEL: Record<string, string> = { denied_rbac: "角色权限不足", denied_permission: "功能权限不足", denied_delegation: "超出委托授权", denied_assignment: "助手分配失效", };
+const RELAY_STATUS: Record<string, { label: string; tone: string }> = {
+  sent: { label: "待处理", tone: "amber" }, adopted: { label: "已采纳", tone: "green" },
+  changes_requested: { label: "已提修改意见", tone: "orange" }, forwarded: { label: "已转发", tone: "blue" }, retracted: { label: "已撤回", tone: "gray" },
+};
+const CRITERIA_LABEL: Record<string, string> = { drawer: "本抽屉自定义规则", tenant: "全局自定义模板", default: "系统默认规则" };
+const DIFF_CLS = "max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-[#fafafa] p-2.5 text-[11px] leading-5 text-[#3a3a3c]";
+const HISTORY_COLS = ["时间", "抽屉", "文件 / 修订", "结果", "处理人", "渠道", "备注"];
+const AUDIT_COLS = ["时间", "操作人 / 双署名", "动作", "目标 / 源头", "结果 / 委托授权"];
+const UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+const EMPTY_AUDIT_FILTERS = { drawer_id: "", origin_id: "", action: "", source: "" as AuditSource };
+const CHECK_ICON = <Check className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />;
+const REFRESH_ICON = <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />;
+const SM_ICON = "h-3.5 w-3.5";
+function Section({ icon: Icon, title, desc, action, children }: {
+  icon: IconType; title: React.ReactNode; desc?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode;
+}) {
+  return (
+    <section className="px-4 py-5 sm:px-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f3f4f5] text-[#111112]">
+            <Icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h3 className="ui-title">{title}</h3>
+            {desc && <p className="ui-subtitle mt-0.5">{desc}</p>}
+          </div>
+        </div>
+        {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
+      </div>
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
+const Row = ({ children, stack = false }: { children: React.ReactNode; stack?: boolean }) => (
+  <div className={cn("ui-row -mx-2 flex flex-wrap gap-3 px-2 py-3", stack ? "flex-col" : "items-center justify-between")}>{children}</div>
 );
-const AUTH_MODE_LABEL: Record<string, string> = {
-  web_session: "Web 本人",
-  agent_api: "AI 代操作 · API",
-  agent_mcp: "AI 代操作 · MCP",
-  system_worker: "后台任务",
-  signed_link: "短时链接",
-};
-const AUDIT_DENIED_LABEL: Record<string, string> = {
-  denied_rbac: "角色权限不足",
-  denied_permission: "功能权限不足",
-  denied_delegation: "超出委托授权",
-  denied_assignment: "助手分配失效",
-};
-const DIFF_CLS = "m2 max-h-32 oa rd s9 p-2 t1 ce3";
-
+const TitleLine = ({ children }: { children: React.ReactNode }) => (
+  <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-[#111112]">{children}</div>
+);
+const Meta = ({ children }: { children: React.ReactNode }) => <p className="mt-1 break-words text-xs leading-5 text-[#666668]">{children}</p>;
+const SubText = ({ children }: { children: React.ReactNode }) => <span className="text-[11px] font-normal text-[#8e8e93]">{children}</span>;
+const Empty = ({ icon, children }: { icon: IconType; children: React.ReactNode }) => (
+  <EmptyState icon={icon} className="py-8 text-[13px]">{children}</EmptyState>
+);
+const LoadingRows = ({ count = 2, h = "h-14" }: { count?: number; h?: string }) => (
+  <div className="space-y-2">{Array.from({ length: count }, (_, i) => <Skeleton key={i} className={`w-full rounded-xl ${h}`} />)}</div>
+);
+const Chip = ({ children }: { children: React.ReactNode }) => (
+  <span className="rounded-md bg-[#f3f4f5] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#3a3a3c]">{children}</span>
+);
 export function ApprovalsPanel({
-  token,
-  mode = "all",
-  eventTick = 0,
-  accessibleDrawers = [],
-  currentUser,
-  onRefreshAll,
-  onOpenPromptsAdmin,
-  onOpenAuditAdmin,
-  onOpenAssistants,
+  token, mode = "all", eventTick = 0, accessibleDrawers = [], currentUser, onRefreshAll, onOpenPromptsAdmin, onOpenAuditAdmin, onOpenAssistants,
 }: ApprovalsProps) {
   const toast = useToast();
   const { busy, run } = useBusy("审批操作失败");
@@ -102,17 +85,11 @@ export function ApprovalsPanel({
   const [requests, setRequests] = useState<AccessRequest[]>([]);
   const [permRequests, setPermRequests] = useState<PermissionRequestItem[]>([]);
   const [permReqOpen, setPermReqOpen] = useState(false);
-  const canManageRbac = currentUser ? currentUser.global_role === "super_admin" || can(currentUser, "admin.rbac.manage") : false;
   const [govData, setGovData] = useState<PendingGovernanceData>({ pending_assets: [], pending_wiki_revisions: [] });
   const [history, setHistory] = useState<GovernanceHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
-  const configurableDrawers = accessibleDrawers.filter(
-    (d) =>
-      d.drawer_type !== "personal" &&
-      (d.capabilities.includes("approve_access") || d.capabilities.includes("manage_quota")),
-  );
   const [promptDrawerId, setPromptDrawerId] = useState("");
   const [promptDraft, setPromptDraft] = useState("");
   const [pendingSkills, setPendingSkills] = useState<SkillPackage[]>([]);
@@ -122,21 +99,17 @@ export function ApprovalsPanel({
   const [relayNote, setRelayNote] = useState<Record<string, string>>({});
   const [relayTarget, setRelayTarget] = useState<Record<string, string>>({});
   const [relayLoading, setRelayLoading] = useState(false);
+  const canManageRbac = currentUser ? currentUser.global_role === "super_admin" || can(currentUser, "admin.rbac.manage") : false;
   const canReviewSkill = currentUser ? can(currentUser, "skill.library.review") : false;
+  const configurableDrawers = accessibleDrawers.filter(
+    (d) => d.drawer_type !== "personal" && (d.capabilities.includes("approve_access") || d.capabilities.includes("manage_quota")),
+  );
   const forwardDrawers = accessibleDrawers.filter((d) => d.capabilities.includes("upload"));
-  const RELAY_STATUS: Record<string, { label: string; tone: string }> = {
-    sent: { label: "待处理", tone: "amber" },
-    adopted: { label: "已采纳", tone: "green" },
-    changes_requested: { label: "已提修改意见", tone: "orange" },
-    forwarded: { label: "已转发", tone: "blue" },
-    retracted: { label: "已撤回", tone: "gray" },
-  };
   const activePromptDrawer = configurableDrawers.find((d) => d.id === promptDrawerId) || configurableDrawers[0] || null;
   useEffect(() => {
-    if (activePromptDrawer) {
-      if (promptDrawerId !== activePromptDrawer.id) setPromptDrawerId(activePromptDrawer.id);
-      setPromptDraft(activePromptDrawer.review_prompt || "");
-    }
+    if (!activePromptDrawer) return;
+    if (promptDrawerId !== activePromptDrawer.id) setPromptDrawerId(activePromptDrawer.id);
+    setPromptDraft(activePromptDrawer.review_prompt || "");
   }, [activePromptDrawer?.id, activePromptDrawer?.review_prompt]);
   const saveReviewPrompt = (text: string) => {
     if (!activePromptDrawer) return;
@@ -147,30 +120,19 @@ export function ApprovalsPanel({
       await onRefreshAll();
     });
   };
-
   const load = async (silent = false) => {
-    if (mode === "all") {
-      if (!silent) setLoading(true);
-      try {
-        const [reqs, gov, preqs] = await Promise.all([
-          api.listPendingRequests(token),
-          api.listPendingGovernance(token),
-          api.listPermissionRequests(token).catch(() => [] as PermissionRequestItem[]),
-        ]);
-        setRequests(reqs);
-        setGovData(gov);
-        setPermRequests(preqs);
-      } catch (err) {
-        toast.error((err as Error).message || "加载待审批事项失败");
-      } finally {
-        setLoading(false);
-      }
-    } else {
+    if (mode !== "all") { setLoading(false); void loadExtras(); return; }
+    if (!silent) setLoading(true);
+    try {
+      const [reqs, gov, preqs] = await Promise.all([ api.listPendingRequests(token), api.listPendingGovernance(token), api.listPermissionRequests(token).catch(() => [] as PermissionRequestItem[]), ]);
+      setRequests(reqs); setGovData(gov); setPermRequests(preqs);
+    } catch (err) {
+      toast.error((err as Error).message || "加载待审批事项失败");
+    } finally {
       setLoading(false);
     }
     void loadExtras();
   };
-
   const loadExtras = async () => {
     setRelayLoading(true);
     try {
@@ -188,107 +150,54 @@ export function ApprovalsPanel({
       setRelayLoading(false);
     }
   };
-
   const reviewSkill = (pkg: SkillPackage, decision: "approve" | "reject" | "archive") =>
     run(`skill-${pkg.id}-${decision}`, async () => {
-      await api.reviewSkillPackage(
-        token,
-        pkg.id,
-        decision,
-        decision === "approve" ? "Web 审核通过并上架" : decision === "reject" ? "Web 审核驳回" : "Web 下架",
-      );
-      toast.success(
-        decision === "approve"
-          ? `已通过并上架《${pkg.name}》`
-          : decision === "reject"
-            ? `已驳回《${pkg.name}》`
-            : `已下架《${pkg.name}》`,
-      );
+      const note = decision === "approve" ? "Web 审核通过并上架" : decision === "reject" ? "Web 审核驳回" : "Web 下架";
+      await api.reviewSkillPackage(token, pkg.id, decision, note);
+      const verb = decision === "approve" ? "已通过并上架" : decision === "reject" ? "已驳回" : "已下架";
+      toast.success(`${verb}《${pkg.name}》`);
       await load(true);
     });
-
   const relayAction = (relay: AssetRelayInfo, kind: "adopt" | "feedback" | "forward" | "retract") => {
     if (relayBusy) return;
-    const key = `${relay.id}-${kind}`;
     const note = (relayNote[relay.id] || "").trim();
     const target = relayTarget[relay.id] || "";
-    if (kind === "feedback" && !note) {
-      toast.error("请填写修改意见后再提交");
-      return;
-    }
-    if (kind === "forward" && !target) {
-      toast.error("请先选择转发到哪个本部门/个人抽屉");
-      return;
-    }
-    setRelayBusy(key);
+    if (kind === "feedback" && !note) return void toast.error("请填写修改意见后再提交");
+    if (kind === "forward" && !target) return void toast.error("请先选择转发到哪个本部门/个人抽屉");
+    setRelayBusy(`${relay.id}-${kind}`);
     void (async () => {
       try {
-        if (kind === "adopt") await api.adoptRelay(token, relay.id, note);
-        else if (kind === "feedback") await api.feedbackRelay(token, relay.id, note);
-        else if (kind === "forward") await api.forwardRelay(token, relay.id, target);
-        else await api.retractRelay(token, relay.id);
-        toast.success(
-          kind === "adopt"
-            ? "已采纳该接力文件"
-            : kind === "feedback"
-              ? "已向发送人反馈修改意见"
-              : kind === "forward"
-                ? "已转发到目标抽屉并保留最源头血缘"
-                : "已撤回接力，限时分享立即失效",
-        );
+        const call = {
+          adopt: () => api.adoptRelay(token, relay.id, note), feedback: () => api.feedbackRelay(token, relay.id, note),
+          forward: () => api.forwardRelay(token, relay.id, target), retract: () => api.retractRelay(token, relay.id),
+        }[kind];
+        await call();
+        toast.success({ adopt: "已采纳该接力文件", feedback: "已向发送人反馈修改意见", forward: "已转发到目标抽屉并保留最源头血缘", retract: "已撤回接力，限时分享立即失效", }[kind]);
         setRelayNote((prev) => ({ ...prev, [relay.id]: "" }));
         await loadExtras();
         await onRefreshAll();
-      } catch (err) {
-        toast.error((err as Error).message || "接力操作失败");
-      } finally {
-        setRelayBusy(null);
-      }
+      } catch (err) { toast.error((err as Error).message || "接力操作失败"); } finally { setRelayBusy(null); }
     })();
   };
-
   const loadHistory = async () => {
     setHistoryLoading(true);
-    try {
-      setHistory(await api.listGovernanceHistory(token, 80));
-    } catch (err) {
-      toast.error((err as Error).message || "加载已处理记录失败");
-    } finally {
-      setHistoryLoading(false);
-    }
+    try { setHistory(await api.listGovernanceHistory(token, 80)); }
+    catch (err) { toast.error((err as Error).message || "加载已处理记录失败"); }
+    finally { setHistoryLoading(false); }
   };
-
-  useEffect(() => {
-    void load();
-  }, [mode]);
-  useEffect(() => {
-    if (eventTick > 0) {
-      void load(true);
-      if (view === "history") void loadHistory();
-    }
-  }, [eventTick]);
-  useEffect(() => {
-    if (view === "history") void loadHistory();
-  }, [view]);
-
+  useEffect(() => { void load(); }, [mode]);
+  useEffect(() => { if (eventTick > 0) { void load(true); if (view === "history") void loadHistory(); } }, [eventTick]);
+  useEffect(() => { if (view === "history") void loadHistory(); }, [view]);
   const decideAccess = (req: AccessRequest, decision: "approve" | "reject") =>
     run(`access-${req.id}-${decision}`, async () => {
-      const res = await api.decideAccessRequest(token, req.id, {
-        decision,
-        note: decision === "approve" ? "Web 审批通过" : "Web 审批驳回",
-      });
+      const res = await api.decideAccessRequest(token, req.id, { decision, note: decision === "approve" ? "Web 审批通过" : "Web 审批驳回" });
       toast.success(`访问申请单已处理：${statusLabel(res.status)}`);
       await load(true);
       await onRefreshAll();
     });
   const decideAsset = (assetId: string, decision: "approve" | "reject", label?: string) =>
     run(`asset-${assetId}-${decision}`, async () => {
-      await api.decideGovernanceAsset(
-        token,
-        assetId,
-        decision,
-        decision === "approve" ? label || "Web 审批通过" : "Web 审批驳回",
-      );
+      await api.decideGovernanceAsset(token, assetId, decision, decision === "approve" ? label || "Web 审批通过" : "Web 审批驳回");
       toast.success(decision === "approve" ? "已批准发布该内容" : "已驳回该投稿内容");
       await load(true);
       if (view === "history") await loadHistory();
@@ -302,752 +211,311 @@ export function ApprovalsPanel({
       if (view === "history") await loadHistory();
       await onRefreshAll();
     });
-
   const governanceTotal = govData.pending_assets.length + govData.pending_wiki_revisions.length;
   const activeRelays = relayInbox.filter((r) => r.status === "sent" || r.status === "changes_requested").length;
   const pendingTotal = requests.length + governanceTotal + pendingSkills.length + activeRelays;
   const isGlobalApprover = currentUser?.global_role === "super_admin" || currentUser?.global_role === "sub_admin";
   const hasOtherApplicants = requests.some((r) => r.applicant_user_id !== currentUser?.id);
   const showFeishuApprovalTip = Boolean(currentUser && (isGlobalApprover || hasOtherApplicants));
-  const pair = (
-    keyPrefix: string,
-    onDecide: (d: "approve" | "reject") => void,
-    labels: [string, string],
-    icon?: React.ReactNode,
-    size: "xs" | "sm" = "sm",
-  ) => {
-    const [apKey, rjKey] = [`${keyPrefix}-approve`, `${keyPrefix}-reject`];
-    return (
-      <div className="f g2">
-        <Button
-          variant="success"
-          size={size}
-          icon={icon}
-          loading={busy === apKey}
-          disabled={busy === rjKey}
-          onClick={() => onDecide("approve")}
-        >
-          {labels[0]}
-        </Button>
-        <Button
-          variant="danger-outline"
-          size={size}
-          loading={busy === rjKey}
-          disabled={busy === apKey}
-          onClick={() => onDecide("reject")}
-        >
-          {labels[1]}
-        </Button>
-      </div>
-    );
-  };
-
+  const pendingPermCount = permRequests.filter((r) => r.status === "pending").length;
+  const refreshBtn = <Button variant="outline" size="xs" icon={REFRESH_ICON} loading={relayLoading} onClick={() => void loadExtras()}>刷新</Button>;
+  const pair = (keyPrefix: string, onDecide: (d: "approve" | "reject") => void, labels: [string, string], icon?: React.ReactNode, size: "xs" | "sm" = "sm") => (
+    <div className="flex shrink-0 flex-wrap items-center gap-2">
+      <Button variant="success" size={size} icon={icon} loading={busy === `${keyPrefix}-approve`} disabled={busy === `${keyPrefix}-reject`} onClick={() => onDecide("approve")}>{labels[0]}</Button>
+      <Button variant="danger-outline" size={size} loading={busy === `${keyPrefix}-reject`} disabled={busy === `${keyPrefix}-approve`} onClick={() => onDecide("reject")}>{labels[1]}</Button>
+    </div>
+  );
   return (
-    <div className="ui-fade-in v5">
+    <div className="ui-fade-in space-y-3">
       {mode === "all" && (
-        <div className="f fw ic jb g3">
-          <Tabs<ApprovalView>
-            label="审批视图"
-            value={view}
-            onChange={setView}
-            items={[
-              { key: "pending", label: `待处理审批 (${pendingTotal})` },
-              { key: "history", label: "已处理记录" },
-            ]}
-          />
-          {view === "history" && (
-            <Button variant="outline" size="sm" loading={historyLoading} onClick={() => void loadHistory()}>
-              刷新记录
-            </Button>
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Tabs<ApprovalView> label="审批视图" value={view} onChange={setView}
+            items={[{ key: "pending", label: `待处理审批 (${pendingTotal})` }, { key: "history", label: "已处理记录" }]} />
+          {view === "history" && <Button variant="outline" size="sm" loading={historyLoading} onClick={() => void loadHistory()}>刷新记录</Button>}
         </div>
       )}
-
       {view === "pending" ? (
-        <>
+        <Card className="divide-y divide-black/[0.05] overflow-hidden">
           {mode === "all" && (
             <>
-          <Card className="p-6">
-            <h2 className="f ic g2 text-lg f7 c9">
-              <ClipboardList className="h-5 w-5 cb" /> 抽屉访问申请审批 ({requests.length})
-            </h2>
-            {showFeishuApprovalTip && (
-              <div className="m1 f fw ic jb g2">
-                <p className="tx c5">
-                  若您已在【我的助手】确认开放审批权限给自己的助手，也可直接在飞书私聊回复数字 `1` 通过、`2` 驳回、`3`
-                  看详情与缩略图、`4` 看全文摘要。
-                </p>
-                {onOpenAssistants && (
-                  <Button variant="outline" size="xs" onClick={onOpenAssistants}>
-                    去我的助手确认权限
-                  </Button>
+              <Section icon={ClipboardList} title={`抽屉访问申请审批 (${requests.length})`}>
+                {showFeishuApprovalTip && (
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#fafafa] px-3.5 py-2.5">
+                    <p className="max-w-3xl text-xs leading-5 text-[#666668]">若您已在【我的助手】确认开放审批权限给自己的助手，也可直接在飞书私聊回复数字 `1` 通过、`2` 驳回、`3` 看详情与缩略图、`4` 看全文摘要。</p>
+                    {onOpenAssistants && <Button variant="outline" size="xs" onClick={onOpenAssistants}>去我的助手确认权限</Button>}
+                  </div>
                 )}
-              </div>
-            )}
-            <div className="m4 dv ds1">
-              {loading ? (
-                <div className="v3 y2">
-                  <Skeleton className="h-14 wf r2" />
-                  <Skeleton className="h-14 wf r2" />
-                </div>
-              ) : requests.length === 0 ? (
-                <EmptyState icon={Inbox}>暂无待审批访问申请</EmptyState>
-              ) : (
-                requests.map((r) => (
-                  <div key={r.id} className="-mx-2 f fw ic jb g3 r2 p2 py-3.5 tc hb7">
-                    <div>
-                      <div className="f fw ic g2">
-                        <span className="f6 c9">{r.applicant_name}</span>
-                        <span className="tx c5">申请访问</span>
-                        <Badge tone="blue">{r.drawer_name}</Badge>
-                        <StatusBadge status={r.status} />
-                      </div>
-                      <p className="m1 tx c6">
-                        期望权限：{accessRoleLabel(r.requested_role)}{" "}
-                        {r.requested_expires_days ? `(${r.requested_expires_days}天)` : "(长期)"} · 理由：
-                        {r.reason || "无"}
-                      </p>
-                    </div>
-                    {pair(
-                      `access-${r.id}`,
-                      (d) => void decideAccess(r, d),
-                      ["通过", "驳回"],
-                      <Check className="h3 w3" />,
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          </Card>
-
-          <Card className="p-6">
-            <div className="f fw ic jb g2">
-              <h3 className="f ic g2 text-base f7 c9">
-                <ShieldCheck className="h-5 w-5 cb" /> 功能权限申请 ({permRequests.filter((r) => r.status === "pending").length} 待处理)
-              </h3>
-              <Button variant="outline" size="xs" onClick={() => setPermReqOpen(true)}>
-                + 申请功能权限
-              </Button>
-            </div>
-            <p className="m1 tx c5">
-              {canManageRbac ? "审批员工发起的管理/功能权限申请，通过后自动生效并写入审计日志。" : "查看你发起的功能权限申请进度。"}
-            </p>
-            <div className="m3 dv ds1">
-              {permRequests.length === 0 ? (
-                <p className="py-3 text-xs text-slate-400">暂无功能权限申请记录</p>
-              ) : (
-                permRequests.map((pr) => (
-                  <div key={pr.id} className="f fw ic jb g3 py-2.5">
+                {loading ? <LoadingRows count={2} h="h-14" /> : requests.length === 0 ? <Empty icon={Inbox}>暂无待审批访问申请</Empty> : requests.map((r) => (
+                  <Row key={r.id}>
                     <div className="min-w-0 flex-1">
-                      <div className="f fw ic g2">
-                        <span className="f6 c9">{pr.applicant_name || "员工"}</span>
-                        <span className="tx c5">申请</span>
-                        <Badge tone="blue">{pr.permission_label}</Badge>
-                        <StatusBadge status={pr.status} />
-                      </div>
-                      <p className="m1 tx c6">
-                        理由：{pr.reason || "无"}
-                        {pr.decided_by_name ? ` · 处理人：${pr.decided_by_name}` : ""}
-                      </p>
+                      <TitleLine>
+                        <span>{r.applicant_name}</span><span className="text-xs font-normal text-[#666668]">申请访问</span>
+                        <Badge tone="blue">{r.drawer_name}</Badge><StatusBadge status={r.status} />
+                      </TitleLine>
+                      <Meta>期望权限：{accessRoleLabel(r.requested_role)} {r.requested_expires_days ? `(${r.requested_expires_days}天)` : "(长期)"} · 理由：{r.reason || "无"}</Meta>
                     </div>
-                    {canManageRbac && pr.status === "pending" && pr.applicant_user_id !== currentUser?.id &&
-                      pair(
-                        `perm-${pr.id}`,
-                        (decision) =>
-                          void run(`perm-${pr.id}`, async () => {
-                            await api.decidePermissionRequest(token, pr.id, decision);
-                            toast.success(decision === "approve" ? "已通过并自动生效" : "已驳回申请");
-                            await load(true);
-                          }),
-                        ["通过", "驳回"],
-                        <Check className="h3 w3" />,
-                      )}
-                  </div>
-                ))
-              )}
-            </div>
-          </Card>
-
-          <Card className="p-6">
-            <div className="f fw ic jb g2">
-              <h3 className="f ic g2 text-base f7 c9">
-                <FileCheck className="h-5 w-5 ci6" /> 公共大抽屉入库与 Wiki 候选审核 ({governanceTotal})
-              </h3>
-              {configurableDrawers.length > 0 && (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  icon={<SlidersHorizontal className="h3 w3" />}
-                  onClick={() => setPromptOpen((v) => !v)}
-                >
-                  {promptOpen ? "收起审阅提示词" : "配置 AI 审阅提示词"}
-                </Button>
-              )}
-            </div>
-            {promptOpen && activePromptDrawer && (
-              <div className="m3 r2 b b2 bg-slate-50/70 p-3 v2">
-                <div className="f fw ic jb g2">
-                  <span className="tx f6 c9">动态审阅标准（代码只约束星级、匹配度与格式，判断标准由你写）</span>
-                  <select
-                    aria-label="选择配置审阅提示词的抽屉"
-                    className="r2 b b2 bg-white px-2 py-1 tx c8"
-                    value={activePromptDrawer.id}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setPromptDrawerId(nextId);
-                      setPromptDraft(configurableDrawers.find((d) => d.id === nextId)?.review_prompt || "");
-                    }}
-                  >
-                    {configurableDrawers.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <textarea
-                  className="wf r2 b b2 bg-white p-2 tx c8"
-                  rows={3}
-                  maxLength={1200}
-                  value={promptDraft}
-                  onChange={(e) => setPromptDraft(e.target.value)}
-                  placeholder="留空则继承「管理后台 → 审批与提示词」中的全局模板；仅当本抽屉有特殊标准时才填写。"
-                />
-                <div className="f fw ic jb g2">
-                  <span className="t1 c5">
-                    {activePromptDrawer.review_prompt ? "当前：本抽屉自定义规则" : "当前：继承全局模板 / 默认规则"} ·
-                    飞书点「AI 要点」会立即按新规则重评
-                  </span>
-                  <div className="f g2">
-                    {onOpenPromptsAdmin && (
-                      <Button variant="outline" size="xs" onClick={onOpenPromptsAdmin}>
-                        前往全局提示词
-                      </Button>
+                    {pair(`access-${r.id}`, (d) => void decideAccess(r, d), ["通过", "驳回"], CHECK_ICON)}
+                  </Row>
+                ))}
+              </Section>
+              <Section icon={ShieldCheck} title={`功能权限申请 (${pendingPermCount} 待处理)`}
+                desc={canManageRbac ? "审批员工发起的管理/功能权限申请，通过后自动生效并写入审计日志。" : "查看你发起的功能权限申请进度。"}
+                action={<Button variant="outline" size="xs" onClick={() => setPermReqOpen(true)}>+ 申请功能权限</Button>}>
+                {permRequests.length === 0 ? <p className="py-3 text-xs text-[#666668]">暂无功能权限申请记录</p> : permRequests.map((pr) => (
+                  <Row key={pr.id}>
+                    <div className="min-w-0 flex-1">
+                      <TitleLine>
+                        <span>{pr.applicant_name || "员工"}</span><span className="text-xs font-normal text-[#666668]">申请</span>
+                        <Badge tone="blue">{pr.permission_label}</Badge><StatusBadge status={pr.status} />
+                      </TitleLine>
+                      <Meta>理由：{pr.reason || "无"}{pr.decided_by_name ? ` · 处理人：${pr.decided_by_name}` : ""}</Meta>
+                    </div>
+                    {canManageRbac && pr.status === "pending" && pr.applicant_user_id !== currentUser?.id && pair(
+                      `perm-${pr.id}`,
+                      (decision) => void run(`perm-${pr.id}`, async () => {
+                        await api.decidePermissionRequest(token, pr.id, decision);
+                        toast.success(decision === "approve" ? "已通过并自动生效" : "已驳回申请");
+                        await load(true);
+                      }),
+                      ["通过", "驳回"], CHECK_ICON,
                     )}
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      disabled={busy === `prompt-${activePromptDrawer.id}` || !activePromptDrawer.review_prompt}
-                      onClick={() => void saveReviewPrompt("")}
-                    >
-                      恢复默认
-                    </Button>
-                    <Button
-                      variant="primary"
-                      size="xs"
-                      loading={busy === `prompt-${activePromptDrawer.id}`}
-                      onClick={() => void saveReviewPrompt(promptDraft)}
-                    >
-                      保存提示词
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            )}
-            <div className="m4 v3">
-              {loading ? (
-                <div className="space-y-2">
-                  <Skeleton className="h-16 wf r2" />
-                  <Skeleton className="h-16 wf r2" />
-                </div>
-              ) : governanceTotal === 0 ? (
-                <EmptyState icon={Inbox}>暂无待监管审核的文件投稿或 Wiki 候选改写</EmptyState>
-              ) : (
-                <>
-                  {govData.pending_assets.map((a) => {
-                    const ra = a.review_assessment;
-                    const starTone = !ra ? "gray" : ra.stars >= 4 ? "green" : ra.stars <= 2 ? "red" : "amber";
-                    return (
-                      <div key={a.id} className="f fw ic jb g3 r2 b b2 p-3 tm tc hb3">
-                        <div className="min-w-0 flex-1">
-                          <div className="f fw ic g2">
-                            <span className="f6 c9">《{a.title}》</span>
-                            <StatusBadge status={a.publish_status} />
-                            <Badge tone="gray">{a.drawer_name}</Badge>
-                            {ra && (
-                              <Badge tone={starTone}>
-                                {ra.stars_text} {ra.recommendation_label}
-                              </Badge>
-                            )}
-                            {ra?.kb_match_label && <Badge tone="blue">匹配：{ra.kb_match_label}</Badge>}
-                            <span className="t1 f0 c4">#{a.id.slice(0, 6)}</span>
-                          </div>
-                          <p className="m1 tx c5">
-                            投稿人：{a.creator_name} · 抽屉策略：{governanceModeLabel(a.governance_mode)}
-                          </p>
-                          {ra ? (
-                            <div className="m1 v1 t1 c6">
-                              {ra.content_brief && <p>内容：{ra.content_brief}</p>}
-                              <p>
-                                理由：{ra.reason}
-                                {ra.matched_refs?.length ? `（参考现有库：${ra.matched_refs.join("、")}）` : ""} ·{" "}
-                                <span className="c4">
-                                  {ra.criteria_source === "drawer"
-                                    ? "本抽屉自定义规则"
-                                    : ra.criteria_source === "tenant"
-                                      ? "全局自定义模板"
-                                      : "系统默认规则"}
-                                </span>
-                              </p>
-                            </div>
-                          ) : (
-                            a.ai_summary && <p className="m1 tr t1 c6">内容摘要：{a.ai_summary}</p>
-                          )}
-                        </div>
-                        {pair(
-                          `asset-${a.id}`,
-                          (d) =>
-                            void decideAsset(
-                              a.id,
-                              d,
-                              a.can_skip_stage1 ? "总监管跳过初审直接终审发布" : "Web 审批通过",
-                            ),
-                          [
-                            a.can_skip_stage1
-                              ? "直接终审发布"
-                              : a.publish_status === "pending_stage1" && a.governance_mode === "two_tier"
-                                ? "初审通过"
-                                : "批准发布",
-                            "驳回",
-                          ],
-                        )}
+                  </Row>
+                ))}
+              </Section>
+              <Section icon={FileCheck} title={`公共大抽屉入库与 Wiki 候选审核 (${governanceTotal})`}
+                action={configurableDrawers.length > 0 && (
+                  <Button variant="outline" size="xs" icon={<SlidersHorizontal className={SM_ICON} strokeWidth={1.75} aria-hidden="true" />} onClick={() => setPromptOpen((v) => !v)}>
+                    {promptOpen ? "收起审阅提示词" : "配置 AI 审阅提示词"}
+                  </Button>
+                )}>
+                {promptOpen && activePromptDrawer && (
+                  <div className="mb-3 space-y-2.5 rounded-2xl bg-[#fafafa] p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#111112]">动态审阅标准（代码只约束星级、匹配度与格式，判断标准由你写）</span>
+                      <Select aria-label="选择配置审阅提示词的抽屉" className="ui-input-sm w-auto" value={activePromptDrawer.id} onChange={(e) => { setPromptDrawerId(e.target.value); setPromptDraft(configurableDrawers.find((d) => d.id === e.target.value)?.review_prompt || ""); }}>
+                        {configurableDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                      </Select>
+                    </div>
+                    <Textarea className="ui-input-sm" rows={3} maxLength={1200} value={promptDraft} onChange={(e) => setPromptDraft(e.target.value)} placeholder="留空则继承「管理后台 → 审批与提示词」中的全局模板；仅当本抽屉有特殊标准时才填写。" />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] leading-5 text-[#666668]"> {activePromptDrawer.review_prompt ? "当前：本抽屉自定义规则" : "当前：继承全局模板 / 默认规则"} · 飞书点「AI 要点」会立即按新规则重评 </span>
+                      <div className="flex flex-wrap gap-2">
+                        {onOpenPromptsAdmin && <Button variant="outline" size="xs" onClick={onOpenPromptsAdmin}>前往全局提示词</Button>}
+                        <Button variant="outline" size="xs" disabled={busy === `prompt-${activePromptDrawer.id}` || !activePromptDrawer.review_prompt} onClick={() => void saveReviewPrompt("")}>恢复默认</Button>
+                        <Button variant="primary" size="xs" loading={busy === `prompt-${activePromptDrawer.id}`} onClick={() => void saveReviewPrompt(promptDraft)}>保存提示词</Button>
                       </div>
+                    </div>
+                  </div>
+                )}
+                {loading ? <LoadingRows count={2} h="h-16" /> : governanceTotal === 0 ? (
+                  <Empty icon={Inbox}>暂无待监管审核的文件投稿或 Wiki 候选改写</Empty>
+                ) : (
+                  <>
+                    {govData.pending_assets.map((a) => {
+                      const ra = a.review_assessment;
+                      const starTone = !ra ? "gray" : ra.stars >= 4 ? "green" : ra.stars <= 2 ? "red" : "amber";
+                      const approveLabel = a.can_skip_stage1 ? "直接终审发布" : a.publish_status === "pending_stage1" && a.governance_mode === "two_tier" ? "初审通过" : "批准发布";
+                      return (
+                        <Row key={a.id}>
+                          <div className="min-w-0 flex-1">
+                            <TitleLine>
+                              <span>《{a.title}》</span><StatusBadge status={a.publish_status} /><Badge tone="gray">{a.drawer_name}</Badge>
+                              {ra && <Badge tone={starTone}>{ra.stars_text} {ra.recommendation_label}</Badge>}
+                              {ra?.kb_match_label && <Badge tone="blue">匹配：{ra.kb_match_label}</Badge>}
+                              <SubText>#{a.id.slice(0, 6)}</SubText>
+                            </TitleLine>
+                            <Meta>投稿人：{a.creator_name} · 抽屉策略：{governanceModeLabel(a.governance_mode)}</Meta>
+                            {ra ? (
+                              <div className="mt-1 space-y-0.5 text-xs leading-5 text-[#666668]">
+                                {ra.content_brief && <p>内容：{ra.content_brief}</p>}
+                                <p>理由：{ra.reason}{ra.matched_refs?.length ? `（参考现有库：${ra.matched_refs.join("、")}）` : ""} · <span className="text-[#8e8e93]">{CRITERIA_LABEL[ra.criteria_source || "default"] || "系统默认规则"}</span></p>
+                              </div>
+                            ) : (a.ai_summary && <Meta>内容摘要：{a.ai_summary}</Meta>)}
+                          </div>
+                          {pair(`asset-${a.id}`,
+                            (d) => void decideAsset(a.id, d, a.can_skip_stage1 ? "总监管跳过初审直接终审发布" : "Web 审批通过"),
+                            [approveLabel, "驳回"])}
+                        </Row>
+                      );
+                    })}
+                    {govData.pending_wiki_revisions.map((w) => (
+                      <Row key={w.revision_id} stack>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <TitleLine>
+                            <BookOpen className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} aria-hidden="true" />
+                            <span>Wiki 候选修订：{w.page_title} (v{w.revision_num})</span><Badge tone="gray">{w.drawer_name}</Badge>
+                          </TitleLine>
+                          {pair(`wiki-${w.revision_id}`, (d) => void decideWiki(w.revision_id, d), ["合入主干", "驳回"], undefined, "xs")}
+                        </div>
+                        <p className="text-xs leading-5 text-[#666668]">{w.change_summary}</p>
+                        {w.diff_patch && <pre className={DIFF_CLS}>{w.diff_patch}</pre>}
+                      </Row>
+                    ))}
+                  </>
+                )}
+              </Section>
+              {canReviewSkill && (
+                <Section icon={Library} title={`技能库待审核投稿 (${pendingSkills.length})`}
+                  desc="审核通过后全员可在「技能与模板库」一键克隆；来源助手密钥已阻断剥离，克隆从零继承权限与凭证。" action={refreshBtn}>
+                  {pendingSkills.length === 0 ? <Empty icon={Library}>暂无待审核技能包</Empty> : pendingSkills.map((pkg) => {
+                    const stripped = Array.isArray(pkg.redaction_report_json?.stripped_fields) ? (pkg.redaction_report_json.stripped_fields as string[]) : [];
+                    return (
+                      <Row key={pkg.id}>
+                        <div className="min-w-0 flex-1">
+                          <TitleLine>
+                            <span>{pkg.name}</span><Badge tone="purple">{pkg.category}</Badge><Badge tone="gray">v{pkg.version_num}</Badge>
+                            <SubText>作者：{pkg.author_name || pkg.author_user_id.slice(0, 8)}</SubText>
+                          </TitleLine>
+                          <Meta>{pkg.summary || "（无摘要）"}</Meta>
+                          <p className="mt-1 text-[11px] leading-5 text-[#666668]">
+                            技能 {pkg.skills_json?.length || 0} 个 · 快捷语 {pkg.quick_prompts_json?.length || 0} 条 · 巡检模板 {pkg.patrol_templates_json?.length || 0} 个{stripped.length > 0 ? ` · 已剥离：${stripped.join("、")}` : ""}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap gap-2">
+                          <Button variant="success" size="xs" icon={CHECK_ICON} loading={busy === `skill-${pkg.id}-approve`} onClick={() => void reviewSkill(pkg, "approve")}>通过上架</Button>
+                          <Button variant="danger-outline" size="xs" loading={busy === `skill-${pkg.id}-reject`} onClick={() => void reviewSkill(pkg, "reject")}>驳回</Button>
+                        </div>
+                      </Row>
                     );
                   })}
-                  {govData.pending_wiki_revisions.map((w) => (
-                    <div key={w.revision_id} className="r2 b border-indigo-200 bg-indigo-50/40 p-3 tx">
-                      <div className="f fw ic jb g2">
-                        <div className="f ic g2">
-                          <BookOpen className="hx wx ci6" />
-                          <span className="f6 c9">
-                            Wiki 候选修订：{w.page_title} (v{w.revision_num})
-                          </span>
-                          <Badge tone="gray">{w.drawer_name}</Badge>
-                        </div>
-                        {pair(
-                          `wiki-${w.revision_id}`,
-                          (d) => void decideWiki(w.revision_id, d),
-                          ["合入主干", "驳回"],
-                          undefined,
-                          "xs",
-                        )}
-                      </div>
-                      <p className="m1 c6">{w.change_summary}</p>
-                      {w.diff_patch && <pre className={DIFF_CLS}>{w.diff_patch}</pre>}
-                    </div>
-                  ))}
-                </>
+                </Section>
               )}
-            </div>
-          </Card>
-
-          {canReviewSkill && (
-            <Card className="p-6">
-              <div className="f fw ic jb g2">
-                <div>
-                  <h3 className="f ic g2 text-base f7 c9">
-                    <Library className="h-5 w-5 text-purple-600" /> 技能库待审核投稿 ({pendingSkills.length})
-                  </h3>
-                  <p className="m1 tx c5">
-                    审核通过后全员可在「技能与模板库」一键克隆；来源助手密钥已阻断剥离，克隆从零继承权限与凭证。
-                  </p>
-                </div>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  icon={<RefreshCw className="h-3 w-3" />}
-                  loading={relayLoading}
-                  onClick={() => void loadExtras()}
-                >
-                  刷新
-                </Button>
-              </div>
-              <div className="m3 space-y-2">
-                {pendingSkills.length === 0 ? (
-                  <EmptyState icon={Library}>
-                    <p className="text-xs text-slate-500">暂无待审核技能包</p>
-                  </EmptyState>
-                ) : (
-                  pendingSkills.map((pkg) => (
-                    <div key={pkg.id} className="rounded-xl border border-slate-200 p-3">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-sm font-semibold text-slate-900">{pkg.name}</span>
-                            <Badge tone="purple">{pkg.category}</Badge>
-                            <Badge tone="gray">v{pkg.version_num}</Badge>
-                            <span className="text-[11px] text-slate-400">
-                              作者：{pkg.author_name || pkg.author_user_id.slice(0, 8)}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-xs text-slate-600">{pkg.summary || "（无摘要）"}</p>
-                          <p className="mt-1 text-[11px] text-slate-500">
-                            技能 {pkg.skills_json?.length || 0} 个 · 快捷语 {pkg.quick_prompts_json?.length || 0} 条 ·
-                            巡检模板 {pkg.patrol_templates_json?.length || 0} 个
-                            {Array.isArray(pkg.redaction_report_json?.stripped_fields) &&
-                            (pkg.redaction_report_json.stripped_fields as string[]).length > 0
-                              ? ` · 已剥离：${(pkg.redaction_report_json.stripped_fields as string[]).join("、")}`
-                              : ""}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 flex-wrap gap-1.5">
-                          <Button
-                            variant="success"
-                            size="xs"
-                            icon={<Check className="h-3 w-3" />}
-                            loading={busy === `skill-${pkg.id}-approve`}
-                            onClick={() => void reviewSkill(pkg, "approve")}
-                          >
-                            通过上架
-                          </Button>
-                          <Button
-                            variant="danger-outline"
-                            size="xs"
-                            loading={busy === `skill-${pkg.id}-reject`}
-                            onClick={() => void reviewSkill(pkg, "reject")}
-                          >
-                            驳回
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </Card>
-          )}
             </>
           )}
-
-          <Card className="p-6">
-            <div className="f fw ic jb g2">
-              <div>
-                <h3 className="f ic g2 text-base f7 c9">
-                  <Send className="h-5 w-5 text-blue-600" /> 跨部门接力收件箱 ({relayInbox.length})
-                </h3>
-                <p className="m1 tx c5">
-                  可在此采纳、提修改意见或转发到本部门抽屉（完整保留最源头血缘）；飞书私聊回复「采纳/意见/预览
-                  rxxxxx」同样生效。
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                size="xs"
-                icon={<RefreshCw className="h-3 w-3" />}
-                loading={relayLoading}
-                onClick={() => void loadExtras()}
-              >
-                刷新
-              </Button>
-            </div>
-            <div className="m3 space-y-2">
-              {relayInbox.length === 0 ? (
-                <EmptyState icon={Inbox}>
-                  <p className="text-xs text-slate-500">暂无接力推荐</p>
-                </EmptyState>
-              ) : (
-                relayInbox.map((relay) => {
-                  const meta = RELAY_STATUS[relay.status] || { label: relay.status, tone: "gray" };
-                  const actionable = relay.status === "sent" || relay.status === "changes_requested";
-                  return (
-                    <div key={relay.id} className="rounded-xl border border-slate-200 p-3">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
-                              #{relay.short_code}
-                            </span>
-                            <span className="text-sm font-semibold text-slate-900">{relay.source_asset_title}</span>
-                            <Badge tone={meta.tone}>{meta.label}</Badge>
-                            <Badge
-                              tone={
-                                relay.risk_level === "high" ? "red" : relay.risk_level === "medium" ? "amber" : "green"
-                              }
-                            >
-                              风险：{relay.risk_level}
-                            </Badge>
-                          </div>
-                          <p className="mt-1 text-[11px] text-slate-500">
-                            {relay.sender_name} 推荐自【{relay.source_drawer_name}】v{relay.source_version_num} · 方式{" "}
-                            {relay.relay_mode} · {new Date(relay.created_at).toLocaleString()}
-                          </p>
-                          {relay.recommendation_note && (
-                            <p className="mt-1 rounded-lg bg-blue-50 px-2 py-1 text-xs text-blue-800">
-                              推荐语：{relay.recommendation_note}
-                            </p>
-                          )}
-                          {relay.feedback_note && (
-                            <p className="mt-1 text-[11px] text-amber-700">我的意见：{relay.feedback_note}</p>
-                          )}
-                        </div>
+          <Section icon={Send} title={`跨部门接力收件箱 (${relayInbox.length})`}
+            desc="可在此采纳、提修改意见或转发到本部门抽屉（完整保留最源头血缘）；飞书私聊回复「采纳/意见/预览 rxxxxx」同样生效。" action={refreshBtn}>
+            {relayInbox.length === 0 ? <Empty icon={Inbox}>暂无接力推荐</Empty> : relayInbox.map((relay) => {
+              const meta = RELAY_STATUS[relay.status] || { label: relay.status, tone: "gray" };
+              const actionable = relay.status === "sent" || relay.status === "changes_requested";
+              return (
+                <Row key={relay.id} stack>
+                  <div>
+                    <TitleLine>
+                      <Chip>#{relay.short_code}</Chip><span>{relay.source_asset_title}</span><Badge tone={meta.tone}>{meta.label}</Badge>
+                      <Badge tone={relay.risk_level === "high" ? "red" : relay.risk_level === "medium" ? "amber" : "green"}>风险：{relay.risk_level}</Badge>
+                    </TitleLine>
+                    <Meta>{relay.sender_name} 推荐自【{relay.source_drawer_name}】v{relay.source_version_num} · 方式 {relay.relay_mode} · {new Date(relay.created_at).toLocaleString()}</Meta>
+                    {relay.recommendation_note && <p className="mt-1.5 rounded-xl bg-[#0071e3]/[0.06] px-3 py-1.5 text-xs leading-5 text-[#005bb9]">推荐语：{relay.recommendation_note}</p>}
+                    {relay.feedback_note && <p className="mt-1 text-[11px] leading-5 text-amber-700">我的意见：{relay.feedback_note}</p>}
+                  </div>
+                  {actionable && (
+                    <div className="space-y-2">
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <Input className="ui-input-sm" placeholder="可选备注 / 修改意见" value={relayNote[relay.id] || ""} onChange={(event) => setRelayNote((prev) => ({ ...prev, [relay.id]: event.target.value }))} />
+                        <Select className="ui-input-sm min-w-0" value={relayTarget[relay.id] || ""} onChange={(event) => setRelayTarget((prev) => ({ ...prev, [relay.id]: event.target.value }))}>
+                          <option value="">选择转发目标抽屉（本部门/个人）</option>
+                          {forwardDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                        </Select>
                       </div>
-                      {actionable && (
-                        <div className="mt-2 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            <Input
-                              className="ui-input-sm"
-                              placeholder="可选备注 / 修改意见"
-                              value={relayNote[relay.id] || ""}
-                              onChange={(event) =>
-                                setRelayNote((prev) => ({ ...prev, [relay.id]: event.target.value }))
-                              }
-                            />
-                            <Select
-                              className="ui-input-sm min-w-0"
-                              value={relayTarget[relay.id] || ""}
-                              onChange={(event) =>
-                                setRelayTarget((prev) => ({ ...prev, [relay.id]: event.target.value }))
-                              }
-                            >
-                              <option value="">选择转发目标抽屉（本部门/个人）</option>
-                              {forwardDrawers.map((d) => (
-                                <option key={d.id} value={d.id}>
-                                  {d.name}
-                                </option>
-                              ))}
-                            </Select>
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            <Button
-                              size="xs"
-                              icon={<Check className="h-3 w-3" />}
-                              loading={relayBusy === `${relay.id}-adopt`}
-                              onClick={() => relayAction(relay, "adopt")}
-                            >
-                              采纳
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              icon={<Sparkles className="h-3 w-3" />}
-                              loading={relayBusy === `${relay.id}-feedback`}
-                              onClick={() => relayAction(relay, "feedback")}
-                            >
-                              提交修改意见
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              icon={<Forward className="h-3 w-3" />}
-                              loading={relayBusy === `${relay.id}-forward`}
-                              onClick={() => relayAction(relay, "forward")}
-                            >
-                              转发到目标抽屉
-                            </Button>
-                          </div>
-                        </div>
-                      )}
-                      {relay.status === "forwarded" && (
-                        <p className="mt-1 text-[11px] text-emerald-700">
-                          已转发到目标抽屉并保留最源头血缘与 Origin 记录。
-                        </p>
-                      )}
-                      {relay.status === "retracted" && (
-                        <p className="mt-1 text-[11px] text-slate-500">发送人已撤回，限时分享已失效。</p>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </Card>
-
-          <Card className="p-6">
-            <div className="f fw ic jb g2">
-              <h3 className="f ic g2 text-base f7 c9">
-                <Forward className="h-5 w-5 text-indigo-600" /> 我发出的接力 ({relaySent.length})
-              </h3>
-              <Button
-                variant="outline"
-                size="xs"
-                icon={<RefreshCw className="h-3 w-3" />}
-                loading={relayLoading}
-                onClick={() => void loadExtras()}
-              >
-                刷新
-              </Button>
-            </div>
-            <div className="m3 space-y-2">
-              {relaySent.length === 0 ? (
-                <EmptyState icon={Send}>
-                  <p className="text-xs text-slate-500">还没有发出过接力推荐</p>
-                </EmptyState>
-              ) : (
-                relaySent.map((relay) => {
-                  const meta = RELAY_STATUS[relay.status] || { label: relay.status, tone: "gray" };
-                  return (
-                    <div
-                      key={relay.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
-                            #{relay.short_code}
-                          </span>
-                          <span className="truncate text-sm font-semibold text-slate-900">
-                            {relay.source_asset_title}
-                          </span>
-                          <Badge tone={meta.tone}>{meta.label}</Badge>
-                        </div>
-                        <p className="mt-1 text-[11px] text-slate-500">
-                          发给 {relay.recipient_name} · {new Date(relay.created_at).toLocaleString()}
-                          {relay.feedback_note ? ` · 对方意见：${relay.feedback_note}` : ""}
-                        </p>
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="xs" icon={CHECK_ICON} loading={relayBusy === `${relay.id}-adopt`} onClick={() => relayAction(relay, "adopt")}>采纳</Button>
+                        <Button size="xs" variant="outline" icon={<Sparkles className={SM_ICON} strokeWidth={1.75} aria-hidden="true" />} loading={relayBusy === `${relay.id}-feedback`} onClick={() => relayAction(relay, "feedback")}>提交修改意见</Button>
+                        <Button size="xs" variant="outline" icon={<Forward className={SM_ICON} strokeWidth={1.75} aria-hidden="true" />} loading={relayBusy === `${relay.id}-forward`} onClick={() => relayAction(relay, "forward")}>转发到目标抽屉</Button>
                       </div>
-                      {relay.status !== "retracted" && (
-                        <Button
-                          size="xs"
-                          variant="danger-outline"
-                          loading={relayBusy === `${relay.id}-retract`}
-                          onClick={() => relayAction(relay, "retract")}
-                        >
-                          撤回
-                        </Button>
-                      )}
                     </div>
-                  );
-                })
-              )}
-            </div>
-          </Card>
-        </>
+                  )}
+                  {relay.status === "forwarded" && <p className="text-[11px] leading-5 text-emerald-700">已转发到目标抽屉并保留最源头血缘与 Origin 记录。</p>}
+                  {relay.status === "retracted" && <p className="text-[11px] leading-5 text-[#666668]">发送人已撤回，限时分享已失效。</p>}
+                </Row>
+              );
+            })}
+          </Section>
+          <Section icon={Forward} title={`我发出的接力 (${relaySent.length})`} action={refreshBtn}>
+            {relaySent.length === 0 ? <Empty icon={Send}>还没有发出过接力推荐</Empty> : relaySent.map((relay) => {
+              const meta = RELAY_STATUS[relay.status] || { label: relay.status, tone: "gray" };
+              return (
+                <Row key={relay.id}>
+                  <div className="min-w-0 flex-1">
+                    <TitleLine>
+                      <Chip>#{relay.short_code}</Chip><span className="truncate">{relay.source_asset_title}</span><Badge tone={meta.tone}>{meta.label}</Badge>
+                    </TitleLine>
+                    <Meta>发给 {relay.recipient_name} · {new Date(relay.created_at).toLocaleString()}{relay.feedback_note ? ` · 对方意见：${relay.feedback_note}` : ""}</Meta>
+                  </div>
+                  {relay.status !== "retracted" && (
+                    <Button size="xs" variant="danger-outline" loading={relayBusy === `${relay.id}-retract`} onClick={() => relayAction(relay, "retract")}>撤回</Button>
+                  )}
+                </Row>
+              );
+            })}
+          </Section>
+        </Card>
       ) : mode === "all" ? (
-        <Card className="p-6">
-          <h3 className="f ic g2 text-base f7 c9">
-            <History className="h-5 w-5 text-emerald-600" /> 审批已处理记录 ({history.length})
-          </h3>
-          <div className="m1 f fw ic jb g2">
-            <p className="tx c5">
-              按时间倒序展示通过、驳回、撤回及总监管跳过初审记录；完整不可篡改账本仍保留在「管理后台 → 审计与血缘」。
-            </p>
-            {onOpenAuditAdmin && (
-              <Button variant="outline" size="xs" onClick={onOpenAuditAdmin}>
-                前往审计与血缘
-              </Button>
-            )}
-          </div>
-          <div className="mt-3 max-h-[520px] oa">
-            <table className="wf tl tx">
-              <thead className="border-b b2 c5">
-                <tr>
-                  {["时间", "抽屉", "文件 / 修订", "结果", "处理人", "渠道", "备注"].map((h) => (
-                    <th key={h} className="y2 pr-3 last:pr-0">
-                      {h}
-                    </th>
+        <Card className="overflow-hidden">
+          <Section icon={History} title={`审批已处理记录 (${history.length})`}
+            desc="按时间倒序展示通过、驳回、撤回及总监管跳过初审记录；完整不可篡改账本仍保留在「管理后台 → 审计与血缘」。"
+            action={onOpenAuditAdmin && <Button variant="outline" size="xs" onClick={onOpenAuditAdmin}>前往审计与血缘</Button>}>
+            <div className="max-h-[520px] overflow-auto">
+              <table className="ui-table min-w-[720px] text-xs">
+                <thead className="sticky top-0 bg-white">
+                  <tr>{HISTORY_COLS.map((h) => <th key={h}>{h}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {historyLoading ? [0, 1, 2, 3].map((i) => (
+                    <tr key={i}><td colSpan={7} className="py-2.5"><Skeleton className="h-4 w-full" /></td></tr>
+                  )) : history.length === 0 ? (
+                    <tr><td colSpan={7} className="py-8 text-center text-[#8e8e93]">暂无已处理的审批记录</td></tr>
+                  ) : history.map((item) => (
+                    <tr key={item.id}>
+                      <td className="whitespace-nowrap text-[#666668]">{new Date(item.occurred_at).toLocaleString()}</td>
+                      <td className="text-[#3a3a3c]">{item.drawer_name}</td>
+                      <td className="font-medium text-[#111112]">《{item.target_title}》{item.skipped_stage1 && <span className="ml-1 rounded-md bg-[#0071e3]/10 px-1.5 py-0.5 text-[11px] text-[#0062c4]">直接终审</span>}</td>
+                      <td><StatusBadge status={item.status} /></td>
+                      <td className="text-[#3a3a3c]">{item.actor_name}</td>
+                      <td><span className="rounded-full bg-[#f3f4f5] px-2 py-0.5 text-[11px] text-[#666668]">{item.auth_mode_label}</span></td>
+                      <td className="text-[11px] text-[#666668]">{item.note || "—"}</td>
+                    </tr>
                   ))}
-                </tr>
-              </thead>
-              <tbody className="dv ds1">
-                {historyLoading ? (
-                  [0, 1, 2, 3].map((i) => (
-                    <tr key={i}>
-                      <td colSpan={7} className="py-2.5">
-                        <Skeleton className="hx wf" />
-                      </td>
-                    </tr>
-                  ))
-                ) : history.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-8 tcc c4">
-                      暂无已处理的审批记录
-                    </td>
-                  </tr>
-                ) : (
-                  history.map((item) => (
-                    <tr key={item.id} className="tc hb7">
-                      <td className="whitespace-nowrap y2 pr-3 c5">{new Date(item.occurred_at).toLocaleString()}</td>
-                      <td className="y2 pr-3 c7">{item.drawer_name}</td>
-                      <td className="y2 pr-3 fm c9">
-                        《{item.target_title}》
-                        {item.skipped_stage1 ? (
-                          <span className="ml-1 rounded bg-indigo-50 px-1 py-0.5 t0 text-indigo-700">直接终审</span>
-                        ) : null}
-                      </td>
-                      <td className="y2 pr-3">
-                        <StatusBadge status={item.status} />
-                      </td>
-                      <td className="y2 pr-3 c8">{item.actor_name}</td>
-                      <td className="y2 pr-3">
-                        <span className="rd s1 p1 y1 f0">{item.auth_mode_label}</span>
-                      </td>
-                      <td className="y2 t1 c5">{item.note || "—"}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                </tbody>
+              </table>
+            </div>
+          </Section>
         </Card>
       ) : null}
-      {permReqOpen && (
-        <PermissionRequestModal
-          token={token}
-          onClose={() => setPermReqOpen(false)}
-          onSubmitted={() => void load(true)}
-        />
-      )}
+      {permReqOpen && <PermissionRequestModal token={token} onClose={() => setPermReqOpen(false)} onSubmitted={() => void load(true)} />}
     </div>
   );
 }
-
-const UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-const EMPTY_AUDIT_FILTERS = { drawer_id: "", origin_id: "", action: "", source: "" as AuditSource };
-
 export function AuditLogTable({ rows, onOrigin }: { rows: AuditEntry[]; onOrigin: (id: string) => void }) {
   return (
-    <div className="max-h-[600px] overflow-auto rounded-lg border border-slate-200" tabIndex={0} role="region" aria-label="审计记录">
-      <table className="w-full min-w-[720px] text-left text-xs">
-        <thead className="sticky top-0 bg-slate-100 text-slate-600">
-          <tr>
-            {["时间", "操作人 / 双署名", "动作", "目标 / 源头", "结果 / 委托授权"].map((label) => (
-              <th scope="col" key={label} className="px-3 py-2 font-semibold">{label}</th>
-            ))}
-          </tr>
+    <div className="max-h-[600px] overflow-auto rounded-xl border border-black/[0.06]" tabIndex={0} role="region" aria-label="审计记录">
+      <table className="ui-table min-w-[720px] text-xs">
+        <thead className="sticky top-0 bg-white">
+          <tr>{AUDIT_COLS.map((label) => <th scope="col" key={label}>{label}</th>)}</tr>
         </thead>
-        <tbody className="divide-y divide-slate-100">
+        <tbody>
           {rows.map((row) => {
             const agent = auditSource(row) === "agent";
             const originId = row.origin_id;
             const denied = row.result.startsWith("denied");
             return (
-              <tr key={row.id} className="align-top text-slate-700 hover:bg-slate-50">
-                <td className="whitespace-nowrap px-3 py-3">
+              <tr key={row.id} className="align-top">
+                <td className="whitespace-nowrap text-[#666668]">
                   <time dateTime={row.occurred_at}>{new Date(row.occurred_at).toLocaleString()}</time>
                 </td>
-                <td className="px-3 py-3">
-                  <p className="font-semibold text-slate-900">
-                    {row.actor_user_id ? row.actor_name || "未知员工" : "系统"}
-                  </p>
-                  {row.actor_user_id && <p className="mt-1 break-all text-slate-500">员工 ID {row.actor_user_id}</p>}
-                  <p className="mt-1 text-slate-500">{AUTH_MODE_LABEL[row.auth_mode] ?? row.auth_mode}</p>
-                  {agent && <p className="mt-1 break-all">Agent 凭证 ID {row.agent_token_id ?? "未记录"}</p>}
+                <td>
+                  <p className="font-semibold text-[#111112]">{row.actor_user_id ? row.actor_name || "未知员工" : "系统"}</p>
+                  {row.actor_user_id && <p className="mt-0.5 break-all text-[#666668]">员工 ID {row.actor_user_id}</p>}
+                  <p className="mt-0.5 text-[#666668]">{AUTH_MODE_LABEL[row.auth_mode] ?? row.auth_mode}</p>
+                  {agent && <p className="mt-0.5 break-all text-[#666668]">Agent 凭证 ID {row.agent_token_id ?? "未记录"}</p>}
                 </td>
-                <td className="break-all px-3 py-3 font-mono">{row.action}</td>
-                <td className="px-3 py-3">
-                  <p className="break-all">{row.target_type}{row.target_id && ` · ${row.target_id}`}</p>
+                <td className="break-all font-mono text-[#111112]">{row.action}</td>
+                <td>
+                  <p className="break-all text-[#111112]">{row.target_type}{row.target_id && ` · ${row.target_id}`}</p>
                   {originId && (
-                    <button type="button" className="mt-1 break-all text-left text-blue-700 underline focus-visible:outline-2"
-                      title={originId} onClick={() => onOrigin(originId)}>
+                    <button type="button" title={originId} onClick={() => onOrigin(originId)} className="mt-1 break-all text-left text-[#0071e3] underline-offset-2 hover:underline focus-visible:outline-2">
                       源头 {originId}
                     </button>
                   )}
                   {!!Object.keys(row.detail_json).length && (
                     <details className="mt-1">
-                      <summary className="cursor-pointer text-slate-600">查看脱敏详情</summary>
-                      <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-50 p-2">
-                        {JSON.stringify(row.detail_json, null, 2)}
-                      </pre>
+                      <summary className="cursor-pointer text-[#666668]">查看脱敏详情</summary>
+                      <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-[#fafafa] p-2">{JSON.stringify(row.detail_json, null, 2)}</pre>
                     </details>
                   )}
                 </td>
-                <td className="px-3 py-3">
-                  {denied ? (
-                    <Badge tone="red">{AUDIT_DENIED_LABEL[row.result] ?? "已拦截"}</Badge>
-                  ) : <StatusBadge status={row.result} />}
-                  {(agent || row.delegation_grant_id) && (
-                    <p className="mt-1 break-all text-slate-600">授权 ID {row.delegation_grant_id ?? "未记录"}</p>
-                  )}
+                <td>
+                  {denied ? <Badge tone="red">{AUDIT_DENIED_LABEL[row.result] ?? "已拦截"}</Badge> : <StatusBadge status={row.result} />}
+                  {(agent || row.delegation_grant_id) && <p className="mt-1 break-all text-[#666668]">授权 ID {row.delegation_grant_id ?? "未记录"}</p>}
                 </td>
               </tr>
             );
@@ -1057,14 +525,10 @@ export function AuditLogTable({ rows, onOrigin }: { rows: AuditEntry[]; onOrigin
     </div>
   );
 }
-
 export function OrgAuditPanel({ token }: OrgAuditProps) {
   const [draft, setDraft] = useState(EMPTY_AUDIT_FILTERS);
   const [query, setQuery] = useState(EMPTY_AUDIT_FILTERS);
-  const [result, setResult] = useState<{
-    token: string; query: typeof EMPTY_AUDIT_FILTERS; logs: AuditEntry[]; failed: boolean;
-  }>();
-
+  const [result, setResult] = useState<{ token: string; query: typeof EMPTY_AUDIT_FILTERS; logs: AuditEntry[]; failed: boolean }>();
   useEffect(() => {
     const { source: _, ...filters } = query;
     let current = true;
@@ -1074,7 +538,6 @@ export function OrgAuditPanel({ token }: OrgAuditProps) {
     );
     return () => { current = false; };
   }, [token, query]);
-
   const active = result?.token === token && result.query === query ? result : undefined;
   const rows = (active?.logs ?? []).filter((row) => !query.source || auditSource(row) === query.source);
   const apply = (filters: typeof EMPTY_AUDIT_FILTERS) => {
@@ -1092,70 +555,59 @@ export function OrgAuditPanel({ token }: OrgAuditProps) {
   };
   return (
     <div className="ui-fade-in space-y-3">
-      <Card className="space-y-4 p-5">
+      <Card className="p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h3 className="flex items-center gap-2 font-semibold text-slate-900">
-              <ShieldCheck className="h-5 w-5 text-emerald-600" /> 双署名安全审计与血缘
-            </h3>
-            <p className="mt-1 text-xs text-slate-500">操作记录只增不删。AI 代操作同时记录责任人、凭证 ID 和委托授权。</p>
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f3f4f5] text-[#111112]">
+              <ShieldCheck className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="ui-title">双署名安全审计与血缘</h3>
+              <p className="ui-subtitle mt-0.5">操作记录只增不删。AI 代操作同时记录责任人、凭证 ID 和委托授权。</p>
+            </div>
           </div>
           <Button variant="outline" disabled={!rows.length} onClick={exportCsv}>导出审计 CSV</Button>
         </div>
-        <form className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="筛选审计记录"
-          onSubmit={(event) => { event.preventDefault(); apply(draft); }}>
-          <label className="space-y-1 text-xs text-slate-700">
-            <span>来源</span>
+        <form className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="筛选审计记录" onSubmit={(event) => { event.preventDefault(); apply(draft); }}>
+          <Field label="来源">
             <Select value={draft.source} onChange={(event) => setDraft({ ...draft, source: event.target.value as AuditSource })}>
               <option value="">全部来源</option>
               <option value="web">Web 本人</option>
               <option value="agent">AI 代操作</option>
               <option value="other">后台及短时链接</option>
             </Select>
-          </label>
-          <label className="space-y-1 text-xs text-slate-700">
-            <span>动作</span>
-            <Input value={draft.action} placeholder="如 asset.move" maxLength={100}
-              onChange={(event) => setDraft({ ...draft, action: event.target.value })} />
-          </label>
-          <label className="space-y-1 text-xs text-slate-700">
-            <span>抽屉 ID</span>
-            <Input value={draft.drawer_id} pattern={UUID_PATTERN} title="请输入完整的抽屉 UUID" placeholder="输入完整 UUID"
-              onChange={(event) => setDraft({ ...draft, drawer_id: event.target.value.trim() })} />
-          </label>
-          <label className="space-y-1 text-xs text-slate-700">
-            <span>源头 ID</span>
-            <Input value={draft.origin_id} pattern={UUID_PATTERN} title="请输入完整的源头 UUID" placeholder="输入完整 UUID"
-              onChange={(event) => setDraft({ ...draft, origin_id: event.target.value.trim() })} />
-          </label>
+          </Field>
+          <Field label="动作">
+            <Input value={draft.action} placeholder="如 asset.move" maxLength={100} onChange={(event) => setDraft({ ...draft, action: event.target.value })} />
+          </Field>
+          <Field label="抽屉 ID">
+            <Input value={draft.drawer_id} pattern={UUID_PATTERN} title="请输入完整的抽屉 UUID" placeholder="输入完整 UUID" onChange={(event) => setDraft({ ...draft, drawer_id: event.target.value.trim() })} />
+          </Field>
+          <Field label="源头 ID">
+            <Input value={draft.origin_id} pattern={UUID_PATTERN} title="请输入完整的源头 UUID" placeholder="输入完整 UUID" onChange={(event) => setDraft({ ...draft, origin_id: event.target.value.trim() })} />
+          </Field>
           <div className="flex flex-wrap gap-2 sm:col-span-2 xl:col-span-4">
             <Button type="submit">应用筛选</Button>
             <Button variant="outline" onClick={() => { setDraft(EMPTY_AUDIT_FILTERS); apply(EMPTY_AUDIT_FILTERS); }}>清除筛选</Button>
             <Button variant="outline" disabled={!active} onClick={() => apply(query)}>刷新日志</Button>
           </div>
         </form>
-        <p className="text-xs text-slate-500" role="status">
+        <p className="mt-3 text-xs leading-5 text-[#666668]" role="status">
           {active && !active.failed && `已显示 ${rows.length} 条。 `}仅查询最近 500 条授权结果。来源筛选和 CSV 导出使用本次查询结果。
         </p>
-        {!active ? (
-          <div aria-busy="true" aria-label="正在加载审计记录" className="space-y-2">
-            {[0, 1, 2].map((i) => <Skeleton key={i} className="h-8 w-full" />)}
-          </div>
-        ) : active.failed ? (
-          <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">无法加载审计日志，请刷新重试。</p>
-        ) : rows.length === 0 ? (
-          <EmptyState icon={ShieldCheck}>暂无符合条件的审计日志</EmptyState>
-        ) : (
-          <AuditLogTable rows={rows} onOrigin={(origin_id) => {
-            const filters = { ...query, origin_id };
-            setDraft(filters);
-            apply(filters);
-          }} />
-        )}
+        <div className="mt-3">
+          {!active ? (
+            <div aria-busy="true" aria-label="正在加载审计记录" className="space-y-2"> {[0, 1, 2].map((i) => <Skeleton key={i} className="h-8 w-full" />)} </div>
+          ) : active.failed ? (
+            <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs text-red-700">无法加载审计日志，请刷新重试。</p>
+          ) : rows.length === 0 ? (
+            <EmptyState icon={ShieldCheck} className="py-8 text-[13px]">暂无符合条件的审计日志</EmptyState>
+          ) : (
+            <AuditLogTable rows={rows} onOrigin={(origin_id) => { const filters = { ...query, origin_id }; setDraft(filters); apply(filters); }} />
+          )}
+        </div>
       </Card>
-      <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-        记录与 CSV 自动隐藏已识别的凭证和签名。导出文件仍含审计信息，请妥善保管。
-      </p>
+      <p className="px-1 text-[11px] leading-5 text-[#8e8e93]">记录与 CSV 自动隐藏已识别的凭证和签名。导出文件仍含审计信息，请妥善保管。</p>
     </div>
   );
 }

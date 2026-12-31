@@ -85,7 +85,12 @@ async function req<T>(path: string, token: string | null, init: RequestInit = {}
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type"))
     headers.set("Content-Type", "application/json");
-  const resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  let resp: Response;
+  try {
+    resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  } catch {
+    throw new ApiError(0, "无法连接服务，请检查网络后重试");
+  }
   if (!resp.ok) {
     let msg = `请求失败 (${resp.status})`;
     try {
@@ -100,10 +105,7 @@ async function req<T>(path: string, token: string | null, init: RequestInit = {}
 }
 const get = <T>(t: string | null, path: string) => req<T>(path, t);
 const send = <T>(method: string, t: string | null, path: string, body?: unknown) =>
-  req<T>(path, t, {
-    method,
-    body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
-  });
+  req<T>(path, t, { method, body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body), });
 const post = <T>(t: string | null, path: string, body?: unknown) => send<T>("POST", t, path, body);
 const put = <T>(t: string | null, path: string, body?: unknown) => send<T>("PUT", t, path, body);
 const patch = <T>(t: string | null, path: string, body?: unknown) => send<T>("PATCH", t, path, body);
@@ -116,18 +118,14 @@ function qs(params: Record<string, string | boolean | undefined>): string {
   return s ? `?${s}` : "";
 }
 export interface IngestResult {
-  status: string;
-  chunks_created: number;
-  collection_id: string | null;
-  collection_name: string | null;
-  classification_mode?: string;
-  auto_created_collection?: boolean;
-  tags?: string[];
-  wiki_compiled?: boolean;
-  wiki_page_id: string | null;
+  status: string; chunks_created: number; collection_id: string | null; collection_name: string | null; classification_mode?: string;
+  auto_created_collection?: boolean; tags?: string[]; wiki_compiled?: boolean; wiki_page_id: string | null;
 }
 export const api = {
   systemCapabilities: (t: string) => get<SystemCapabilities>(t, "/system/capabilities"),
+  listAdminBizModules: (t: string) => get<import("./types").BizModulesAdminResponse>(t, "/biz-registry/admin/services"),
+  updateAdminBizModules: (t: string, enabledBiz: string[]) =>
+    put<import("./types").BizModulesAdminResponse>(t, "/biz-registry/admin/enabled", { enabled_biz: enabledBiz }),
   systemOverview: (t: string) => get<{
     configured_models: number;
     enabled_hermes: number;
@@ -265,11 +263,7 @@ export const api = {
   rollbackWikiPage: (t: string, pageId: string, revisionId: string) =>
     post<unknown>(t, `/wiki/pages/${pageId}/rollback`, { revision_id: revisionId }),
   federatedSearch: (t: string, query: string, drawerId?: string | null) =>
-    post<{ query: string; expanded_terms: string[]; total: number; hits: SearchHit[] }>(t, "/search", {
-      query,
-      drawer_id: drawerId || null,
-      limit: 30,
-    }),
+    post<{ query: string; expanded_terms: string[]; total: number; hits: SearchHit[] }>(t, "/search", { query, drawer_id: drawerId || null, limit: 30, }),
   listPendingGovernance: (t: string) => get<PendingGovernanceData>(t, "/governance/pending"),
   listGovernanceHistory: (t: string, limit = 60) =>
     get<import("./types").GovernanceHistoryItem[]>(t, `/governance/history${qs({ limit: String(limit) })}`),
@@ -323,10 +317,7 @@ export const api = {
     post<FeishuResult>(t, `/agents/hub/${enc(mountId)}/channels/${enc(platform)}/bind`, body),
   listAgentTokens: (t: string) => get<AgentTokenInfo[]>(t, "/agents/tokens"),
   createAgentToken: (t: string, name: string, agentType: string) =>
-    post<{ id: string; name: string; agent_type: string; raw_token: string }>(t, "/agents/tokens", {
-      name,
-      agent_type: agentType,
-    }),
+    post<{ id: string; name: string; agent_type: string; raw_token: string }>(t, "/agents/tokens", { name, agent_type: agentType, }),
   updateTokenDelegations: (t: string, tokenId: string, grants: Array<Record<string, unknown>>) =>
     put<unknown>(t, `/agents/tokens/${tokenId}/delegations`, { confirmed_in_web: true, grants }),
   revokeAgentToken: (t: string, tokenId: string) => del<void>(t, `/agents/tokens/${tokenId}`),
@@ -378,8 +369,8 @@ export const api = {
   listAuditLogs: (t: string, filters: { drawer_id?: string; origin_id?: string; action?: string } = {}, limit = 500) =>
     get<AuditEntry[]>(t, `/audit/logs${qs({ ...filters, limit: String(limit) })}`),
   listChatAssistants: (t: string) => get<{ assistants: ChatAssistant[] }>(t, "/chat/assistants"),
-  listChatSessions: (t: string, drawerId?: string) =>
-    get<ChatSession[]>(t, `/chat/sessions${qs({ drawer_id: drawerId })}`),
+  listChatSessions: (t: string, drawerId?: string, includeArchived = false) =>
+    get<ChatSession[]>(t, `/chat/sessions${qs({ drawer_id: drawerId, include_archived: includeArchived ? "true" : undefined })}`),
   createChatSession: (
     t: string,
     drawerIds: string[],
@@ -403,6 +394,8 @@ export const api = {
       model_label: string;
       status: string;
     }>(t, `/chat/sessions/${enc(sessionId)}/messages`, { content }),
+  updateChatSession: (t: string, sessionId: string, payload: { title?: string; archived?: boolean }) =>
+    patch<ChatSession>(t, `/chat/sessions/${enc(sessionId)}`, payload),
   deleteChatSession: (t: string, sessionId: string) => del<void>(t, `/chat/sessions/${enc(sessionId)}`),
   listSkillPackages: (t: string, params: { status?: string; mine?: boolean; category?: string; q?: string } = {}) =>
     get<SkillPackage[]>(
@@ -417,10 +410,7 @@ export const api = {
   reviewSkillPackage: (t: string, id: string, decision: "approve" | "reject" | "archive", note = "") =>
     post<SkillPackage>(t, `/skill-library/packages/${enc(id)}/review`, { decision, note }),
   cloneSkillPackage: (t: string, id: string, assistantName: string, preferredModelId?: string | null) =>
-    post<SkillCloneResult>(t, `/skill-library/packages/${enc(id)}/clone`, {
-      assistant_name: assistantName,
-      preferred_model_id: preferredModelId || null,
-    }),
+    post<SkillCloneResult>(t, `/skill-library/packages/${enc(id)}/clone`, { assistant_name: assistantName, preferred_model_id: preferredModelId || null, }),
   deleteSkillPackage: (t: string, id: string) =>
     del<{ deleted?: boolean; archived?: boolean }>(t, `/skill-library/packages/${enc(id)}`),
   listInsightRules: (t: string, mountId?: string | null) =>
@@ -455,10 +445,7 @@ export const api = {
   feedbackRelay: (t: string, id: string, note: string) =>
     post<AssetRelayInfo>(t, `/relays/${enc(id)}/feedback`, { note }),
   forwardRelay: (t: string, id: string, targetDrawerId: string, targetCollectionId?: string | null) =>
-    post<{ relay: AssetRelayInfo; asset_id: string; forwarded_asset_id: string }>(t, `/relays/${enc(id)}/forward`, {
-      target_drawer_id: targetDrawerId,
-      target_collection_id: targetCollectionId || null,
-    }),
+    post<{ relay: AssetRelayInfo; asset_id: string; forwarded_asset_id: string }>(t, `/relays/${enc(id)}/forward`, { target_drawer_id: targetDrawerId, target_collection_id: targetCollectionId || null, }),
   retractRelay: (t: string, id: string) => post<AssetRelayInfo>(t, `/relays/${enc(id)}/retract`, {}),
   revokeAssetShare: (t: string, assetId: string, shareId: string) =>
     del<{ status: string; share_id: string }>(t, `/assets/${enc(assetId)}/shares/${enc(shareId)}`),

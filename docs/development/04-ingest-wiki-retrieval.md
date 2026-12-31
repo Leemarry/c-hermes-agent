@@ -4,7 +4,7 @@
 
 ## 1. Git 式上传监听流水线（Ingest Pipeline）
 
-无论是从 **Web 拖拽上传**，还是员工通过 **Hermes / Muse** 上传文件或工作记录，所有写入统一进入 `Ingest Event Pipeline`：
+无论是从 **Web 拖拽上传**，还是员工通过**外部 Agent** 上传文件或工作记录，所有写入统一进入 `Ingest Event Pipeline`：
 
 ```text
 [上传来源: Web / MCP / REST]
@@ -63,7 +63,7 @@
 
 ## 3. 权限绝对强一致的混合联邦检索（Federated Hybrid Retrieval）
 
-无论是人在 Web 搜索框检索，还是员工的 Hermes / Muse 调 MCP `wiki_search` 提问，底层统一走**权限先行的四路混合召回**：
+无论是人在 Web 搜索框检索，还是员工的外部 Agent 调 MCP `wiki_search` 提问，底层统一走**权限先行的四路混合召回**：
 
 1. **Step 1：实时权限裁决（Mandatory Pre-Filter）**
    - 查询数据库实时计算当前用户有效的 `(drawer_id, allowed_collection_ids / denied_collection_ids)` 权限集合（综合考虑 `user`、`department`、`group` 动态授权、过期时间、子分类覆盖以及单文件临时分享 `asset_shares`）。

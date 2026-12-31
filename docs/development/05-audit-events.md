@@ -28,7 +28,7 @@
   每条审计记录必须完整携带：
   * `actor_user_id`（责任人主体）
   * `auth_mode`（`web_session` / `agent_mcp` / `agent_api` / `system_worker`）
-  * `agent_client_name`（如 `hermes-agent`, `muse`）与 `agent_token_id`
+  * `agent_client_name`（如 `hermes-agent` 等外部客户端名）与 `agent_token_id`
   * `delegation_grant_id`（如果是 AI 代审批或代操作，**精确指向用户在 Web 端签发的那条权限确认记录**！）
   * `source_ip`, `user_agent`, `result (success | denied_rbac | denied_delegation)`。
 * **越权拦截日志**：哪怕某个 AI Agent 试图调用一个用户没在 Web 页面勾选开放的接口，系统也会在拦截的同时记入一条 `denied_delegation` 告警日志，用户可在 Web 审计台一眼看见“你的 Agent 刚刚尝试越权执行 XX，已被拦截”。
@@ -61,7 +61,7 @@
 
 ### 2.3 双轨推送路由器（Push Dispatcher，企业级异步解耦）
 
-因为员工的 Hermes / Muse 部署位置各不相同，且外部 Webhook/SMTP 绝不能阻塞业务请求事务，系统采用**“SSE 即时发布 + 外部通道异步队列”**：
+因为员工的外部 Agent 部署位置各不相同，且外部 Webhook/SMTP 绝不能阻塞业务请求事务，系统采用**“SSE 即时发布 + 外部通道异步队列”**：
 - **Web 浏览器 & Agent SSE 秒级直推**：核心业务事务提交的同时，事件写入 `event_deliveries`（含 `is_read` 未读状态）并毫秒级发布至 Redis Pub/Sub `user_events:{user_id}`；Web 工作台通过带 `Authorization: Bearer` 头部的流式 `fetch` 自动重连实时弹窗、更新红点角标与刷新页面（禁止把 JWT 放入 URL 查询参数，避免进入访问日志）；
 - **“与我相关”精确路由（零越权扩散）**：除审批流事件推给总监管/分监管/抽屉主外，协同抽屉改动、文件流转（`promote`）、Wiki 更新、分类调整会自动通知**当前仍有权访问该目标的抽屉成员、最源头上传人（`origin_uploader_id`）、历史版本编辑者及点对点分享接收人**（实时校验 ACL 防止越权泄露；公共全员抽屉默认仅推给订阅者/监管/贡献者避免群发噪声）；
 - **外部通道异步投递队列（`drawer:notify_queue`）**：Webhook（HMAC-SHA256）、飞书机器人与 SMTP 邮件投递由后台 `worker` 异步消费执行（带失败重试与状态回写），彻底避免慢外部网络拖垮 API 接口响应。

@@ -140,6 +140,7 @@ class WebChatSession(TenantScopedMixin, Base):
     mount_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey('steward_mounts.id', ondelete='SET NULL'), nullable=True, index=True)
     module_agent_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False, default='新对话', server_default='新对话')
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text('now()'))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text('now()'), onupdate=func.now())
 

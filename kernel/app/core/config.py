@@ -7,7 +7,9 @@ class Settings(BaseSettings):
     minio_endpoint: str = 'minio:9000'; minio_access_key: str = 'minioadmin'; minio_secret_key: str = 'minioadmin123'
     minio_bucket: str = 'drawer-assets'; minio_secure: bool = False
     jwt_secret_key: str = 'dev-change-me-in-production-drawer-hub-secret-key'; jwt_algorithm: str = 'HS256'
-    jwt_expire_minutes: int = 60 * 24 * 7; model_encryption_key: str | None = None; hermes_feishu_url: str = 'http://hermes-feishu:8080'
+    jwt_expire_minutes: int = 60 * 24 * 7; model_encryption_key: str | None = None
+    hermes_agent_url: str = ''; hermes_agent_key: str = ''
+    hermes_feishu_url: str = 'http://hermes-feishu:8080'
     assistant_timeout_seconds: int = 900
     hermes_feishu_key: str = ''; public_base_url: str = ''; enable_channel_runtime: bool = False; feishu_oauth_app_id: str = ''; feishu_oauth_app_secret: str = ''
     feishu_oauth_redirect_uri: str = ''; feishu_oauth_authorize_url: str = 'https://accounts.feishu.cn/open-apis/authen/v1/authorize'
@@ -19,6 +21,14 @@ class Settings(BaseSettings):
     internal_service_token: str = 'dev-internal-service-token-change-me'
     harness_base_url: str = 'http://harness:8200'
     cors_origins: list[str] = ['http://localhost:3100', 'http://127.0.0.1:3100', 'http://localhost:3000']
+
+    @property
+    def effective_hermes_url(self) -> str:
+        return (self.hermes_agent_url or self.hermes_feishu_url or 'http://hermes-agent:8080').rstrip('/')
+
+    @property
+    def effective_hermes_key(self) -> str:
+        return self.hermes_agent_key or self.hermes_feishu_key
 
 @lru_cache
 def get_settings() -> Settings:
