@@ -54,12 +54,16 @@ def _score_text_terms(text: str, terms: list[str]) -> float:
         return 0.0
     return min(0.99, 0.65 + 0.2 * exact + 0.06 * matched)
 
-async def compute_user_acl_filters(db: AsyncSession, user: User, target_drawer_id: uuid.UUID | None=None, *, allowed_drawer_ids: set[uuid.UUID] | None=None, agent: bool=False) -> dict[uuid.UUID, AclDrawerFilter]:
+async def compute_user_acl_filters(db: AsyncSession, user: User, target_drawer_id: uuid.UUID | None=None, *, allowed_drawer_ids: set[uuid.UUID] | None=None, agent: bool=False, max_privacy_mode: str | None=None) -> dict[uuid.UUID, AclDrawerFilter]:
     """Resolve authoritative SQL-layer ACL filters using a constant number of batched queries (no per-drawer/collection N+1)."""
     tenant_id = user.tenant_id; now = datetime.now(timezone.utc)
     stmt = select(Drawer).where(Drawer.tenant_id == tenant_id, Drawer.status == 'active')
     if agent:
         stmt = stmt.where(Drawer.ai_privacy_mode != 'disabled')
+    if max_privacy_mode == 'cloud_allowed':
+        stmt = stmt.where(Drawer.ai_privacy_mode == 'cloud_allowed')
+    elif max_privacy_mode == 'local_only':
+        stmt = stmt.where(Drawer.ai_privacy_mode.in_(('cloud_allowed', 'local_only')))
     if allowed_drawer_ids is not None:
         stmt = stmt.where(Drawer.id.in_([d for d in allowed_drawer_ids if d is not None]))
     if target_drawer_id is not None:
@@ -153,13 +157,13 @@ def collection_acl_clause(model_cls, acl_map: dict[uuid.UUID, AclDrawerFilter], 
         clauses.append(and_(model_cls.drawer_id == d_id, allowed))
     return or_(*clauses) if clauses else false()
 
-async def federated_hybrid_search(db: AsyncSession, *, user: User, query: str, drawer_id: uuid.UUID | None=None, limit: int=20, allowed_drawer_ids: set[uuid.UUID] | None=None, published_only: bool=False, agent: bool=False) -> tuple[list[dict], list[str]]:
+async def federated_hybrid_search(db: AsyncSession, *, user: User, query: str, drawer_id: uuid.UUID | None=None, limit: int=20, allowed_drawer_ids: set[uuid.UUID] | None=None, published_only: bool=False, agent: bool=False, max_privacy_mode: str | None=None) -> tuple[list[dict], list[str]]:
     """Fail-closed federated semantic & fuzzy search across Wiki, pgvector/trgm chunks, and visual/OCR assets."""
     q_clean = query.strip()
     if not q_clean:
         return ([], [])
-    acl_map = await compute_user_acl_filters(db, user, target_drawer_id=drawer_id, allowed_drawer_ids=allowed_drawer_ids, agent=agent)
-    if allowed_drawer_ids is not None and (not acl_map):
+    acl_map = await compute_user_acl_filters(db, user, target_drawer_id=drawer_id, allowed_drawer_ids=allowed_drawer_ids, agent=agent, max_privacy_mode=max_privacy_mode)
+    if (allowed_drawer_ids is not None or max_privacy_mode is not None) and (not acl_map):
         return ([], [])
     modes = {f.drawer.ai_privacy_mode for f in acl_map.values()}
     query_ai_mode = 'disabled' if 'disabled' in modes else 'local_only' if 'local_only' in modes else 'cloud_allowed'

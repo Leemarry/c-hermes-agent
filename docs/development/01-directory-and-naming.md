@@ -7,7 +7,7 @@
 ```text
 c-p/
 ├── AGENTS.md · README.md
-├── compose.yaml                 # db / redis / minio / api(kernel) / worker / harness / massage-store / web / hermes-feishu
+├── compose.yaml                 # db / redis / minio / api(kernel) / worker / harness / massage-store / web / hermes-agent
 ├── docs/
 │   ├── README.md · whitepaper/（未经用户确认不得修改）· development/
 ├── contracts/                   # biz-module.schema.json · mcp-tools.yaml · events.schema.json
@@ -74,7 +74,7 @@ c-p/
 
 ## 1.5 部署形态：现在不是 SaaS
 
-- **现状（2026-12-31 实测）**：`compose.yaml` 起一套 db（初始化 `drawer_hub` / `drawer_hub_harness` / `drawer_hub_massage` 三个 database）/ redis / minio / api / worker / harness / massage-store / web / hermes-feishu；默认只有一个「默认租户」；没有租户注册 / 自助开通 / 计费接口。→ **当前形态 = 单实例单企业私有化部署，不是 SaaS 产品**。
+- **现状（2026-12-31 实测）**：`compose.yaml` 起一套 db（初始化 `drawer_hub` / `drawer_hub_harness` / `drawer_hub_massage` 三个 database）/ redis / minio / api / worker / harness / massage-store / web / hermes-agent；默认只有一个「默认租户」；没有租户注册 / 自助开通 / 计费接口。→ **当前形态 = 单实例单企业私有化部署，不是 SaaS 产品**。
 - **目标交付两种形态（同一套代码）**：
   - **私有化**：一家企业一套部署，默认租户就是这家企业；
   - **SaaS**：一套平台多租户共用 Kernel + Harness 镜像，按租户启用 `business-services/<id>`；还需补租户自助注册 / 开通、订阅与计费、租户隔离策略、平台控制面。

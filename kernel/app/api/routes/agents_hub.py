@@ -534,8 +534,10 @@ async def test_my_model(body: UserModelProfileTest, response: Response, db: DB, 
     return {'status': status_str, 'message': redact_text(msg)}
 
 def _require_feishu_service(request: Request) -> None:
-    expected = get_settings().effective_hermes_key or ''; provided = request.headers.get('x-feishu-service-key', '')
-    if len(expected) < 32 or not provided or (not secrets.compare_digest(provided, expected)):
+    cfg = get_settings()
+    provided = request.headers.get('x-feishu-service-key', '')
+    valid_keys = [k for k in (cfg.effective_hermes_key, cfg.effective_hermes_runtime_key) if k and len(k) >= 32]
+    if not valid_keys or not provided or not any(secrets.compare_digest(provided, k) for k in valid_keys):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='内部服务鉴权失败')
 
 @router.get('/internal/runtime-token/{mount_id}')
@@ -1172,8 +1174,21 @@ async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, res
                 try:
                     await db.flush()
                 except IntegrityError:
-                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该飞书应用已绑定其他助手') from None
+                    dup_msg = '该微信账号已绑定其他助手' if normalized_platform == 'weixin' else '该飞书应用已绑定其他助手'
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=dup_msg) from None
                 channel_status = row.status
+        # Clean up personal WeChat DM routing when unlinking this mount
+        if normalized_platform == 'weixin' and command.action == 'unlink':
+            wx_bindings = (await db.scalars(select(ChannelBinding).where(ChannelBinding.tenant_id == tenant_id, ChannelBinding.platform == 'weixin_dm', ChannelBinding.enabled.is_(True)))).all()
+            for b in wx_bindings:
+                responders = [str(m) for m in (b.responder_mount_ids_json or []) if str(m) != str(mount_uuid)]
+                changed = len(responders) != len(b.responder_mount_ids_json or []) or b.primary_broadcaster_mount_id == mount_uuid
+                if changed:
+                    b.responder_mount_ids_json = responders
+                    if b.primary_broadcaster_mount_id == mount_uuid:
+                        b.primary_broadcaster_mount_id = uuid.UUID(responders[0]) if responders else None
+                    if not responders and b.primary_broadcaster_mount_id is None:
+                        b.enabled = False
         # Auto-pair the Web-authenticated owner's personal WeChat DM immediately upon QR confirm
         ext_wx_user = getattr(output, 'external_user_id', None) if normalized_platform == 'weixin' else None
         if command.action == 'confirm' and output.state == 'linked' and ext_wx_user:
@@ -1181,28 +1196,41 @@ async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, res
             if owner_user is not None:
                 now = _now()
                 link = await db.scalar(select(ExternalIdentityLink).where(ExternalIdentityLink.tenant_id == tenant_id, ExternalIdentityLink.platform == 'weixin_dm', ExternalIdentityLink.external_user_id == ext_wx_user))
+                if link is not None and link.user_id != owner_user.id:
+                    try:
+                        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+                            await client.post(config.effective_hermes_url + '/manage/weixin', headers=headers, json={'action': 'unlink'})
+                    except httpx.HTTPError:
+                        pass
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该微信账号已绑定其他用户，请先解绑后再试')
                 if link is None:
                     link = ExternalIdentityLink(tenant_id=tenant_id, user_id=owner_user.id, platform='weixin_dm', external_user_id=ext_wx_user, verified_at=now)
                     db.add(link); await db.flush()
-                elif link.user_id == owner_user.id:
+                else:
                     link.verified_at = now
-                if link.user_id == owner_user.id:
-                    active_drawers = (await db.scalars(select(Drawer).where(Drawer.tenant_id == tenant_id, Drawer.status == 'active', Drawer.ai_privacy_mode != 'disabled'))).all()
-                    acc_ids: list[str] = []
-                    for d in active_drawers:
-                        acc = await resolve_drawer_access(db, owner_user, d)
-                        if acc.has_access and not acc.via_audit_ticket:
-                            acc_ids.append(str(d.id))
-                    binding = await db.scalar(select(ChannelBinding).where(ChannelBinding.tenant_id == tenant_id, ChannelBinding.platform == 'weixin_dm', ChannelBinding.external_chat_id == ext_wx_user))
-                    if binding is None:
-                        db.add(ChannelBinding(tenant_id=tenant_id, platform='weixin_dm', external_chat_id=ext_wx_user, external_identity_link_id=link.id, display_name=f'{owner_user.display_name} 个人微信'[:120], bound_drawer_ids_json=acc_ids, owner_mode='external_steward', primary_broadcaster_mount_id=mount_uuid, responder_mount_ids_json=[str(mount_uuid)], max_agent_hops=2, realtime_broadcast_enabled=False, allow_ingest_files=False, enabled=True))
-                    elif binding.external_identity_link_id == link.id:
-                        responders = list(binding.responder_mount_ids_json or [])
-                        if str(mount_uuid) not in responders:
-                            responders.append(str(mount_uuid))
-                        binding.responder_mount_ids_json = responders
-                        binding.bound_drawer_ids_json = list(dict.fromkeys([*(binding.bound_drawer_ids_json or []), *acc_ids]))
-                        binding.enabled = True
+                active_drawers = (await db.scalars(select(Drawer).where(Drawer.tenant_id == tenant_id, Drawer.status == 'active', Drawer.ai_privacy_mode != 'disabled'))).all()
+                acc_ids: list[str] = []
+                for d in active_drawers:
+                    acc = await resolve_drawer_access(db, owner_user, d)
+                    if acc.has_access and not acc.via_audit_ticket:
+                        acc_ids.append(str(d.id))
+                binding = await db.scalar(select(ChannelBinding).where(ChannelBinding.tenant_id == tenant_id, ChannelBinding.platform == 'weixin_dm', ChannelBinding.external_chat_id == ext_wx_user))
+                if binding is not None and binding.external_identity_link_id != link.id:
+                    try:
+                        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+                            await client.post(config.effective_hermes_url + '/manage/weixin', headers=headers, json={'action': 'unlink'})
+                    except httpx.HTTPError:
+                        pass
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该微信私聊已绑定其他身份，请联系管理员在「管理后台 → 通道与日志」处理')
+                if binding is None:
+                    db.add(ChannelBinding(tenant_id=tenant_id, platform='weixin_dm', external_chat_id=ext_wx_user, external_identity_link_id=link.id, display_name=f'{owner_user.display_name} 个人微信'[:120], bound_drawer_ids_json=acc_ids, owner_mode='external_steward', primary_broadcaster_mount_id=mount_uuid, responder_mount_ids_json=[str(mount_uuid)], max_agent_hops=2, realtime_broadcast_enabled=False, allow_ingest_files=False, enabled=True))
+                else:
+                    responders = list(binding.responder_mount_ids_json or [])
+                    if str(mount_uuid) not in responders:
+                        responders.append(str(mount_uuid))
+                    binding.responder_mount_ids_json = responders
+                    binding.bound_drawer_ids_json = list(dict.fromkeys([*(binding.bound_drawer_ids_json or []), *acc_ids]))
+                    binding.enabled = True
         if command.action not in ('status', 'poll'):
             await record_audit(db, action=f'agent_hub.channel_{command.action}', target_type='steward_mount', target_id=mount_uuid, actor_user_id=actor_id, tenant_id=tenant_id, agent_token_id=token_uuid, detail_json={'platform': normalized_platform, 'feishu_state': output.state, 'channel_status': channel_status}, ip_address=actor_ip)
         await db.commit()
@@ -1210,7 +1238,8 @@ async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, res
         await db.rollback(); await _release_channel_reservation(db, reservation); raise
     except IntegrityError:
         await db.rollback(); await _release_channel_reservation(db, reservation)
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该飞书应用已绑定其他助手') from None
+        dup_msg = '该微信账号已绑定其他助手' if normalized_platform == 'weixin' else '该飞书应用已绑定其他助手'
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=dup_msg) from None
     except Exception:
         await db.rollback(); await _release_channel_reservation(db, reservation); raise
     response.headers['Cache-Control'] = 'no-store'; return output

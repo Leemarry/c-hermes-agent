@@ -1,15 +1,16 @@
 # Hermes 抽屉中枢插件
 
-本服务把上游 NousResearch Hermes Agent 接入企业抽屉中枢的飞书通道。它从 `vendor/hermes-agent` 子模块运行真实的 `AIAgent`，飞书官方插件与依赖分别由 Dockerfile 的固定提交和锁文件确定。这里不包含自写的对话循环。
+本服务把上游 NousResearch Hermes Agent 接入企业抽屉中枢的飞书与个人微信（官方 `weixin` 插件）通道。它从 `vendor/hermes-agent` 子模块运行真实的 `AIAgent`，官方插件与依赖分别由 Dockerfile 的固定提交和锁文件确定。这里不包含自写的对话循环。
 
 ## 运行边界
 
-- `hermes-feishu` 由 Compose 的 `hermes-feishu` profile 单独启动，默认不运行，也不发布宿主机端口。
+- `hermes-agent` 由 Compose 的 `hermes-agent` profile 单独启动，默认不运行，也不发布宿主机端口。
+- 在启用 `kernel.apparmor_restrict_unprivileged_userns=1` 的 Ubuntu 主机上，可通过 `HERMES_RUNTIME_URL` / `HERMES_RUNTIME_KEY` 将沙盒执行交给宿主机具名 AppArmor 的 `drawer-hermes-v3` 服务，与 `hermes-agent` 通道服务解耦。
 - 每个助手在 `<HERMES_HOME>/<tenant_id>/<assistant_id>` 下拥有独立状态目录。只有 Web 授权的记忆和 Skill 目录会写回该助手的持久状态。
 - 飞书事件先由可信适配器生成平台、会话、发送人和助手挂载四字段。中枢在入队和执行前校验挂载、绑定、用户本人权限和 Web 委托。模型不能选择或伪造这些字段。
 - 每轮 Hermes 对话在 `BwrapSandboxRunner` 中执行。网络请求通过受信任的 Unix socket 代理回到中枢，模型进程不持有 Agent Token、服务密钥或中枢数据库凭据。
 - 只有启动时的 bubblewrap 隔离探测通过后，服务才报告助手能力。失败时能力列表为空，前台隐藏对应操作。不要通过启用 privileged、挂载宿主机目录或降低宿主安全设置来绕过探测。
-- `feishudata` 保存加密的飞书应用凭据与助手状态。备份时应与服务密钥分开保管。
+- `hermesdata` 保存加密的飞书 / 个人微信凭据与助手状态。备份时应与服务密钥分开保管。
 
 ## 能力
 
@@ -28,15 +29,15 @@
    git submodule update --init --depth 1 vendor/hermes-agent
    ```
 
-2. 通过部署环境的秘密管理器为 API 和 `hermes-feishu` 设置相同的随机 `HERMES_FEISHU_KEY`，至少 32 个字符。它只用于两个服务之间的内部认证，不是员工的 Agent Token。
-3. 按 Web 中的飞书应用关联流程登记应用凭据、挂载和群绑定。凭据由服务加密保存。
+2. 通过部署环境的秘密管理器为 API 和 `hermes-agent` 设置相同的随机 `HERMES_AGENT_KEY`，至少 32 个字符（兼容旧名 `HERMES_FEISHU_KEY`）。它只用于两个服务之间的内部认证，不是员工的 Agent Token。
+3. 按 Web 中的飞书或个人微信扫码关联流程绑定通道。凭据由服务加密保存。
 4. 构建并启动可选服务。
 
    ```bash
-   docker compose --profile hermes-feishu up -d --build
+   docker compose --profile hermes-agent up -d --build
    ```
 
-5. 在助手工位核对能力是否出现。若能力为空，查看 `hermes-feishu` 日志和 bubblewrap 探测结果。保持隔离关闭时不得让用户误以为助手可以执行操作。
+5. 在助手工位核对能力是否出现。若能力为空，查看 `hermes-agent` 日志和 bubblewrap 探测结果（或检查 `HERMES_RUNTIME_URL` 指向的宿主机沙盒服务）。保持隔离关闭时不得让用户误以为助手可以执行操作。
 
 服务需要访问飞书开放平台、上游模型提供方，以及 Dockerfile 构建期间锁定的依赖来源。沙盒自身不能探测或访问中枢数据库、Redis、MinIO、宿主机凭据或云元数据地址。
 
@@ -45,7 +46,7 @@
 飞书服务的离线测试会模拟平台请求，不向真实会话发送消息。
 
 ```bash
-python -m unittest -v plugins.hermes-drawer-hub.test_feishu_service
+python -m unittest -v integrations/hermes-drawer-hub/test_feishu_service.py integrations/hermes-drawer-hub/test_weixin_service.py
 ```
 
 Linux 环境中的 `probe_runtime.py` 会启动真实 Hermes 子进程并连到隔离的测试 Hub，用于检查沙盒、记忆、Skill、提醒工具和助手间隔离。该探针必须在具备 bubblewrap 用户命名空间支持的 Linux 环境运行，不能以替代执行或放宽宿主策略的方式判为通过。

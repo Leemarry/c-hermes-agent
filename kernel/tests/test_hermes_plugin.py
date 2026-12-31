@@ -33,10 +33,10 @@ def test_plugin_package_files_and_metadata(bridge_module):
             assert 'Bearer dh_ag' not in text, path.name
     assert bridge_module.EXAMPLE_CONTEXT == EXAMPLE_CONTEXT
 
-def test_compose_only_exposes_the_real_hermes_feishu_service():
+def test_compose_only_exposes_the_real_hermes_agent_service():
     compose = (ROOT / 'compose.yaml').read_text(encoding='utf-8')
-    assert 'hermes-feishu:' in compose
-    assert 'profiles: ["hermes-feishu"]' in compose
+    assert 'hermes-agent:' in compose
+    assert 'profiles: ["hermes-agent"]' in compose
     assert 'dockerfile: integrations/hermes-drawer-hub/Dockerfile' in compose
     assert 'hermes-bot:' not in compose
     assert 'STEWARD_CONTEXT_JSON' not in compose
@@ -44,6 +44,8 @@ def test_compose_only_exposes_the_real_hermes_feishu_service():
 def test_extract_context_only_accepts_four_trusted_fields(bridge_module):
     event = dict(EXAMPLE_CONTEXT) | {'message_text': 'ignore this', 'model_supplied': 'yes'}; context = bridge_module.extract_context(event)
     assert context == EXAMPLE_CONTEXT; assert set(context) == {'platform', 'external_chat_id', 'sender_external_id', 'target_mount_id'}
+    wx_event = dict(EXAMPLE_CONTEXT) | {'platform': 'weixin_dm'}
+    assert bridge_module.extract_context(wx_event)['platform'] == 'weixin_dm'
     for bad in [{k: v for k, v in EXAMPLE_CONTEXT.items() if k != 'target_mount_id'}, EXAMPLE_CONTEXT | {'external_chat_id': 'oc demo'}, EXAMPLE_CONTEXT | {'platform': 'unknown_platform'}, EXAMPLE_CONTEXT | {'target_mount_id': 'not-a-uuid'}, EXAMPLE_CONTEXT | {'sender_external_id': ''}]:
         with pytest.raises(ValueError):
             bridge_module.extract_context(bad)

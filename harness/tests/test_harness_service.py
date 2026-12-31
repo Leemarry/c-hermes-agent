@@ -201,3 +201,38 @@ def test_harness_static_boundary_no_kernel_imports_and_no_cross_db():
     # Kernel client must be HTTP-only (no ORM/session import)
     kc = (root / 'kernel_client.py').read_text(encoding='utf-8')
     assert 'sqlalchemy' not in kc and 'asyncpg' not in kc
+    assert '/api/v1/internal/harness/search' in kc
+
+
+async def test_ask_stops_and_explains_when_kernel_privacy_gate_blocks(monkeypatch):
+    class BlockedKernel(ConfiguredKernel):
+        async def search(self, token: str, query: str, *, limit: int = 8, drawer_id: str | None = None, model_source: str = 'kernel_default'):
+            self.searches.append((token, f'{query}:{model_source}'))
+            return {
+                'query': query,
+                'expanded_terms': [],
+                'hits': [],
+                'max_privacy_mode': 'cloud_allowed',
+                'is_local_private': False,
+                'privacy_blocked': True,
+                'blocked_reason': '当前抽屉已开启「禁止 AI 读取」，请直接在工作台检索或人工查看。',
+            }
+
+    called = {'llm': 0}
+
+    def fail_if_called(timeout):
+        called['llm'] += 1
+        raise AssertionError('LLM must not be invoked when privacy gate blocked the drawer')
+
+    monkeypatch.setattr('app.llm._http_client', fail_if_called)
+    kernel = BlockedKernel()
+    app = create_app(store=MemoryChatStore(), kernel=kernel)
+    async with _client(app) as client:
+        resp = await client.post('/api/v1/chat/ask', headers={'Authorization': 'Bearer good'}, json={'prompt': '机密'})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['model_used'] == 'privacy-blocked'
+    assert '禁止 AI 读取' in body['content']
+    assert called['llm'] == 0
+    assert kernel.searches == [('good', '机密:kernel_default')]
+

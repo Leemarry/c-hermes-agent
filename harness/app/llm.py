@@ -34,6 +34,7 @@ class ModelConfig:
     source: str
     api_key: str = ''
     api_protocol: str = 'openai_chat'
+    is_local_private: bool = False
 
 
 def chat_completions_url(base_url: str) -> str:
@@ -85,6 +86,7 @@ async def resolve_model_config(kernel: KernelClient, token: str) -> ModelConfig 
             model_id=str(config['model_id']),
             api_protocol=str(config.get('api_protocol') or 'openai_chat'),
             source='kernel-provider',
+            is_local_private=bool(config.get('is_local_private', False)),
         )
     settings = get_harness_settings()
     if settings.llm_base_url and settings.llm_model_id:
@@ -93,6 +95,7 @@ async def resolve_model_config(kernel: KernelClient, token: str) -> ModelConfig 
             api_key=settings.llm_api_key,
             model_id=settings.llm_model_id,
             source='environment',
+            is_local_private=False,
         )
     return None
 
@@ -145,12 +148,37 @@ async def answer_question(
     *, kernel: KernelClient, token: str, prompt: str, drawer_id: str | None = None,
 ) -> dict[str, Any]:
     settings = get_harness_settings()
-    search_payload = await kernel.search(token, prompt, limit=settings.max_search_hits, drawer_id=drawer_id)
-    hits = list(search_payload.get('hits') or [])
+    config = await resolve_model_config(kernel, token)
+    model_source = 'kernel_default' if (config is not None and config.source == 'kernel-provider') else 'external'
+    try:
+        search_payload = await kernel.search(
+            token, prompt, limit=settings.max_search_hits, drawer_id=drawer_id, model_source=model_source,
+        )
+    except TypeError:
+        search_payload = await kernel.search(token, prompt, limit=settings.max_search_hits, drawer_id=drawer_id)
+
+    raw_hits = list(search_payload.get('hits') or [])
+    can_read_local = bool(config and config.source == 'kernel-provider' and config.is_local_private and search_payload.get('is_local_private', True))
+    # Defense-in-depth: never forward disabled or unpermitted local_only hits to an LLM.
+    hits = [
+        h for h in raw_hits
+        if h.get('ai_privacy_mode') != 'disabled'
+        and (h.get('ai_privacy_mode') != 'local_only' or can_read_local)
+    ]
     sources = format_sources(hits)
     citations = build_citations(hits)
 
-    config = await resolve_model_config(kernel, token)
+    if search_payload.get('privacy_blocked') and not hits:
+        reason = str(search_payload.get('blocked_reason') or '当前抽屉隐私级别不允许本次 AI 读取。')
+        return {
+            'content': reason,
+            'status': 'ok',
+            'citations': [],
+            'expanded_terms': [],
+            'model_used': 'privacy-blocked',
+            'model_error': reason,
+        }
+
     content: str | None = None
     model_error: str | None = None
     if config is None:

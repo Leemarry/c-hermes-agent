@@ -43,11 +43,19 @@ class KernelClient:
     async def me(self, token: str) -> dict[str, Any]:
         return await self._request('GET', '/api/v1/auth/me', token=token)
 
-    async def search(self, token: str, query: str, *, limit: int = 8, drawer_id: str | None = None) -> dict[str, Any]:
-        body: dict[str, Any] = {'query': query, 'limit': limit}
+    async def search(
+        self,
+        token: str,
+        query: str,
+        *,
+        limit: int = 8,
+        drawer_id: str | None = None,
+        model_source: str = 'kernel_default',
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {'query': query, 'limit': limit, 'model_source': model_source}
         if drawer_id:
             body['drawer_id'] = drawer_id
-        return await self._request('POST', '/api/v1/search', token=token, json=body)
+        return await self._request('POST', '/api/v1/internal/harness/search', token=token, json=body, internal=True)
 
     async def model_config(self, token: str) -> dict[str, Any]:
         return await self._request('GET', '/api/v1/internal/harness/model-config', token=token, internal=True)

@@ -42,7 +42,7 @@
 pwsh -NoProfile -File scripts\verify-all.ps1
 
 docker compose up -d --build
-docker compose --profile hermes-feishu up -d --build
+docker compose --profile hermes-agent up -d --build
 docker compose config -q
 
 # 前端（在 web-console/ 下）

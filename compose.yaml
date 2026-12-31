@@ -73,10 +73,12 @@ services:
       MODEL_ENCRYPTION_KEY: ${MODEL_ENCRYPTION_KEY:-}
       BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
       BOOTSTRAP_SEED_DEMO_USERS: "${BOOTSTRAP_SEED_DEMO_USERS:-true}"
-      HERMES_FEISHU_KEY: ${HERMES_FEISHU_KEY:-}
+      HERMES_AGENT_KEY: ${HERMES_AGENT_KEY:-${HERMES_FEISHU_KEY:-}}
+      HERMES_AGENT_URL: ${HERMES_AGENT_URL:-http://hermes-agent:8080}
+      HERMES_RUNTIME_URL: ${HERMES_RUNTIME_URL:-}
+      HERMES_RUNTIME_KEY: ${HERMES_RUNTIME_KEY:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       ASSISTANT_TIMEOUT_SECONDS: ${ASSISTANT_TIMEOUT_SECONDS:-900}
-      HERMES_FEISHU_URL: ${HERMES_FEISHU_URL:-http://hermes-feishu:8080}
       ENABLED_BIZ: "${ENABLED_BIZ:-}"
       BIZ_DEFAULT_ENABLED_FOR_TENANTS: "${BIZ_DEFAULT_ENABLED_FOR_TENANTS:-false}"
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
@@ -175,10 +177,12 @@ services:
       MINIO_SECURE: "false"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-change-me-in-production-drawer-hub-secret-key}
       MODEL_ENCRYPTION_KEY: ${MODEL_ENCRYPTION_KEY:-}
-      HERMES_FEISHU_KEY: ${HERMES_FEISHU_KEY:-}
+      HERMES_AGENT_KEY: ${HERMES_AGENT_KEY:-${HERMES_FEISHU_KEY:-}}
+      HERMES_AGENT_URL: ${HERMES_AGENT_URL:-http://hermes-agent:8080}
+      HERMES_RUNTIME_URL: ${HERMES_RUNTIME_URL:-}
+      HERMES_RUNTIME_KEY: ${HERMES_RUNTIME_KEY:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       ASSISTANT_TIMEOUT_SECONDS: ${ASSISTANT_TIMEOUT_SECONDS:-900}
-      HERMES_FEISHU_URL: ${HERMES_FEISHU_URL:-http://hermes-feishu:8080}
       ENABLED_BIZ: "${ENABLED_BIZ:-}"
       BIZ_DEFAULT_ENABLED_FOR_TENANTS: "${BIZ_DEFAULT_ENABLED_FOR_TENANTS:-false}"
       HARNESS_BASE_URL: http://harness:8200
@@ -202,8 +206,8 @@ services:
     ports:
       - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3100}:3000"
 
-  hermes-feishu:
-    profiles: ["hermes-feishu"]
+  hermes-agent:
+    profiles: ["hermes-agent"]
     build:
       context: .
       dockerfile: integrations/hermes-drawer-hub/Dockerfile
@@ -213,14 +217,14 @@ services:
         condition: service_healthy
     environment:
       DRAWER_HUB_URL: http://api:8000
-      HERMES_FEISHU_KEY: ${HERMES_FEISHU_KEY:-}
+      HERMES_AGENT_KEY: ${HERMES_AGENT_KEY:-${HERMES_FEISHU_KEY:-}}
       ASSISTANT_TIMEOUT_SECONDS: ${ASSISTANT_TIMEOUT_SECONDS:-900}
     volumes:
-      - feishudata:/data
+      - hermesdata:/data
 
 
 volumes:
-  feishudata:
+  hermesdata:
   pgdata:
   redisdata:
   miniodata:

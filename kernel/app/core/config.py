@@ -9,7 +9,8 @@ class Settings(BaseSettings):
     jwt_secret_key: str = 'dev-change-me-in-production-drawer-hub-secret-key'; jwt_algorithm: str = 'HS256'
     jwt_expire_minutes: int = 60 * 24 * 7; model_encryption_key: str | None = None
     hermes_agent_url: str = ''; hermes_agent_key: str = ''
-    hermes_feishu_url: str = 'http://hermes-feishu:8080'
+    hermes_runtime_url: str = ''; hermes_runtime_key: str = ''
+    hermes_feishu_url: str = 'http://hermes-agent:8080'
     assistant_timeout_seconds: int = 900
     hermes_feishu_key: str = ''; public_base_url: str = ''; enable_channel_runtime: bool = False; feishu_oauth_app_id: str = ''; feishu_oauth_app_secret: str = ''
     feishu_oauth_redirect_uri: str = ''; feishu_oauth_authorize_url: str = 'https://accounts.feishu.cn/open-apis/authen/v1/authorize'
@@ -29,6 +30,14 @@ class Settings(BaseSettings):
     @property
     def effective_hermes_key(self) -> str:
         return self.hermes_agent_key or self.hermes_feishu_key
+
+    @property
+    def effective_hermes_runtime_url(self) -> str:
+        return (self.hermes_runtime_url or self.effective_hermes_url).rstrip('/')
+
+    @property
+    def effective_hermes_runtime_key(self) -> str:
+        return self.hermes_runtime_key or self.effective_hermes_key
 
 @lru_cache
 def get_settings() -> Settings:

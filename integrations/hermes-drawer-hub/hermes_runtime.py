@@ -56,9 +56,10 @@ class HermesRuntime:
         ctx = validate_context(context)
         mount = str(UUID(ctx["target_mount_id"]))
         tenant = str(UUID(tenant_id))
-        if ctx["platform"] not in ("feishu_dm", "feishu_group") or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 4000:
+        if ctx["platform"] not in ("feishu_dm", "feishu_group", "weixin_dm") or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 4000:
             raise ValueError("无效的助手请求")
         group = ctx["platform"] == "feishu_group"
+        channel_platform = "weixin" if ctx["platform"] == "weixin_dm" else "feishu"
         async with self.locks.setdefault((tenant, mount), asyncio.Lock()):
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "hub.sock"
@@ -79,7 +80,7 @@ class HermesRuntime:
                     runner = BwrapSandboxRunner(self.store, self.timeout, hermes=self.hermes,
                                 entrypoint=Path(__file__).with_name("turn.py"), proxy_socket=path,
                                 python_home=self.python_home, persistent=folders)
-                    job = dict(prompt=prompt, group=group, scopes=scopes, reminder=reminder)
+                    job = dict(prompt=prompt, group=group, platform=channel_platform, scopes=scopes, reminder=reminder)
                     proxy.start()
                     code, output, err = await runner.run(tenant, mount, [self.python, "-I", "/opt/turn.py"],
                                                         stdin=json.dumps(job).encode())

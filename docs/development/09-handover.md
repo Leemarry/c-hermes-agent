@@ -22,6 +22,16 @@
 - **代码量**：`web-console/src` 非测试 `.ts/.tsx/.css` 由 **19,033 → 15,772 行（−17.1%）**，低于目标上限 16,178。
 - **验证**：`tsc --noEmit` 通过；组件测试 **127 pass / 0 fail**；`npm run build` 与 `verify:build` 通过；CDP 五断点验收 **138 / 138**（见 [`14-ui-layout-handoff/proof/README.md`](./14-ui-layout-handoff/proof/README.md)）。未 push、未部署远端、未跑 Kernel 全量回归。
 
+## 0.2 2026-12-31 第四轮：隐私出口闸门、飞书 / 个人微信 E2E 收口与 `hermes-agent` 统一命名
+
+- **Harness 隐私出口闸门**：`kernel/app/api/routes/internal_harness.py` 改用 `secrets.compare_digest` 并新增 `POST /api/v1/internal/harness/search`；Kernel 从自身数据库权威判定 `is_local_private`（外部 / 环境变量模型一律上限 `cloud_allowed`），在 SQL 层强过滤 `disabled` 与无权 `local_only` 抽屉并写审计。`harness/app/{kernel_client,llm}.py` 改走该出口并处理隐私拦截提示。
+- **飞书 + 个人微信 E2E 与沙盒解耦**：
+  - 修复 `kernel/app/services/assistant_jobs.py` 与 `integrations/hermes-drawer-hub/{hermes_runtime,turn}.py` 拦截 `weixin_dm` 入站消息的缺陷；
+  - `kernel/app/core/config.py` 新增可选 `HERMES_RUNTIME_URL` / `HERMES_RUNTIME_KEY`（缺省回退 `HERMES_AGENT_*`），允许 Ubuntu `apparmor_restrict_unprivileged_userns=1` 主机将沙盒执行交给具名 AppArmor 的 `drawer-hermes-v3` 服务、通道扫码/WS/长轮询交给 `hermes-agent` 容器，无需削弱宿主安全策略；
+  - `agents_hub.py` 补齐个人微信跨用户重复扫码 `409 Conflict`（回滚并通知 `hermes-agent` 解绑）及 `unlink` 时同步清理 `ChannelBinding(platform='weixin_dm')`。
+- **命名与状态对齐**：根 `compose.yaml`、`.env.example`、`README.md`、`integrations/hermes-drawer-hub/README.md`、`kernel/tests/test_hermes_plugin.py` 统一将 `hermes-feishu` 同步为 `hermes-agent`（保留 `HERMES_FEISHU_*` 环境变量兼容）；`registered_services` DB 回灌与「管理后台 → 业务模块」租户开关、工作台同源 `<iframe>` 免贴 Token 均已落地并部署至测试服。
+- **旧 8 个 Kernel 服务说明**：`ask_ai_service`、`steward_runtime_service`、`assistant_jobs`、`runtime_layers`、`prompt_registry_service`、`ai_client`、`push_throttle_service`、`digest_service` 仍被当前飞书 / 微信运行时、Web 对话、Wiki、通知与 Worker 活跃依赖，**不得在未完成 P1 整迁前直接删除**；本轮仅清除了缓存/临时目录与过期引用。
+
 ## 1. 当前阶段
 
 - **P0 文档定稿：已完成**（2026-12-31）。
@@ -46,7 +56,7 @@
 | Web Console | `web-console/` | 3100（容器 3000） | — | 底座工作台 + 业务菜单薄跳转 |
 | 业务服务 `massage_store` API | `business-services/massage_store/api` | 8300 | `drawer_hub_massage` / `alembic_version_biz_massage_store` | 独立样板；无跨层 import |
 | 业务服务 `massage_store` 前端 | `business-services/massage_store/web` | 4300 | — | 独立 Vite + React，`npm run build` 输出 `dist/` |
-| Hermes 飞书接线 | `integrations/hermes-drawer-hub/` | — | — | 原有插件，compose profile `hermes-feishu` |
+| Hermes 通道服务 | `integrations/hermes-drawer-hub/` | — | — | 飞书 + 个人微信扫码/WS/长轮询，compose profile `hermes-agent` |
 | Git 同步客户端 | `shared-libs/drawer-git-sync/` | — | — | 原有客户端 |
 
 根 `compose.yaml` 使用 `kernel/Dockerfile`、`harness/Dockerfile`、`web-console/Dockerfile`、`business-services/massage_store/Dockerfile`、`integrations/hermes-drawer-hub/Dockerfile`；`scripts/postgres-init-service-dbs.sql` 初始化 3 个 database（`drawer_hub`、`drawer_hub_harness`、`drawer_hub_massage`）。
@@ -63,7 +73,7 @@ pwsh -NoProfile -File scripts\verify-all.ps1 -DatabaseUrl "postgresql+asyncpg://
 
 # 本地整套服务
 docker compose up -d --build
-docker compose --profile hermes-feishu up -d --build
+docker compose --profile hermes-agent up -d --build
 docker compose config -q
 
 # 旧容器/镜像/构建缓存清理（默认预演；确认后加 -Execute；卷默认保留）
@@ -102,7 +112,7 @@ kernel\.venv\Scripts\python.exe -m pytest business-services/massage_store/tests 
   - Windows 编辑器索引器会锁旧构建目录（如 `massage_store/web/dist`），本地验证脚本用 `VITE_OUT_DIR` 输出到独立临时目录避开；正常服务器/容器 `npm run build` 仍默认输出 `dist/`。
 - **P1 未彻底**：见 §1；旧 Kernel Harness 路由/服务仍存在，`web-console` 对话 UI 未迁 `harness/web-chat/`；删除 `harness/` 后 Kernel 仍可导入（独立副本验证 `routes 31 modules ()`）但旧路由自身依赖这些服务，所以不能在不重写旧路由前直接删旧服务。下一步需决定：把旧路由改造成 Harness HTTP 代理并迁移前端 `ChatPanel`，还是保留过渡兼容并单独排期。
 - **业务服务集成测试未移植**：`tests/test_ai_triage.py` 等 5 个旧同进程测试在未设 `RUN_BUSINESS_INTEGRATION=1` 时被 `conftest.py` 忽略；需要真实 Kernel/Harness/独立 test DB 后移植。
-- **运行中注册未回灌**：`POST /api/v1/biz-registry/services` 写 `registered_services` 表，但 loader 目前只读 `module.yaml`，未合并数据库登记行。
+- **运行中注册回灌（已完成）**：`POST /api/v1/biz-registry/services` 写入 `registered_services` 后，`biz_registry/loader.py` 已通过 `refresh_registry_from_db()` 合并磁盘与数据库登记行，并由「管理后台 → 业务模块」按租户开关。
 - **业务服务前端代理仅本地开发配置**：Vite `server.proxy` 把 `/api/v1/biz` 转到 8300、其余 `/api/v1` 转到 8100；生产部署需在前置网关按同路径反代到业务服务与 Kernel。
 - **`kernel/app/services/insight_service.py`** 仍引用 `steward_runtime_service`；P1 收尾时需一起处理。
 - **脚本内已配置 `kernel/tests/test_v3_database_baseline.py`** 与 `test_hermes_plugin.py` 适配新目录与新迁移；任何后续新增迁移必须同步基线测试的修订列表与 head 断言。

@@ -86,7 +86,7 @@ def execute(job):
         toolsets.append("skills")
     agent = AIAgent(
         base_url=url + "/v1", api_key="local", model="hub-runtime", provider="custom",
-        enabled_toolsets=toolsets, platform="feishu", chat_type="group" if job["group"] else "dm",
+        enabled_toolsets=toolsets, platform=job.get("platform", "feishu"), chat_type="group" if job["group"] else "dm",
         user_id="sender", chat_id="bound", gateway_session_key="drawer:bound",
         cwd="/workspace", skip_context_files=True, skip_memory="assistant:memory" not in scopes,
         skip_background_review=True, quiet_mode=True, max_iterations=12,
