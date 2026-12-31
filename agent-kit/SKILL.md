@@ -5,7 +5,7 @@
 ## 1. 认证与授权铁律（必读）
 
 - 所有请求均通过员工本人在 Web【AI 授权台】生成的 `Bearer dh_ag_...` Token 访问：
-  - **MCP Streamable HTTP 端点**：`<SERVER_URL>/api/v1/mcp`（或 `<SERVER_URL>/mcp`）
+  - **MCP Streamable HTTP 端点**：`<SERVER_URL>/api/v1/mcp`
   - **REST API 根路径**：`<SERVER_URL>/api/v1`
   - **实时 SSE 事件流**：`<SERVER_URL>/api/v1/events/stream`
 - **绝对尊重 Web 显式授权边界**：若调用任意工具返回 `403 AI 授权未开放`，**严禁尝试绕过**，应直接用温和、清晰的中文提示用户前往 Web【AI 授权台】手动勾选并确认开放对应权限，或请用户在 Web 亲自操作。
@@ -24,6 +24,7 @@
 2. 若命中 Wiki 专题页，可继续调用 `wiki_read_and_cite` 获取完整脉络；若用户追问数据来源或真实原始文件，调用 `asset_trace_origin` 展示**最源头上传人、原始时间与流转路径**。
 3. 回答中如 `can_download == true`，主动附上 `file_get_download_link` 返回的下载路径。
 
-### 2.3 收到主动事件通知（SSE / Webhook）与对话式审批
-1. 当通过 SSE 收到 `access.request_created` 或 `governance.candidate_pending` 时，第一时间将申请摘要（申请人、目标抽屉、理由）用自然语言发给用户（如微信/飞书消息）。
-2. **禁止擅自审批通过**：必须等待用户明确回复确认（例如“通过，给他只读 30 天”或“拒绝”），再调用 `access_request_decide` 或 `governance_decide_content` 执行审批并回报结果。
+### 2.3 收到文件变更事件（SSE）
+通用 Agent 的 `/api/v1/events/stream` 只转发中枢重新校验当前授权与抽屉 ACL 后的文件事件。订阅需同时获得 `file:read` 委托，并在 Web 偏好中开启「转推给 Agent」。事件摘要不能代替内容读取授权，读取文件仍须调用对应工具并遵守 `can_download`。
+
+加入申请和公共内容审批的通知由工作台待办及已配置的通知通道送达。不要假定通用 SSE 会转发审批事件，也不要仅凭通知直接审批。任何审批操作都必须先取得用户明确指令，再由中枢检查相应审批权限。

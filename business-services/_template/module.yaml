@@ -1,0 +1,24 @@
+id: replace_me
+name: 替换为业务名称
+version: 0.1.0
+table_prefix: biz_replace_me_
+api_base_url: http://localhost:8400
+web_entry_url: http://localhost:4400
+menu:
+  - key: overview
+    label: 概览
+    icon: LayoutDashboard
+    permission: biz.replace_me.view
+permissions:
+  - key: biz.replace_me.view
+    label: 查看
+    group: 业务模块
+  - key: biz.replace_me.manage
+    label: 管理
+    group: 业务模块
+delegation_scopes: []
+mcp_tools: []
+chat_agent: null
+events_subscribed: []
+agent_assets:
+  skills: []

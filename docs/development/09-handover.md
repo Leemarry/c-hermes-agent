@@ -1,0 +1,89 @@
+# 开发 09 · 交接文档
+
+> 最近更新：2026-12-31 ｜ 项目路径：`E:\Amireux\Music\c-p` ｜ 上位依据：[白皮书目录](../whitepaper/README.md) ｜ 开发规则：[`AGENTS.md`](../../AGENTS.md)、[开发文档目录](./README.md)
+
+这份文档只做交接：当前做到哪、下一步是什么、怎么跑、哪里有坑。需求与实现细节看同目录 01–08，大方向看白皮书。
+
+## 1. 当前阶段
+
+- **P0 文档定稿：已完成**（2026-12-31）。
+- **目录清理 + 三层目录物理迁移 + P2 业务服务独立化：已完成主体**（2026-12-31，按 [开发 10](./10-three-layer-independence-cleanup-plan.md) 执行）：
+  - 顶层目录为 `kernel/`、`harness/`、`web-console/`、`business-services/`、`contracts/`、`shared-libs/`、`integrations/`；旧 `backend/`、`frontend/`、`biz/`、`packages/`、`plugins/`、`services/` 与 ACL 空目录壳已全部清理（曾由 Trae CN 持有 272 个目录句柄，已用 handle64 关闭句柄后删除）。
+  - Kernel 已删除 `biz_host`，改为 `app/biz_registry/` 只读 `business-services/*/module.yaml`；新增 `registered_services` 表与迁移 `20261231_registered_services`、`/api/v1/biz-registry/services`、内部受权桥 `/api/v1/internal/biz/*` 与 `/api/v1/internal/harness/model-config`。
+  - `harness/` 已落成可独立启动的最小 FastAPI 服务（8200，独立库 `drawer_hub_harness`，Alembic `alembic_version_harness`），提供 `/healthz`、快问 `/api/v1/chat/ask`、会话 CRUD、**`/chat` Web 对话页（`harness/web-chat/index.html`）**；经 httpx 调 Kernel `/auth/me`、`/search`、内部模型配置；无模型时返回检索摘要。
+  - `business-services/massage_store` 已拆为独立 FastAPI（8300）+ 独立库 `drawer_hub_massage` + 独立 Alembic（`alembic_version_biz_massage_store`）+ 本地 `api/kernel_client.py`（HTTP 调 Kernel/Harness），带 `Dockerfile` / `compose.yaml` / 契约单测 / 独立 app 测试；**`web/` 已改为独立 Vite + React 构建的页面（4300），不再引用 `@/lib/api` 或 `@/biz/types`**。
+  - `web-console` 已删除业务壳 `src/app/biz/**`、`src/biz/**`、`scripts/sync-biz-registry.mjs`、`@biz/*` 别名与 `sync:biz`/`predev`/`prebuild`；业务菜单改为读取 `capabilities.biz_modules[].web_entry_url` 新窗口薄跳转；原目录 `npm run build` 已通过。
+  - `business-services/_template/` 脚手架与各顶层目录 `README.md` 已补齐；`scripts/verify-all.ps1` 已按新目录重写为一键回归脚本。
+- **P1 Harness 独立化：部分完成（关键遗留）**：
+  - 已落地新独立 `harness/` 服务、Kernel 内部桥与 Harness 自带 `/chat` 页面；
+  - **旧 Kernel Harness 路由 / 服务仍在**：`api/routes/{chat,stewards,agents_hub,channel_runtime,skill_library}.py` 与 `services/{ask_ai_service,steward_runtime_service,assistant_jobs,runtime_layers,prompt_registry_service,ai_client,push_throttle_service,digest_service}.py` 尚未迁出 / 删除；`worker.py`、`system.py`、`workstation.py`、`mcp.py`、`insight_service.py` 仍引用它们；`web-console` 仍保留旧的 `ChatPanel` 对话 UI（未删）。因此「Kernel 内 grep 上述服务为空」验收仍未达成。
+- **P3 领域补齐 / P4 生态开放：未开始**。
+
+## 2. 服务清单（2026-12-31）
+
+| 服务 | 目录 | 端口 | 数据库 / 迁移版本表 | 说明 |
+| --- | --- | --- | --- | --- |
+| Kernel API/worker | `kernel/` | 8000 | `drawer_hub` / `alembic_version`（head `20261231_registered_services`） | 底座真相源；旧 Harness 过渡兼容仍在 |
+| Harness | `harness/` | 8200 | `drawer_hub_harness` / `alembic_version_harness` | 快问 + 会话 + `/chat` 页面；经 HTTP 调 Kernel |
+| Web Console | `web-console/` | 3100（容器 3000） | — | 底座工作台 + 业务菜单薄跳转 |
+| 业务服务 `massage_store` API | `business-services/massage_store/api` | 8300 | `drawer_hub_massage` / `alembic_version_biz_massage_store` | 独立样板；无跨层 import |
+| 业务服务 `massage_store` 前端 | `business-services/massage_store/web` | 4300 | — | 独立 Vite + React，`npm run build` 输出 `dist/` |
+| Hermes 飞书接线 | `integrations/hermes-drawer-hub/` | — | — | 原有插件，compose profile `hermes-feishu` |
+| Git 同步客户端 | `shared-libs/drawer-git-sync/` | — | — | 原有客户端 |
+
+根 `compose.yaml` 使用 `kernel/Dockerfile`、`harness/Dockerfile`、`web-console/Dockerfile`、`business-services/massage_store/Dockerfile`、`integrations/hermes-drawer-hub/Dockerfile`；`scripts/postgres-init-service-dbs.sql` 初始化 3 个 database（`drawer_hub`、`drawer_hub_harness`、`drawer_hub_massage`）。
+
+## 3. 常用命令
+
+```powershell
+# 一键回归（默认自动探测本机 QA 容器 cplead1218-db-1 / redis-1 与专用库 cp_regression_test）
+pwsh -NoProfile -File scripts\verify-all.ps1
+# 快速（跳过 ~14 分钟的 Kernel 全量数据库回归）
+pwsh -NoProfile -File scripts\verify-all.ps1 -SkipKernelFull
+# 可显式指定测试库/Redis（库名必须含 test，脚本会拒绝非 test 库）
+pwsh -NoProfile -File scripts\verify-all.ps1 -DatabaseUrl "postgresql+asyncpg://drawer_hub:<pw>@127.0.0.1:15433/cp_regression_test" -RedisUrl "redis://127.0.0.1:16380/15"
+
+# 本地整套服务
+docker compose up -d --build
+docker compose --profile hermes-feishu up -d --build
+docker compose config -q
+
+# 前端验证（web-console/ 下）
+npx tsc --noEmit
+node --test src/components/__tests__/*.test.mjs
+npm run build
+
+# 业务服务独立前端（business-services/massage_store/web/ 下）
+npm install
+npm run build
+# 本地开发：npm run dev（4300，代理 /api/v1/biz -> 8300、/api/v1 -> 8100）
+
+# 分层单测（kernel\.venv 复用已装依赖）
+kernel\.venv\Scripts\python.exe -m pytest kernel/tests/test_biz_boundary.py -q
+kernel\.venv\Scripts\python.exe -m pytest harness/tests -q
+kernel\.venv\Scripts\python.exe -m pytest business-services/massage_store/tests -q
+```
+
+> Kernel 全量测试参考本轮实测：使用 QA 容器 `cplead1218-db-1:15433` 的专用库 `cp_regression_test`、`cplead1218-redis-1:16380/15`，并设置 `ENABLED_BIZ=''`、`SKIP_STARTUP_BOOTSTRAP=1`、`TEMP/TMP` 指向仓库内 `.tmp\pytest`；实测 **216 passed, 1 skipped**。
+
+## 4. 坑与遗留
+
+- **白皮书未经用户确认不得修改**；不 `git reset --hard`；不 commit / push；不部署远端。
+- **Windows 文件句柄 / 权限坑**：
+  - 旧目录删除失败不是 ACL 问题，而是 Trae CN 对工作区目录持有 File 句柄；用 Sysinternals `handle64.exe -a <路径>` + `-c <句柄> -p <pid> -y` 关闭后可删。本次清理后 `handle64.exe` 与临时脚本已删除。
+  - `desktop/src-tauri/target/` 仍残留 845 个空目录壳（原 2.6 GB 构建缓存文件已删，但 Trae CN 仍持有目录句柄，普通删除被拒）；属被 `.gitignore` 忽略的构建缓存，不影响构建与测试，需关闭 Trae 或管理员关闭句柄后再删。`tools/v3-temp/` 已彻底删除。
+  - 系统默认 `TEMP` 对 pytest 不可用（会导致 pytest 在仓库根写随机 `blat` 文件），脚本已统一把 Python 测试的 `TEMP/TMP` 指到 `.tmp/verify/pytest`，并在 Node/Next 构建前恢复系统 TEMP。
+  - Windows 编辑器索引器会锁旧构建目录（如 `massage_store/web/dist`），本地验证脚本用 `VITE_OUT_DIR` 输出到独立临时目录避开；正常服务器/容器 `npm run build` 仍默认输出 `dist/`。
+- **P1 未彻底**：见 §1；旧 Kernel Harness 路由/服务仍存在，`web-console` 对话 UI 未迁 `harness/web-chat/`；删除 `harness/` 后 Kernel 仍可导入（独立副本验证 `routes 31 modules ()`）但旧路由自身依赖这些服务，所以不能在不重写旧路由前直接删旧服务。下一步需决定：把旧路由改造成 Harness HTTP 代理并迁移前端 `ChatPanel`，还是保留过渡兼容并单独排期。
+- **业务服务集成测试未移植**：`tests/test_ai_triage.py` 等 5 个旧同进程测试在未设 `RUN_BUSINESS_INTEGRATION=1` 时被 `conftest.py` 忽略；需要真实 Kernel/Harness/独立 test DB 后移植。
+- **运行中注册未回灌**：`POST /api/v1/biz-registry/services` 写 `registered_services` 表，但 loader 目前只读 `module.yaml`，未合并数据库登记行。
+- **业务服务前端代理仅本地开发配置**：Vite `server.proxy` 把 `/api/v1/biz` 转到 8300、其余 `/api/v1` 转到 8100；生产部署需在前置网关按同路径反代到业务服务与 Kernel。
+- **`kernel/app/services/insight_service.py`** 仍引用 `steward_runtime_service`；P1 收尾时需一起处理。
+- **脚本内已配置 `kernel/tests/test_v3_database_baseline.py`** 与 `test_hermes_plugin.py` 适配新目录与新迁移；任何后续新增迁移必须同步基线测试的修订列表与 head 断言。
+
+## 5. 下一步建议
+
+1. 按 [开发 10](./10-three-layer-independence-cleanup-plan.md) 第 2 步继续 P1：把旧 Kernel Harness 路由/服务迁到 `harness/`（或 Kernel 只留代理转发），让 `web-console` 对话入口切到 `harness/web-chat/` 后再删旧服务与旧 `ChatPanel`。
+2. 移植按摩门店 5 个集成测试到独立服务 + Kernel/Harness HTTP 链路，并跑专用 test 数据库验证。
+3. 让 `registered_services` 数据库行合并进 `biz_registry.loader` 运行时缓存；补业务服务容器化前端（如 `web/Dockerfile`/compose 静态站点）与前置反代配置。
+4. 清理 `desktop/src-tauri/target/` 空目录壳（关闭 Trae 后 `rd /s /q`）。

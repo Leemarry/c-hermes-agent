@@ -10,26 +10,38 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+.pytest-tmp-sync/
 .ruff_cache/
 .mypy_cache/
 
 # Node / Next.js
-frontend/node_modules/
-frontend/.next/
-frontend/out/
-frontend/.env*
+web-console/node_modules/
+web-console/.next/
+web-console/out/
+web-console/.env*
+web-console/src/biz/generated-registry.ts
+business-services/**/web/node_modules/
+business-services/**/web/dist/
+business-services/**/web/*.tsbuildinfo
 
-# Local data / IDE
+# Local data / IDE / temp
+.tmp/
+/docs/TEST-ACCOUNTS.local.md
 .DS_Store
 *.log
 *.bundle
 .vscode/
 .idea/
-frontend/tsconfig.tsbuildinfo
+web-console/tsconfig.tsbuildinfo
 
 # Local media / retrospective artifacts (not for public repo)
 docs/v1-retrospective/
 tools/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
 
 # Python packaging artifacts
 *.egg-info/
+
+# Generated pytest run directories
+pytest-of-*/

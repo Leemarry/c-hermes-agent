@@ -1,0 +1,37 @@
+[Unit]
+Description=Drawer Hub private Hermes worker
+After=apparmor.service
+Requires=apparmor.service
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+User=dh-hermes-v3
+Group=dh-hermes-v3
+WorkingDirectory=/opt/drawer-hermes
+ExecStart=/opt/drawer-hermes/py/bin/python3 -B /opt/drawer-hermes/service.py
+ExecStartPost=/opt/drawer-hermes/py/bin/python3 -B /opt/drawer-hermes/service.py --ready
+TimeoutStartSec=45
+AppArmorProfile=drawer-hermes-v3
+UMask=0077
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/drawer-hermes
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+LimitCORE=0
+MemoryMax=960M
+CPUQuota=150%
+TasksMax=128
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=165
+
+[Install]
+WantedBy=multi-user.target

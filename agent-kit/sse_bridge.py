@@ -1,34 +1,60 @@
-"""Lightweight SSE bridge for local employee Agents (Hermes / Muse / custom webhooks)."""
-import json, os, urllib.request; HUB_URL = os.getenv('DRAWER_HUB_URL', 'http://localhost:8100').rstrip('/')
-AGENT_TOKEN = os.getenv('DRAWER_AGENT_TOKEN', ''); LOCAL_AGENT_WEBHOOK = os.getenv('LOCAL_AGENT_WEBHOOK', '')
+"""Outbound SSE subscriber for a personal Agent. No incoming port is required."""
+import json
+import os
+import sys
+from uuid import UUID
 
-def forward_to_local_agent(event_payload: dict) -> None:
-    print(f"[DrawerHub Event] {event_payload.get('event_type')}: {event_payload.get('summary')}")
-    if not LOCAL_AGENT_WEBHOOK:
-        return
-    req = urllib.request.Request(LOCAL_AGENT_WEBHOOK, data=json.dumps(event_payload, ensure_ascii=False).encode('utf-8'), headers={'Content-Type': 'application/json'}, method='POST')
+import httpx
+
+
+def endpoint(value, *, callback=False):
+    url = httpx.URL(value)
+    local = url.host in ("127.0.0.1", "::1")
+    if (not url.host or url.userinfo or url.fragment or url.query or
+            url.scheme not in ("https", "http") or
+            (callback and not local) or (url.scheme == "http" and not local and url.host != "localhost")):
+        raise ValueError("请使用 HTTPS 中枢和本机回调")
+    return value.rstrip("/")
+
+
+def events(lines):
+    name, data = "", []
+    for line in lines:
+        if line.startswith("event:"):
+            name = line[6:].strip()
+        elif line.startswith("data:"):
+            data.append(line[5:].lstrip())
+        elif not line:
+            if name == "drawer_event" and data:
+                event = json.loads("\n".join(data))
+                UUID(event["drawer_id"])
+                UUID(event["context"]["asset_id"])
+                yield event
+            name, data = "", []
+
+
+def listen(hub, token, callback, *, transport=None):
+    if not token.startswith("dh_ag_"):
+        raise ValueError("需要外部助手凭证")
+    url = endpoint(hub) + "/api/v1/events/stream"
+    if callback:
+        endpoint(callback, callback=True)
+    with httpx.Client(trust_env=False, follow_redirects=False, transport=transport) as client:
+        headers = {"Authorization": "Bearer " + token, "Accept": "text/event-stream"}
+        with client.stream("GET", url, headers=headers, timeout=90) as response:
+            response.raise_for_status()
+            if response.headers.get("content-type", "").partition(";")[0] != "text/event-stream":
+                raise ValueError("非事件流响应")
+            for event in events(response.iter_lines()):
+                if callback:
+                    client.post(callback, json=event, timeout=5).raise_for_status()
+                print("收到已授权的文件事件", flush=True)
+
+
+if __name__ == "__main__":
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            print(f'  -> Forwarded to local agent webhook ({resp.status})')
-    except Exception as exc:
-        print(f'  -> Failed forwarding to local agent webhook: {exc}')
-
-def listen() -> None:
-    if not AGENT_TOKEN:
-        raise SystemExit('Please set DRAWER_AGENT_TOKEN=dh_ag_... before running sse_bridge.py')
-    url = f'{HUB_URL}/api/v1/events/stream'
-    req = urllib.request.Request(url, headers={'Authorization': f'Bearer {AGENT_TOKEN}', 'Accept': 'text/event-stream'})
-    print(f'Connecting to {url} ...')
-    with urllib.request.urlopen(req, timeout=90) as resp:
-        for raw_line in resp:
-            line = raw_line.decode('utf-8', errors='ignore').strip()
-            if not line or line.startswith(':') or line.startswith('event:'):
-                continue
-            if line.startswith('data:'):
-                data_str = line[5:].strip()
-                try:
-                    payload = json.loads(data_str); forward_to_local_agent(payload)
-                except json.JSONDecodeError:
-                    print('Raw SSE:', data_str)
-if __name__ == '__main__':
-    listen()
+        listen(os.environ["DRAWER_HUB_URL"], os.environ["DRAWER_AGENT_TOKEN"],
+               os.getenv("LOCAL_AGENT_WEBHOOK"))
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, KeyError, AttributeError) as exc:
+        sys.exit(f"事件流异常 ({type(exc).__name__})，请检查连接、凭证和本机接收端。")
+    sys.exit("事件流已关闭，请重新连接。")

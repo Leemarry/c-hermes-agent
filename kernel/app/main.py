@@ -1,0 +1,37 @@
+import os; from contextlib import asynccontextmanager; from fastapi import Depends, FastAPI; from fastapi.middleware.cors import CORSMiddleware
+from app.api.routes import agents, agents_hub, assets, audit, auth, biz_registry, channel_runtime, chat, identity, drawers, governance, insights, internal_biz, internal_harness, mcp, models_admin, notifications, org, relays, search, skill_library, stewards, system, wiki, workstation
+from app.core.config import get_settings; from app.db.session import AsyncSessionLocal
+from app.services.bootstrap_service import bootstrap_initial_data; from app.services.storage_service import ensure_bucket
+settings = get_settings()
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if os.getenv('SKIP_STARTUP_BOOTSTRAP') != '1':
+        await ensure_bucket()
+        async with AsyncSessionLocal() as db:
+            await bootstrap_initial_data(db, seed_demo_users=settings.bootstrap_seed_demo_users)
+    yield
+app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True, allow_methods=['*'], allow_headers=['*'])
+
+@app.get('/healthz', tags=['System'])
+async def healthz():
+    return {'status': 'ok', 'version': settings.app_version}
+api_prefix = settings.api_v1_prefix; app.add_api_route(f'{api_prefix}/healthz', healthz, methods=['GET'], tags=['System'])
+app.include_router(auth.router, prefix=api_prefix); app.include_router(system.router, prefix=api_prefix)
+app.include_router(org.router, prefix=api_prefix); app.include_router(drawers.router, prefix=api_prefix)
+app.include_router(assets.router, prefix=api_prefix); app.include_router(wiki.router, prefix=api_prefix)
+app.include_router(search.router, prefix=api_prefix); app.include_router(governance.router, prefix=api_prefix)
+app.include_router(notifications.router, prefix=api_prefix); app.include_router(agents.router, prefix=api_prefix)
+app.include_router(agents_hub.router, prefix=api_prefix); app.include_router(models_admin.router, prefix=api_prefix)
+app.include_router(audit.router, prefix=api_prefix); app.include_router(stewards.router, prefix=api_prefix)
+app.include_router(channel_runtime.router, prefix=api_prefix); app.include_router(chat.router, prefix=api_prefix)
+app.include_router(identity.router, prefix=api_prefix); app.include_router(mcp.router, prefix=api_prefix)
+app.include_router(skill_library.router, prefix=api_prefix); app.include_router(insights.router, prefix=api_prefix)
+app.include_router(relays.router, prefix=api_prefix); app.include_router(workstation.router, prefix=api_prefix)
+app.include_router(biz_registry.router, prefix=api_prefix)
+app.include_router(internal_harness.router, prefix=api_prefix)
+app.include_router(internal_biz.router, prefix=api_prefix)
+
+# Business services are independent processes registered via module.yaml (app.biz_registry),
+# never imported or mounted in-process by Kernel.

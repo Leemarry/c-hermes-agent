@@ -10,6 +10,7 @@ services:
       - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./scripts/postgres-init-service-dbs.sql:/docker-entrypoint-initdb.d/10-service-dbs.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-drawer_hub} -d ${POSTGRES_DB:-drawer_hub}"]
       interval: 5s
@@ -50,8 +51,8 @@ services:
 
   api:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: kernel/Dockerfile
     restart: unless-stopped
     depends_on:
       db:
@@ -74,7 +75,12 @@ services:
       BOOTSTRAP_SEED_DEMO_USERS: "${BOOTSTRAP_SEED_DEMO_USERS:-true}"
       HERMES_FEISHU_KEY: ${HERMES_FEISHU_KEY:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      ASSISTANT_TIMEOUT_SECONDS: ${ASSISTANT_TIMEOUT_SECONDS:-900}
       HERMES_FEISHU_URL: ${HERMES_FEISHU_URL:-http://hermes-feishu:8080}
+      ENABLED_BIZ: "${ENABLED_BIZ:-}"
+      BIZ_DEFAULT_ENABLED_FOR_TENANTS: "${BIZ_DEFAULT_ENABLED_FOR_TENANTS:-false}"
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
+      HARNESS_BASE_URL: http://harness:8200
       FEISHU_OAUTH_APP_ID: "${FEISHU_OAUTH_APP_ID:-}"
       FEISHU_OAUTH_APP_SECRET: "${FEISHU_OAUTH_APP_SECRET:-}"
       FEISHU_OAUTH_REDIRECT_URI: "${FEISHU_OAUTH_REDIRECT_URI:-}"
@@ -83,7 +89,7 @@ services:
       IDENTITY_OAUTH_TTL_SECONDS: "${IDENTITY_OAUTH_TTL_SECONDS:-600}"
       ENABLE_CHANNEL_RUNTIME: "${ENABLE_CHANNEL_RUNTIME:-false}"
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-Admin@123456}
-      CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:3100","http://127.0.0.1:3100"]}'
+      CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:3100","http://127.0.0.1:3100","http://localhost:4300"]}'
     ports:
       - "${API_BIND:-127.0.0.1}:${API_PORT:-8100}:8000"
     healthcheck:
@@ -92,10 +98,57 @@ services:
       timeout: 5s
       retries: 10
 
+  harness:
+    build:
+      context: .
+      dockerfile: harness/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      HARNESS_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-drawer_hub}:${POSTGRES_PASSWORD:-drawer_hub_secret}@db:5432/drawer_hub_harness
+      KERNEL_BASE_URL: http://api:8000
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
+    ports:
+      - "${HARNESS_BIND:-127.0.0.1}:${HARNESS_PORT:-8200}:8200"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8200/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  massage-store:
+    build:
+      context: .
+      dockerfile: business-services/massage_store/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+      harness:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-drawer_hub}:${POSTGRES_PASSWORD:-drawer_hub_secret}@db:5432/drawer_hub_massage
+      KERNEL_BASE_URL: http://api:8000
+      HARNESS_BASE_URL: http://harness:8200
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
+    ports:
+      - "${MASSAGE_STORE_BIND:-127.0.0.1}:${MASSAGE_STORE_PORT:-8300}:8300"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8300/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   worker:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: kernel/Dockerfile
     restart: unless-stopped
     command: ["python", "-m", "app.worker"]
     depends_on:
@@ -119,80 +172,47 @@ services:
       MODEL_ENCRYPTION_KEY: ${MODEL_ENCRYPTION_KEY:-}
       HERMES_FEISHU_KEY: ${HERMES_FEISHU_KEY:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      ASSISTANT_TIMEOUT_SECONDS: ${ASSISTANT_TIMEOUT_SECONDS:-900}
       HERMES_FEISHU_URL: ${HERMES_FEISHU_URL:-http://hermes-feishu:8080}
+      ENABLED_BIZ: "${ENABLED_BIZ:-}"
+      BIZ_DEFAULT_ENABLED_FOR_TENANTS: "${BIZ_DEFAULT_ENABLED_FOR_TENANTS:-false}"
+      HARNESS_BASE_URL: http://harness:8200
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
 
   web:
     build:
-      context: ./frontend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: web-console/Dockerfile
       args:
         NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8100}
-        NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS: ${NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS:-false}
+        NEXT_PUBLIC_HARNESS_BASE_URL: ${NEXT_PUBLIC_HARNESS_BASE_URL:-http://localhost:8200}
     restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy
     environment:
       NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8100}
-      NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS: ${NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS:-false}
+      NEXT_PUBLIC_HARNESS_BASE_URL: ${NEXT_PUBLIC_HARNESS_BASE_URL:-http://localhost:8200}
       INTERNAL_API_BASE_URL: http://api:8000
     ports:
       - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3100}:3000"
 
-  # 可选 Hermes / Muse 管家侧车模板：默认不启用，仅在 --profile hermes-bot 时启动。
-  # 凭证通过宿主环境变量 DRAWER_AGENT_TOKEN 注入，不写入模板、日志或 URL。
-  # 必填变量缺失时 event_bridge.py 会自行 exit 1，配合 on-failure:3 避免无限重启；使用示例：
-  # DRAWER_AGENT_TOKEN=... STEWARD_CONTEXT_JSON='{...}' docker compose --profile hermes-bot up hermes-bot
-  hermes-bot:
-    profiles: ["hermes-bot"]
-    image: ${HERMES_BOT_IMAGE:-python:3.12-slim}
-    restart: "on-failure:3"
-    depends_on:
-      api:
-        condition: service_healthy
-    environment:
-      DRAWER_HUB_URL: ${DRAWER_HUB_URL:-http://api:8000}
-      DRAWER_AGENT_TOKEN: ${DRAWER_AGENT_TOKEN:-}
-      LOCAL_AGENT_WEBHOOK: ${LOCAL_AGENT_WEBHOOK:-}
-      STEWARD_CONTEXT_JSON: ${STEWARD_CONTEXT_JSON:-}
-    volumes:
-      - ./plugins/hermes-drawer-hub:/opt/hermes-drawer-hub:ro
-    working_dir: /opt/hermes-drawer-hub
-    command: ["python", "event_bridge.py", "stream"]
-
   hermes-feishu:
     profiles: ["hermes-feishu"]
-    build: ./plugins/hermes-drawer-hub
+    build:
+      context: .
+      dockerfile: integrations/hermes-drawer-hub/Dockerfile
     restart: "on-failure:3"
     depends_on:
       api:
         condition: service_healthy
     environment:
       DRAWER_HUB_URL: http://api:8000
-      DRAWER_AGENT_TOKEN: ${DRAWER_AGENT_TOKEN:-}
       HERMES_FEISHU_KEY: ${HERMES_FEISHU_KEY:-}
+      ASSISTANT_TIMEOUT_SECONDS: ${ASSISTANT_TIMEOUT_SECONDS:-900}
     volumes:
       - feishudata:/data
 
-  # Opt-in channel workers. One dedicated mount per process.
-  channel-runtime:
-    profiles: ["channel-runtime"]
-    build:
-      context: .
-      dockerfile: services/channel-agent-runtime/Dockerfile
-    restart: "on-failure:3"
-    depends_on:
-      api:
-        condition: service_healthy
-    environment:
-      ENABLE_CHANNEL_RUNTIME: "${ENABLE_CHANNEL_RUNTIME:-false}"
-      DRAWER_HUB_URL: http://api:8000
-      DRAWER_AGENT_TOKEN: "${CHANNEL_RUNTIME_AGENT_TOKEN:-}"
-      STEWARD_CONTEXT_JSON: "${CHANNEL_RUNTIME_CONTEXT_JSON:-}"
-      LOCAL_AGENT_WEBHOOK: "${CHANNEL_RUNTIME_WEBHOOK_URL:-}"
-      CHANNEL_RUNTIME_WEBHOOK_SECRET: "${CHANNEL_RUNTIME_WEBHOOK_SECRET:-}"
-      CHANNEL_RUNTIME_POOL_JSON: "${CHANNEL_RUNTIME_POOL_JSON:-}"
-      CHANNEL_OPTIONS_JSON: "${CHANNEL_RUNTIME_OPTIONS_JSON:-}"
 
 volumes:
   feishudata:

@@ -1,0 +1,17 @@
+**
+!vendor/hermes-agent/**/*.py
+!vendor/hermes-agent/**/*.yaml
+!vendor/hermes-agent/**/*.json
+!vendor/hermes-agent/**/*.txt
+!vendor/hermes-agent/pyproject.toml
+!vendor/hermes-agent/uv.lock
+!vendor/hermes-agent/LICENSE
+!vendor/hermes-agent/README.md
+vendor/hermes-agent/tests
+vendor/hermes-agent/apps
+vendor/hermes-agent/.git
+vendor/hermes-agent/.venv
+!backend/app/services/runtime_layers.py
+!plugins/hermes-drawer-hub/*.py
+**/__pycache__
+**/.env*

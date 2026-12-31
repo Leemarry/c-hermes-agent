@@ -1,0 +1,27 @@
+# Cross-service MCP tool catalog.
+# Business services declare their own tools in module.yaml; this file documents the shared envelope.
+version: 1
+envelope:
+  request:
+    type: object
+    required: [name, arguments]
+    properties:
+      name: {type: string}
+      arguments: {type: object}
+      request_id: {type: string}
+  response:
+    type: object
+    required: [ok]
+    properties:
+      ok: {type: boolean}
+      result: {}
+      error:
+        type: object
+        properties:
+          code: {type: string}
+          message: {type: string}
+kernel_tools:
+  - name: harness_task_run
+  - name: kb_federated_search
+  - name: drawer_list_accessible
+business_tools_source: business-services/<id>/module.yaml#mcp_tools

@@ -1,0 +1,13 @@
+services:
+  replace-me:
+    build:
+      context: ../..
+      dockerfile: business-services/replace_me/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+asyncpg://drawer_hub:drawer_hub_secret@db:5432/drawer_hub_replace_me
+      KERNEL_BASE_URL: http://api:8000
+      HARNESS_BASE_URL: http://harness:8200
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
+    ports:
+      - "8400:8400"
+# 需与 Kernel / Harness 在同一 Docker 网络；完整本地栈请加入根 compose.yaml。

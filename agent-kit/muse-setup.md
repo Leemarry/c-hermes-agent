@@ -1,9 +1,18 @@
-# Muse Agent 接入指南
+## 豆包导出文件
 
-## 1. Token 与权限确认
-登录 Web 控制台 **【AI 授权与接入台】** 创建 `Muse` 类型 Token 并勾选确认您允许 Muse 代为执行的权限范围。
+如需把豆包中由你选定的笔记存入抽屉，请导出 Markdown 或纯文本到专用中转目录，再按 [doubao-sync](./doubao-sync/README.md) 上传。中转工具不读取账号 Cookie 或聊天记录。
 
-## 2. 接入方式
-- **支持 MCP 的 Muse 版本**：直接配置 Streamable HTTP MCP 端点 `http://localhost:8100/api/v1/mcp`（附 `Authorization: Bearer dh_ag_...`）。
-- **REST API 接入**：直接调用 `http://localhost:8100/api/v1/search`、`POST /api/v1/drawers/{id}/assets` 等标准 REST 接口，所有请求同样受 Web 确认授权门控。
-- **实时主动提醒**：配合运行 `sse_bridge.py` 或在 Web 配置 Webhook 回调接收 `wechat-ilink-muse-bridge` 转发事件。
+## SSE 主动提醒
+
+请在 Web「AI 授权台」为 Muse 创建独立 Agent Token，并开启 `file:read`，将抽屉白名单限制到需要接收事件的范围。然后在 Web 通知偏好中开启「转推给 Agent」。当前 SSE 没有单独的 `events.stream` 委托 scope，订阅仍会由中枢按 `file:read`、用户状态和抽屉分类 ACL 逐条复核。
+
+在 Muse 所在机器配置环境变量，令牌只放在本机环境中：
+
+```sh
+export DRAWER_HUB_URL="https://公司域名"
+export DRAWER_AGENT_TOKEN="dh_ag_..."
+export LOCAL_AGENT_WEBHOOK="http://127.0.0.1:8765/events" # 可选，本机 Agent 的回调地址
+python agent-kit/sse_bridge.py
+```
+
+桥接器只会把中枢授权后的文件事件转给回环地址 `127.0.0.1` 或 `::1` 上的回调。回调服务需要由本机 Muse 集成提供，且应只接收并处理文件事件。不要把 Token 放进 URL、配置模板或聊天记录。

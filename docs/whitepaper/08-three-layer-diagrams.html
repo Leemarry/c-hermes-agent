@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>三层解耦理解图 · Agent Harness / 企业底座 / 独立业务服务</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@400;500;700;900&display=swap">
+<style>
+  :root{
+    --bg:#f4f6f9; --paper:#ffffff; --ink:#1f2937; --muted:#64748b; --line:#e2e8f0;
+    --amber:#b45309; --amber-bg:#fffbeb; --amber-line:#f59e0b;
+    --blue:#1d4ed8; --blue-bg:#eff6ff; --blue-line:#3b82f6;
+    --green:#047857; --green-bg:#ecfdf5; --green-line:#10b981;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei',system-ui,-apple-system,sans-serif;
+    line-height:1.65;font-size:15px}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 24px 80px}
+  header.hero{padding:52px 0 26px}
+  .eyebrow{font-size:12.5px;letter-spacing:.08em;color:var(--muted);font-weight:700}
+  h1{font-size:clamp(26px,3.4vw,40px);line-height:1.25;margin:10px 0 12px;font-weight:900;letter-spacing:-.01em}
+  .lede{font-size:16px;color:#475569;max-width:880px;margin:0}
+  .meta{margin-top:14px;font-size:12.5px;color:#94a3b8}
+  nav.toc{position:sticky;top:0;z-index:20;background:rgba(244,246,249,.92);backdrop-filter:blur(8px);
+    border-bottom:1px solid var(--line);margin:0 -24px 28px;padding:10px 24px;display:flex;flex-wrap:wrap;gap:8px}
+  nav.toc a{font-size:12.5px;color:#475569;text-decoration:none;padding:6px 12px;border-radius:999px;
+    border:1px solid var(--line);background:#fff;white-space:nowrap}
+  nav.toc a:hover{border-color:#94a3b8;color:#0f172a}
+  section{margin-top:44px;scroll-margin-top:70px}
+  h2{font-size:22px;font-weight:800;margin:0 0 6px;display:flex;align-items:center;gap:10px}
+  h2 .num{font-size:12px;font-weight:800;color:#fff;background:#0f172a;border-radius:8px;padding:2px 8px;letter-spacing:.04em}
+  .sub{color:var(--muted);font-size:14px;margin:0 0 16px}
+  .card{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:20px 22px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+  .plane{border-radius:16px;padding:16px 18px;border:1.5px solid}
+  .plane h3{margin:0 0 6px;font-size:16px;font-weight:800}
+  .plane p{margin:0;font-size:13.5px;color:#475569}
+  .plane.a{background:var(--amber-bg);border-color:var(--amber-line)}
+  .plane.a h3{color:#92400e}
+  .plane.b{background:var(--blue-bg);border-color:var(--blue-line)}
+  .plane.b h3{color:#1e40af}
+  .plane.c{background:var(--green-bg);border-color:var(--green-line)}
+  .plane.c h3{color:#065f46}
+  .diagram{background:#fff;border:1px solid var(--line);border-radius:18px;padding:12px;overflow-x:auto}
+  .diagram svg{display:block;width:100%;min-width:960px;height:auto}
+  .cap{font-size:12.5px;color:var(--muted);padding:8px 8px 2px}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}
+  th{font-size:12.5px;color:#475569;background:#f8fafc;font-weight:700}
+  tr:last-child td{border-bottom:none}
+  code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;background:#f1f5f9;
+    padding:1px 5px;border-radius:5px;color:#334155;word-break:break-word}
+  .file{font-size:12.5px;color:#334155;background:#f8fafc;border:1px solid var(--line);border-radius:6px;padding:1px 6px;
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all}
+  ul.clean{margin:8px 0 0;padding-left:18px}
+  ul.clean li{margin:5px 0}
+  .callout{border-left:4px solid #0f172a;background:#fff;border-radius:0 14px 14px 0;padding:14px 18px;font-size:14px}
+  .callout.warn{border-color:#d97706;background:#fffdf5}
+  .callout.ok{border-color:#059669;background:#f6fef9}
+  .q{counter-reset:q}
+  .q-item{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px 20px;margin-top:12px}
+  .q-item .qt{font-weight:800;font-size:15.5px;margin-bottom:4px}
+  .q-item .qd{font-size:13.5px;color:#475569}
+  .q-item .mine{margin-top:8px;font-size:13px;color:#0f172a;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:10px;padding:8px 12px}
+  .tag{display:inline-block;font-size:11.5px;font-weight:700;border-radius:999px;padding:2px 9px;margin-right:4px}
+  .tag.a{background:#fef3c7;color:#92400e}.tag.b{background:#dbeafe;color:#1e40af}.tag.c{background:#d1fae5;color:#065f46}.tag.g{background:#f1f5f9;color:#475569}
+  footer{margin-top:56px;color:#94a3b8;font-size:12.5px;border-top:1px solid var(--line);padding-top:18px}
+  @media (max-width:820px){.grid3,.grid2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <div class="eyebrow">c-p · 架构对齐讨论稿 · 2026-12-31</div>
+  <h1>先对齐「你要做什么」：<br>Agent Harness · 企业底座 · 独立企业业务服务</h1>
+  <p class="lede">这是一份理解图，不是施工单：把昨天还缠在一起的三层拆开看，再用 GitHub 的模型把“一个企业一个大云盘、很多小空间、员工自己小云盘”讲清楚。依据是仓库现有代码事实与白皮书 `docs/whitepaper/`（旧文档已并入或删除）；未改任何代码。</p>
+  <div class="meta">阅读顺序：一句话理解 → 领域模型 → 目标架构 → 现状对照 → 三张流程图 → 边界清单 → 2026-12-31 全部拍板 → 隐私出口红线</div>
+</header>
+
+<nav class="toc">
+  <a href="#s1">一句话理解</a>
+  <a href="#s2">领域模型 · GitHub 类比</a>
+  <a href="#s3">目标架构图</a>
+  <a href="#s4">现状对照（代码事实）</a>
+  <a href="#s5">流程图一：Harness 调底座</a>
+  <a href="#s6">流程图二：业务服务接底座</a>
+  <a href="#s7">流程图三：文件流转与血缘</a>
+  <a href="#s8">边界清单</a>
+  <a href="#s9">2026-12-31 全部拍板</a>
+  <a href="#s10">隐私出口红线</a>
+</nav>
+
+<!-- ===== 1 ===== -->
+<section id="s1">
+  <h2><span class="num">01</span>一句话理解</h2>
+  <p class="sub">产品本体是「GitHub 式的企业云盘底座」；技术形态是「三个独立生命体，只通过公开协议说话」。</p>
+  <div class="card">
+    <p style="margin:0 0 14px;font-size:15px">你想要的不是“一个带 AI 的大网盘”，而是把三件事<strong>彻底分成三个独立的东西</strong>：<strong>会干活的脑袋</strong>（Harness）、<strong>管资料和规矩的账本</strong>（底座）、<strong>各行业的业务现场</strong>（独立业务服务）。三者可以各自换、各自部署、各自演进，谁挂了都不拖死别人。</p>
+    <div class="grid3">
+      <div class="plane a">
+        <h3>① Agent Harness（单独）</h3>
+        <p>跑“脑子”：模型循环、工具调用、Skill、记忆、定时任务、隔离沙箱、飞书/微信/桌面等通道。可换 Hermes、自研或员工自带客户端。<strong>它不拥有资料，也不判定权限。</strong></p>
+      </div>
+      <div class="plane b">
+        <h3>② 企业底座 Kernel（单独）</h3>
+        <p>唯一的数据与权限真相源：租户、企业大云盘/空间/个人盘、文件与版本、ACL 与 Web 委托授权、配额、最源头血缘、只增审计、检索与 Wiki、MCP 工具端点、事件总线。</p>
+      </div>
+      <div class="plane c">
+        <h3>③ 企业业务服务（独立）</h3>
+        <p>每个行业一份独立服务：按摩门店（设备/报修/巡检/技师）、餐饮、银行……自带数据库、页面、规则和业务 Agent 资产；删除或替换它，底座零改动。</p>
+      </div>
+    </div>
+    <div class="callout warn" style="margin-top:16px">
+      <strong>和现在最大的差别：</strong>现在这三样都在同一个仓库、同一个 FastAPI 进程、同一个 Next 构建里。你这次要的是“物理上分开”，不只是“目录上分文件夹”。
+    </div>
+  </div>
+</section>
+
+<!-- ===== 2 ===== -->
+<section id="s2">
+  <h2><span class="num">02</span>领域模型：像 GitHub 一样理解抽屉</h2>
+  <p class="sub">一个企业一个根大云盘，下面很多空间；员工有自己的个人小云盘。个人盘与企业空间并列，不是大云盘里的公共文件夹。另外：可以组建<strong>小组</strong>和<strong>部门群体</strong>，它们作为授权主体与多个空间多对多。</p>
+  <div class="diagram">
+    <svg viewBox="0 0 1140 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="企业大云盘与个人小云盘的领域模型图">
+      <defs>
+        <marker id="d1-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+      </defs>
+      <!-- enterprise frame -->
+      <rect x="20" y="20" width="744" height="596" rx="20" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="8 6"/>
+      <text x="44" y="54" font-size="15" font-weight="700" fill="#475569">企业租户（≈ GitHub Organization）</text>
+      <!-- root drive -->
+      <rect x="44" y="68" width="696" height="66" rx="14" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+      <text x="62" y="96" font-size="18" font-weight="800" fill="#1e3a8a">企业大云盘（根空间）</text>
+      <text x="62" y="119" font-size="12.5" fill="#475569">整个企业就这一个“大云盘”——它只是容器，真正挂权限、配额、审批的是下面的空间</text>
+      <!-- spaces -->
+      <!-- A -->
+      <rect x="44" y="158" width="214" height="238" rx="14" fill="#ffffff" stroke="#93c5fd" stroke-width="1.4"/>
+      <text x="60" y="186" font-size="15.5" font-weight="800" fill="#1e3a8a">空间 A · 部门空间</text>
+      <text x="60" y="209" font-size="12.5" fill="#475569">制度 / 公共资料 / 图库</text>
+      <rect x="60" y="224" width="150" height="26" rx="13" fill="#dbeafe"/>
+      <text x="72" y="241" font-size="11.5" font-weight="700" fill="#1e40af">org_open · 全员可读</text>
+      <text x="60" y="278" font-size="12.5" fill="#334155">成员 / 角色 ACL</text>
+      <text x="60" y="301" font-size="12.5" fill="#334155">独立配额池</text>
+      <text x="60" y="324" font-size="12.5" fill="#334155">版本 v1 · v2 · Diff</text>
+      <text x="60" y="347" font-size="12.5" fill="#334155">LLM Wiki 知识页</text>
+      <text x="60" y="376" font-size="11.5" fill="#64748b">≈ 组织下的一个仓库</text>
+      <!-- B -->
+      <rect x="282" y="158" width="214" height="238" rx="14" fill="#ffffff" stroke="#93c5fd" stroke-width="1.4"/>
+      <text x="298" y="186" font-size="15.5" font-weight="800" fill="#1e3a8a">空间 B · 项目空间</text>
+      <text x="298" y="209" font-size="12.5" fill="#475569">客户合同 / 项目资料</text>
+      <rect x="298" y="224" width="178" height="26" rx="13" fill="#fef3c7"/>
+      <text x="310" y="241" font-size="11.5" font-weight="700" fill="#92400e">申请加入 · 两级审批</text>
+      <text x="298" y="278" font-size="12.5" fill="#334155">分监管初审 → 总监管终审</text>
+      <text x="298" y="301" font-size="12.5" fill="#334155">独立配额池</text>
+      <text x="298" y="324" font-size="12.5" fill="#334155">版本 Diff · 可回滚</text>
+      <text x="298" y="347" font-size="12.5" fill="#334155">AI 隐私模式（最严降级）</text>
+      <text x="298" y="376" font-size="11.5" fill="#64748b">≈ 私有仓库 + CODEOWNERS</text>
+      <!-- C -->
+      <rect x="520" y="158" width="214" height="238" rx="14" fill="#ffffff" stroke="#93c5fd" stroke-width="1.4"/>
+      <text x="536" y="186" font-size="15.5" font-weight="800" fill="#1e3a8a">空间 C · 协同空间</text>
+      <text x="536" y="209" font-size="12.5" fill="#475569">3 人小组 · 邀请制</text>
+      <rect x="536" y="224" width="164" height="26" rx="13" fill="#fef3c7"/>
+      <text x="548" y="241" font-size="11.5" font-weight="700" fill="#92400e">个人划拨 1GB 建空间</text>
+      <text x="536" y="278" font-size="12.5" fill="#334155">从员工主配额切出子池</text>
+      <text x="536" y="301" font-size="12.5" fill="#334155">随时扩缩容 / 收回</text>
+      <text x="536" y="324" font-size="12.5" fill="#334155">邀请 / 调整权限 / 踢人</text>
+      <text x="536" y="347" font-size="12.5" fill="#334155">解散后可归档移交</text>
+      <text x="536" y="376" font-size="11.5" fill="#64748b">≈ 小圈子共享仓库</text>
+      <!-- note box inside frames -->
+      <rect x="44" y="418" width="690" height="76" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+      <text x="60" y="444" font-size="13.5" font-weight="700" fill="#0f172a">空间 = 企业的“仓库”：每个空间独立成员、角色、可见性、配额、审批策略、隐私模式</text>
+      <text x="60" y="468" font-size="12.5" fill="#475569">加入申请 / 入库审批 / 权限申请 ≈ Issue / PR：谁申请、谁审批、结果如何都留痕；空间之间可复制、移入、派生文件。</text>
+      <text x="44" y="536" font-size="13" font-weight="700" fill="#334155">GitHub 类比对照</text>
+      <text x="44" y="560" font-size="12.5" fill="#475569">Organization = 企业租户 · Repositories = 企业大云盘下的空间 · Teams = 部门群体 / 小组（多对多成员）· CODEOWNERS = 两级监管</text>
+      <text x="44" y="582" font-size="12.5" fill="#475569">Fork = 复制/派生保 origin_id · Commit history = AssetVersion + Diff · Issues/PR = 申请与审批 · Audit log = 只增审计</text>
+      <text x="44" y="604" font-size="12.5" fill="#475569">GitHub Apps/OAuth = Agent Token + Web 显式委托授权 · Actions = 事件订阅触发业务服务或 Agent</text>
+
+      <!-- personal drive -->
+      <rect x="820" y="158" width="296" height="290" rx="18" fill="#fefce8" stroke="#ca8a04" stroke-width="1.6"/>
+      <text x="840" y="190" font-size="17" font-weight="800" fill="#713f12">员工 Alice · 个人小云盘</text>
+      <text x="840" y="213" font-size="12.5" fill="#854d0e">drawer_type = personal · 默认仅本人可见</text>
+      <text x="840" y="248" font-size="13" fill="#334155">· 个人工作区 / 草稿 / 私有资料</text>
+      <text x="840" y="274" font-size="13" fill="#334155">· 独立配额（例如 10GB）</text>
+      <text x="840" y="300" font-size="13" fill="#334155">· 可划拨 1GB 建协同空间 →</text>
+      <text x="840" y="326" font-size="13" fill="#334155">· 个人文件可申请 / 复制进企业空间</text>
+      <text x="840" y="352" font-size="13" fill="#334155">· 离职 / 转岗：依据 origin 血缘交接</text>
+      <text x="840" y="378" font-size="13" fill="#334155">· 永远不进群聊、不被公司助手读取</text>
+      <text x="840" y="410" font-size="12" fill="#854d0e">≈ 个人仓库 / Gists：和 Org 空间并列</text>
+
+      <rect x="820" y="468" width="296" height="88" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+      <text x="840" y="494" font-size="13" font-weight="700" fill="#0f172a">和 GitHub 一样：个人盘不在大云盘里面</text>
+      <text x="840" y="518" font-size="12.5" fill="#475569">个人盘是员工的私人起点；要进企业空间，</text>
+      <text x="840" y="538" font-size="12.5" fill="#475569">要么被授权加入空间，要么把文件复制/移入，</text>
+      <text x="840" y="558" font-size="12.5" fill="#475569">origin_id 不变，源头永远可追。</text>
+
+      <!-- arrows personal -> spaces -->
+      <line x1="820" y1="300" x2="742" y2="300" stroke="#64748b" stroke-width="1.6" marker-end="url(#d1-arrow)"/>
+      <text x="781" y="288" font-size="11.5" fill="#475569" text-anchor="middle">申请加入</text>
+      <line x1="820" y1="360" x2="742" y2="360" stroke="#64748b" stroke-width="1.6" marker-end="url(#d1-arrow)"/>
+      <text x="781" y="348" font-size="11.5" fill="#475569" text-anchor="middle">复制 / 移入</text>
+    </svg>
+  </div>
+  <div class="cap">图 1 · 领域模型：企业租户 → 企业大云盘 → 很多空间；员工个人小云盘与企业空间并列。</div>
+
+  <h3 style="font-size:16.5px;margin:24px 0 4px">补充确认（对应你手绘的图）：人可以组建小组和部门群体，群体与空间多对多</h3>
+  <p class="sub" style="margin-bottom:12px">一个员工可以同时属于多个部门和多个小组；一个空间可以同时授权给多个部门、多个小组、多个个人。成员一变动，权限实时失效。</p>
+  <div class="diagram">
+    <svg viewBox="0 0 1140 448" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="员工、小组与部门群体、空间之间的多对多关系图">
+      <!-- headers -->
+      <text x="24" y="24" font-size="12.5" font-weight="700" fill="#64748b">员工（可同时属于多个群体）</text>
+      <text x="338" y="24" font-size="12.5" font-weight="700" fill="#1e40af">部门群体（组织架构 · 树形）</text>
+      <text x="568" y="24" font-size="12.5" font-weight="700" fill="#92400e">小组（员工可自建 / 邀请）</text>
+      <text x="838" y="24" font-size="12.5" font-weight="700" fill="#065f46">空间（授权主体可多个）</text>
+
+      <!-- membership lines (draw first, nodes cover endpoints) -->
+      <g fill="none" stroke="#94a3b8" stroke-width="1.3" opacity="0.62">
+        <path d="M224 78 C 330 34, 520 34, 660 82"/>
+        <line x1="224" y1="78" x2="430" y2="82"/>
+        <line x1="224" y1="134" x2="430" y2="150"/>
+        <path d="M224 134 C 320 214, 520 214, 660 218"/>
+        <line x1="224" y1="190" x2="430" y2="82"/>
+        <line x1="224" y1="190" x2="660" y2="150"/>
+        <line x1="224" y1="246" x2="430" y2="150"/>
+        <path d="M224 246 C 330 292, 520 292, 660 82"/>
+      </g>
+      <!-- authorization lines -->
+      <g fill="none" stroke="#059669" stroke-width="1.5" opacity="0.7">
+        <line x1="430" y1="82" x2="840" y2="82"/>
+        <line x1="430" y1="150" x2="840" y2="156"/>
+        <line x1="660" y1="82" x2="840" y2="230"/>
+        <line x1="660" y1="150" x2="840" y2="156"/>
+        <line x1="660" y1="218" x2="840" y2="230"/>
+      </g>
+
+      <!-- employee chips -->
+      <g>
+        <rect x="24" y="56" width="200" height="44" rx="12" fill="#f8fafc" stroke="#94a3b8"/>
+        <text x="44" y="83" font-size="13" font-weight="700" fill="#334155">张三 · 市场部</text>
+        <rect x="24" y="112" width="200" height="44" rx="12" fill="#f8fafc" stroke="#94a3b8"/>
+        <text x="44" y="139" font-size="13" font-weight="700" fill="#334155">李四 · 研发部</text>
+        <rect x="24" y="168" width="200" height="44" rx="12" fill="#f8fafc" stroke="#94a3b8"/>
+        <text x="44" y="195" font-size="13" font-weight="700" fill="#334155">王五 · 市场部</text>
+        <rect x="24" y="224" width="200" height="44" rx="12" fill="#f8fafc" stroke="#94a3b8"/>
+        <text x="44" y="251" font-size="13" font-weight="700" fill="#334155">赵六 · 研发部</text>
+      </g>
+
+      <!-- department ellipses -->
+      <ellipse cx="430" cy="82" rx="84" ry="28" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+      <text x="430" y="87" font-size="13" font-weight="700" fill="#1e3a8a" text-anchor="middle">市场部</text>
+      <ellipse cx="430" cy="150" rx="84" ry="28" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+      <text x="430" y="155" font-size="13" font-weight="700" fill="#1e3a8a" text-anchor="middle">研发部</text>
+
+      <!-- group ellipses -->
+      <ellipse cx="660" cy="82" rx="90" ry="28" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+      <text x="660" y="87" font-size="13" font-weight="700" fill="#92400e" text-anchor="middle">客户攻坚小组</text>
+      <ellipse cx="660" cy="150" rx="90" ry="28" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+      <text x="660" y="155" font-size="13" font-weight="700" fill="#92400e" text-anchor="middle">项目 A 小组</text>
+      <ellipse cx="660" cy="218" rx="90" ry="28" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+      <text x="660" y="223" font-size="13" font-weight="700" fill="#92400e" text-anchor="middle">3 人协同小组</text>
+
+      <!-- space rects -->
+      <rect x="840" y="58" width="250" height="48" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+      <text x="860" y="87" font-size="13.5" font-weight="700" fill="#065f46">市场部空间</text>
+      <rect x="840" y="132" width="250" height="48" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+      <text x="860" y="161" font-size="13.5" font-weight="700" fill="#065f46">研发部空间</text>
+      <rect x="840" y="206" width="250" height="48" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+      <text x="860" y="235" font-size="13.5" font-weight="700" fill="#065f46">客户项目空间</text>
+
+      <!-- legend -->
+      <line x1="24" y1="318" x2="58" y2="318" stroke="#94a3b8" stroke-width="1.5"/>
+      <text x="66" y="322" font-size="12" fill="#475569">成员关系：员工 ↔ 部门 / 小组（多对多）</text>
+      <line x1="360" y1="318" x2="394" y2="318" stroke="#059669" stroke-width="1.6"/>
+      <text x="402" y="322" font-size="12" fill="#475569">授权关系：小组 / 部门 ↔ 空间（多对多）</text>
+      <text x="700" y="322" font-size="12" fill="#475569">踢出小组 / 调离部门 → 下一次请求立即无权</text>
+
+      <rect x="24" y="344" width="1082" height="76" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+      <text x="42" y="372" font-size="13" font-weight="700" fill="#0f172a">部门群体：组织架构里的部门（树形、管理员维护）；小组：员工可自建 / 邀请的协作群体（如 3 人协同小组，可由个人配额划拨空间）。</text>
+      <text x="42" y="398" font-size="12.5" fill="#475569">现有代码已具备基础：departments（部门树）、user_groups / user_group_members（多对多小组）、DrawerGrant.subject_type = user / department / group。</text>
+    </svg>
+  </div>
+  <div class="cap">图 1B · 手绘图确认：员工可组建小组和部门群体；一个员工属于多个群体，一个群体被授权到多个空间，多对多。</div>
+</section>
+
+<!-- ===== 3 ===== -->
+<section id="s3">
+  <h2><span class="num">03</span>目标架构：三个独立生命体，只走公开接口</h2>
+  <p class="sub">Harness 可以换；业务服务可以换；底座不动。反过来，底座升级也不影响谁在跑哪个模型。</p>
+  <div class="diagram">
+    <svg viewBox="0 0 1160 660" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Agent Harness、企业底座、企业业务服务三层目标架构图">
+      <defs>
+        <marker id="a-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker>
+        <marker id="a-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker>
+        <marker id="a-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker>
+      </defs>
+      <!-- top arc: biz agent -> harness -->
+      <path d="M 994 48 C 994 4, 166 4, 166 48" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#a-green)"/>
+      <rect x="356" y="2" width="470" height="24" rx="12" fill="#f4f6f9"/>
+      <text x="591" y="18" font-size="12" fill="#047857" text-anchor="middle">业务 Agent 的 prompt / skills 交给 Harness 运行（不内置在业务服务里）</text>
+
+      <!-- Harness panel -->
+      <rect x="20" y="48" width="292" height="584" rx="20" fill="#fffbeb" stroke="#d97706" stroke-width="1.6"/>
+      <text x="40" y="84" font-size="19" font-weight="800" fill="#92400e">① Agent Harness（独立）</text>
+      <text x="40" y="106" font-size="12" fill="#92400e">跑“脑子”：Hermes / 自研 / 员工自带都能换</text>
+      <rect x="40" y="122" width="252" height="64" rx="12" fill="#ffffff" stroke="#f59e0b"/>
+      <text x="52" y="148" font-size="14" font-weight="800" fill="#78350f">入口与通道</text>
+      <text x="52" y="170" font-size="12" fill="#475569">飞书 · 微信 · 桌面 · Web</text>
+      <rect x="40" y="200" width="252" height="102" rx="12" fill="#ffffff" stroke="#f59e0b"/>
+      <text x="52" y="226" font-size="14" font-weight="800" fill="#78350f">Agent 运行时</text>
+      <text x="52" y="250" font-size="12" fill="#475569">模型调用循环 · 工具调用</text>
+      <text x="52" y="272" font-size="12" fill="#475569">Skill · 记忆 · 定时 · 子任务</text>
+      <rect x="40" y="316" width="252" height="82" rx="12" fill="#ffffff" stroke="#f59e0b"/>
+      <text x="52" y="342" font-size="14" font-weight="800" fill="#78350f">隔离沙箱</text>
+      <text x="52" y="366" font-size="12" fill="#475569">每员工/助手独立工作目录</text>
+      <text x="52" y="386" font-size="11.5" fill="#64748b">bwrap / 容器 · 可平移 gVisor</text>
+      <rect x="40" y="412" width="252" height="74" rx="12" fill="#ffffff" stroke="#f59e0b"/>
+      <text x="52" y="438" font-size="14" font-weight="800" fill="#78350f">协议接入（BYO）</text>
+      <text x="52" y="460" font-size="12" fill="#475569">任何客户端：MCP + SSE 就能接</text>
+      <text x="40" y="522" font-size="12.5" font-weight="700" fill="#92400e">不持有：企业资料权威 ACL、授权账本</text>
+      <text x="40" y="546" font-size="12" fill="#78716c">不改权限、不直连底座数据库</text>
+      <text x="40" y="568" font-size="12" fill="#78716c">所有动作都带 Token + 委托 Grant</text>
+      <text x="40" y="604" font-size="12" fill="#a16207">换掉 Harness，资料与授权一条不丢</text>
+
+      <!-- Kernel panel -->
+      <rect x="420" y="48" width="352" height="584" rx="20" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+      <text x="440" y="84" font-size="19" font-weight="800" fill="#1e40af">② 企业底座 · Kernel（独立）</text>
+      <text x="440" y="106" font-size="12" fill="#1e3a8a">唯一的数据与权限真相源</text>
+      <rect x="440" y="122" width="312" height="54" rx="12" fill="#ffffff" stroke="#60a5fa"/>
+      <text x="454" y="155" font-size="13.5" font-weight="700" fill="#1e3a8a">接入层：REST API · MCP 网关 · SSE</text>
+      <rect x="440" y="188" width="312" height="78" rx="12" fill="#ffffff" stroke="#60a5fa"/>
+      <text x="454" y="214" font-size="14" font-weight="800" fill="#1e3a8a">空间与文件</text>
+      <text x="454" y="237" font-size="12" fill="#475569">企业大云盘 / 各类空间 / 个人盘</text>
+      <text x="454" y="256" font-size="12" fill="#475569">版本 · Diff · 回滚</text>
+      <rect x="440" y="278" width="312" height="94" rx="12" fill="#ffffff" stroke="#60a5fa"/>
+      <text x="454" y="304" font-size="14" font-weight="800" fill="#1e3a8a">权限与账本</text>
+      <text x="454" y="327" font-size="12" fill="#475569">ACL · Web 显式委托授权 · 配额</text>
+      <text x="454" y="348" font-size="12" fill="#475569">origin 血缘 DAG · 只增审计</text>
+      <rect x="440" y="384" width="312" height="70" rx="12" fill="#ffffff" stroke="#60a5fa"/>
+      <text x="454" y="410" font-size="14" font-weight="800" fill="#1e3a8a">知识层</text>
+      <text x="454" y="433" font-size="12" fill="#475569">全文 + 向量检索 · LLM Wiki</text>
+      <rect x="440" y="466" width="312" height="56" rx="12" fill="#ffffff" stroke="#60a5fa"/>
+      <text x="454" y="499" font-size="13.5" font-weight="700" fill="#1e3a8a">事件与待办：审批 · 通知 · Webhook</text>
+      <rect x="440" y="534" width="312" height="64" rx="12" fill="#ffffff" stroke="#60a5fa"/>
+      <text x="454" y="558" font-size="14" font-weight="800" fill="#1e3a8a">存储</text>
+      <text x="454" y="580" font-size="12" fill="#475569">PostgreSQL+pgvector · Redis · MinIO</text>
+
+      <!-- Biz panel -->
+      <rect x="848" y="48" width="292" height="584" rx="20" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+      <text x="868" y="84" font-size="19" font-weight="800" fill="#065f46">③ 企业业务服务（独立）</text>
+      <text x="868" y="106" font-size="12" fill="#065f46">每行业独立部署 · 独立库 · 独立页面</text>
+      <rect x="868" y="122" width="252" height="150" rx="12" fill="#ffffff" stroke="#34d399"/>
+      <text x="880" y="148" font-size="14" font-weight="800" fill="#065f46">例：按摩门店服务</text>
+      <text x="880" y="174" font-size="12" fill="#475569">设备台账 · 报修 · 巡检 · 技师</text>
+      <text x="880" y="196" font-size="12" fill="#475569">自己的数据库</text>
+      <text x="880" y="218" font-size="12" fill="#475569">自己的页面 / 路由</text>
+      <text x="880" y="240" font-size="12" fill="#475569">自己的业务规则与服务端</text>
+      <rect x="868" y="286" width="252" height="110" rx="12" fill="#ffffff" stroke="#34d399"/>
+      <text x="880" y="312" font-size="14" font-weight="800" fill="#065f46">其它行业服务</text>
+      <text x="880" y="336" font-size="12" fill="#475569">餐饮 · 银行 · ……</text>
+      <text x="880" y="358" font-size="12" fill="#475569">按客户配置启用</text>
+      <text x="880" y="380" font-size="12" fill="#475569">替换 / 删除不影响底座</text>
+      <rect x="868" y="410" width="252" height="92" rx="12" fill="#ffffff" stroke="#34d399"/>
+      <text x="880" y="436" font-size="14" font-weight="800" fill="#065f46">业务 Agent 资产</text>
+      <text x="880" y="460" font-size="12" fill="#475569">prompt · skills · 业务工具声明</text>
+      <text x="880" y="482" font-size="12" fill="#475569">在这里定义，运行时交 Harness</text>
+      <text x="868" y="532" font-size="12.5" font-weight="700" fill="#065f46">不直接写底座表</text>
+      <text x="868" y="556" font-size="12" fill="#4b5563">只走底座公开 API / MCP / 事件</text>
+      <text x="868" y="578" font-size="12" fill="#4b5563">自带业务数据，不复制文件 / ACL</text>
+      <text x="868" y="604" font-size="12" fill="#047857">底座换版本，业务服务照常跑</text>
+
+      <!-- Harness <-> Kernel arrows -->
+      <line x1="312" y1="300" x2="416" y2="300" stroke="#b45309" stroke-width="1.8" marker-end="url(#a-amber)"/>
+      <text x="366" y="288" font-size="11.5" fill="#92400e" text-anchor="middle">MCP / REST</text>
+      <text x="366" y="318" font-size="11.5" fill="#92400e" text-anchor="middle">Token + 委托</text>
+      <line x1="420" y1="350" x2="316" y2="350" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#a-blue)"/>
+      <text x="368" y="370" font-size="11.5" fill="#1e40af" text-anchor="middle">SSE 事件</text>
+
+      <!-- Kernel <-> Biz arrows -->
+      <line x1="772" y1="300" x2="844" y2="300" stroke="#047857" stroke-width="1.8" marker-end="url(#a-green)"/>
+      <text x="808" y="288" font-size="10.5" fill="#065f46" text-anchor="middle">REST / MCP</text>
+      <line x1="848" y1="350" x2="776" y2="350" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#a-blue)"/>
+      <text x="808" y="370" font-size="10.5" fill="#1e40af" text-anchor="middle">事件回推</text>
+    </svg>
+  </div>
+  <div class="cap">图 2 · 目标架构：三个独立部署单元；横向只有公开协议（MCP / REST / SSE / Webhook），没有共享数据库、没有互相 import。</div>
+</section>
+
+<!-- ===== 4 ===== -->
+<section id="s4">
+  <h2><span class="num">04</span>现状对照：以前的代码里，三层现在怎么缠在一起</h2>
+  <p class="sub">你的要求是“当前必须关心以前的代码”——所以先把现有资产逐项标清归属，不推倒重来，也不假装现在已经分开了。</p>
+  <div class="card" style="padding:6px 0;overflow-x:auto">
+    <table>
+      <thead>
+        <tr><th style="min-width:200px">现有资产（代码事实）</th><th style="min-width:320px">目前形态</th><th style="min-width:170px">目标归属</th><th style="min-width:220px">要做的变化</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="file">backend/app/api</span> + <span class="file">services</span> + <span class="file">models</span><br><span class="tag b">抽屉 / 文件 / ACL / 配额 / 血缘 / 审计 / Wiki / 搜索 / MCP</span></td>
+          <td>已经在做底座的事：租户隔离、SQL 层 drawer ACL、Origin 血缘、Append-Only 审计、统一对话、Web 委托授权、MCP 工具网关。</td>
+          <td><strong>底座 Kernel</strong></td>
+          <td>保留为主干；把混进来的 Agent 执行能力搬出去，把业务宿主改成“远程业务服务注册”。</td>
+        </tr>
+        <tr>
+          <td><span class="file">backend/app/biz_host/</span> + <span class="file">biz/massage_store/</span></td>
+          <td><strong>同进程插件，不是独立服务</strong>：<code>loader.py</code> 用 importlib 把 <code>biz.massage_store.backend:MODULE</code> 的 router 挂进同一个 FastAPI（<code>/api/v1/biz/&lt;id&gt;/</code>）；独立迁移表但共享同一个数据库实例。</td>
+          <td><strong>企业业务服务</strong></td>
+          <td>从“插件”升级为“独立服务”：自己的进程、自己的库、自己的页面；底座只留服务注册/凭证/事件契约 + 薄导航壳。</td>
+        </tr>
+        <tr>
+          <td><span class="file">frontend/scripts/sync-biz-registry.mjs</span> + <span class="file">frontend/src/app/biz/[module]/[page]</span></td>
+          <td>构建前扫 <code>biz/*/module.yaml</code>，把业务页面直接编进同一个 Next 构建（动态注册表）。</td>
+          <td><strong>企业业务服务</strong>（前端）</td>
+          <td>业务页面随业务服务独立部署；底座前端只留入口跳转/统一壳，不再打包业务代码。</td>
+        </tr>
+        <tr>
+          <td><span class="file">backend/app/services/steward_runtime_service.py</span><br><span class="file">assistant_jobs.py</span> · <span class="file">runtime_layers.py</span> · <span class="file">ask_ai_service.py</span></td>
+          <td><strong>Agent 能力长在底座进程里</strong>：模型代理与工具校验、定时提醒任务、bwrap 沙盒/StateStore、快问只读问答，全部跟底座 API 同生命周期。</td>
+          <td><strong>Agent Harness</strong>（快问归属待你确认，见问题 5）</td>
+          <td>搬成独立 Harness 服务；底座只保留“取资料 / 检索 / 授权校验 / 审计”的 MCP 工具端点。</td>
+        </tr>
+        <tr>
+          <td><span class="file">plugins/hermes-drawer-hub/</span> · <span class="file">services/harness-agent/</span></td>
+          <td>Hermes + 飞书的接线插件（隔离环境调用 Hermes）；而 <code>services/harness-agent/engine.py</code> 目前只是一份 13 行的 <code>Engine</code> Protocol 空壳。</td>
+          <td><strong>Agent Harness</strong></td>
+          <td>升级成独立 Harness 的第一个适配器（Hermes）；Protocol 扩成真正的服务契约，而不是只定义 <code>available()/ask()</code>。</td>
+        </tr>
+        <tr>
+          <td><span class="file">统一对话 /chat/assistants</span>（<span class="file">ChatPanel.tsx</span>）</td>
+          <td>一个下拉里同时塞了三种对象：<code>快问</code>（<code>mount_id=null</code>）、<code>我的助手</code>（<code>steward_mounts</code>）、业务模块企业 Agent（<code>biz</code> 的 <code>chat_agent</code>）。</td>
+          <td>拆开：Harness 客户端 / 业务服务 / 底座只读 API</td>
+          <td>“对话”变成 Harness 的 Web 客户端；业务 Agent 归业务服务；快问 / 我的助手归 Harness（已拍板）。</td>
+        </tr>
+        <tr>
+          <td><span class="file">agent-kit/</span> · <span class="file">plugins/workbuddy-connector/</span> · <span class="file">packages/drawer-git-sync/</span> · <span class="file">agent-kit/doubao-sync/</span></td>
+          <td>已经在做“外部接入口”：MCP + SSE 桥接、Git 同步、外部客户端连接器。</td>
+          <td><strong>接口雏形（保留）</strong></td>
+          <td>正好当作三层解耦的现成契约：MCP + SSE + Web 显式委托 + Git 同步，不用另起炉灶。</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout" style="margin-top:14px">
+    <strong>一句话现状：</strong>底座本体（<span class="tag b">蓝</span>）已经比较成型；<span class="tag c">绿</span>的业务还只是“底座里的插件”；<span class="tag a">橙</span>的 Harness 还散落在底座服务、Hermes 插件和一个空 Protocol 里。<strong>这次要干的是把橙和绿从蓝里请出去。</strong>
+  </div>
+</section>
+
+<!-- ===== 5 ===== -->
+<section id="s5">
+  <h2><span class="num">05</span>流程图一：员工通过 Harness 查 / 用资料</h2>
+  <p class="sub">Harness 负责“听懂、计划、组织回答”；每一步能不能看到资料，由底座实时判定。</p>
+  <div class="diagram">
+    <svg viewBox="0 0 1120 580" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="员工通过 Harness 调用底座 MCP 的时序流程图">
+      <defs>
+        <marker id="m1-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker>
+        <marker id="m1-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker>
+      </defs>
+      <!-- top boxes -->
+      <rect x="30" y="26" width="140" height="44" rx="10" fill="#f1f5f9" stroke="#94a3b8"/>
+      <text x="100" y="54" font-size="14" font-weight="700" fill="#334155" text-anchor="middle">员工 / 客户端</text>
+      <rect x="270" y="26" width="180" height="44" rx="10" fill="#fffbeb" stroke="#d97706"/>
+      <text x="360" y="54" font-size="14" font-weight="700" fill="#92400e" text-anchor="middle">Agent Harness</text>
+      <rect x="590" y="26" width="260" height="44" rx="10" fill="#eff6ff" stroke="#2563eb"/>
+      <text x="720" y="54" font-size="14" font-weight="700" fill="#1e40af" text-anchor="middle">企业底座 Kernel</text>
+      <rect x="910" y="26" width="180" height="44" rx="10" fill="#eff6ff" stroke="#60a5fa"/>
+      <text x="1000" y="54" font-size="14" font-weight="700" fill="#1e40af" text-anchor="middle">Postgres / MinIO</text>
+      <!-- lifelines -->
+      <line x1="100" y1="70" x2="100" y2="518" stroke="#cbd5e1" stroke-width="1.4" stroke-dasharray="5 5"/>
+      <line x1="360" y1="70" x2="360" y2="518" stroke="#fcd34d" stroke-width="1.4" stroke-dasharray="5 5"/>
+      <line x1="720" y1="70" x2="720" y2="518" stroke="#93c5fd" stroke-width="1.4" stroke-dasharray="5 5"/>
+      <line x1="1000" y1="70" x2="1000" y2="518" stroke="#bfdbfe" stroke-width="1.4" stroke-dasharray="5 5"/>
+      <!-- 1 -->
+      <line x1="104" y1="112" x2="354" y2="112" stroke="#b45309" stroke-width="1.8" marker-end="url(#m1-amber)"/>
+      <text x="228" y="102" font-size="12.5" fill="#334155" text-anchor="middle">① 飞书 / 微信 / 桌面：自然语言请求</text>
+      <!-- 2 -->
+      <line x1="364" y1="160" x2="714" y2="160" stroke="#b45309" stroke-width="1.8" marker-end="url(#m1-amber)"/>
+      <text x="540" y="150" font-size="12.5" fill="#334155" text-anchor="middle">② MCP tools/call（Agent Token + Web 委托 Grant）</text>
+      <!-- 3 -->
+      <rect x="560" y="180" width="320" height="58" rx="10" fill="#dbeafe" stroke="#60a5fa"/>
+      <text x="576" y="203" font-size="12.5" fill="#1e3a8a">③ 三重校验：用户本人权限 → Web 委托范围</text>
+      <text x="576" y="224" font-size="12.5" fill="#1e3a8a">→ 高危策略；SQL 层绑定可访问空间 ACL</text>
+      <!-- 4 -->
+      <line x1="724" y1="276" x2="994" y2="276" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#m1-blue)"/>
+      <text x="862" y="266" font-size="12.5" fill="#334155" text-anchor="middle">④ 带 ACL 条件的检索 / 取文件</text>
+      <!-- 5 -->
+      <line x1="996" y1="316" x2="726" y2="316" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#m1-blue)"/>
+      <text x="862" y="306" font-size="12.5" fill="#334155" text-anchor="middle">⑤ 结果 + 引用</text>
+      <!-- 6 -->
+      <rect x="560" y="334" width="320" height="40" rx="10" fill="#dbeafe" stroke="#60a5fa"/>
+      <text x="576" y="359" font-size="12.5" fill="#1e3a8a">⑥ 只增审计：user + token + grant 双署名</text>
+      <!-- 7 -->
+      <line x1="716" y1="420" x2="366" y2="420" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#m1-blue)"/>
+      <text x="540" y="410" font-size="12.5" fill="#334155" text-anchor="middle">⑦ 返回结果与引用（不返回越权内容）</text>
+      <!-- 8 -->
+      <line x1="356" y1="466" x2="106" y2="466" stroke="#b45309" stroke-width="1.8" marker-end="url(#m1-amber)"/>
+      <text x="232" y="456" font-size="12.5" fill="#334155" text-anchor="middle">⑧ 组织回答 / 触发后续动作</text>
+      <!-- note -->
+      <text x="30" y="548" font-size="12.5" fill="#475569">换 Harness 不影响校验；Harness 永远不直连数据库，底座永远不信 Harness 自己声称的“我能访问什么”。</text>
+    </svg>
+  </div>
+  <div class="cap">图 3 · 时序：请求从 Harness 进底座；鉴权、ACL、审计全在底座内部完成，Harness 拿不到超出授权的东西。</div>
+</section>
+
+<!-- ===== 6 ===== -->
+<section id="s6">
+  <h2><span class="num">06</span>流程图二：独立业务服务怎么接底座</h2>
+  <p class="sub">业务服务有自己的库和页面；要资料、要写文件、要发通知，全部走底座公开接口并接受同一套权限校验。</p>
+  <div class="diagram">
+    <svg viewBox="0 0 1120 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="独立企业业务服务与底座交互流程图">
+      <defs>
+        <marker id="m2-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#047857"/></marker>
+        <marker id="m2-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker>
+        <marker id="m2-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#b45309"/></marker>
+      </defs>
+      <!-- employee arc -->
+      <path d="M 940 70 C 940 14, 180 14, 180 106" fill="none" stroke="#047857" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#m2-green)"/>
+      <rect x="356" y="2" width="410" height="24" rx="12" fill="#f4f6f9"/>
+      <text x="561" y="18" font-size="12" fill="#047857" text-anchor="middle">① 员工 / 店长用业务服务自己的页面操作（不经过底座）</text>
+
+      <!-- biz -->
+      <rect x="30" y="110" width="300" height="212" rx="16" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+      <text x="50" y="144" font-size="16" font-weight="800" fill="#065f46">企业业务服务（独立）</text>
+      <text x="50" y="170" font-size="12.5" fill="#334155">例：按摩门店服务</text>
+      <text x="50" y="194" font-size="12.5" fill="#475569">设备 · 报修 · 巡检 · 技师</text>
+      <text x="50" y="218" font-size="12.5" fill="#475569">自己的数据库（biz_* 前缀迁出）</text>
+      <text x="50" y="242" font-size="12.5" fill="#475569">自己的页面与前端</text>
+      <text x="50" y="266" font-size="12.5" fill="#475569">自己的业务规则与 API</text>
+      <text x="50" y="300" font-size="12" fill="#047857">独立进程 · 独立部署 · 独立版本</text>
+
+      <!-- kernel -->
+      <rect x="430" y="60" width="300" height="310" rx="16" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+      <text x="450" y="94" font-size="16" font-weight="800" fill="#1e40af">企业底座 Kernel</text>
+      <rect x="450" y="110" width="260" height="46" rx="10" fill="#ffffff" stroke="#60a5fa"/>
+      <text x="462" y="138" font-size="12.5" font-weight="700" fill="#1e3a8a">接入层：REST / MCP / 事件</text>
+      <rect x="450" y="168" width="260" height="46" rx="10" fill="#ffffff" stroke="#60a5fa"/>
+      <text x="462" y="196" font-size="12.5" fill="#1e3a8a">空间 · 文件 · 版本 · origin 血缘</text>
+      <rect x="450" y="226" width="260" height="46" rx="10" fill="#ffffff" stroke="#60a5fa"/>
+      <text x="462" y="254" font-size="12.5" fill="#1e3a8a">ACL · 委托授权 · 配额 · 审计</text>
+      <rect x="450" y="284" width="260" height="46" rx="10" fill="#ffffff" stroke="#60a5fa"/>
+      <text x="462" y="312" font-size="12.5" fill="#1e3a8a">知识层：检索 / LLM Wiki</text>
+
+      <!-- right boxes -->
+      <rect x="800" y="70" width="280" height="96" rx="14" fill="#f8fafc" stroke="#94a3b8"/>
+      <text x="820" y="102" font-size="14.5" font-weight="800" fill="#334155">员工 / 店长</text>
+      <text x="820" y="126" font-size="12.5" fill="#475569">用业务服务自己的页面</text>
+      <text x="820" y="148" font-size="12.5" fill="#475569">登录身份仍由底座/统一身份认证</text>
+      <rect x="800" y="250" width="280" height="120" rx="14" fill="#fffbeb" stroke="#d97706"/>
+      <text x="820" y="280" font-size="14.5" font-weight="800" fill="#92400e">Harness 里的业务 Agent</text>
+      <text x="820" y="304" font-size="12.5" fill="#475569">通过底座 MCP 查资料 / 发起动作</text>
+      <text x="820" y="326" font-size="12.5" fill="#475569">业务工具由业务服务声明</text>
+      <text x="820" y="348" font-size="12.5" fill="#475569">同样受 Web 委托与 ACL 约束</text>
+
+      <!-- arrows biz<->kernel -->
+      <line x1="334" y1="168" x2="426" y2="168" stroke="#047857" stroke-width="1.8" marker-end="url(#m2-green)"/>
+      <text x="380" y="156" font-size="11.5" fill="#065f46" text-anchor="middle">② 调 API / MCP</text>
+      <text x="380" y="182" font-size="10.5" fill="#475569" text-anchor="middle">用户身份 / 服务凭证</text>
+      <line x1="430" y1="232" x2="338" y2="232" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#m2-blue)"/>
+      <text x="382" y="252" font-size="10.5" fill="#1e40af" text-anchor="middle">④ 结果 / 事件</text>
+      <!-- harness -> kernel -->
+      <line x1="800" y1="310" x2="734" y2="310" stroke="#b45309" stroke-width="1.8" marker-end="url(#m2-amber)"/>
+      <text x="767" y="298" font-size="10.5" fill="#92400e" text-anchor="middle">③ MCP</text>
+
+      <text x="30" y="382" font-size="12.5" font-weight="700" fill="#334155">⑤ 底座每次校验的顺序（业务服务、Harness 一视同仁）：</text>
+      <text x="30" y="406" font-size="12.5" fill="#475569">租户开通模块 → 用户具备该模块权限 → Web 显式委托范围 → 空间 ACL（SQL 绑定）→ 放行/拒绝都写只增审计 → 事件推给订阅方</text>
+    </svg>
+  </div>
+  <div class="cap">图 4 · 业务服务独立后：业务数据放自己的库；企业资料仍只在底座，靠 REST/MCP/事件打通。</div>
+</section>
+
+<!-- ===== 7 ===== -->
+<section id="s7">
+  <h2><span class="num">07</span>流程图三：文件跨空间流转与最源头血缘</h2>
+  <p class="sub">无论复制、移入、改版、被 Wiki 或 Agent 引用多少次，origin_id 永远指向最原始上传的那一份。</p>
+  <div class="diagram">
+    <svg viewBox="0 0 1140 310" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="文件上传、复制、修改、跨空间移动的血缘流程图">
+      <defs>
+        <marker id="m3-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+      </defs>
+      <text x="20" y="30" font-size="12" font-weight="700" fill="#64748b">① 上传</text>
+      <text x="298" y="30" font-size="12" font-weight="700" fill="#64748b">② 复制 / 移入空间</text>
+      <text x="576" y="30" font-size="12" font-weight="700" fill="#64748b">③ 修改产生新版本</text>
+      <text x="854" y="30" font-size="12" font-weight="700" fill="#64748b">④ 跨空间移动</text>
+
+      <rect x="20" y="44" width="248" height="132" rx="14" fill="#fefce8" stroke="#ca8a04"/>
+      <text x="38" y="76" font-size="15" font-weight="800" fill="#713f12">个人小云盘</text>
+      <text x="38" y="102" font-size="12.5" fill="#334155">asset A · v1</text>
+      <text x="38" y="126" font-size="12.5" fill="#334155">origin_id = X（永不改变）</text>
+      <text x="38" y="150" font-size="12.5" fill="#334155">parent = —</text>
+      <text x="38" y="168" font-size="11.5" fill="#854d0e">配额：个人池已扣</text>
+
+      <rect x="298" y="44" width="248" height="132" rx="14" fill="#ffffff" stroke="#93c5fd"/>
+      <text x="316" y="76" font-size="15" font-weight="800" fill="#1e3a8a">空间 A</text>
+      <text x="316" y="102" font-size="12.5" fill="#334155">asset B · v1（副本）</text>
+      <text x="316" y="126" font-size="12.5" fill="#334155">origin_id = X</text>
+      <text x="316" y="150" font-size="12.5" fill="#334155">parent = A</text>
+      <text x="316" y="168" font-size="11.5" fill="#475569">配额：空间 A 已扣</text>
+
+      <rect x="576" y="44" width="248" height="132" rx="14" fill="#ffffff" stroke="#93c5fd"/>
+      <text x="594" y="76" font-size="15" font-weight="800" fill="#1e3a8a">空间 A</text>
+      <text x="594" y="102" font-size="12.5" fill="#334155">asset B · v2</text>
+      <text x="594" y="126" font-size="12.5" fill="#334155">origin_id = X</text>
+      <text x="594" y="150" font-size="12.5" fill="#334155">parent = B(v1)</text>
+      <text x="594" y="168" font-size="11.5" fill="#475569">Diff + 可回滚</text>
+
+      <rect x="854" y="44" width="248" height="132" rx="14" fill="#ffffff" stroke="#93c5fd"/>
+      <text x="872" y="76" font-size="15" font-weight="800" fill="#1e3a8a">空间 B</text>
+      <text x="872" y="102" font-size="12.5" fill="#334155">asset C · v2</text>
+      <text x="872" y="126" font-size="12.5" fill="#334155">origin_id = X</text>
+      <text x="872" y="150" font-size="12.5" fill="#334155">parent = B(v2)</text>
+      <text x="872" y="168" font-size="11.5" fill="#475569">配额：A 释放 / B 扣</text>
+
+      <line x1="272" y1="110" x2="294" y2="110" stroke="#64748b" stroke-width="1.8" marker-end="url(#m3-arrow)"/>
+      <line x1="550" y1="110" x2="572" y2="110" stroke="#64748b" stroke-width="1.8" marker-end="url(#m3-arrow)"/>
+      <line x1="828" y1="110" x2="850" y2="110" stroke="#64748b" stroke-width="1.8" marker-end="url(#m3-arrow)"/>
+
+      <rect x="20" y="200" width="1082" height="84" rx="12" fill="#fffbeb" stroke="#fcd34d"/>
+      <text x="38" y="228" font-size="13.5" font-weight="700" fill="#78350f">一条铁律：origin_id 永不改变；版本只追加不改写；跨空间只改“归属 + 配额”，不改源头。</text>
+      <text x="38" y="254" font-size="12.5" fill="#475569">权限只看文件当前所在空间的实时 ACL —— 一旦成员被踢、空间授权被撤销，所有 Harness 与业务服务的下一次调用立即失效。</text>
+      <text x="38" y="274" font-size="12.5" fill="#475569">Wiki 引用、问答引用、业务服务附件全部指回 origin_id：谁上传、从哪来、经过几次流转，一键可查。</text>
+    </svg>
+  </div>
+  <div class="cap">图 5 · 血缘：跨空间复制/移动继承 origin_id 与 parent_asset_id；权限跟随当前空间，源头不随流转消失。</div>
+</section>
+
+<!-- ===== 8 ===== -->
+<section id="s8">
+  <h2><span class="num">08</span>边界清单：谁负责什么、谁坚决不碰什么</h2>
+  <div class="grid3">
+    <div class="card" style="border-top:4px solid var(--amber-line);padding:16px 18px">
+      <h3 style="margin:0 0 8px;font-size:15.5px;color:#92400e">① Agent Harness</h3>
+      <p style="margin:0 0 8px;font-size:13px;font-weight:700">负责</p>
+      <ul class="clean" style="font-size:13px;margin-top:0">
+        <li>模型调用循环、推理、工具编排</li>
+        <li>Skill、记忆、定时、子任务、隔离沙箱</li>
+        <li>飞书 / 微信 / 桌面 / Web 等通道接入</li>
+        <li>替员工“办事”的对话体验</li>
+      </ul>
+      <p style="margin:12px 0 6px;font-size:13px;font-weight:700">不负责</p>
+      <ul class="clean" style="font-size:13px;margin-top:0;color:#57534e">
+        <li>不存权威资料、不判 ACL</li>
+        <li>不写授权 / 配额 / 审计账本</li>
+        <li>不直连底座数据库</li>
+      </ul>
+    </div>
+    <div class="card" style="border-top:4px solid var(--blue-line);padding:16px 18px">
+      <h3 style="margin:0 0 8px;font-size:15.5px;color:#1e40af">② 企业底座 Kernel</h3>
+      <p style="margin:0 0 8px;font-size:13px;font-weight:700">负责</p>
+      <ul class="clean" style="font-size:13px;margin-top:0">
+        <li>租户、企业大云盘、空间、个人盘、部门群体 / 小组</li>
+        <li>文件、图库、版本 Diff、回滚、origin 血缘</li>
+        <li>ACL、Web 显式委托授权、配额、只增审计</li>
+        <li>全文 + 向量检索、LLM Wiki、待办通知</li>
+        <li>REST API / MCP 工具端点 / 事件总线</li>
+      </ul>
+      <p style="margin:12px 0 6px;font-size:13px;font-weight:700">不负责</p>
+      <ul class="clean" style="font-size:13px;margin-top:0;color:#57534e">
+        <li>不跑特定 LLM 循环或通道机器人</li>
+        <li>不写任何行业业务规则/页面</li>
+      </ul>
+    </div>
+    <div class="card" style="border-top:4px solid var(--green-line);padding:16px 18px">
+      <h3 style="margin:0 0 8px;font-size:15.5px;color:#065f46">③ 企业业务服务</h3>
+      <p style="margin:0 0 8px;font-size:13px;font-weight:700">负责</p>
+      <ul class="clean" style="font-size:13px;margin-top:0">
+        <li>行业数据模型、业务规则、自己的数据库</li>
+        <li>自己的页面、路由、独立部署与版本</li>
+        <li>业务 Agent 的 prompt / skills / 工具声明</li>
+        <li>通过底座 API/MCP 取资料、发事件</li>
+      </ul>
+      <p style="margin:12px 0 6px;font-size:13px;font-weight:700">不负责</p>
+      <ul class="clean" style="font-size:13px;margin-top:0;color:#57534e">
+        <li>不直接写底座表、不改底座迁移</li>
+        <li>不重造文件存储 / 权限 / 审计</li>
+        <li>不再打包进底座进程和底座前端</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout ok" style="margin-top:14px">
+    <strong>判断归属的一句口诀：</strong>“不管哪个行业都一定要用的”放底座；“只有某个行业才用的”放业务服务；“跟模型对话、跑技能、连聊天软件有关的”放 Harness。
+  </div>
+</section>
+
+<!-- ===== 9 ===== -->
+<section id="s9">
+  <h2><span class="num">09</span>2026-12-31 全部拍板（6 / 6 已确认）</h2>
+  <p class="sub">全部结论已写入 <code>docs/whitepaper/</code>（按书分章）与 <code>AGENTS.md</code>，本页同步定稿。</p>
+  <div class="q">
+    <div class="q-item" style="border-color:#86efac;background:#f6fef9">
+      <div class="qt" style="color:#065f46">1. 三层的“分开”要到哪一步？—— ✅ 已确认</div>
+      <div class="qd">同一个仓库里先做三个可独立部署的服务（底座、Harness、业务服务，各自进程 / 数据库 / 端口，只走 REST / MCP / SSE / Webhook），接口稳定后再考虑拆仓库；业务服务先拿按摩门店做第一个样板。</div>
+    </div>
+    <div class="q-item" style="border-color:#86efac;background:#f6fef9">
+      <div class="qt" style="color:#065f46">2. 个人小云盘与大云盘的关系 + 离职 —— ✅ 已确认</div>
+      <div class="qd">并列（GitHub 式）：企业大云盘是根容器，下面挂很多平级空间；个人小云盘归员工本人，默认仅本人可见。离职 = 封账号 + 吊销 Token / 委托 + 移除部门 / 小组（毫秒级生效）；其协同空间先转移 owner 或解散回收配额；个人小云盘走移交或归档，<code>origin_id</code> 不变；全程只增审计。</div>
+    </div>
+    <div class="q-item" style="border-color:#86efac;background:#f6fef9">
+      <div class="qt" style="color:#065f46">3. “类似 GitHub”的机制 —— ✅ 已确认：1–2–3–4–5–6 全要</div>
+      <div class="qd">① 组织/团队/空间三级权限 ② Fork 式派生保 origin 血缘（空间级 Fork 待建）③ PR 式入库/变更审批 ④ Issue 式权限申请 ⑤ 版本 Diff + 回滚 ⑥ 事件订阅（外部业务服务 Webhook / SSE 待建）。</div>
+    </div>
+    <div class="q-item" style="border-color:#86efac;background:#f6fef9">
+      <div class="qt" style="color:#065f46">4. Agent Harness 形态 —— ✅ 已确认</div>
+      <div class="qd">先用平台自带的一套 Agent Harness（独立服务 + 协议边界）；Hermes 作为后续适配器，BYO 客户端后置。</div>
+    </div>
+    <div class="q-item" style="border-color:#86efac;background:#f6fef9">
+      <div class="qt" style="color:#065f46">5. 快问 / 我的助手归谁 —— ✅ 已确认：归 Harness</div>
+      <div class="qd">快问 = Harness 内置只读助手预设（零记忆、零技能、零写权限）；我的助手 = 员工的个人助手实例；底座只保留带 ACL 的检索 / 读取 MCP、Web 委托与审计，Web 对话变成 Harness 客户端。</div>
+    </div>
+    <div class="q-item" style="border-color:#86efac;background:#f6fef9">
+      <div class="qt" style="color:#065f46">6. 手绘图 —— ✅ 已确认</div>
+      <div class="qd">理解正确：员工可以组建小组和部门群体；小组 / 部门群体与多个空间多对多授权。已补进图 1B。</div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 10 ===== -->
+<section id="s10">
+  <h2><span class="num">10</span>隐私出口红线：底座在“返回数据的那一刻”把关</h2>
+  <p class="sub">普通 <code>cloud_allowed</code> 空间不受影响，模型照常用；只有敏感空间需要这道闸门。拆分后判断权留在底座，Harness 自报不算。</p>
+  <div class="card" style="padding:6px 0;overflow-x:auto">
+    <table>
+      <thead>
+        <tr><th style="min-width:150px">ai_privacy_mode</th><th style="min-width:250px">含义</th><th>底座怎么把闸门（数据出口）</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>cloud_allowed</code>（默认）</td>
+          <td>允许云端大模型处理</td>
+          <td>正常把检索结果 / 文件内容交给 Harness，任意模型都行</td>
+        </tr>
+        <tr>
+          <td><code>local_only</code></td>
+          <td>只允许内网本地模型处理</td>
+          <td>只放行使用本地私有模型（<code>is_local_private=True</code>、无外部 <code>base_url</code> 覆盖）的 Harness；云端模型 / BYO 只给元数据或拒绝</td>
+        </tr>
+        <tr>
+          <td><code>disabled</code></td>
+          <td>禁止任何模型处理，只存储、关键词检索、人工看</td>
+          <td>不向任何 LLM 型 Agent 返回正文（MCP 工具、<code>agent_token</code> 文件接口拒绝）；员工本人可在 Web 人工查看</td>
+        </tr>
+        <tr>
+          <td>混合多空间</td>
+          <td>一次查询跨多个空间</td>
+          <td>按最严模式降级：<code>disabled</code> &gt; <code>local_only</code> &gt; <code>cloud_allowed</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout" style="margin-top:14px">
+    <strong>模型怎么用空间数据（正常链路）：</strong>① 员工在 Harness 里提问 → ② Harness 带 Agent Token 调底座 MCP 检索 / 读取 → ③ 底座按 ACL + 隐私模式决定给不给、给多少 → ④ Harness 把拿到的片段交给模型总结 → ⑤ 引用回到底座，落双署名审计。
+  </div>
+  <div class="callout warn" style="margin-top:12px">
+    <strong>现状代码落点（拆分前，均在同一后端进程）：</strong><code>ai_client.py</code>（disabled 不调模型 / local_only 只挑本地 provider）、<code>ask_ai_service.py</code>（最严模式、退化摘录）、<code>search_service.py</code>（查询改写向量化取最严）、<code>stewards.py</code>（运行时 local_only 403）、<code>mcp.py</code> 与 <code>assets.py</code>（Agent Token 访问 disabled 403）。拆分后须新增 Harness 模型信任级别识别（平台 Harness 按模型池，BYO 登记接入）。
+  </div>
+</section>
+
+<footer>
+  本文是 2026-12-31 定稿的理解图（6/6 已拍板），与 <span class="file">docs/whitepaper/</span>、<span class="file">AGENTS.md</span> 一致；未修改任何业务代码或配置。
+</footer>
+</div>
+</body>
+</html>

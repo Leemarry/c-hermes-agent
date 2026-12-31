@@ -1,0 +1,198 @@
+"""Per-assistant state, isolated execution and at-least-once job delivery."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from redis.asyncio import Redis
+
+
+class StateStore(Protocol):
+    def root(self, tenant_id: str, assistant_id: str) -> Path: ...
+    def ensure(self, tenant_id: str, assistant_id: str) -> Path: ...
+
+
+class S3MinioStateStore(StateStore, Protocol):
+    async def sync_back(self, tenant_id: str, assistant_id: str) -> None: ...
+
+
+@dataclass(frozen=True)
+class LocalDirStateStore:
+    data_root: Path
+
+    def root(self, tenant_id: str, assistant_id: str) -> Path:
+        path = self.data_root.resolve()
+        for key in (tenant_id, assistant_id):
+            if not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', key):
+                raise ValueError('租户或助手标识不合法')
+            path /= key
+            if path.is_symlink() or path.resolve() != path:
+                raise ValueError('助手目录不允许使用链接')
+        return path
+
+    def ensure(self, tenant_id: str, assistant_id: str) -> Path:
+        path = self.root(tenant_id, assistant_id)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.mkdir(mode=0o700, exist_ok=True)
+        for name in ('.hermes', '.skillhub', 'uploads'):
+            child = path / name
+            if child.is_symlink() or child.resolve() != child:
+                raise ValueError('助手工作目录不允许使用链接')
+            child.mkdir(mode=0o700, exist_ok=True)
+        return path
+
+
+class SandboxRunner(Protocol):
+    async def run(self, tenant_id: str, assistant_id: str, argv: list[str], *,
+                  stdin: bytes = b'') -> tuple[int, str, str]: ...
+
+
+class GVisorDockerRunner(SandboxRunner, Protocol):
+    image: str
+
+
+class MicroVMRunner(SandboxRunner, Protocol):
+    kernel: Path
+
+
+@dataclass(frozen=True)
+class BwrapSandboxRunner:
+    state_store: StateStore
+    timeout_seconds: int = 900
+    hermes: Path | None = None
+    entrypoint: Path | None = None
+    proxy_socket: Path | None = None
+    python_home: Path | None = None
+    persistent: tuple[str, ...] | None = None
+
+    def command(self, tenant_id: str, assistant_id: str, argv: list[str]) -> list[str]:
+        if not argv or not all(isinstance(a, str) and a and '\x00' not in a for a in argv):
+            raise ValueError('沙盒命令不合法')
+        if self.timeout_seconds <= 0:
+            raise ValueError('任务超时应大于零')
+        root = self.state_store.ensure(tenant_id, assistant_id)
+        # Each task owns a new user namespace. The host never runs a task as root.
+        uid = str(10001 + int(hashlib.sha256(f'{tenant_id}/{assistant_id}'.encode()).hexdigest()[:7], 16))
+        cmd = [shutil.which('bwrap') or '/usr/bin/bwrap', '--die-with-parent', '--new-session',
+               '--unshare-user', '--uid', uid, '--gid', uid, '--unshare-pid', '--unshare-net',
+               '--unshare-ipc', '--unshare-uts', '--cap-drop', 'ALL', '--clearenv',
+               '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--dir', '/run']
+        for folder in ('/usr/bin', '/usr/lib', '/usr/lib64', '/usr/local/bin', '/usr/local/lib',
+                       '/usr/share/zoneinfo', '/lib', '/lib64', '/bin'):
+            if Path(folder).exists():
+                cmd.extend(['--ro-bind', folder, folder])
+        for source, target in ((self.hermes, '/opt/hermes'), (self.entrypoint, '/opt/turn.py'),
+                               (self.python_home, '/opt/python'), (self.proxy_socket, '/run/hub.sock')):
+            if source is not None:
+                cmd.extend(['--ro-bind', str(source.resolve(strict=True)), target])
+        for key, value in {'HOME': '/workspace', 'HERMES_HOME': '/workspace/.hermes',
+                           'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8',
+                           'PYTHONDONTWRITEBYTECODE': '1'}.items():
+            cmd.extend(['--setenv', key, value])
+        if self.persistent is None:
+            cmd.extend(['--bind', str(root), '/workspace'])
+        else:
+            cmd.extend(['--tmpfs', '/workspace', '--dir', '/workspace/.hermes'])
+            for name in self.persistent:
+                if name not in ('memories', 'skills'):
+                    raise ValueError('未知助手状态目录')
+                folder = root / '.hermes' / name
+                if folder.is_symlink() or folder.resolve() != folder:
+                    raise ValueError('私有状态不允许链接')
+                folder.mkdir(mode=0o700, exist_ok=True)
+                cmd.extend(['--bind', str(folder), '/workspace/.hermes/' + name])
+        return [*cmd, '--chdir', '/workspace', '--', *argv]
+
+    async def run(self, tenant_id: str, assistant_id: str, argv: list[str], *,
+                  stdin: bytes = b'') -> tuple[int, str, str]:
+        cmd = self.command(tenant_id, assistant_id, argv)
+        if hasattr(os, 'geteuid') and os.geteuid() == 0:
+            raise PermissionError('必须使用非特权的运行时账户')
+        proc = await asyncio.create_subprocess_exec(*cmd, env={}, close_fds=True, stdin=asyncio.subprocess.PIPE,
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        try:
+            async def read_limited(stream, limit):
+                data = bytearray()
+                while chunk := await stream.read(16384):
+                    if len(data) + len(chunk) > limit:
+                        raise ValueError('沙盒输出超过限制')
+                    data.extend(chunk)
+                return bytes(data)
+
+            async def communicate():
+                proc.stdin.write(stdin)
+                proc.stdin.close()
+                return await asyncio.gather(read_limited(proc.stdout, 1048576),
+                                            read_limited(proc.stderr, 262144), proc.wait())
+
+            out, err, _ = await asyncio.wait_for(communicate(), self.timeout_seconds)
+        except BaseException:
+            if proc.returncode is None:
+                proc.kill()
+            await proc.communicate()
+            raise
+        return proc.returncode, out.decode(errors='replace'), err.decode(errors='replace')
+
+
+class JobQueue(Protocol):
+    async def enqueue(self, stream: str, payload: dict[str, Any], *, message_id: str) -> str: ...
+    async def consume(self, stream: str, consumer: str, handle) -> bool: ...
+
+
+@dataclass
+class RedisStreamsJobQueue:
+    redis: Redis
+    group: str = 'assistant-workers'
+    retry_ms: int = 960000
+    max_attempts: int = 3
+
+    async def enqueue(self, stream: str, payload: dict[str, Any], *, message_id: str) -> str:
+        if not stream or not message_id or stream.startswith('internal:'):
+            raise ValueError('队列或事件标识不合法')
+        # Persist dedupe marker and XADD atomically, including on producer retries.
+        key = stream + ':once:' + hashlib.sha256(message_id.encode()).hexdigest()
+        return await self.redis.eval("""
+            local prior = redis.call('GET', KEYS[2])
+            if prior then return prior end
+            local id = redis.call('XADD', KEYS[1], '*', 'body', ARGV[1])
+            redis.call('SET', KEYS[2], id, 'EX', 172800)
+            return id
+        """, 2, stream, key, json.dumps(payload, ensure_ascii=False))
+
+    async def consume(self, stream: str, consumer: str, handle) -> bool:
+        from redis.exceptions import ResponseError
+        try:
+            await self.redis.xgroup_create(stream, self.group, id='0', mkstream=True)
+        except ResponseError as exc:
+            if 'BUSYGROUP' not in str(exc):
+                raise
+        claimed = await self.redis.xautoclaim(stream, self.group, consumer, self.retry_ms, '0-0', count=1)
+        rows = claimed[1]
+        if not rows:
+            result = await self.redis.xreadgroup(self.group, consumer, {stream: '>'}, count=1, block=1000)
+            if not result:
+                return False
+            rows = result[0][1]
+        key, fields = rows[0]
+        pending = await self.redis.xpending_range(stream, self.group, key, key, 1)
+        if not pending:
+            return False
+        pipe = self.redis.pipeline(transaction=True)
+        try:
+            await handle(json.loads(fields['body']), key)
+        except Exception as exc:
+            if pending[0]['times_delivered'] < self.max_attempts:
+                raise
+            pipe.xadd(stream + ':dead', {'original': key, 'body': fields['body'], 'reason': type(exc).__name__})
+        pipe.xack(stream, self.group, key)
+        pipe.xdel(stream, key)
+        await pipe.execute()
+        return True

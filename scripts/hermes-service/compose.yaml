@@ -1,0 +1,72 @@
+name: drawer-hermes-v3
+services:
+  hermes-private:
+    image: python:3.14-slim
+    restart: unless-stopped
+    user: "${RELAY_UID:?}:${RELAY_GID:?}"
+    command: [python, -I, -B, /relay.py]
+    volumes:
+      - ./relay.py:/relay.py:ro
+      - /var/lib/drawer-hermes/link:/var/lib/drawer-hermes/link
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 64m
+    pids_limit: 32
+    networks: [assistant]
+  local-inference:
+    image: python:3.14-slim
+    restart: unless-stopped
+    user: "10001:10001"
+    environment:
+      LD_LIBRARY_PATH: /ll
+      HOME: /tmp
+    volumes:
+      - ./bin:/ll:ro
+      - ./qwen.gguf:/model.gguf:ro
+      - /etc/drawer-hermes/model-key:/model-key:ro
+    command:
+      - /ll/llama-server
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --model
+      - /model.gguf
+      - --alias
+      - qwen2.5-0.5b-instruct
+      - --api-key-file
+      - /model-key
+      - --ctx-size
+      - "12288"
+      - --parallel
+      - "1"
+      - --threads
+      - "2"
+      - --threads-batch
+      - "2"
+      - --cache-ram
+      - "0"
+      - --no-cache-prompt
+      - --no-cache-idle-slots
+      - --no-webui
+      - --no-slots
+      - --no-context-shift
+      - --log-disable
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 910m
+    cpus: 2
+    pids_limit: 64
+    logging:
+      driver: none
+    networks: [inference]
+networks:
+  assistant:
+    name: drawer-v3-assistant
+    internal: true
+  inference:
+    name: drawer-v3-inference
+    internal: true

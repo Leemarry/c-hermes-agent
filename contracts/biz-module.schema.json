@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://c-p.local/contracts/biz-module.schema.json",
+  "title": "c-p independent business service manifest (module.yaml)",
+  "type": "object",
+  "required": ["id", "name", "version", "table_prefix", "api_base_url", "web_entry_url"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$"},
+    "name": {"type": "string", "minLength": 1},
+    "version": {"type": "string", "minLength": 1},
+    "table_prefix": {"type": "string", "pattern": "^biz_[a-z][a-z0-9_]*_$"},
+    "api_base_url": {"type": "string", "format": "uri"},
+    "web_entry_url": {"type": "string", "format": "uri"},
+    "menu": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "label", "icon", "permission"],
+        "additionalProperties": false,
+        "properties": {
+          "key": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,47}$"},
+          "label": {"type": "string"},
+          "icon": {"type": "string", "enum": ["box", "chart", "clipboard", "cpu", "file", "grid", "layers", "list", "shield", "users", "wrench"]},
+          "permission": {"type": "string"}
+        }
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "label", "desc"],
+        "additionalProperties": false,
+        "properties": {
+          "key": {"type": "string"},
+          "label": {"type": "string"},
+          "desc": {"type": "string"},
+          "default_roles": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "delegation_scopes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["scope_key", "label", "risk", "default_enabled"],
+        "additionalProperties": false,
+        "properties": {
+          "scope_key": {"type": "string"},
+          "label": {"type": "string"},
+          "risk": {"type": "string", "enum": ["low", "medium", "high", "critical"]},
+          "default_enabled": {"const": false}
+        }
+      }
+    },
+    "mcp_tools": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "description", "required_scopes"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string"},
+          "description": {"type": "string"},
+          "required_scopes": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+          "required_permission": {"type": "string"},
+          "allow_in_group": {"type": "boolean"},
+          "input_schema": {"type": "object"}
+        }
+      }
+    },
+    "chat_agent": {
+      "type": "object",
+      "required": ["id", "name", "description", "required_permission"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "description": {"type": "string"},
+        "prompt_path": {"type": "string"},
+        "required_permission": {"type": "string"},
+        "tool_names": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "events_subscribed": {"type": "array", "items": {"type": "string"}},
+    "agent_assets": {"type": "object"}
+  }
+}

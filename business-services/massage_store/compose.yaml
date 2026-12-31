@@ -1,0 +1,16 @@
+# Standalone deployment for the massage_store business service (also included in root compose.yaml)
+services:
+  massage-store:
+    build:
+      context: ../..
+      dockerfile: business-services/massage_store/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${MASSAGE_STORE_DATABASE_URL:-postgresql+asyncpg://drawer_hub:drawer_hub_secret@db:5432/drawer_hub_massage}
+      KERNEL_BASE_URL: ${KERNEL_BASE_URL:-http://api:8000}
+      HARNESS_BASE_URL: ${HARNESS_BASE_URL:-http://harness:8200}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
+    ports:
+      - "${MASSAGE_STORE_PORT:-8300}:8300"
+# Requires Kernel API (default http://api:8000) and Harness (http://harness:8200) reachable on the same network.
+# Use root compose.yaml for the full local stack (db + api + harness + massage-store + web).

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://c-p.local/contracts/events.schema.json",
+  "title": "c-p cross-service event envelope",
+  "type": "object",
+  "required": ["event_id", "event_type", "occurred_at", "tenant_id", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {"type": "string", "format": "uuid"},
+    "event_type": {"type": "string", "pattern": "^[a-z][a-z0-9_.:-]+$"},
+    "occurred_at": {"type": "string", "format": "date-time"},
+    "tenant_id": {"type": "string", "format": "uuid"},
+    "actor_user_id": {"type": ["string", "null"], "format": "uuid"},
+    "source_service": {"type": "string"},
+    "payload": {"type": "object"},
+    "signature": {"type": "string"}
+  }
+}

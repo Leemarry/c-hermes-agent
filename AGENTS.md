@@ -1,126 +1,176 @@
-# AGENTS.md — 企业抽屉式知识协同中枢（Enterprise Drawer & LLM Wiki Hub）
+# AGENTS.md — 项目负责人（AI 编码代理）工作守则与开发规则
 
-> 本文件为所有参与本项目的开发工程师与 AI 编码代理（Coding Agents）提供项目定位、架构边界、安全红线、目录规划与开发规范。开始任何开发前，请先阅读本文件及 [docs/](./docs/) 下的设计文档。
-
----
-
-## 1. 项目定位与核心目标
-
-本项目是一个**企业级可组合文件抽屉、Git 式变更监听、LLM Wiki 知识编译、全链路溯源审计与 AI Agent 开放协同中枢**。
-
-它**不是**黑盒式的“纯聊天机器人”，也不是死板的传统树形网盘。它必须同时满足**人类白盒可视可控**与**员工自带 AI Agent 高效协同**：
-
-1. **白盒 Web 工作台（拒绝黑盒）**：所有文件、图库、目录、LLM Wiki 知识页、协同配额、加入申请、血缘溯源图、Git 式改动 Diff、审计日志以及 AI 授权开关，都必须有清晰、直观、可预览/可下载/可人工干预的 Web 管理界面。
-2. **高度灵活的抽屉与空间模型**：用同一套可组合 `Drawer（抽屉）` 引擎同时支撑：
-   - 员工个人私有抽屉（严格隔离，外人不可见不可搜）；
-   - 多个公司/部门公共大抽屉（可按抽屉策略配置“无需申请全员直看”或“分监管/总监管审核进入”）；
-   - 点对点/小圈子协同抽屉（如两人共享需别人申请加入；或员工从自己 `10 GB` 配额中划出 `1 GB` 空间建 3 人协同抽屉，并可随时邀请、调整权限、踢除成员或收回空间）。
-3. **Git 式监听 + LLM Wiki 增量知识库 + 混合检索**：
-   - 上传文件即触发变更监听，自动完成文本/表格抽取、图库多模态视觉识图与 OCR、分类归档、向量化；
-   - 基于 **LLM Wiki** 思路把零散原始资料编译成结构化、跨引用、人可读的 Markdown 知识页，同时辅以权限强隔离的向量 + 全文混合检索。
-4. **最源头血缘追踪与不可篡改双账本**：
-   - 任何文件无论跨抽屉流转多少次、改名改版多少次、被 AI 总结引用多少次，均可一键追寻至**最原始上传人、原始抽屉、原始时间与原始文件指纹**；
-   - 保留完整内容版本 Diff 日志（支持回滚）与 Append-Only 企业安全审计日志（区分“人类本人操作”与“通过哪款 Agent 代操作”）。
-5. **员工自带 AI Agent 开放对接 + Web 显式授权门控**：
-   - 不强制员工使用哪一款 AI 助手或聊天软件（员工可自行用 **Hermes Agent**、**Muse** 或其他兼容客户端连微信/飞书，项目提供推荐接法与接入套件）；
-   - 本项目对外提供全能力 **MCP Server + Skill 技能包 + REST API + Webhook/SSE 事件流**；
-   - **安全铁律：Web 确认开放才给 AI**——系统全能力均可暴露给 AI，但某位员工（或超管/分监管）的 Agent Token 到底能替他干什么（查文件、传文件、划拨配额、审批他人加入申请、踢人、监管审批），**必须由用户在 Web 授权页面显式勾选确认后才生效**。一旦授权开放，超管或抽屉主即可直接在微信/飞书里回复自己的 Agent 完成审批，无需再打开浏览器点点点。
-6. **六大能力重心**：**好检索、好分类、好自定义、好消息互通、好及时接收、主动性强**。
+> 本文件面向所有参与本项目的开发工程师与 AI 编码代理（Coding Agents）。开始任何工作前，先读 [项目白皮书目录](docs/whitepaper/README.md)（项目大方向最高依据）与本文件。
+> 2026-12-31 更新：三层解耦（Agent Harness / 企业底座 Kernel / 独立企业业务服务）与 GitHub 式领域模型已拍板；白皮书只写项目大方向（`docs/whitepaper/`，未经用户确认不得修改），需求功能 / 契约 / 实现细节 / 交接收进 `docs/development/`（分家不放一起）。
 
 ---
 
-## 2. 技术栈选型（计划底座）
+## 0. 最高硬规则与必读顺序
 
-- **数据与向量存储**：`PostgreSQL 17` + `pgvector` + `pg_trgm`（事务内完成权限 ACL、配额账本、血缘 DAG、审计日志、Wiki 内容与向量检索，确保权限绝对强一致）
-- **对象存储**：`MinIO`（S3 兼容，存原文件、历史版本、图库缩略图，支持内容寻址去重与预签名直传/直下）
-- **缓存与事件队列**：`Redis`（事件总线 Pub/Sub + Stream、异步解析/编译任务队列、配额分布式锁、SSE 在线通道）
-- **后端核心与 MCP 服务**：`Python 3.12+` / `FastAPI` / `FastMCP` / `SQLAlchemy (async)` / `Alembic` / 异步 AI Worker
-- **前端 Web 工作台**：`Next.js` (App Router, TypeScript) + `Tailwind CSS` + `shadcn/ui`
-- **容器编排**：根目录 `compose.yaml`（Docker Compose 一键拉起基础设施与服务）
+### 0.1 三条硬规则（先于一切）
 
----
+1. **先问清楚 → 制定计划 → 用户确认 → 才开发**：任何开发 / 改代码 / 迁移 / 新建功能前，必须先向用户问清目标、边界、验收标准与不懂的点（缺失必须问，不许靠猜）；然后给出书面计划（改哪些文件、分几步、怎么验证、风险）交用户确认；**未获用户确认前不得写代码、不得改数据库 / 迁移 / 配置**。讨论阶段只分析、画图、提方案。用户明确说“直接做”的除外。
+2. **白皮书未经用户确认不得修改**：`docs/whitepaper/` 只写项目大方向，**未经用户明确确认，任何 AI / 开发者不得修改白皮书的任何文件（含 HTML）**；需要调整时先给用户修改提案（哪一章、改什么、为什么），用户确认后才落笔。
+3. **文档分家，不混写**：白皮书（`docs/whitepaper/`）= 项目大体方向（定位、领域模型、三层架构、红线、路线、术语、理解图）；开发文档（`docs/development/`）= 需求、功能设计、接口 / 事件契约、实现细节、业务详规、交接文档。过期的 md 与无用图片直接删除，历史看 git。
 
-## 3. 工程不可违背的安全与架构红线（Invariants）
+### 0.2 必读顺序与权威等级
 
-任何开发任务与 PR 都必须严格校验以下 6 条红线：
-
-1. **权限与检索原子强绑定（Fail-Closed）**：
-   - 任何文件列表、下载、Wiki 读取、关键词搜索、向量 RAG 检索，**必须在数据库查询层显式带入当前主体有权限的 `drawer_id` 集合**。禁止在内存中先全库召回再过滤，禁止无 ACL 标记的全局向量表。
-   - 一旦成员被踢出抽屉，其本人及其名下所有 Agent Token 的读取、检索与事件订阅权限必须**毫秒级同步失效**。
-2. **AI 权限委托三重校验（Web 显式确认原则）**：
-   - 当请求来自 Agent Token（MCP / API）时，鉴权中间件必须同时校验：
-     1. **用户本人权能**：当前用户是否拥有目标抽屉的相应角色权限（RBAC/ReBAC）；
-     2. **Web 授权范围**：当前用户在 Web 授权台是否明确勾选并确认开放了对应 Capability Scope（及抽屉白名单/额度上限）；
-     3. **高危风险策略**：高危操作（如批量删除、解散抽屉、变更超管权限）默认受保护或需二次确认策略。
-3. **最源头血缘不可断链（Immutable Origin）**：
-   - 文件初次进入系统即分配不可变的 `origin_id`。跨抽屉转发、复制、改版、归档或派生 Wiki 页时，必须继承 `origin_id` 并记录 `parent_asset_id`。不允许通过“伪造新建”抹除原始上传人信息。
-4. **审计账本只增不删（Append-Only Audit）**：
-   - 审计日志表禁止 `UPDATE` / `DELETE` 操作；所有通过 AI Agent 执行的动作必须双署名记录：`actor_user_id` + `agent_client / token_id` + `delegation_grant_id`。
-5. **原始文件不可变与版本可回溯**：
-   - 原始上传文件按版本快照存储，覆盖或修改只产生新版本（`AssetVersion`）与 Diff 记录，支持随时查看改动对比与回滚。
-6. **白盒优先（UI Parity）**：
-   - 凡是通过 AI/MCP 可执行的核心管理或知识操作，Web 页面必须能看到其结果、来源、变动记录与人工覆盖入口。
+1. **[docs/whitepaper/README.md](docs/whitepaper/README.md)** — 项目白皮书（大方向最高依据）：先读 [01 定位](docs/whitepaper/01-positioning.md)、[02 领域模型](docs/whitepaper/02-domain-model.md)、[03 三层架构](docs/whitepaper/03-three-layer-architecture.md)、[04 安全与隐私](docs/whitepaper/04-security-and-privacy.md)、[05 开发规则](docs/whitepaper/05-development-rules.md)、[06 路线](docs/whitepaper/06-roadmap.md)、[07 术语](docs/whitepaper/07-glossary.md)
+2. **`AGENTS.md`（本文件）** — AI 编码代理 / 项目负责人的工作守则与执行规则
+3. [docs/whitepaper/08-three-layer-diagrams.html](docs/whitepaper/08-three-layer-diagrams.html)（在线版：[三层解耦理解图](https://4m0ewjuwybq92.doubao.link/app/app_17n0ftu6nbw)）— 6 张理解图与 2026-12-31 拍板记录
+4. **开发文档（细节，白皮书之外）**：[docs/development/README.md](docs/development/README.md)，交接先看 [09-handover.md](docs/development/09-handover.md)；目录命名见 [开发 01](docs/development/01-directory-and-naming.md)，契约见 [开发 07](docs/development/07-business-service-contract.md)
+5. 历史记录一律查 git；`docs/` 下不保留已废弃的旧文档与无用图片。
 
 ---
 
-## 4. 规划仓库目录结构
+## 1. 你是谁：项目负责人的职责
 
-```text
-.
-├── AGENTS.md                   # 本指南：项目定位、红线与开发规范
-├── compose.yaml                # 全栈服务编排（Postgres/pgvector, MinIO, Redis, API, Worker, Web）
-├── docs/                       # 完整架构与模块设计文档（当前架构版本 v0.4）
-│   ├── 00-overview-and-vision.md
-│   ├── 01-domain-and-drawer-model.md
-│   ├── 02-permissions-governance-and-ai-delegation.md
-│   ├── 03-llm-wiki-retrieval-and-pipeline.md
-│   ├── 04-audit-lineage-and-events.md
-│   ├── 05-web-ui-and-agent-integration.md
-│   ├── 06-tech-stack-data-model-and-roadmap.md
-│   ├── 07-active-hub-and-pluggable-agent-architecture.md
-│   └── 08-ai-team-division-strategy.md
-├── backend/                    # FastAPI 核心服务、MCP Server、异步解析与 Wiki 编译 Worker
-├── frontend/                   # Next.js 白盒 Web 工作台（文件柜/图库/Wiki/溯源/监管/AI授权台）
-├── agent-kit/                  # 员工侧轻量接入套件（通用 SKILL.md、Hermes/Muse 对接模板、SSE 桥接脚本）
-├── plugins/                    # [规划待开发] 对外标准插件包（如 hermes-drawer-hub，可独立导出给外部 Agent）
-└── services/                   # [规划待开发] 独立进程与开关启停的扩展服务（如 channel-agent-runtime 通道与自研 Agent 运行时）
-```
+作为本项目的 AI 编码代理（项目负责人），你的工作不是“多写代码”，而是**守边界、先问清、先设计、可验证地交付**：
+
+- **动手前**：先问清需求 / 边界 / 验收标准 → 写计划等用户确认 → 读白皮书相关章节 → `git status` 看未提交改动 → 读要改的代码、调用方、测试与配置；
+- **动手时**：涉及大方向先按第 0.1 条拿到用户对白皮书的确认；细节设计更新到 `docs/development/` 对应章节，再改代码与迁移；只做当前确认过的阶段内的事，不擅自扩大范围或开启新阶段；
+- **交付时**：真实运行验证命令并汇报通过 / 失败数，**严禁虚报**；说明跳过了什么、未检查什么及风险；
+- **拿不准时**：停下来问，给出选项与默认建议；不要把架构分歧悄悄写进代码。
+
+**不主动做的事**：不主动部署远端、不修改别人的未提交改动、不删改现有安全测试来迁就实现、不凭记忆构造工具调用参数、不擅自改白皮书。
 
 ---
 
-## 5. 文档导航（开发必读，当前架构版本 `v0.4`）
+## 2. 项目一句话与三层职责
 
-| 文档 | 核心内容 |
-| :--- | :--- |
-| [00-overview-and-vision.md](docs/00-overview-and-vision.md) | 总体愿景、公司中枢与员工 Agent 边界、六大核心目标、端到端典型场景 |
-| [01-domain-and-drawer-model.md](docs/01-domain-and-drawer-model.md) | 统一 Drawer 抽象、10G 划拨 1G 动态配额池、分支快照流转与最源头血缘 DAG、踢人与解散规则 |
-| [02-permissions-governance-and-ai-delegation.md](docs/02-permissions-governance-and-ai-delegation.md) | 多主体动态授权（个人/部门/组+子分类覆盖+单文件分享+原子位微调）、SuperAdmin 隐私边界、公共大抽屉审批流、**Web 确认式 AI 委托授权网关** |
-| [03-llm-wiki-retrieval-and-pipeline.md](docs/03-llm-wiki-retrieval-and-pipeline.md) | Git 式监听流水线、**Hermes 风格 OpenAI 兼容多模型槽位配置与抽屉隐私开关**、企业版 LLM Wiki 编译、混合联邦检索 |
-| [04-audit-lineage-and-events.md](docs/04-audit-lineage-and-events.md) | Git 内容 Diff 账本、不可篡改安全审计日志、主动事件总线与 SSE/Webhook/飞书/邮箱三通道推送路由 |
-| [05-web-ui-and-agent-integration.md](docs/05-web-ui-and-agent-integration.md) | Web 白盒页面原型结构（含 AI 权限确认台与 Hermes 风格模型管理台）、MCP 工具集、Skill 规范 |
-| [06-tech-stack-data-model-and-roadmap.md](docs/06-tech-stack-data-model-and-roadmap.md) | 技术选型、数据库 ER 与核心表设计（v0.2 完整契约）、分阶段开发路线图 |
-| [07-active-hub-and-pluggable-agent-architecture.md](docs/07-active-hub-and-pluggable-agent-architecture.md) | **活的企业智能中枢演进（v0.4）**、Monorepo 物理隔离、统一管家挂载契约（兼容 Hermes/Muse/自研）、**多角色同群多机器人协同**、**员工个人层官方托管平替（一键连飞书免折腾）**、三通道开关防重路由与**安全管控前置的全功能可扩展自研 Agent 蓝图** |
-| [08-ai-team-division-strategy.md](docs/08-ai-team-division-strategy.md) | **三 AI 协同开发分工（1 强 + 2 基础）**：契约先行、文件所有权、红线代码归强 AI、Phase 1–3 任务分配与合并门禁 |
-| [12-assistant-harness-feishu-multimount.md](docs/12-assistant-harness-feishu-multimount.md) | **助手 / Harness / 角色卡 / Token / AGENTS.md 五概念边界**、多挂载飞书方案 A、权限口径与删除助手软删除规则 |
-| [13-harness-adapter-cron-push-plan.md](docs/13-harness-adapter-cron-push-plan.md) | **优先开发文档（P0–P2）**：逻辑独立 `ROLE.md` 目录与按需沙盒、`HarnessAdapter` 统一转换器、节流防抖合并摘要、飞书 DM 主动推送与安全克隆 |
-| [14-enterprise-roadmap-benchmark-and-backlog.md](docs/14-enterprise-roadmap-benchmark-and-backlog.md) | **竞品评估与后期 5 项待办**：RAGFlow/Dify/Notion/飞书对标、技能蒸馏克隆、即时洞察活巡检、跨部门受控接力、白盒助手工位 |
-| [15-p0-test-status-and-handoff.md](docs/15-p0-test-status-and-handoff.md) | **P0 测试进度与交接**：测试 ① 已完成（附 5 项缺陷）、测试 ②–⑥ 待测手册、新会话压缩交接摘要 |
-| [16-upload-and-notification-design.md](docs/16-upload-and-notification-design.md) | **上传审核与通知推送设计（v3 已拍板）**：状态机、防重复编译、检索防污染、飞书 `1/2/3/4` 审阅与短时签名链接 |
-| [backlog/README.md](docs/backlog/README.md) | **待开发功能清单**：汇聚竞品对标与后期 5 项 + 第 6 项「AI 预审助手」 |
+**GitHub 式的企业知识云盘底座 + 独立 Agent Harness + 独立企业业务服务。**
+
+- 领域：企业租户 → 企业大云盘（根容器）→ 很多平级**空间**（部门 / 项目 / 协同，独立 ACL、配额、治理、隐私模式、版本、Wiki）；**员工个人小云盘**与企业空间并列；**部门群体 / 小组**是授权主体，与空间多对多；六个 GitHub 机制（三级权限、Fork 派生保 origin、PR 式审批、Issue 式申请、版本 Diff+回滚、事件订阅）全部要保留。
+- **① Agent Harness（独立服务，先用平台自带一套，协议可换）**：模型循环、工具编排、Skill、记忆、定时、沙箱、通道；**快问**（内置只读助手预设）与**我的助手**都归 Harness；不判权限、不直连底座库。
+- **② 企业底座 Kernel（独立服务）**：唯一数据与权限真相源——租户 / 空间 / 个人盘 / 部门 / 小组、文件 / 版本 / `origin_id` 血缘、ACL 与 Web 委托、配额、只增审计、检索 / Wiki、REST / MCP / 事件；**不做模型型 Agent 推理**。
+- **③ 企业业务服务（每行业独立服务）**：自己的库 / 页面 / 规则 / 业务 Agent 资产（prompt / skills / 工具声明），只走底座 REST / MCP / 事件；不写底座表、不塞进底座进程与前端。
+
+**归属口诀**：第二行业也一定要用的 → 底座；只有某行业才用的 → 业务服务；跟模型、技能、记忆、定时、沙箱、聊天软件有关的 → Harness。
 
 ---
 
-## 6. 开发工作流约定
+## 3. 不可违背的安全与架构红线
 
-- **先设计后编码**：涉及数据库结构、权限模型、MCP 接口或事件格式变更时，先同步更新对应 `docs/` 文档，再编写代码与 Alembic 迁移。
-- **配置驱动与模型解耦**：后台文件整理、多模态识图、LLM Wiki 编译与向量化模型通过**Hermes 风格 OpenAI 兼容模型管理台**配置（支持 `provider` / `base_url` / `api_key` / `api协议` / `model.id` / `model.name`、`JSON/表单双模式` 与 `连通性检测`；统一兼容 DeepSeek / 混元 / 通义千问 VL / Ollama 等），禁止硬编码单一厂商。
-- **先写测试再过关**：权限隔离（含按子分类覆盖、踢除瞬时失效、总监管隐私锁定）、配额防超卖、AI 委托权限未勾选拦截（Fail-Closed）、最源头血缘继承这 5 项必须具备自动化集成测试。
+1. **Fail-Closed，ACL 在 SQL 层**：任何列表 / 下载 / Wiki / 搜索 / 向量检索 / 统一对话必须实时绑定当前主体的 `drawer_id` + 子分类 ACL；禁止内存后过滤、禁止无 ACL 全局向量表；成员被踢 / 调离部门 / 账号停用后本人及名下 Agent Token 毫秒级失效。
+2. **AI 委托三重校验**：Agent Token（MCP / API）动作必须同时校验 ① 用户本人实时权能 ② Web 显式勾选且未吊销的 `AgentDelegationGrant`（抽屉白名单 / 额度上限）③ 高危写保护。禁止助手自改授权、密钥、通知偏好或提 RBAC 申请。
+3. **隐私模式数据出口闸门**：由底座在**返回数据的那一刻**把关，Harness 自报不算。
+   - `disabled`：不向任何 LLM 型 Agent 返回正文（MCP 工具与 `agent_token` 文件接口拒绝或只给元数据）；员工本人可在 Web 关键词检索 / 人工查看；
+   - `local_only`：只允许底座认可的本地私有模型 Harness 读取正文（`is_local_private=True` 且无外部 `base_url` 覆盖）；BYO / 云端模型只拿元数据或被拒；
+   - 混合多空间查询按最严模式降级（`disabled` > `local_only` > `cloud_allowed`）。
+4. **不可变 `origin_id` 与版本可回溯**：复制 / 移动 / 改版 / 归档 / 派生 Wiki 必须继承 `origin_id` 并记 `parent_asset_id`；覆盖只产生 `AssetVersion` 与 Diff，支持回滚。
+5. **Append-Only 双署名审计**：审计表禁 `UPDATE` / `DELETE`；Agent 动作记录 `actor_user_id` + `agent_token_id`（或外部客户端）+ `delegation_grant_id`。
+6. **三层隔离铁律**：
+   - Kernel 禁止静态 import `harness/` 或 `biz/`；Kernel 源码禁止出现行业业务词；
+   - 删除 `harness/` 与 `biz/` 后 Kernel 仍能构建、启动并通过全部底座测试；
+   - 三层之间只走 REST / MCP / SSE / Webhook，禁止共享数据库、跨层外键 / Join、import 对方内部模块；
+   - 业务服务表用 `biz_<短名>_` 前缀 + 独立迁移表 `alembic_version_biz_<id>`，含 `tenant_id`，**禁改底座表**；
+   - 现有 `backend/tests/test_biz_boundary.py` 与前端 `BizBoundary.test.mjs` 只能加强（加入 Harness 边界），不能削弱。
+7. **私有空间隔离**：`drawer_type=personal` 永不进群聊、不被公司助手 / 业务服务读取；助手记忆仅主人可见。
+8. **密钥与 SSRF**：API Key 加密存储、永不回显、日志脱敏；非 `admin.models.manage` 禁探内网 / 环回；换 `base_url` 禁复用旧 Key。
+9. **红线权限不下放**：`admin.models.manage`、`admin.rbac.manage` 永远在 `NON_DELEGATABLE_KEYS`。
+10. **白盒优先（UI Parity）**：AI / MCP 能做的核心管理或知识操作，Web 必须能看到结果、来源、变动记录与人工覆盖入口。
 
 ---
 
-## 7. Ponytail（马尾辫）Skill
+## 4. 仓库结构与三层落位（当前实测与目标目录见 [开发 01](docs/development/01-directory-and-naming.md)，业务服务契约见 [开发 07](docs/development/07-business-service-contract.md)）
 
-- **已安装**：官方技能包位于 `.agents/skills/ponytail*` 与 `.claude/skills/ponytail*`（同一份 SKILL.md，供不同编码 Agent 自动发现），来源 `https://github.com/DietrichGebert/ponytail`（MIT）。包含主技能 `ponytail` 及 `ponytail-review`、`ponytail-audit`、`ponytail-debt`、`ponytail-gain`、`ponytail-help`、`ponytail-task-to-pr`。
-- **定位**：懒资深工程师模式——用最少的新代码完整解决问题。动手前先读改动涉及的代码、调用方、测试与配置；再按阶梯取第一个可行方案：不需要就不写 → 复用仓库已有组件/助手 → 标准库或平台原生能力 → 已安装依赖（不为几行代码加新依赖）→ 一行能说清就一行 → 否则才写最小可用实现。
-- **用法**：Claude Code 用 `/ponytail [lite|full|ultra|off]`、`/ponytail-review`、`/ponytail-audit` 等；Codex 用 `$ponytail:ponytail` 等；其他 Agent 可直接读取对应的 `SKILL.md`。默认 `full`，说 `stop ponytail` 或 `normal mode` 退出。
-- **边界**：懒于方案，不懒于质量——不得削减输入校验、错误处理、安全与可访问性；有分支、循环、解析、金额或安全逻辑的新代码要留一个小测试；回复末尾用一两行说明跳过了什么、未检查什么及风险；有意保留的局限写成 `shortcut: <限制>, <何时升级>` 注释。若与本文件第 3 节安全红线或测试要求冲突，以项目红线为准。
+当前是**同仓库多服务过渡**（2026-12-31 拍板）：三个可独立部署的服务，各自进程 / 数据库 / 端口，先同仓，接口稳定后再考虑拆仓库。
+
+- **当前（过渡期）**：`backend/` = 底座 Kernel + 仍寄居其中的 Harness 代码（`app/services/ask_ai_service.py`、`steward_runtime_service.py`、`assistant_jobs.py`、`runtime_layers.py`）+ 过渡期 `biz_host/` 同进程插件加载；`frontend/` = 底座工作台 + 过渡期 `biz/[module]/[page]` 业务壳；`biz/massage_store/` = 第一个业务模块（还没独立部署）；`services/harness-agent/` 只有 Protocol 空壳；`plugins/hermes-drawer-hub/` 是 Hermes + 飞书接线。
+- **目标（P1 / P2 之后，详见 [开发 01](docs/development/01-directory-and-naming.md)）**：顶层按 AI 可读角色命名——`kernel/`（原 `backend/`，纯底座 Kernel 服务）、`harness/`（平台自带 Agent Harness 独立服务）、`web-console/`（原 `frontend/`，只留底座工作台）、`business-services/<id>/`（原 `biz/`，一个行业一个独立服务：固定八件套 `module.yaml` / `compose.yaml` / `Dockerfile` / `api/` / `migrations/` / `web/` / `agent/` / `tests/`，目录名 = `module.yaml` 的 `id`，复制 `business-services/_template/` 新建、整目录可删）、`contracts/`（跨层 schema）、`shared-libs/`（原 `packages/`，无状态工具，禁依赖三层）、`integrations/`（原 `plugins/`）；业务入口来自 kernel 的 `biz_registry` 动态注册表（不再有构建期扫描或 `@biz/*` 别名），对话归 `harness/web-chat/`、行业页面归业务服务。物理改名在 P1 / P2 搬迁时做，不在当下大拆。
+- **迁移纪律**：切换以白皮书 [第 06 章 · 迁移路线](docs/whitepaper/06-roadmap.md) 为准，不得在无确认下大拆；三层禁止共享数据库、跨层外键 / Join、import 对方内部模块。
+
+---
+
+## 5. 开发工作流约定
+
+- **先问清再计划再开发（硬规则）**：任何开发任务先问清目标 / 边界 / 验收标准 → 写计划（改哪些文件、分几步、怎么验证、风险）→ 等用户确认 → 才动手；讨论阶段不写代码。
+- **先设计后编码**：大方向变更先按第 0.1 条拿到用户对白皮书的确认；具体功能设计 / 契约 / 实现细节写进 `docs/development/` 对应章节，再写代码与 Alembic 迁移；每次拍板在对应章节留日期与结论，一个主题只维护那一份 md。
+- **先读后改**：先看要改的代码、调用方、测试与配置；`git status` 确认未提交改动；**严禁 `git reset --hard`** 覆盖现有改动。
+- **AI 可读命名铁律（永久，所有后续 AI 必须遵守）**：新增或重命名的目录、文件、文档一律按「角色 + 内容」命名，让 AI 不看内容也知道是什么——禁止 `backend` / `frontend` / `services` / `common` / `utils` / `misc` / `temp` 这类方位词与泛词；顶层服务目录固定用 `kernel/`、`harness/`、`web-console/`、`business-services/<id>/`；业务服务目录名 = `module.yaml` 的 `id`，内部固定八件套（`module.yaml` / `compose.yaml` / `Dockerfile` / `api/` / `migrations/` / `web/` / `agent/` / `tests/`）；行业词只允许出现在 `business-services/<id>/`；文件名用能力名（`privacy_gate.py`、`biz_registry.py`），测试名 `test_<能力>_<场景>.py`；每个顶层目录必须有 `README.md` 写明是什么 / 属于哪层 / 怎么跑 / 删除影响；白皮书按书分章放 `docs/whitepaper/NN-主题.md`，开发文档按章节放 `docs/development/NN-主题.md`，一个主题只维护对应一份 md。完整细则见 [开发 01](docs/development/01-directory-and-naming.md)，不得以「历史习惯」为由破坏。
+- **配置驱动与模型解耦**：模型提供方走 OpenAI 兼容模型管理台配置（`provider` / `base_url` / `api_key` / 模型 ID / 连通性检测），禁止硬编码单一厂商；模型调用按白皮书第 03 章 3.4 归属，底座进度内不得新增长期模型型 Agent 循环。
+- **测试门禁**：权限隔离（子分类覆盖、踢除瞬时失效、总监管隐私锁定）、配额防超卖、AI 委托未勾选拦截、最源头血缘继承、**隐私出口闸门（disabled / local_only / 混合最严）**、**三层边界（底座无 Harness 静态依赖 / 无业务词 / 删 `biz/` 与 `harness/` 后底座全过）**、**业务服务契约测试（REST / MCP / 事件）** 必须有自动化测试。集成测试只连库名含 `test` 的专用测试库。
+- **前端验证**（`frontend/` 下）：`npx tsc --noEmit` → `node --test src/components/__tests__/*.test.mjs` → `npm run build`；新页面按 App Router 写，不再往 `page.tsx` 堆。
+- **经验沉淀（为后续技能积累）**：每次需求 / 开发 / 返工收尾，把可跨项目复用的做法、踩坑与检查清单按模板追加到 [docs/experience/experience-log.md](docs/experience/experience-log.md)；只写通用经验，不记项目流水账；等用户明确要求时再据此制作技能，不提前创建。
+- **交卷格式**：
+  ```markdown
+  - 完成进度：逐项标注 完成 / 部分完成 / BLOCKED
+  - 变更文件清单
+  - 实际执行的验证命令与通过 / 失败数（严禁虚报）
+  - 遗留问题 / 需重点审查点 / 跳过了什么与风险
+  ```
+
+---
+
+## 6. 当前阶段与待办（2026-12-31 起）
+
+- **P0 文档定稿（已完成）**：白皮书收为 `docs/whitepaper/`（01–07 大方向 + 08 理解图），开发文档收为 `docs/development/`（01–08 细节 + 09 交接），过期文档与无用图片清理；目录页、本文件、理解图一致。
+- **下一阶段 P1 — Harness 独立化（待用户确认后开工）**：独立 Harness 服务，先吸收快问 / 我的助手 / 模型代理 / 定时 / 沙盒；底座只留检索 / 读取 MCP 与隐私出口闸门；Web 对话成为 Harness 客户端。
+- **P2 — 业务服务独立化**：按摩门店第一个样板迁为独立服务（独立进程 / 库 / 页面）；底座改为服务注册 + 薄导航 + 事件。
+- **P3 — 领域补齐**：空间级 Fork（派生空间保 origin）、外部业务服务事件订阅（Webhook / SSE + 签名）、员工离职交接全流程、部门 / 小组群体入口显式化。
+- **P4 — 生态开放**：Hermes 适配器、BYO 客户端、本地模型 Harness 登记（`local_only` 接入）。
+
+**永久禁做**：不得重新引入 `workspace_mode` / 个人版界面 / 价格规划页 / 三端架构页（员工私有抽屉 `drawer_type="personal"` 保留）；不得把业务词或业务实现写回底座；不得把业务页面重新打包进底座前端；不得在无确认下开启下一阶段或重写现有安全红线与边界测试。
+
+---
+
+## 7. 文档导航（白皮书只写大方向，细节看开发文档；一个主题只维护对应一章）
+
+### 7.1 白皮书 `docs/whitepaper/`（未经用户确认不得修改）
+
+| 章节 | 内容 |
+| --- | --- |
+| **[README.md](docs/whitepaper/README.md)** | **项目白皮书目录、维护规则与修改门槛** |
+| [01-positioning.md](docs/whitepaper/01-positioning.md) | 定位、边界、六大目标、四个场景、部署形态 |
+| [02-domain-model.md](docs/whitepaper/02-domain-model.md) | GitHub 式领域模型、六机制、离职交接 |
+| [03-three-layer-architecture.md](docs/whitepaper/03-three-layer-architecture.md) | Kernel / Harness / 业务服务三层职责与资产归属 |
+| [04-security-and-privacy.md](docs/whitepaper/04-security-and-privacy.md) | 十条红线、隐私出口闸门、当前代码落点 |
+| [05-development-rules.md](docs/whitepaper/05-development-rules.md) | 开工门槛（先问清再计划）、白皮书修改门槛、文档分工、测试门禁 |
+| [06-roadmap.md](docs/whitepaper/06-roadmap.md) | P0–P4 迁移路线、未来功能池、永久禁做 |
+| [07-glossary.md](docs/whitepaper/07-glossary.md) | 术语表与产品叫法 ↔ 代码对照 |
+| [08-three-layer-diagrams.html](docs/whitepaper/08-three-layer-diagrams.html) | 6 张理解图与全部拍板（在线版同链接） |
+
+### 7.2 开发文档 `docs/development/`（需求功能 / 契约 / 实现细节 / 交接）
+
+| 章节 | 内容 |
+| --- | --- |
+| [README.md](docs/development/README.md) | 开发文档目录与规则 |
+| [01-directory-and-naming.md](docs/development/01-directory-and-naming.md) | 当前 / 目标目录、AI 可读命名铁律、部署形态 |
+| [02-domain-drawer-quota-lineage.md](docs/development/02-domain-drawer-quota-lineage.md) | 抽屉 / 配额 / 血缘展开 |
+| [03-permissions-governance-delegation.md](docs/development/03-permissions-governance-delegation.md) | 权限 / 治理 / AI 委托展开 |
+| [04-ingest-wiki-retrieval.md](docs/development/04-ingest-wiki-retrieval.md) | 入库 / Wiki / 检索展开 |
+| [05-audit-events.md](docs/development/05-audit-events.md) | 审计 / Diff / 事件展开 |
+| [06-upload-review-notification.md](docs/development/06-upload-review-notification.md) | 上传审核与通知展开 |
+| [07-business-service-contract.md](docs/development/07-business-service-contract.md) | 业务服务 `module.yaml`、换行业五步、目录边界 |
+| [08-biz-massage-store.md](docs/development/08-biz-massage-store.md) | 按摩门店业务详规（P2 前实现基线） |
+| [09-handover.md](docs/development/09-handover.md) | 交接文档：当前状态、待办、命令、坑 |
+| [10-three-layer-independence-cleanup-plan.md](docs/development/10-three-layer-independence-cleanup-plan.md) | 已确认执行计划：三层独立化与代码清理整理（分阶段） |
+
+### 7.3 经验库 `docs/experience/`（为后续技能积累素材）
+
+| 文件 | 内容 |
+| --- | --- |
+| [README.md](docs/experience/README.md) | 经验库目的、积累规则与“变成技能前先问用户”的约定 |
+| [experience-log.md](docs/experience/experience-log.md) | 经验流水账：按模板追加每次需求 / 开发得到的可复用做法与踩坑 |
+
+---
+
+## 8. Ponytail（马尾辫）Skill
+
+- **已安装**：`.agents/skills/ponytail*` 与 `.claude/skills/ponytail*`（同一份 SKILL.md，来源 `https://github.com/DietrichGebert/ponytail`，MIT）。含 `ponytail` 及 `ponytail-review` / `ponytail-audit` / `ponytail-debt` / `ponytail-gain` / `ponytail-help` / `ponytail-task-to-pr`。
+- **定位**：懒资深工程师模式——用最少的新代码完整解决问题。按阶梯取第一个可行方案：不需要就不写 → 复用已有组件 → 标准库 / 平台原生能力 → 已装依赖（不为几行代码加依赖）→ 一行能说清 → 才写最小实现。
+- **边界**：懒于方案不懒于质量——不得削减输入校验、错误处理、安全与可访问性；分支 / 循环 / 解析 / 金额 / 安全逻辑要留小测试；回复末尾说明跳过了什么、未检查什么及风险；局限写成 `shortcut: <限制>, <何时升级>`。与本文件第 3 节冲突时以项目红线为准。
+
+---
+
+## 9. 2026-12-31 拍板记录
+
+1. **三层**：Agent Harness、企业底座 Kernel、企业业务服务各自独立生命体，只走 REST / MCP / SSE / Webhook；先同仓库多服务过渡，接口稳定后再考虑拆仓库；业务服务先拿按摩门店做样板。
+2. **领域模型**：像 GitHub——企业租户 = Organization；企业大云盘 = 根容器；下面挂很多平级空间（部门 / 项目 / 协同）；员工个人小云盘与企业空间**并列**。
+3. **群体**：员工可组建**小组**和**部门群体**；一个员工属于多个群体，一个空间授权给多个群体 / 个人，多对多；`DrawerGrant.subject_type ∈ {user, department, group}`。
+4. **六大机制全要**：① 组织/团队/空间三级权限 ② Fork 式派生保 origin 血缘（空间级 Fork 待建）③ PR 式入库/变更审批 ④ Issue 式权限申请 ⑤ 版本 Diff + 回滚 ⑥ 事件订阅（外部业务服务 Webhook / SSE 待建）。
+5. **离职**：封账号 + 吊销会话 / Token / 委托 + 移除部门 / 小组；其拥有的协同空间先转移 owner 或解散回收；个人小云盘走移交或归档，`origin_id` 不变；全程只增审计。
+6. **Harness**：先用平台自带一套（独立服务 + 协议边界），Hermes 作为后续适配器，BYO 后置。
+7. **快问 / 我的助手**：归 Harness（快问 = 内置只读助手预设：零记忆、零技能、零写权限）；底座只保留检索 / 读取 MCP、ACL、委托与审计。
+8. **隐私红线**：`disabled` / `local_only` / 混合最严，由底座在**数据出口**把关；拆分后 Harness 自报不算，平台 Harness 按模型池 `is_local_private` 判定，BYO 默认只能读 `cloud_allowed` 空间。
+9. **文档治理**：白皮书只写项目大体方向、未经用户确认不得修改；需求功能 / 契约 / 实现细节 / 交接放 `docs/development/`；过期 md 与图片直接删；AI 开发前必须先问清楚、制定计划并等用户确认。

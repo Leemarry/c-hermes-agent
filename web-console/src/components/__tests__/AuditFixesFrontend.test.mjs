@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+const root = path.resolve(import.meta.dirname, "../../..");
+const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
+
+test("资产预览/下载只使用短时签名地址，不再拼接长期 JWT 查询串", () => {
+  const apiTs = read("src/lib/api.ts");
+  const workspace = read("src/components/DrawerWorkspace.tsx");
+  const search = read("src/components/SearchPanel.tsx");
+  assert.match(apiTs, /assetPreviewUrl/);
+  assert.match(apiTs, /assetDownloadUrl/);
+  assert.doesNotMatch(apiTs, /assetContentUrl\s*:/);
+  assert.doesNotMatch(workspace, /assetContentUrl/);
+  assert.doesNotMatch(search, /assetContentUrl/);
+  assert.doesNotMatch(workspace, /assetThumbUrl\(token/);
+});
+
+test("非主人视角的洞察规则面板为只读，隐藏新建/试跑/删除入口", () => {
+  const panel = read("src/components/InsightRulesPanel.tsx");
+  const workstation = read("src/components/AgentWorkstationPanel.tsx");
+  assert.match(panel, /readOnly\?: boolean/);
+  assert.match(panel, /\{readOnly && \(\s*<div[^>]*>\s*当前为只读视角/);
+  assert.match(panel, /\{!readOnly && \(\s*<Button[\s\S]*?variant="outline"/);
+  assert.match(panel, /\{!readOnly && \(\s*<Button[\s\S]*?variant="ghost"/);
+  assert.ok(panel.includes("立即试跑"));
+  assert.match(workstation, /<InsightRulesPanel[\s\S]*?readOnly=\{!data\.is_owner\}/);
+});
+
+test("Wiki 详情展示反向链接并可跳转，后端批量返回 backlinks", () => {
+  const workspace = read("src/components/DrawerWorkspace.tsx");
+  const wikiRoute = read("../kernel/app/api/routes/wiki.py");
+  assert.match(workspace, /wikiDetail\.backlinks/);
+  assert.match(workspace, /引用本页的知识页/);
+  assert.match(wikiRoute, /backlinks = \[/);
+  assert.match(wikiRoute, /collection_acl_clause\(WikiPage, acl\)/);
+});
+
+test("技能工位不混用 Hermes 安装名称与助手技能 ID", () => {
+  const workstation = read("src/components/AgentWorkstationPanel.tsx");
+  const route = read("../kernel/app/api/routes/workstation.py");
+  assert.match(workstation, /Hermes 已连接/);
+  assert.doesNotMatch(workstation, /installed_skills\.includes\(skill\.id\)/);
+  assert.doesNotMatch(workstation, /已安装到此助手|已加入技能栏/);
+  assert.doesNotMatch(workstation, /待 P1 适配器接入|Harness 适配器待接/);
+  assert.doesNotMatch(route, /external_harness_pending/);
+});
+
+test("窄屏自适应：侧边栏在 <1024px 折叠为横向顶栏并强制收起抽屉树", () => {
+  const page = read("src/app/page.tsx");
+  const css = read("src/app/globals.css");
+  assert.match(page, /matchMedia\("\(min-width: 1024px\)"\)/);
+  assert.match(page, /app-sidebar/);
+  assert.match(page, /app-sidebar-nav-group/);
+  assert.match(page, /app-sidebar-drawers/);
+  assert.match(page, /app-nav-label/);
+  assert.match(page, /aria-label="切换抽屉"/);
+  assert.match(css, /@media \(max-width: 1023\.98px\)/);
+  assert.match(css, /\.app-sidebar-nav-group\s*\{\s*display:\s*contents/);
+  assert.match(css, /\.app-sidebar\s*\{[^}]*flex-direction:\s*row/);
+});
