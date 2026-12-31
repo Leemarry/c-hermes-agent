@@ -268,14 +268,27 @@ export interface TaskGraphLayout {
   height: number;
 }
 
+const GRAPH_NODE_SEP = 28;
+const GRAPH_RANK_SEP = 72;
+const GRAPH_MARGIN = 16;
+const SYNTHETIC_ROOT_ID = "__graph_root__";
+
 export function layoutTaskGraph(tasks: CollabTask[], edges: TaskEdge[], direction: "LR" | "TB" = "LR"): TaskGraphLayout {
+  if (tasks.length === 0) return { nodes: [], edgeIds: [], width: 0, height: 0 };
   const graph = new dagre.graphlib.Graph();
-  graph.setGraph({ rankdir: direction, nodesep: 28, ranksep: 72, marginx: 16, marginy: 16 });
+  graph.setGraph({
+    rankdir: direction,
+    nodesep: GRAPH_NODE_SEP,
+    ranksep: GRAPH_RANK_SEP,
+    marginx: GRAPH_MARGIN,
+    marginy: GRAPH_MARGIN,
+  });
   graph.setDefaultEdgeLabel(() => ({}));
   const taskIds = new Set(tasks.map((task) => task.id));
   for (const task of tasks) graph.setNode(task.id, { width: TASK_NODE_WIDTH, height: TASK_NODE_HEIGHT });
   const seen = new Set<string>();
   const edgeIds: string[] = [];
+  const hasIncoming = new Set<string>();
   for (const edge of edges) {
     if (edge.from_task_id === edge.to_task_id) continue;
     if (!taskIds.has(edge.from_task_id) || !taskIds.has(edge.to_task_id)) continue;
@@ -284,20 +297,36 @@ export function layoutTaskGraph(tasks: CollabTask[], edges: TaskEdge[], directio
     seen.add(key);
     edgeIds.push(edge.id);
     graph.setEdge(edge.from_task_id, edge.to_task_id);
+    hasIncoming.add(edge.to_task_id);
+  }
+  // dagre 默认按总边长最小化，会把无前置的根任务排到中间列（看起来像依赖了同列任务）。
+  // 挂一个隐形根节点把全部无前置任务拉齐到最左/最上列，布局后移除隐形节点并等量回收它占的 1px 宽 + ranksep。
+  const roots = tasks.filter((task) => !hasIncoming.has(task.id));
+  if (roots.length > 0) {
+    graph.setNode(SYNTHETIC_ROOT_ID, { width: 1, height: 1 });
+    for (const root of roots) graph.setEdge(SYNTHETIC_ROOT_ID, root.id, { weight: 1000, minlen: 1 });
   }
   dagre.layout(graph);
+  const offset = roots.length > 0 ? GRAPH_RANK_SEP + 1 : 0;
+  const offsetX = direction === "LR" ? offset : 0;
+  const offsetY = direction === "TB" ? offset : 0;
   const nodes = tasks.map((task) => {
     const point = graph.node(task.id) as { x?: number; y?: number } | undefined;
     return {
       id: task.id,
-      x: Math.round(((point?.x ?? TASK_NODE_WIDTH / 2) - TASK_NODE_WIDTH / 2) * 100) / 100,
-      y: Math.round(((point?.y ?? TASK_NODE_HEIGHT / 2) - TASK_NODE_HEIGHT / 2) * 100) / 100,
+      x: Math.round(((point?.x ?? TASK_NODE_WIDTH / 2 + GRAPH_MARGIN) - TASK_NODE_WIDTH / 2 - offsetX) * 100) / 100,
+      y: Math.round(((point?.y ?? TASK_NODE_HEIGHT / 2 + GRAPH_MARGIN) - TASK_NODE_HEIGHT / 2 - offsetY) * 100) / 100,
       width: TASK_NODE_WIDTH,
       height: TASK_NODE_HEIGHT,
     };
   });
   const label = graph.graph() as { width?: number; height?: number } | undefined;
-  return { nodes, edgeIds, width: Math.ceil(label?.width ?? 0), height: Math.ceil(label?.height ?? 0) };
+  return {
+    nodes,
+    edgeIds,
+    width: Math.max(0, Math.ceil((label?.width ?? 0) - offsetX)),
+    height: Math.max(0, Math.ceil((label?.height ?? 0) - offsetY)),
+  };
 }
 
 /* ---------- 列表筛选与排序 ---------- */
@@ -455,14 +484,34 @@ function rawTaskField(task: CollabTask | undefined, key: string): unknown {
   return (task as unknown as Record<string, unknown>)[key];
 }
 
-function changeEdgeEndpoints(change: TaskChange): { fromId: string; toId: string; fromName: string; toName: string } {
+function rawStringField(source: Record<string, unknown> | null | undefined, key: string): string {
+  const value = source?.[key];
+  return typeof value === "string" || typeof value === "number" ? String(value) : "";
+}
+
+export interface ProposalChangeContext {
+  /** 同一条提案里 create_task 的临时 id（task_id / after.temp_id / after.id）→ 新任务标题。 */
+  tempTitles?: ReadonlyMap<string, string>;
+  /** 当前图的依赖边，用于 remove_edge 只给 edge_id（契约允许 before/after.edge_id）时反查两端任务。 */
+  edgeById?: ReadonlyMap<string, TaskEdge>;
+}
+
+function changeEdgeEndpoints(change: TaskChange, context?: ProposalChangeContext) {
   const before = change.before ?? {};
   const after = change.after ?? {};
-  const fromId = String(after.from_task_id ?? before.from_task_id ?? change.task_id ?? "");
-  const toId = String(after.to_task_id ?? before.to_task_id ?? "");
-  const fromName = String(after.from_title ?? before.from_title ?? "") || fromId;
-  const toName = String(after.to_title ?? before.to_title ?? "") || toId;
-  return { fromId, toId, fromName, toName };
+  const edgeId = rawStringField(before, "edge_id") || rawStringField(after, "edge_id");
+  let fromId = rawStringField(after, "from_task_id") || rawStringField(before, "from_task_id");
+  let toId = rawStringField(after, "to_task_id") || rawStringField(before, "to_task_id");
+  if ((!fromId || !toId) && edgeId) {
+    const edge = context?.edgeById?.get(edgeId);
+    if (edge) {
+      fromId = fromId || edge.from_task_id;
+      toId = toId || edge.to_task_id;
+    }
+  }
+  const fromHint = rawStringField(after, "from_title") || rawStringField(before, "from_title");
+  const toHint = rawStringField(after, "to_title") || rawStringField(before, "to_title");
+  return { edgeId, fromId, toId, fromHint, toHint };
 }
 
 export function describeProposalChange(
@@ -470,10 +519,13 @@ export function describeProposalChange(
   index: number,
   taskById: Map<string, CollabTask>,
   users: CollabUserOption[],
+  context?: ProposalChangeContext,
 ): ProposalChangeView {
   const before = change.before ?? null;
   const after = change.after ?? null;
   const task = change.task_id ? taskById.get(change.task_id) : undefined;
+  const tempTitle = change.task_id ? context?.tempTitles?.get(change.task_id) : undefined;
+  const resolveTaskTitle = (id: string): string | undefined => taskById.get(id)?.title ?? context?.tempTitles?.get(id);
   const key = `${index}:${change.op}:${change.task_id ?? ""}`;
   const opLabel = PROPOSAL_OP_LABELS[change.op] ?? change.op;
 
@@ -487,8 +539,12 @@ export function describeProposalChange(
   }
 
   if (change.op === "delete_task") {
-    const title = String(before?.title ?? task?.title ?? "任务");
-    const statusText = task ? taskStatusLabel(task.status) : before?.status ? taskStatusLabel(String(before.status)) : "未设置";
+    const title = before?.title ? String(before.title) : tempTitle ?? task?.title ?? "任务";
+    const statusText = task
+      ? taskStatusLabel(task.status)
+      : before?.status
+        ? taskStatusLabel(String(before.status))
+        : "未设置";
     return {
       key,
       op: change.op,
@@ -499,10 +555,13 @@ export function describeProposalChange(
   }
 
   if (change.op === "add_edge" || change.op === "remove_edge") {
-    const ends = changeEdgeEndpoints(change);
-    const fromName = taskById.get(ends.fromId)?.title ?? ends.fromName;
-    const toName = taskById.get(ends.toId)?.title ?? ends.toName;
-    const arrow = `${fromName} → ${toName}`;
+    const ends = changeEdgeEndpoints(change, context);
+    const fromName = resolveTaskTitle(ends.fromId) ?? (ends.fromHint || ends.fromId);
+    const toName = resolveTaskTitle(ends.toId) ?? (ends.toHint || ends.toId);
+    let arrow: string;
+    if (ends.fromId && ends.toId) arrow = `${fromName || ends.fromId} → ${toName || ends.toId}`;
+    else if (ends.edgeId) arrow = `依赖边 ${ends.edgeId.length > 14 ? `${ends.edgeId.slice(0, 8)}…` : ends.edgeId}`;
+    else arrow = "未指定依赖";
     return {
       key,
       op: change.op,
@@ -519,7 +578,7 @@ export function describeProposalChange(
   }
 
   // update_task：只列出真正变化的字段，before 缺省时用当前任务值补齐
-  const titleSource = after?.title ?? before?.title ?? task?.title;
+  const titleSource = after?.title ?? before?.title ?? tempTitle ?? task?.title;
   const title = String(titleSource ?? "任务");
   const rows: ProposalDiffRow[] = [];
   for (const field of CHANGE_FIELD_ORDER) {

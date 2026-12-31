@@ -42,6 +42,8 @@ export function KanbanView({
   const unlocked = useMemo(() => new Set(unlockedIds), [unlockedIds]);
   const userById = useMemo(() => new Map(users.map((user) => [user.id, user])), [users]);
   const currentNow = now ?? Date.now();
+  // 任一任务正在落盘时锁定整块看板的拖拽 / 下拉 / 上下移，避免外层 movingTaskId 守卫把并发操作悄悄吞掉
+  const boardBusy = Boolean(movingTaskId);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<TaskStatus | null>(null);
 
@@ -52,6 +54,10 @@ export function KanbanView({
 
   const handleDrop = (event: React.DragEvent<HTMLElement>, status: TaskStatus) => {
     event.preventDefault();
+    if (boardBusy) {
+      clearDrag();
+      return;
+    }
     const taskId = event.dataTransfer?.getData("text/plain") || draggingId;
     clearDrag();
     if (!taskId || !tasks.some((task) => task.id === taskId)) return;
@@ -78,6 +84,7 @@ export function KanbanView({
             aria-label={`${taskStatusLabel(status)}列`}
             data-drag-over={dragOver ? "true" : undefined}
             onDragOver={(event) => {
+              if (boardBusy) return;
               if (!draggingId && !Array.from(event.dataTransfer?.types ?? []).includes("text/plain")) return;
               event.preventDefault();
               if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
@@ -113,9 +120,9 @@ export function KanbanView({
                     key={task.id}
                     data-task-id={task.id}
                     data-dragging={dragging ? "true" : undefined}
-                    draggable={!busy}
+                    draggable={!boardBusy}
                     onDragStart={(event) => {
-                      if (busy) {
+                      if (boardBusy) {
                         event.preventDefault();
                         return;
                       }
@@ -163,7 +170,7 @@ export function KanbanView({
                         onChange={(value) => {
                           if (value !== task.status) onMove(task.id, value as TaskStatus);
                         }}
-                        options={TASK_STATUS_ORDER.map((item) => ({ value: item, label: taskStatusLabel(item), disabled: busy }))}
+                        options={TASK_STATUS_ORDER.map((item) => ({ value: item, label: taskStatusLabel(item), disabled: boardBusy }))}
                         className="h-7 px-2 text-[11px]"
                         menuWidth={168}
                       />
@@ -173,7 +180,7 @@ export function KanbanView({
                           className="ui-icon-btn h-7 w-7 disabled:opacity-35"
                           aria-label={`上移「${task.title}」`}
                           title="上移"
-                          disabled={busy || index === 0}
+                          disabled={boardBusy || index === 0}
                           onClick={() => onMove(task.id, task.status, index - 1)}
                         >
                           <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -183,7 +190,7 @@ export function KanbanView({
                           className="ui-icon-btn h-7 w-7 disabled:opacity-35"
                           aria-label={`下移「${task.title}」`}
                           title="下移"
-                          disabled={busy || index === list.length - 1}
+                          disabled={boardBusy || index === list.length - 1}
                           onClick={() => onMove(task.id, task.status, index + 1)}
                         >
                           <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.75} />

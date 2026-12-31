@@ -51,6 +51,29 @@ interface MockState {
   seq: number;
 }
 
+/** 对齐 Lane A 自动解锁规则：任务置为 done 后，全部前置均为 done 的 blocked 下游转 todo（version +1），todo 保持不变。 */
+function unlockDownstream(current: MockState, completed: CollabTask, nowIso: () => string): void {
+  if (completed.status !== "done") return;
+  const outgoing = current.edges.filter((edge) => edge.goal_id === completed.goal_id && edge.from_task_id === completed.id);
+  const seen = new Set<string>();
+  for (const edge of outgoing) {
+    const targetId = edge.to_task_id;
+    if (seen.has(targetId)) continue;
+    seen.add(targetId);
+    const target = current.tasks.find((task) => task.id === targetId && task.goal_id === completed.goal_id);
+    if (!target || (target.status !== "blocked" && target.status !== "todo")) continue;
+    const incoming = current.edges.filter((item) => item.goal_id === completed.goal_id && item.to_task_id === targetId);
+    if (incoming.length === 0) continue;
+    const allDone = incoming.every((item) => current.tasks.find((task) => task.id === item.from_task_id)?.status === "done");
+    if (!allDone) continue;
+    if (target.status === "blocked") {
+      target.status = "todo";
+      target.version += 1;
+      target.updated_at = nowIso();
+    }
+  }
+}
+
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
@@ -256,19 +279,29 @@ function buildMockClient(): CollabTasksClient {
 
   const applyChanges = (proposal: PlanChangeProposal): void => {
     const current = db();
+    const aliasMap = new Map<string, string>();
+    const resolveRef = (raw: unknown): string => (typeof raw === "string" ? aliasMap.get(raw) ?? raw : "");
+    const completedIds: string[] = [];
+    const deletedIds = new Set<string>();
     for (const change of proposal.changes_json || []) {
       const before = change.before ?? {};
       const after = change.after ?? {};
       if (change.op === "create_task") {
-        const id = change.task_id || nextId("task");
-        if (current.tasks.some((task) => task.id === id)) continue;
+        const title = typeof after.title === "string" ? after.title.trim() : "";
+        if (!title) throw new ApiError(422, "新增任务缺少标题");
+        const rawAlias =
+          change.task_id ||
+          (typeof after.temp_id === "string" ? after.temp_id : "") ||
+          (typeof after.id === "string" ? after.id : "");
+        const id = rawAlias && !current.tasks.some((task) => task.id === rawAlias) ? rawAlias : nextId("task");
+        if (rawAlias) aliasMap.set(rawAlias, id);
         const status = isTaskStatus(after.status) ? after.status : "todo";
         current.tasks.push({
           id,
           tenant_id: proposal.tenant_id,
           drawer_id: proposal.drawer_id,
           goal_id: proposal.goal_id,
-          title: String(after.title ?? "新任务"),
+          title,
           description: String(after.description ?? ""),
           assignee_user_id: typeof after.assignee_user_id === "string" ? after.assignee_user_id : null,
           status,
@@ -284,9 +317,12 @@ function buildMockClient(): CollabTasksClient {
           created_at: nowIso(),
           updated_at: nowIso(),
         });
+        if (status === "done") completedIds.push(id);
       } else if (change.op === "update_task") {
-        const task = current.tasks.find((item) => item.id === change.task_id);
-        if (!task) continue;
+        const taskId = resolveRef(change.task_id ?? after.id);
+        const task = current.tasks.find((item) => item.id === taskId && item.goal_id === proposal.goal_id);
+        if (!task) throw new ApiError(409, `待更新任务不存在: ${taskId || "未知"}`);
+        const previousStatus = task.status;
         if (typeof after.title === "string") task.title = after.title;
         if (typeof after.description === "string") task.description = after.description;
         if (after.assignee_user_id === null || typeof after.assignee_user_id === "string") task.assignee_user_id = after.assignee_user_id;
@@ -296,29 +332,50 @@ function buildMockClient(): CollabTasksClient {
         if (typeof after.kanban_order === "number") task.kanban_order = after.kanban_order;
         task.version += 1;
         task.updated_at = nowIso();
+        if (task.status === "done" && previousStatus !== "done") completedIds.push(task.id);
       } else if (change.op === "delete_task") {
-        if (!change.task_id) continue;
-        current.tasks = current.tasks.filter((task) => task.id !== change.task_id);
-        current.edges = current.edges.filter((edge) => edge.from_task_id !== change.task_id && edge.to_task_id !== change.task_id);
+        const taskId = resolveRef(change.task_id ?? before.id);
+        const task = current.tasks.find((item) => item.id === taskId && item.goal_id === proposal.goal_id);
+        if (!task) throw new ApiError(409, `待删除任务不存在: ${taskId || "未知"}`);
+        deletedIds.add(task.id);
+        current.tasks = current.tasks.filter((item) => item.id !== task.id);
+        current.edges = current.edges.filter((edge) => edge.from_task_id !== task.id && edge.to_task_id !== task.id);
       } else if (change.op === "add_edge") {
-        const from = String(after.from_task_id ?? before.from_task_id ?? change.task_id ?? "");
-        const to = String(after.to_task_id ?? before.to_task_id ?? "");
-        const exists = current.tasks.some((task) => task.id === from) && current.tasks.some((task) => task.id === to);
-        if (!exists || from === to) continue;
-        if (current.edges.some((edge) => edge.from_task_id === from && edge.to_task_id === to)) continue;
+        const from = resolveRef(after.from_task_id ?? before.from_task_id);
+        const to = resolveRef(after.to_task_id ?? before.to_task_id);
+        const fromTask = current.tasks.find((task) => task.id === from && task.goal_id === proposal.goal_id);
+        const toTask = current.tasks.find((task) => task.id === to && task.goal_id === proposal.goal_id);
+        if (!fromTask || !toTask || from === to) throw new ApiError(422, "依赖两端必须是同一目标下的任务");
         const goalEdges = current.edges.filter((edge) => edge.goal_id === proposal.goal_id);
-        if (wouldCreateCycle(goalEdges, from, to)) continue;
-        current.edges.push({ id: nextId("edge"), tenant_id: proposal.tenant_id, drawer_id: proposal.drawer_id, goal_id: proposal.goal_id, from_task_id: from, to_task_id: to });
-      } else if (change.op === "remove_edge") {
-        const edgeId = change.edge_id ?? change.task_id ?? (typeof after.edge_id === "string" ? after.edge_id : undefined);
-        const from = typeof after.from_task_id === "string" ? after.from_task_id : typeof before.from_task_id === "string" ? before.from_task_id : undefined;
-        const to = typeof after.to_task_id === "string" ? after.to_task_id : typeof before.to_task_id === "string" ? before.to_task_id : undefined;
-        current.edges = current.edges.filter((edge) => {
-          if (edgeId && edge.id === edgeId) return false;
-          if (from && to && edge.from_task_id === from && edge.to_task_id === to) return false;
-          return true;
+        if (goalEdges.some((edge) => edge.from_task_id === from && edge.to_task_id === to)) {
+          throw new ApiError(409, "这条依赖已经存在");
+        }
+        if (wouldCreateCycle(goalEdges, from, to)) throw new ApiError(409, "不能连成环：目标任务是它的上游");
+        current.edges.push({
+          id: nextId("edge"),
+          tenant_id: proposal.tenant_id,
+          drawer_id: proposal.drawer_id,
+          goal_id: proposal.goal_id,
+          from_task_id: from,
+          to_task_id: to,
         });
+      } else if (change.op === "remove_edge") {
+        const edgeId =
+          (typeof before.edge_id === "string" ? before.edge_id : "") || (typeof after.edge_id === "string" ? after.edge_id : "");
+        const from = resolveRef(before.from_task_id ?? after.from_task_id);
+        const to = resolveRef(before.to_task_id ?? after.to_task_id);
+        const matched = current.edges.find((edge) =>
+          edge.goal_id === proposal.goal_id &&
+          (edgeId ? edge.id === edgeId : Boolean(from && to && edge.from_task_id === from && edge.to_task_id === to)),
+        );
+        if (!matched) throw new ApiError(409, "待移除的任务依赖边不存在");
+        current.edges = current.edges.filter((edge) => edge !== matched);
       }
+    }
+    for (const id of completedIds) {
+      if (deletedIds.has(id)) continue;
+      const task = current.tasks.find((item) => item.id === id);
+      if (task) unlockDownstream(current, task, nowIso);
     }
   };
 
@@ -366,7 +423,7 @@ function buildMockClient(): CollabTasksClient {
         edges: current.edges.filter((edge) => edge.goal_id === goalId),
         proposals_pending: current.proposals
           .filter((proposal) => proposal.goal_id === goalId && proposal.status === "pending")
-          .sort((a, b) => a.created_at.localeCompare(b.created_at)),
+          .sort((a, b) => b.created_at.localeCompare(a.created_at)),
       });
     },
 
@@ -405,6 +462,7 @@ function buildMockClient(): CollabTasksClient {
       if (payload.expected_version !== undefined && payload.expected_version !== task.version) {
         throw new ApiError(409, "任务已被其他人更新，已恢复为最新内容，请重试");
       }
+      const previousStatus = task.status;
       if (payload.title !== undefined) task.title = payload.title;
       if (payload.description !== undefined) task.description = payload.description;
       if (payload.assignee_user_id !== undefined) task.assignee_user_id = payload.assignee_user_id;
@@ -414,6 +472,7 @@ function buildMockClient(): CollabTasksClient {
       if (payload.kanban_order !== undefined) task.kanban_order = payload.kanban_order;
       task.version += 1;
       task.updated_at = nowIso();
+      if (task.status === "done" && previousStatus !== "done") unlockDownstream(db(), task, nowIso);
       return clone(task);
     },
 
@@ -463,8 +522,13 @@ function buildMockClient(): CollabTasksClient {
 
     async createProposal(payload: ProposalCreatePayload): Promise<PlanChangeProposal> {
       requireGoal(payload.goal_id);
+      const key = (payload.idempotency_key || "").trim();
+      const summary = (payload.summary || "").trim();
+      if (!key) throw new ApiError(422, "idempotency_key 不能为空");
+      if (!summary) throw new ApiError(422, "提案摘要不能为空");
+      if (!payload.changes_json || payload.changes_json.length === 0) throw new ApiError(422, "提案变更列表不能为空");
       const current = db();
-      const existing = current.proposals.find((proposal) => proposal.idempotency_key === payload.idempotency_key);
+      const existing = current.proposals.find((proposal) => proposal.idempotency_key === key);
       if (existing) return clone(existing);
       const proposal: PlanChangeProposal = {
         id: nextId("prop"),
@@ -472,9 +536,9 @@ function buildMockClient(): CollabTasksClient {
         drawer_id: DRAWER,
         goal_id: payload.goal_id,
         run_id: payload.run_id ?? null,
-        idempotency_key: payload.idempotency_key,
-        summary: payload.summary,
-        changes_json: clone(payload.changes_json || []),
+        idempotency_key: key,
+        summary,
+        changes_json: clone(payload.changes_json),
         status: "pending",
         expires_at: payload.expires_at,
         counter_note: "",
@@ -500,7 +564,16 @@ function buildMockClient(): CollabTasksClient {
         throw new ApiError(409, "提案已过期，已作废，原计划不变");
       }
       if (payload.action === "approve") {
-        applyChanges(proposal);
+        // 单次决定内按事务语义应用变更：任何一条失败都恢复任务与依赖边，提案保持 pending
+        const snapshotTasks = clone(db().tasks);
+        const snapshotEdges = clone(db().edges);
+        try {
+          applyChanges(proposal);
+        } catch (err) {
+          db().tasks = snapshotTasks;
+          db().edges = snapshotEdges;
+          throw err;
+        }
         proposal.status = "approved";
       } else if (payload.action === "counter_propose") {
         const note = (payload.counter_note || "").trim();

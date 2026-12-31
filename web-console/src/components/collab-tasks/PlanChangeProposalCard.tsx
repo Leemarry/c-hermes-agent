@@ -2,13 +2,16 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertCircle, ArrowRight, Check, CheckCircle2, Clock, Pencil } from "lucide-react";
 import { AiMark, Badge, Button, Textarea, cn } from "@/components/ui";
-import type { CollabTask, CollabUserOption, PlanChangeProposal, ProposalDecisionAction } from "@/lib/collab-tasks-api";
+import type { CollabTask, CollabUserOption, PlanChangeProposal, ProposalDecisionAction, TaskEdge } from "@/lib/collab-tasks-api";
 import {
   describeProposalChange,
   isProposalExpired,
   proposalCountdown,
   proposalStatusLabel,
+  type ProposalChangeContext,
 } from "./collabTasksLogic";
+
+const EMPTY_EDGES: TaskEdge[] = [];
 
 const STATUS_TONE: Record<string, string> = {
   pending: "blue",
@@ -45,6 +48,7 @@ export function PlanChangeProposalCard({
   proposal,
   tasks,
   users,
+  edges = EMPTY_EDGES,
   onDecide,
   fixedNow,
   decision,
@@ -52,6 +56,8 @@ export function PlanChangeProposalCard({
   proposal: PlanChangeProposal;
   tasks: CollabTask[];
   users: CollabUserOption[];
+  /** 当前依赖边：remove_edge 只给 edge_id 时用于反查两端任务标题。 */
+  edges?: TaskEdge[];
   onDecide: (proposalId: string, action: ProposalDecisionAction, counterNote?: string) => Promise<void>;
   /** 单测用：固定“当前时间”，传入后不再每秒跳动。 */
   fixedNow?: number;
@@ -80,9 +86,21 @@ export function PlanChangeProposalCard({
   const locked = !pending && !decided;
   const countdown = proposalCountdown(proposal.expires_at, now);
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
+  const changeContext = useMemo<ProposalChangeContext>(() => {
+    const tempTitles = new Map<string, string>();
+    for (const change of proposal.changes_json ?? []) {
+      if (change.op !== "create_task") continue;
+      const after = change.after ?? {};
+      const title = String(after.title ?? "新任务");
+      for (const candidate of [change.task_id, after.temp_id, after.id]) {
+        if (typeof candidate === "string" && candidate.trim()) tempTitles.set(candidate, title);
+      }
+    }
+    return { tempTitles, edgeById: new Map(edges.map((edge) => [edge.id, edge])) };
+  }, [proposal.changes_json, edges]);
   const views = useMemo(
-    () => (proposal.changes_json || []).map((change, index) => describeProposalChange(change, index, taskById, users)),
-    [proposal.changes_json, taskById, users],
+    () => (proposal.changes_json || []).map((change, index) => describeProposalChange(change, index, taskById, users, changeContext)),
+    [proposal.changes_json, taskById, users, changeContext],
   );
   const decisionLabel = decision ? (decision.action === "counter_propose" ? "已反馈" : decision.action === "reject" ? "已拒绝" : "已同意") : "";
   const decisionTone = decision ? (decision.action === "counter_propose" ? "amber" : decision.action === "reject" ? "red" : "green") : "gray";

@@ -122,14 +122,12 @@ test("目录边界：任务页是独立子路由，未往 page.tsx 堆代码；�
         assert.equal(Number(match[1]), 1.75, `${name} 图标 strokeWidth 必须为 1.75`);
       }
       assert.doesNotMatch(source, /bg-(black|white)\/\[/, `${name} 不得裸写 bg-black/white 透明度底色`);
-      if (name.endsWith(".css")) {
-        assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b/, `${name} 不得裸写 hex，必须用设计系统 token`);
-      }
-      if (name.endsWith(".tsx")) {
-        // 设计系统 v4：字号阶梯最低 11px；Lucide 图标尺寸只用 14/16/18/20/24
-        assert.doesNotMatch(source, /text-\[10px\]/, `${name} 不得用 10px 字号`);
-        assert.doesNotMatch(source, /\bh-3 w-3\b/, `${name} 图标尺寸不得用 12px`);
-      }
+      // 设计系统 v4：字号阶梯最低 11px；Lucide 图标尺寸只用 14/16/18/20/24
+      assert.doesNotMatch(source, /text-\[10px\]/, `${name} 不得用 10px 字号`);
+      assert.doesNotMatch(source, /\bh-3 w-3\b/, `${name} 图标尺寸不得用 12px`);
+    }
+    if (name.endsWith(".css")) {
+      assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b/, `${name} 不得裸写 hex，必须用设计系统 token`);
     }
     // 不得引入任何第三方竞品品牌词
     assert.doesNotMatch(source, /(trello|jira|asana|\bnotion\b|\bmiro\b|clickup|monday\.com|basecamp|airtable|wrike|smartsheet)/i, `${name} 出现竞品品牌词`);
@@ -170,7 +168,7 @@ test("技术选型：连线图用 @xyflow/react + @dagrejs/dagre；数据层严�
     "`/tasks/${enc(taskId)}`",
     "`/goals/${enc(goalId)}/edges`",
     "`/edges/${enc(edgeId)}`",
-    '"/proposals/"',
+    '"/proposals"',
     "`/proposals/${enc(proposalId)}/decide`",
     "expected_version",
     "counter_note",
@@ -178,6 +176,10 @@ test("技术选型：连线图用 @xyflow/react + @dagrejs/dagre；数据层严�
   ]) {
     assert.ok(api.includes(fragment), `数据层缺少契约片段：${fragment}`);
   }
+  // 经核对 Lane A kernel 实际注册路径为 /proposals（不带尾斜杠）；客户端不得再拼尾斜杠以免直连后端吃 307
+  assert.ok(!api.includes('"/proposals/"') && !api.includes("`/proposals/`"), "客户端不得使用 /proposals/ 尾斜杠");
+  // 冻结 JSON Schema 的 TaskChange 顶层 additionalProperties=false：不得自造顶层 edge_id 字段
+  assert.doesNotMatch(api, /^\s*edge_id\?: string;\s*$/m, "TaskChange 顶层不得定义 edge_id");
   assert.equal(isCollabMockEnabled("?mock=1"), true);
   assert.equal(isCollabMockEnabled("?drawer=1&mock=1&x=2"), true);
   assert.equal(isCollabMockEnabled("?mock=0"), false);
@@ -205,8 +207,15 @@ test("数据层契约：graph 返回 goal/tasks/edges/proposals_pending，字段
   assert.ok("kanban_order" in task && "version" in task && "assignee_user_id" in task);
   const pending = graph.proposals_pending.find((item) => item.id === "prop_plan_1");
   assert.equal(pending.status, "pending");
+  assert.equal(graph.proposals_pending[0].id, "prop_plan_1", "待确认提案按 created_at 倒序（与后端一致，未过期优先展示）");
   assert.ok(Array.isArray(pending.changes_json));
   assert.ok(pending.changes_json.some((change) => change.op === "update_task" && change.before && change.after));
+  // 契约冻结的 PlanChangeItem 顶层只允许 op / task_id / before / after（additionalProperties=false）
+  for (const change of pending.changes_json) {
+    for (const key of Object.keys(change)) {
+      assert.ok(["op", "task_id", "before", "after"].includes(key), `changes_json 条目出现契约外字段 ${key}`);
+    }
+  }
   assert.deepEqual(logic.computeUnlockedTaskIds(graph.tasks, graph.edges), ["t6"]);
 
   await assert.rejects(() => client.getGraph("missing_goal"), (err) => err.status === 404);
@@ -262,6 +271,58 @@ test("提案过期作废：now() > expires_at 时 409、置为 expired、原计�
   assert.equal(after.proposals_pending.some((item) => item.id === "prop_plan_expired"), false);
   // 再次确认已作废提案仍被 409 拦截
   await assert.rejects(() => client.decideProposal("prop_plan_expired", { action: "reject" }), (err) => err.status === 409);
+});
+
+test("任务完成自动解锁：置为 done 时 blocked 下游转 todo 并递增 version，todo 不变，waiting_approval 不动", async () => {
+  const client = await freshClient();
+  const before = await client.getGraph("goal_launch");
+  assert.equal(before.tasks.find((task) => task.id === "t5").status, "blocked");
+  const t4 = before.tasks.find((task) => task.id === "t4");
+  assert.equal(t4.status, "in_progress");
+
+  await client.updateTask("t4", { status: "done", expected_version: t4.version });
+  const after = await client.getGraph("goal_launch");
+  const t5 = after.tasks.find((task) => task.id === "t5");
+  assert.equal(t5.status, "todo", "全部前置完成后 blocked 下游应自动转 todo");
+  assert.equal(t5.version, 2, "blocked → todo 状态变更必须递增 version，避免下游拿着旧版本号吃 409");
+  assert.equal(after.tasks.find((task) => task.id === "t6").status, "todo");
+  assert.equal(after.tasks.find((task) => task.id === "t6").version, 1, "本就是 todo 的任务不重复升版");
+  assert.equal(after.tasks.find((task) => task.id === "t7").status, "waiting_approval");
+  assert.ok(logic.computeUnlockedTaskIds(after.tasks, after.edges).includes("t5"));
+});
+
+test("Mock 提案落盘事务性：中途失败整体回滚；remove_edge 按契约 before.edge_id 生效", async () => {
+  const client = await freshClient();
+  const before = await client.getGraph("goal_launch");
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const broken = await client.createProposal({
+    goal_id: "goal_launch",
+    idempotency_key: "bad_tx",
+    summary: "先新增再改不存在的任务",
+    changes_json: [
+      { op: "create_task", task_id: "temp_bad", after: { title: "临时任务", status: "todo" } },
+      { op: "update_task", task_id: "missing_task", after: { title: "不会成功" } },
+    ],
+    expires_at: expiresAt,
+  });
+  await assert.rejects(() => client.decideProposal(broken.id, { action: "approve" }), (err) => err.status === 409);
+  const afterBroken = await client.getGraph("goal_launch");
+  assert.equal(afterBroken.tasks.length, before.tasks.length, "失败必须回滚已创建的任务");
+  assert.equal(afterBroken.edges.length, before.edges.length);
+  assert.equal(afterBroken.proposals_pending.find((item) => item.id === broken.id).status, "pending", "失败后提案保持 pending 供重试");
+
+  // remove_edge：不传顶层 edge_id（契约禁止），边 ID 放 before.edge_id
+  const removal = await client.createProposal({
+    goal_id: "goal_launch",
+    idempotency_key: "remove_e1",
+    summary: "移除依赖 e1",
+    changes_json: [{ op: "remove_edge", before: { edge_id: "e1" } }],
+    expires_at: expiresAt,
+  });
+  await client.decideProposal(removal.id, { action: "approve" });
+  const afterRemove = await client.getGraph("goal_launch");
+  assert.equal(afterRemove.edges.length, before.edges.length - 1);
+  assert.equal(afterRemove.edges.some((edge) => edge.id === "e1"), false);
 });
 
 test("同意提案：单次决定内应用 update_task / create_task / add_edge，并记录决策人", async () => {
@@ -432,6 +493,20 @@ test("dagre 自动分层：LR 方向下游在右、TB 方向下游在下；未�
   const tb = logic.layoutTaskGraph(tasks, edges, "TB");
   const tbPos = Object.fromEntries(tb.nodes.map((node) => [node.id, node]));
   assert.ok(tbPos.b.y > tbPos.a.y, "TB 下游节点应在下方");
+
+  // 多个无前置任务（根）必须对齐在同一最左列；dagre 默认按总边长最小化会把根漂到中间列
+  const multi = [makeTask("r1"), makeTask("r2"), makeTask("m"), makeTask("leaf")];
+  const multiEdges = [makeEdge("e1", "r1", "m"), makeEdge("e2", "m", "leaf")];
+  const multiLr = logic.layoutTaskGraph(multi, multiEdges);
+  assert.equal(multiLr.nodes.length, 4, "隐形根节点不得出现在布局结果里");
+  assert.deepEqual(multiLr.edgeIds, ["e1", "e2"]);
+  const multiPos = Object.fromEntries(multiLr.nodes.map((node) => [node.id, node]));
+  assert.equal(multiPos.r1.x, multiPos.r2.x, "两个根任务必须在同一最左列");
+  assert.equal(multiPos.r1.y === multiPos.r2.y, false, "根任务同列不得重叠");
+  assert.ok(multiPos.r1.x < multiPos.m.x && multiPos.m.x < multiPos.leaf.x);
+  assert.equal(Math.min(...multiLr.nodes.map((node) => node.x)), 16, "最左节点仍贴齐 16px 画布边距，隐形根占位已回收");
+  assert.ok(multiLr.width >= Math.max(...multiLr.nodes.map((node) => node.x + node.width)) + 16);
+  assert.ok(multiLr.width < 980, "单链 3 层 + 4 节点宽度不应因隐形根虚增一整列");
 });
 
 test("列表筛选与排序：负责人 / 状态 / 截止日期三类条件可叠加，逾期仅针对未完成任务", () => {
@@ -535,7 +610,7 @@ test("计划变更差异描述：update / create / delete / add_edge / remove_ed
   assert.equal(deleteView.rows[0].after, "删除任务，关联依赖一并解除");
 
   const removeView = logic.describeProposalChange(
-    { op: "remove_edge", edge_id: "e1", before: { from_task_id: "t1", to_task_id: "t3" } },
+    { op: "remove_edge", before: { edge_id: "e1", from_task_id: "t1", to_task_id: "t3" } },
     0,
     taskById,
     users,
@@ -547,6 +622,31 @@ test("计划变更差异描述：update / create / delete / add_edge / remove_ed
     before: "冻结需求范围与验收标准 → 拆分任务依赖并排期",
     after: "解除",
   });
+
+  // 后端真实提案可能只给 before.edge_id（无 from/to、更无 title），靠当前 graph 边反查两端任务标题
+  const edgeById = new Map(graph.edges.map((edge) => [edge.id, edge]));
+  const removeByEdgeId = logic.describeProposalChange(
+    { op: "remove_edge", before: { edge_id: "e1" } },
+    0,
+    taskById,
+    users,
+    { edgeById },
+  );
+  assert.equal(removeByEdgeId.title, "冻结需求范围与验收标准 → 拆分任务依赖并排期");
+
+  // add_edge 指向同一提案中新建任务的临时 id（没有 from_title / to_title）时，从临时标题映射里补全
+  const tempEdge = logic.describeProposalChange(
+    { op: "add_edge", after: { from_task_id: "t4", to_task_id: "temp_new" } },
+    0,
+    taskById,
+    users,
+    { tempTitles: new Map([["temp_new", "上线前数据备份演练"]]) },
+  );
+  assert.equal(tempEdge.title, "完成权限矩阵与安全评审 → 上线前数据备份演练");
+
+  // 只给未登记的 edge_id：必须给出可读兜底，不能渲染成空箭头
+  const unresolved = logic.describeProposalChange({ op: "remove_edge", before: { edge_id: "edge_abcdef1234567890" } }, 0, taskById, users);
+  assert.match(unresolved.title, /^依赖边 edge_abc/);
 });
 
 /* ---------- 4. SSR 渲染验收 ---------- */
@@ -563,6 +663,7 @@ test("确认卡（有效）：展示改前 → 改后差异、倒计时、两个
       proposal: active,
       tasks: graph.tasks,
       users,
+      edges: graph.edges,
       onDecide: async () => {},
       fixedNow: Date.parse(active.expires_at) - 65_000,
     }),
@@ -655,9 +756,40 @@ test("看板视图：五列齐全、计数正确、已解锁任务高亮并带�
   assert.equal((html.match(/<article[^>]*draggable="true"/g) || []).length, graph.tasks.length);
   assert.match(html, /<article[^>]*data-task-id="t4"[^>]*draggable="true"/);
   const kanbanSource = read(collabDir, "KanbanView.tsx");
-  for (const fragment of ["onDragStart", "onDragEnd", "onDragOver", "onDragLeave", "onDrop", "computeKanbanDropIndex"]) {
-    assert.ok(kanbanSource.includes(fragment), `看板缺少拖拽片段：${fragment}`);
-  }
+  assert.match(kanbanSource, /onDragStart/);
+  assert.match(kanbanSource, /onDragEnd/);
+  assert.match(kanbanSource, /onDragOver/);
+  assert.match(kanbanSource, /onDragLeave/);
+  assert.match(kanbanSource, /onDrop/);
+  assert.match(kanbanSource, /computeKanbanDropIndex/);
+
+  // 任一任务落盘期间整板锁定拖拽（避免并发操作被外层守卫悄悄吞掉），只有被移动卡片半透明
+  const busyHtml = renderToStaticMarkup(
+    createElement(KanbanView, {
+      tasks: graph.tasks,
+      users,
+      unlockedIds: unlocked,
+      movingTaskId: "t4",
+      onMove: () => {},
+      onOpenTask: () => {},
+      now: Date.parse(graph.tasks.find((task) => task.id === "t5").due_at) - 1000,
+    }),
+  );
+  assert.equal((busyHtml.match(/<article[^>]*draggable="true"/g) || []).length, 0, "落盘期间所有卡片都应禁止拖起");
+  assert.match(busyHtml, /<article[^>]*data-task-id="t4"[^>]*opacity-70/);
+  assert.doesNotMatch(busyHtml, /<article[^>]*data-task-id="t6"[^>]*opacity-70/);
+});
+
+test("稳定性门禁：切换目标竞态保护、完成自动重拉、边数变化重拟合、可继续添加目标、错误可重试", () => {
+  const workspaceSource = read(collabDir, "CollabTasksWorkspace.tsx");
+  assert.match(workspaceSource, /goalIdRef\.current !== movingGoalId/);
+  assert.match(workspaceSource, /goalIdRef\.current !== decideGoalId/);
+  assert.match(workspaceSource, /to_status === "done"\)\) await refreshGraph\(\)/);
+  assert.match(workspaceSource, /\$\{graph\.goal\.id\}:\$\{tasks\.length\}:\$\{edges\.length\}/);
+  assert.match(workspaceSource, /添加目标/);
+  assert.match(workspaceSource, /graphError \? \(/);
+  assert.match(workspaceSource, /edges=\{edges\}/);
+  assert.doesNotMatch(workspaceSource, /暂时没有读到任务数据/);
 });
 
 test("列表视图：筛选胶囊齐全、表格按负责人/截止/状态/优先级展示、已解锁与逾期有标记", async () => {

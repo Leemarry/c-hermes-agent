@@ -1,5 +1,5 @@
 "use client";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, ArrowLeft, ListTodo, Plus, RefreshCw, Target } from "lucide-react";
 import { Badge, Button, EmptyState, MenuSelect, PageHeader, Skeleton, Tabs, btnClass, useToast } from "@/components/ui";
 import { api as kernelApi } from "@/lib/api";
@@ -63,8 +63,8 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
   const [graph, setGraph] = useState<GoalGraph | null>(null);
   const [users, setUsers] = useState<CollabUserOption[]>([]);
   const [loadingGoals, setLoadingGoals] = useState(true);
-  const [loadingGraph, setLoadingGraph] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [graphError, setGraphError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [view, setView] = useState<CollabTaskView>("kanban");
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
@@ -74,6 +74,10 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
   const [proposalFeedback, setProposalFeedback] = useState<
     Array<{ proposal: PlanChangeProposal; action: ProposalDecisionAction; note?: string }>
   >([]);
+  const goalIdRef = useRef(goalId);
+  goalIdRef.current = goalId;
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
 
   // 1) 加载目标列表与可选的成员姓名映射
   useEffect(() => {
@@ -117,34 +121,40 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
     if (!ready) return;
     if (!goalId) {
       setGraph(null);
+      setGraphError(null);
       return;
     }
     if (!mockMode && !token) return;
     let cancelled = false;
-    setLoadingGraph(true);
+    setGraphError(null);
     client
       .getGraph(goalId)
       .then((data) => {
         if (!cancelled) setGraph(data);
       })
       .catch((err) => {
-        if (!cancelled) toast.error((err as Error).message || "加载任务失败");
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingGraph(false);
+        if (cancelled) return;
+        setGraph(null);
+        setGraphError((err as Error).message || "加载任务失败");
       });
     return () => {
       cancelled = true;
     };
-  }, [ready, goalId, mockMode, token, client, toast]);
+  }, [ready, goalId, mockMode, token, client]);
 
   const refreshGraph = useCallback(async () => {
     if (!goalId) return;
+    const targetGoalId = goalId;
     try {
-      const data = await client.getGraph(goalId);
+      const data = await client.getGraph(targetGoalId);
+      if (goalIdRef.current !== targetGoalId) return;
       setGraph(data);
+      setGraphError(null);
     } catch (err) {
-      toast.error((err as Error).message || "刷新任务失败");
+      if (goalIdRef.current !== targetGoalId) return;
+      const message = (err as Error).message || "刷新任务失败";
+      if (!graphRef.current) setGraphError(message);
+      toast.error(message);
     }
   }, [client, goalId, toast]);
 
@@ -161,6 +171,7 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
   const handleMoveTask = useCallback(
     async (taskId: string, toStatus: TaskStatus, toIndex?: number) => {
       if (!graph || movingTaskId) return;
+      const movingGoalId = goalId;
       const snapshot = graph;
       const plan = planTaskMove(graph.tasks, taskId, toStatus, toIndex);
       if (plan.changes.length === 0) return;
@@ -176,26 +187,37 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
             kanban_order: change.to_order,
             expected_version: original.version,
           });
+          if (goalIdRef.current !== movingGoalId) return;
           updates.push(updated);
         }
         setGraph((prev) => (prev ? { ...prev, tasks: applyServerTaskUpdates(prev.tasks, updates) } : prev));
+        // 上游置为 done 时后端会在同一事务自动把 blocked 下游转 todo 并递增 version；落盘后重拉一次避免本地版本过旧
+        if (plan.changes.some((change) => change.to_status === "done")) await refreshGraph();
       } catch (err) {
-        setGraph(snapshot);
-        toast.error((err as Error).message || "任务更新失败，已恢复原状态");
-        // 自检返工：批次里前几条可能已落盘、后面一条才冲突失败；确认冲突后以服务端为准重拉一次，避免本地快照与服务端分叉
-        if ((err as { status?: number }).status === 409) void refreshGraph();
+        if (goalIdRef.current === movingGoalId) {
+          setGraph(snapshot);
+          toast.error((err as Error).message || "任务更新失败，已恢复原状态");
+          // 自检返工：批次里前几条可能已落盘、后面一条才冲突失败；确认冲突后以服务端为准重拉一次，避免本地快照与服务端分叉
+          if ((err as { status?: number }).status === 409) void refreshGraph();
+        }
       } finally {
         setMovingTaskId(null);
       }
     },
-    [client, graph, movingTaskId, refreshGraph, toast],
+    [client, goalId, graph, movingTaskId, refreshGraph, toast],
   );
 
   const handleDecide = useCallback(
     async (proposalId: string, action: ProposalDecisionAction, counterNote?: string) => {
+      const decideGoalId = goalId;
       const target = graph?.proposals_pending.find((item) => item.id === proposalId);
       try {
         await client.decideProposal(proposalId, { action, counter_note: counterNote });
+        if (goalIdRef.current !== decideGoalId) return;
+        // 先本地移除已决定的提案：即使随后的刷新失败，卡片也不会停留在可重复点击的待确认态
+        setGraph((prev) =>
+          prev ? { ...prev, proposals_pending: prev.proposals_pending.filter((item) => item.id !== proposalId) } : prev,
+        );
         toast.success(
           action === "approve" ? "已同意，计划已按提案更新" : action === "counter_propose" ? "已提交修改意见，等待 AI 重新拆解" : "已拒绝，原计划不变",
         );
@@ -211,19 +233,21 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
         }
         await refreshGraph();
       } catch (err) {
+        if (goalIdRef.current !== decideGoalId) return;
         toast.error((err as Error).message || "确认失败，请稍后重试");
         await refreshGraph();
       }
     },
-    [client, graph, refreshGraph, toast],
+    [client, goalId, graph, refreshGraph, toast],
   );
 
   const handleCreateGoal = useCallback(
     async (payload: GoalCreatePayload): Promise<boolean> => {
       try {
         const created = await client.createGoal(payload);
-        setGoals((prev) => [...prev, created]);
+        setGoals((prev) => [created, ...prev]);
         setProposalFeedback([]);
+        setGraphError(null);
         setGraph(null);
         setGoalId(created.id);
         toast.success(`已创建目标「${created.title}」`);
@@ -307,8 +331,12 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
                   onClick={() => {
                     setDetailTaskId(null);
                     setProposalFeedback([]);
-                    if (goalId) void refreshGraph();
-                    else setReloadNonce((value) => value + 1);
+                    if (goalId) {
+                      if (!graphRef.current) setGraphError(null);
+                      void refreshGraph();
+                    } else {
+                      setReloadNonce((value) => value + 1);
+                    }
                   }}
                 >
                   <RefreshCw className="h-4 w-4 opacity-70" strokeWidth={1.75} aria-hidden="true" />
@@ -349,6 +377,7 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
                     onChange={(value) => {
                       setDetailTaskId(null);
                       setProposalFeedback([]);
+                      setGraphError(null);
                       setGraph(null);
                       setGoalId(value);
                     }}
@@ -362,6 +391,15 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
                     </Badge>
                   )}
                   {goal?.description && <span className="min-w-0 truncate text-xs text-[var(--ink-secondary)]">{goal.description}</span>}
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    className="ml-auto"
+                    icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                    onClick={() => setModal("goal")}
+                  >
+                    添加目标
+                  </Button>
                 </div>
 
                 {proposals.length > 0 && (
@@ -372,7 +410,14 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
                     </h3>
                     <div className="grid grid-cols-1 items-start gap-3 xl:grid-cols-2">
                       {proposals.map((proposal) => (
-                        <PlanChangeProposalCard key={proposal.id} proposal={proposal} tasks={tasks} users={users} onDecide={handleDecide} />
+                        <PlanChangeProposalCard
+                          key={proposal.id}
+                          proposal={proposal}
+                          tasks={tasks}
+                          users={users}
+                          edges={edges}
+                          onDecide={handleDecide}
+                        />
                       ))}
                     </div>
                   </section>
@@ -386,6 +431,7 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
                         proposal={item.proposal}
                         tasks={tasks}
                         users={users}
+                        edges={edges}
                         onDecide={handleDecide}
                         decision={{ action: item.action, note: item.note }}
                       />
@@ -404,14 +450,30 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
                   </div>
 
                   {!graph ? (
-                    loadingGraph ? (
+                    graphError ? (
+                      <div className="ui-card flex flex-wrap items-center justify-between gap-3 p-5 text-sm text-[var(--ink-secondary)]">
+                        <span className="inline-flex items-center gap-2">
+                          <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" strokeWidth={1.75} aria-hidden="true" />
+                          {graphError}
+                        </span>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setGraphError(null);
+                            if (goalId) void refreshGraph();
+                            else setReloadNonce((value) => value + 1);
+                          }}
+                        >
+                          重试
+                        </Button>
+                      </div>
+                    ) : (
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-5" aria-busy="true" aria-label="正在加载任务列表">
                         {[0, 1, 2, 3, 4].map((key) => (
                           <Skeleton key={key} className="h-56 rounded-[18px]" />
                         ))}
                       </div>
-                    ) : (
-                      <div className="ui-card p-6 text-sm text-[var(--ink-secondary)]">暂时没有读到任务数据，请点右上角刷新重试。</div>
                     )
                   ) : tasks.length === 0 ? (
                     <EmptyState icon={ListTodo} className="ui-card py-14">
@@ -432,7 +494,7 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
                     />
                   ) : view === "graph" ? (
                     <TaskGraphView
-                      key={`${graph.goal.id}:${tasks.length}`}
+                      key={`${graph.goal.id}:${tasks.length}:${edges.length}`}
                       tasks={tasks}
                       edges={edges}
                       users={users}

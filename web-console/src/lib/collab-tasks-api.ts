@@ -63,17 +63,19 @@ export interface TaskEdge {
   goal_id: string;
   from_task_id: string;
   to_task_id: string;
+  created_at?: string | null;
 }
 
 /**
- * 计划变更条目。契约字段为 { op, task_id?, before?, after? }；
- * 依赖类变更（add_edge / remove_edge）约定在 before / after 里带 from_task_id、to_task_id（可选 from_title、to_title 便于展示），
- * remove_edge 也兼容把边 ID 放在 edge_id 或 task_id 里。
+ * 计划变更条目。冻结 JSON Schema（contracts/plan-change-proposal.schema.json）规定顶层只能是
+ * { op, task_id?, before?, after? } 且 additionalProperties=false，不得添加顶层 edge_id 等额外字段。
+ * 经核对 Lane A kernel（collab_service.validate_proposal_changes）：
+ * - add_edge：after.from_task_id / after.to_task_id（before/after 内可选 from_title、to_title 便于展示）；
+ * - remove_edge：before.edge_id / after.edge_id，或 before/after 内的 from_task_id + to_task_id。
  */
 export interface TaskChange {
   op: ProposalOp;
   task_id?: string;
-  edge_id?: string;
   before?: Record<string, unknown> | null;
   after?: Record<string, unknown> | null;
 }
@@ -109,8 +111,10 @@ export interface GoalGraph {
 export interface GoalCreatePayload {
   title: string;
   description?: string;
+  owner_user_id?: string;
   due_at?: string | null;
   status?: GoalStatus;
+  origin_id?: string | null;
 }
 
 export interface GoalUpdatePayload {
@@ -129,6 +133,8 @@ export interface TaskCreatePayload {
   due_at?: string | null;
   kanban_order?: number;
   source_kind?: TaskSourceKind;
+  origin_id?: string | null;
+  parent_asset_id?: string | null;
 }
 
 export interface TaskUpdatePayload {
@@ -256,8 +262,8 @@ export function createCollabTasksApi(options: CollabTasksClientOptions): CollabT
     deleteTask: (taskId) => request<void>("DELETE", `/tasks/${enc(taskId)}`),
     addEdge: (goalId, payload) => request<TaskEdge>("POST", `/goals/${enc(goalId)}/edges`, payload),
     deleteEdge: (edgeId) => request<void>("DELETE", `/edges/${enc(edgeId)}`),
-    listProposals: () => request<PlanChangeProposal[]>("GET", "/proposals/"),
-    createProposal: (payload) => request<PlanChangeProposal>("POST", "/proposals/", payload),
+    listProposals: () => request<PlanChangeProposal[]>("GET", "/proposals"),
+    createProposal: (payload) => request<PlanChangeProposal>("POST", "/proposals", payload),
     decideProposal: (proposalId, payload) =>
       request<PlanChangeProposal>("POST", `/proposals/${enc(proposalId)}/decide`, payload),
   };
