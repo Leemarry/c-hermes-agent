@@ -262,3 +262,63 @@ async def test_collab_full_lifecycle_dag_unlock_proposal_and_space_chat(client, 
 
     assert (await client.get(f'/api/v1/drawers/{drawer_id}/collab/goals', headers=collab_h)).status_code == 403
     assert (await client.get(f'/api/v1/drawers/{drawer_id}/chat/messages', headers=collab_h)).status_code == 403
+
+    # 7. Cross-goal edge rejected (400), counter_propose leaves tasks unchanged, disabled privacy blocks Agent & @助手
+    g2_id = (await client.post(
+        f'/api/v1/drawers/{drawer_id}/collab/goals',
+        headers=owner_h,
+        json={'title': '第二个目标'},
+    )).json()['id']
+    t_other = (await client.post(
+        f'/api/v1/drawers/{drawer_id}/collab/goals/{g2_id}/tasks',
+        headers=owner_h,
+        json={'title': '目标2的任务'},
+    )).json()
+    e_cross = await client.post(
+        f'/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}/edges',
+        headers=owner_h,
+        json={'from_task_id': t_a['id'], 'to_task_id': t_other['id']},
+    )
+    assert e_cross.status_code == 400
+
+    p_counter = await client.post(
+        f'/api/v1/drawers/{drawer_id}/collab/proposals',
+        headers=owner_h,
+        json={
+            'goal_id': goal_id,
+            'idempotency_key': 'prop-counter-1',
+            'summary': '拟删除任务A',
+            'changes_json': [{'op': 'delete_task', 'task_id': t_a['id']}],
+        },
+    )
+    assert p_counter.status_code == 201
+    dec_counter = await client.post(
+        f"/api/v1/drawers/{drawer_id}/collab/proposals/{p_counter.json()['id']}/decide",
+        headers=owner_h,
+        json={'action': 'counter_propose', 'counter_note': '不要删任务A，改为延期'},
+    )
+    assert dec_counter.status_code == 200
+    assert dec_counter.json()['status'] == 'counter_proposed'
+    assert dec_counter.json()['counter_note'] == '不要删任务A，改为延期'
+    graph_after_counter = (await client.get(f'/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}/graph', headers=owner_h)).json()
+    assert len(graph_after_counter['tasks']) == 3
+
+    # Switch drawer ai_privacy_mode='disabled': Agent & @助手 blocked (403), human Web GET still allowed (200)
+    await client.patch(f'/api/v1/drawers/{drawer_id}', headers=owner_h, json={'ai_privacy_mode': 'disabled'})
+    assert (await client.get(f'/api/v1/drawers/{drawer_id}/collab/goals', headers=owner_h)).status_code == 200
+    assert (await client.post(
+        f'/api/v1/drawers/{drawer_id}/chat/messages',
+        headers=owner_h,
+        json={'msg_type': 'text', 'content_text': '@助手 读一下任务', 'mentions_assistant': True},
+    )).status_code == 403
+    assert (await client.post(
+        f'/api/v1/drawers/{drawer_id}/collab/proposals',
+        headers=ag_h,
+        json={
+            'goal_id': goal_id,
+            'idempotency_key': 'prop-privacy-blocked',
+            'summary': '禁AI空间提案',
+            'changes_json': [{'op': 'create_task', 'after': {'title': '不应创建'}}],
+        },
+    )).status_code == 403
+

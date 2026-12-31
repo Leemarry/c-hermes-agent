@@ -339,6 +339,17 @@ async def create_edge_validated(
     if from_task_id == to_task_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='不能创建指向任务自身的自环依赖')
 
+    # Serialize concurrent edge mutations on the same goal to prevent concurrent A->B & B->A cycle races.
+    locked_goal = await db.scalar(
+        select(CollabGoal.id).where(
+            CollabGoal.tenant_id == tenant_id,
+            CollabGoal.drawer_id == drawer_id,
+            CollabGoal.id == goal_id,
+        ).with_for_update()
+    )
+    if locked_goal is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='协作目标不存在')
+
     tasks = (await db.execute(
         select(CollabTask).where(
             CollabTask.tenant_id == tenant_id,
@@ -378,8 +389,12 @@ async def create_edge_validated(
         from_task_id=from_task_id,
         to_task_id=to_task_id,
     )
-    db.add(edge)
-    await db.flush()
+    try:
+        async with db.begin_nested():
+            db.add(edge)
+            await db.flush()
+    except IntegrityError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该任务依赖关系已存在') from exc
     return edge
 
 
@@ -483,12 +498,6 @@ async def unlock_downstream_tasks(
         if len(pred_statuses) != len(set(incoming_edges)) or not all(st == 'done' for st in pred_statuses):
             continue
 
-        prev_status = downstream.status
-        if downstream.status == 'blocked':
-            downstream.status = 'todo'
-            downstream.version += 1
-            downstream.updated_at = now
-
         idem_key = unblock_idempotency_key(downstream.id, completed_task.id)
         evt_id = unblock_event_id(idem_key)
 
@@ -501,6 +510,12 @@ async def unlock_downstream_tasks(
         )
         if already is not None:
             continue
+
+        prev_status = downstream.status
+        if downstream.status == 'blocked':
+            downstream.status = 'todo'
+            downstream.version += 1
+            downstream.updated_at = now
 
         recipient_id = await _resolve_unblock_recipient(
             db, drawer=drawer, goal=goal, downstream_task=downstream,

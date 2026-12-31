@@ -265,6 +265,7 @@ async def test_create_edge_validated_blocks_cross_space_cross_goal_duplicate_and
     t1, t2 = uuid.uuid4(), uuid.uuid4()
 
     db = _make_db_mock()
+    db.scalar = AsyncMock(return_value=goal_id)
     # Self-loop
     with pytest.raises(HTTPException) as exc_self:
         await collab_service.create_edge_validated(
@@ -397,6 +398,9 @@ async def test_unlock_downstream_tasks_waits_for_all_preds_and_is_idempotent():
     assert deliveries[0].recipient_user_id == assignee_id
 
     # Case 3: Triggering again for the same (downstream, pred_b) finds existing delivery -> idempotent
+    # Even if downstream was manually moved back to blocked, re-triggering must NOT mutate status/version.
+    downstream.status = 'blocked'
+    downstream.version = 5
     db3 = _make_db_mock()
     db3.execute = AsyncMock(side_effect=[
         _ExecuteResult(rows=[SimpleNamespace(to_task_id=downstream.id)]),
@@ -412,6 +416,8 @@ async def test_unlock_downstream_tasks_waits_for_all_preds_and_is_idempotent():
         db3, drawer=drawer, completed_task=pred_b, actor_user_id=owner_id,
     )
     assert unblocked3 == []
+    assert downstream.status == 'blocked'
+    assert downstream.version == 5
     assert db3.added == []
 
 
@@ -855,6 +861,12 @@ async def test_http_asgi_routes_validate_and_enforce_personal_and_extra_field_bl
                 json={'msg_type': 'text', 'content_text': 'hi', 'moments_feed': True},
             )
             assert r_bad_social.status_code == 422
+
+            r_blank_goal = await ac.post(
+                f'/api/v1/drawers/{personal_drawer.id}/collab/goals',
+                json={'title': '   '},
+            )
+            assert r_blank_goal.status_code == 422
     finally:
         app.dependency_overrides.clear()
 

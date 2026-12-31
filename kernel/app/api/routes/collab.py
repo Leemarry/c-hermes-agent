@@ -385,7 +385,7 @@ async def update_collab_task(
     await db.flush()
 
     unblocked_ids: list[uuid.UUID] = []
-    if task.status == 'done':
+    if 'status' in fields and task.status == 'done':
         unblocked_ids = await unlock_downstream_tasks(
             db,
             drawer=ctx.drawer,

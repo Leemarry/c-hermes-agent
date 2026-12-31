@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 GoalStatus = Literal['draft', 'active', 'completed', 'archived']
 CollabTaskStatus = Literal['todo', 'in_progress', 'waiting_approval', 'done', 'blocked']
@@ -21,6 +21,15 @@ SpaceChatSenderType = Literal['user', 'agent', 'system']
 SpaceChatMsgType = Literal['text', 'asset_ref', 'ai_command', 'proposal_card', 'report_card', 'system_event']
 
 
+def _require_non_blank(value: str | None, field_label: str) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        raise ValueError(f'{field_label}不能为空')
+    return stripped
+
+
 class CollabGoalCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     description: str = Field(default='', max_length=10000)
@@ -29,6 +38,11 @@ class CollabGoalCreate(BaseModel):
     status: GoalStatus = 'active'
     origin_id: uuid.UUID | None = None
 
+    @field_validator('title')
+    @classmethod
+    def _clean_title(cls, v: str) -> str:
+        return _require_non_blank(v, '目标标题') or ''
+
 
 class CollabGoalUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
@@ -36,6 +50,11 @@ class CollabGoalUpdate(BaseModel):
     owner_user_id: uuid.UUID | None = None
     due_at: datetime | None = None
     status: GoalStatus | None = None
+
+    @field_validator('title')
+    @classmethod
+    def _clean_title(cls, v: str | None) -> str | None:
+        return _require_non_blank(v, '目标标题')
 
 
 class CollabGoalOut(BaseModel):
@@ -66,6 +85,11 @@ class CollabTaskCreate(BaseModel):
     origin_id: uuid.UUID | None = None
     parent_asset_id: uuid.UUID | None = None
 
+    @field_validator('title')
+    @classmethod
+    def _clean_title(cls, v: str) -> str:
+        return _require_non_blank(v, '任务标题') or ''
+
 
 class CollabTaskUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=240)
@@ -76,6 +100,11 @@ class CollabTaskUpdate(BaseModel):
     due_at: datetime | None = None
     kanban_order: int | None = None
     expected_version: int | None = Field(default=None, ge=1)
+
+    @field_validator('title')
+    @classmethod
+    def _clean_title(cls, v: str | None) -> str | None:
+        return _require_non_blank(v, '任务标题')
 
 
 class CollabTaskOut(BaseModel):
@@ -133,6 +162,16 @@ class PlanChangeProposalCreate(BaseModel):
     summary: str = Field(..., min_length=1, max_length=4000)
     changes_json: list[PlanChangeItem] = Field(..., min_length=1, max_length=200)
     expires_at: datetime | None = None
+
+    @field_validator('idempotency_key')
+    @classmethod
+    def _clean_key(cls, v: str) -> str:
+        return _require_non_blank(v, 'idempotency_key') or ''
+
+    @field_validator('summary')
+    @classmethod
+    def _clean_summary(cls, v: str) -> str:
+        return _require_non_blank(v, '提案摘要') or ''
 
 
 class PlanChangeProposalDecide(BaseModel):
