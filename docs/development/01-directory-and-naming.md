@@ -42,7 +42,7 @@ c-p/
 ├── agent-kit/ · desktop/ · scripts/ · tools/ · vendor/ · .agents/ · .claude/
 ```
 
-> Windows 文件句柄遗留：旧目录 `backend/`、`frontend/`、`biz/`、`packages/`、`plugins/`、`services/`、`pytest-of-Amireux/`、`web-console/src/app/biz/[module]`、`src/biz` 及 `massage_store` 的随机空壳已由管理员 + `handle64` 关闭 Trae CN 句柄后全部删除；当前仅 `desktop/src-tauri/target/` 还余 845 个被 Trae 占用的空目录壳（原 2.6 GB 缓存文件已删，不影响测试与构建，见交接文档）。
+> Windows 文件句柄遗留：旧目录 `backend/`、`frontend/`、`biz/`、`packages/`、`plugins/`、`services/`、`pytest-of-Amireux/`、`web-console/src/app/biz/[module]`、`src/biz` 及 `massage_store` 的随机空壳已由管理员 + `handle64` 关闭 Trae CN 句柄后全部删除；`desktop/src-tauri/target/` 的 531 个空目录壳也已清空（2026-12-31 用 .NET `Directory.Delete` 删除，无需关闭 Trae CN）。
 
 ## 1.2 顶层目录：名字即身份
 

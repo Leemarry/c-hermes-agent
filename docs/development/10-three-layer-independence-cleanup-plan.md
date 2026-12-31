@@ -268,7 +268,7 @@ c-p/
 ### 第二轮执行记录（2026-12-31 续，用户要求清理干净 + 继续 P1 + 重写测试脚本）
 
 **完成**
-- **残留垃圾清理**：用 `handle64` 定位到 Trae CN（pid 42444）持有旧顶层目录 / 空壳目录句柄，关闭后彻底删除旧 `backend/`、`frontend/`、`biz/`、`packages/`、`plugins/`、`services/`、`pytest-of-Amireux/`、`web-console/src/app/biz`、`web-console/src/biz`、`docs/assets`、`docs/v1-retrospective`；删除根 / `massage_store` 下随机 `blat` 文件；`tools/v3-temp/` 已彻底删除；`desktop/src-tauri/target/` 的 2.6 GB 构建缓存文件已删（仍余 845 个空目录壳被 Trae 句柄占用，不阻塞测试）。`handle64.exe` 与临时脚本已删除。
+- **残留垃圾清理**：用 `handle64` 定位到 Trae CN（pid 42444）持有旧顶层目录 / 空壳目录句柄，关闭后彻底删除旧 `backend/`、`frontend/`、`biz/`、`packages/`、`plugins/`、`services/`、`pytest-of-Amireux/`、`web-console/src/app/biz`、`web-console/src/biz`、`docs/assets`、`docs/v1-retrospective`；删除根 / `massage_store` 下随机 `blat` 文件；`tools/v3-temp/` 已彻底删除；`desktop/src-tauri/target/` 的 2.6 GB 构建缓存文件与 531 个空目录壳均已彻底清理（2026-12-31 用 .NET `Directory.Delete` 完成，无需关闭 Trae CN）。`handle64.exe` 与临时脚本已删除。
 - **P1 增补（未完成全部）**：新增 `harness/web-chat/index.html` 独立对话页与 Harness `/chat` 路由（`harness/tests` 3 passed）；Kernel 旧 Harness 路由 / 服务仍在，详见交接文档 §1 / §4。
 - **业务服务前端独立化**：`business-services/massage_store/web/` 新增 `package.json`、`vite.config.ts`、`tsconfig.json`、`index.html`、`main.tsx`、`app.css`、`types.ts`；`api.ts` 去掉 `@/lib/api` 与 `@/biz/types` 依赖并改为本地 fetch 上传；删除 `react-proxy.*`；`npm run build` 通过（输出到独立目录或 `dist/`）。
 - **配置与测试适配**：`.gitignore` / `.dockerignore` 改为新目录名（`web-console/`、`business-services/**/web/`、`.tmp/`）；`kernel/alembic/versions/20261231_registered_services.py` 改为唯一索引 `ix_registered_services_service_id` 与模型一致；`test_v3_database_baseline.py` 纳入新迁移 head；`test_hermes_plugin.py` 路径改 `integrations/hermes-drawer-hub`，compose 断言改新路径。
@@ -285,4 +285,4 @@ c-p/
 
 **仍未完成 / 风险**
 - **P1 路由与服务迁出未完成**：Kernel 仍保留旧 Harness 路由 / 服务与前端 `ChatPanel`；`harness/web-chat` 只是新增可用页面，尚未替换旧入口。不得把 P1 标为完成。
-- 业务服务 5 个旧集成测试仍被 `conftest.py` 默认忽略；`registered_services` 入库行未合并进 loader；`desktop/src-tauri/target` 空目录壳待 Trae 关闭后清理。
+- 业务服务 5 个旧集成测试仍被 `conftest.py` 默认忽略；`registered_services` 入库行未合并进 loader。（`desktop/src-tauri/target` 空目录壳已于 2026-12-31 清理完毕。）

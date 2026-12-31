@@ -88,7 +88,7 @@ kernel\.venv\Scripts\python.exe -m pytest business-services/massage_store/tests 
 - **白皮书未经用户确认不得修改**；不 `git reset --hard`；不 push；不部署远端（是否 commit 以用户当轮明确要求为准）。
 - **Windows 文件句柄 / 权限坑**：
   - 旧目录删除失败不是 ACL 问题，而是 Trae CN 对工作区目录持有 File 句柄；用 Sysinternals `handle64.exe -a <路径>` + `-c <句柄> -p <pid> -y` 关闭后可删。本次清理后 `handle64.exe` 与临时脚本已删除。
-  - `desktop/src-tauri/target/` 仍残留 845 个空目录壳（原 2.6 GB 构建缓存文件已删，但 Trae CN 仍持有目录句柄，普通删除被拒）；属被 `.gitignore` 忽略的构建缓存，不影响构建与测试，需关闭 Trae 或管理员关闭句柄后再删。`tools/v3-temp/` 已彻底删除。
+  - `desktop/src-tauri/target/` 残留的 531 个空目录壳已彻底删除（2026-12-31：`Remove-Item -Recurse` 报“目录不是空的”后，改用 `[System.IO.Directory]::Delete(path, $true)` 成功删除，无需关闭 Trae CN）。`tools/v3-temp/` 已彻底删除。
   - 系统默认 `TEMP` 对 pytest 不可用（会导致 pytest 在仓库根写随机 `blat` 文件），脚本已统一把 Python 测试的 `TEMP/TMP` 指到 `.tmp/verify/pytest`，并在 Node/Next 构建前恢复系统 TEMP。
   - Windows 编辑器索引器会锁旧构建目录（如 `massage_store/web/dist`），本地验证脚本用 `VITE_OUT_DIR` 输出到独立临时目录避开；正常服务器/容器 `npm run build` 仍默认输出 `dist/`。
 - **P1 未彻底**：见 §1；旧 Kernel Harness 路由/服务仍存在，`web-console` 对话 UI 未迁 `harness/web-chat/`；删除 `harness/` 后 Kernel 仍可导入（独立副本验证 `routes 31 modules ()`）但旧路由自身依赖这些服务，所以不能在不重写旧路由前直接删旧服务。下一步需决定：把旧路由改造成 Harness HTTP 代理并迁移前端 `ChatPanel`，还是保留过渡兼容并单独排期。
@@ -103,4 +103,3 @@ kernel\.venv\Scripts\python.exe -m pytest business-services/massage_store/tests 
 1. 按 [开发 10](./10-three-layer-independence-cleanup-plan.md) 第 2 步继续 P1：把旧 Kernel Harness 路由/服务迁到 `harness/`（或 Kernel 只留代理转发），让 `web-console` 对话入口切到 `harness/web-chat/` 后再删旧服务与旧 `ChatPanel`。
 2. 移植按摩门店 5 个集成测试到独立服务 + Kernel/Harness HTTP 链路，并跑专用 test 数据库验证。
 3. 让 `registered_services` 数据库行合并进 `biz_registry.loader` 运行时缓存；补业务服务容器化前端（如 `web/Dockerfile`/compose 静态站点）与前置反代配置。
-4. 清理 `desktop/src-tauri/target/` 空目录壳（关闭 Trae 后 `rd /s /q`）。

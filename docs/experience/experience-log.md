@@ -100,3 +100,9 @@
 - 做法：回归脚本对 Harness 测试加 `-p no:cacheprovider`，单测命令同步；测试仍真实运行，仅关闭 `.pytest_cache` 写盘。
 - 可复用原则：先区分测试未跑完与收尾/缓存阶段挂起（看输出是否已到 `[100%]`），再用禁用单个插件做二分。
 - 边界 / 反例：不要把 `no:cacheprovider` 当成修复业务代码的理由；若换环境仍挂起需查文件句柄/杀毒扫描。
+
+## 2026-12-31 · `Remove-Item` 报“目录不是空的”时先试 .NET `Directory.Delete`
+- 来源：踩坑 / Windows 文件清理
+- 场景：`desktop/src-tauri/target/` 经 Trae CN 索引后残留 531 个空目录（`Files=0`），`Remove-Item -Recurse -Force` 报“目录不是空的”；未关闭 Trae CN。
+- 做法：先对最深层目录逐个 `Remove-Item`，对仍报错的空壳改用 `[System.IO.Directory]::Delete($path, $true)`，再自底向上删除父目录，最终整个 `target/` 清理完毕且无需关闭编辑器或管理员权限。
+- 可复用原则：Windows 删除目录优先用 `Remove-Item`；遇到“目录不是空的”但目录确为空时，先换 .NET API 自底向上删，再考虑句柄工具或关闭进程。
