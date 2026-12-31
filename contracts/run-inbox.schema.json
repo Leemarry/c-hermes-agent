@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://c-p.local/contracts/run-inbox.schema.json",
+  "title": "c-p Harness run inbox item and resume payload",
+  "type": "object",
+  "required": ["id", "run_id", "content", "mode", "status", "created_at"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "content": { "type": "string", "minLength": 1 },
+    "mode": { "$ref": "#/$defs/RunInboxMode" },
+    "status": { "$ref": "#/$defs/RunInboxStatus" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": ["string", "null"], "format": "date-time" }
+  },
+  "$defs": {
+    "RunInboxStatus": {
+      "type": "string",
+      "enum": ["queued", "promoted", "cancelled", "consumed"]
+    },
+    "RunInboxMode": {
+      "type": "string",
+      "enum": ["queue"]
+    },
+    "RunInboxCreateRequest": {
+      "type": "object",
+      "required": ["content"],
+      "additionalProperties": false,
+      "properties": {
+        "content": { "type": "string", "minLength": 1 },
+        "mode": { "$ref": "#/$defs/RunInboxMode", "default": "queue" }
+      }
+    },
+    "RunResumeRequest": {
+      "type": "object",
+      "required": ["proposal_id", "action"],
+      "additionalProperties": false,
+      "properties": {
+        "proposal_id": { "type": "string", "minLength": 1 },
+        "action": {
+          "type": "string",
+          "enum": ["approve", "counter_propose", "reject"]
+        },
+        "counter_note": { "type": "string" }
+      }
+    }
+  }
+}

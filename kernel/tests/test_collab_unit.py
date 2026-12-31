@@ -1,0 +1,860 @@
+"""Unit tests for Lane A collab goals, task DAG, proposals, space chat, privacy gate & contracts.
+
+Runs without external database dependencies while thoroughly exercising real service & route logic.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from app.api.routes import space_chat as space_chat_routes
+from app.db.base import Base
+from app.main import app
+from app.models.audit import EventDelivery
+from app.models.collab import (
+    GOAL_STATUSES,
+    PROPOSAL_OPS,
+    PROPOSAL_STATUSES,
+    PlanChangeProposal,
+    SPACE_CHAT_MSG_TYPES,
+    SPACE_CHAT_SENDER_TYPES,
+    TASK_PRIORITIES,
+    TASK_SOURCE_KINDS,
+    TASK_STATUSES,
+)
+from app.schemas.collab import SpaceChatMessageCreate
+from app.services import collab_service
+from app.services.permission_service import AGENT_CAPABILITY_SCOPES, ResolvedCapabilities
+
+KERNEL_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = KERNEL_ROOT.parent
+CONTRACTS_DIR = REPO_ROOT / 'contracts'
+
+
+class _ScalarResult:
+    def __init__(self, values):
+        self._values = list(values)
+
+    def all(self):
+        return list(self._values)
+
+
+class _ExecuteResult:
+    def __init__(self, *, rows=None, scalar_one=None):
+        self._rows = list(rows or [])
+        self._scalar_one = scalar_one
+
+    def scalars(self):
+        return _ScalarResult(self._rows)
+
+    def all(self):
+        return list(self._rows)
+
+    def scalar_one_or_none(self):
+        return self._scalar_one
+
+
+def _make_db_mock() -> MagicMock:
+    db = MagicMock()
+    db.added = []
+    db.deleted = []
+    db.info = {}
+
+    def _add(obj):
+        if getattr(obj, 'id', None) is None:
+            obj.id = uuid.uuid4()
+        if getattr(obj, 'created_at', None) is None and hasattr(obj, 'created_at'):
+            obj.created_at = datetime.now(timezone.utc)
+        if getattr(obj, 'updated_at', None) is None and hasattr(obj, 'updated_at'):
+            obj.updated_at = datetime.now(timezone.utc)
+        db.added.append(obj)
+
+    async def _delete(obj):
+        db.deleted.append(obj)
+
+    @asynccontextmanager
+    async def _begin_nested():
+        yield
+
+    db.add = MagicMock(side_effect=_add)
+    db.delete = AsyncMock(side_effect=_delete)
+    db.flush = AsyncMock()
+    db.commit = AsyncMock()
+    db.refresh = AsyncMock()
+    db.rollback = AsyncMock()
+    db.begin_nested = MagicMock(side_effect=_begin_nested)
+    return db
+
+
+def _make_principal(*, agent_token=None, auth_mode='web_session', tenant_id=None, user_id=None):
+    tid = tenant_id or uuid.uuid4()
+    uid = user_id or uuid.uuid4()
+    user = SimpleNamespace(id=uid, tenant_id=tid, global_role='employee', status='active', department_id=None)
+    return SimpleNamespace(
+        user=user,
+        tenant_id=tid,
+        auth_mode=auth_mode,
+        agent_token=agent_token,
+        ip_address='127.0.0.1',
+        mount_id=None,
+    )
+
+
+def _make_drawer(*, tenant_id, drawer_type='collab', ai_privacy_mode='cloud_allowed', owner_user_id=None):
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        drawer_type=drawer_type,
+        ai_privacy_mode=ai_privacy_mode,
+        owner_user_id=owner_user_id or uuid.uuid4(),
+        status='active',
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1. Migration, SQLAlchemy Metadata, Contracts & Route Registration Parity
+# ---------------------------------------------------------------------------
+
+def test_alembic_head_and_ddl_match_models():
+    cfg = Config()
+    cfg.set_main_option('script_location', str(KERNEL_ROOT / 'alembic'))
+    scripts = ScriptDirectory.from_config(cfg)
+    heads = scripts.get_heads()
+    assert heads == ['20270101_collab_tasks_chat']
+    assert len(heads[0]) <= 32
+
+    revs = [r.revision for r in scripts.walk_revisions()]
+    assert revs[0] == '20270101_collab_tasks_chat'
+    assert revs[1] == '20261231_chat_session_archive'
+
+    migration_src = (KERNEL_ROOT / 'alembic' / 'versions' / '20270101_collab_tasks_chat.py').read_text(encoding='utf-8')
+    expected_tables = (
+        'collab_goals',
+        'collab_tasks',
+        'collab_task_edges',
+        'plan_change_proposals',
+        'space_chat_rooms',
+        'space_chat_messages',
+    )
+    for tbl_name in expected_tables:
+        assert tbl_name in Base.metadata.tables, f'Missing model table {tbl_name}'
+        table = Base.metadata.tables[tbl_name]
+        assert 'tenant_id' in table.columns
+        assert 'drawer_id' in table.columns
+        assert f'CREATE TABLE IF NOT EXISTS {tbl_name}' in migration_src
+        for idx in table.indexes:
+            assert idx.name in migration_src, f'Index {idx.name} missing from migration DDL'
+
+
+def test_contracts_json_schemas_match_frozen_spec():
+    required_files = (
+        'collab-goal-task.schema.json',
+        'plan-change-proposal.schema.json',
+        'run-events.schema.json',
+        'run-inbox.schema.json',
+        'space-chat.schema.json',
+    )
+    loaded = {}
+    for fname in required_files:
+        path = CONTRACTS_DIR / fname
+        assert path.exists(), f'Missing contract file {fname}'
+        loaded[fname] = json.loads(path.read_text(encoding='utf-8'))
+
+    gt = loaded['collab-goal-task.schema.json']
+    assert tuple(gt['$defs']['GoalStatus']['enum']) == GOAL_STATUSES
+    assert tuple(gt['$defs']['CollabTaskStatus']['enum']) == TASK_STATUSES
+    assert tuple(gt['$defs']['CollabTaskPriority']['enum']) == TASK_PRIORITIES
+    assert tuple(gt['$defs']['CollabTaskSourceKind']['enum']) == TASK_SOURCE_KINDS
+    assert set(gt['required']) == {'goal', 'tasks', 'edges', 'proposals_pending'}
+
+    prop = loaded['plan-change-proposal.schema.json']
+    assert tuple(prop['$defs']['ProposalStatus']['enum']) == PROPOSAL_STATUSES
+    assert tuple(prop['$defs']['ProposalOp']['enum']) == PROPOSAL_OPS
+    assert prop['$defs']['ProposalDecisionAction']['enum'] == ['approve', 'counter_propose', 'reject']
+
+    ev = loaded['run-events.schema.json']
+    assert ev['$defs']['EvidenceTier']['enum'] == ['verified', 'derived', 'inferred', 'unknown']
+    assert ev['$defs']['RunEventType']['enum'] == [
+        'run_started', 'step_started', 'step_completed', 'tool_call',
+        'awaiting_approval', 'delivery_check', 'queue_updated',
+        'report_ready', 'run_finished', 'run_failed',
+    ]
+    assert ev['$defs']['RunStepStatus']['enum'] == ['running', 'done', 'waiting', 'failed']
+
+    inbox = loaded['run-inbox.schema.json']
+    assert inbox['$defs']['RunInboxStatus']['enum'] == ['queued', 'promoted', 'cancelled', 'consumed']
+    assert inbox['$defs']['RunInboxMode']['enum'] == ['queue']
+
+    chat = loaded['space-chat.schema.json']
+    assert tuple(chat['$defs']['SpaceChatMsgType']['enum']) == SPACE_CHAT_MSG_TYPES
+    assert tuple(chat['$defs']['SpaceChatSenderType']['enum']) == SPACE_CHAT_SENDER_TYPES
+
+
+def test_all_contract_rest_routes_registered_on_app():
+    openapi_paths = app.openapi()['paths']
+    route_methods: dict[str, set[str]] = {
+        path: {m.upper() for m in spec.keys()}
+        for path, spec in openapi_paths.items()
+    }
+
+    expected = {
+        '/api/v1/drawers/{drawer_id}/collab/goals': {'GET', 'POST'},
+        '/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}': {'PATCH'},
+        '/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}/graph': {'GET'},
+        '/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}/tasks': {'POST'},
+        '/api/v1/drawers/{drawer_id}/collab/tasks/{task_id}': {'PATCH', 'DELETE'},
+        '/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}/edges': {'POST'},
+        '/api/v1/drawers/{drawer_id}/collab/edges/{edge_id}': {'DELETE'},
+        '/api/v1/drawers/{drawer_id}/collab/proposals': {'GET', 'POST'},
+        '/api/v1/drawers/{drawer_id}/collab/proposals/{proposal_id}/decide': {'POST'},
+        '/api/v1/drawers/{drawer_id}/chat/messages': {'GET', 'POST'},
+    }
+    for path, methods in expected.items():
+        assert path in route_methods, f'Route missing: {path}'
+        assert methods <= route_methods[path], f'Methods missing for {path}: {methods - route_methods[path]}'
+
+
+def test_kernel_has_no_langgraph_import_and_scopes_fail_closed():
+    for py_file in (KERNEL_ROOT / 'app').rglob('*.py'):
+        tree = ast.parse(py_file.read_text(encoding='utf-8'), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name.split('.')[0] != 'langgraph', str(py_file)
+            elif isinstance(node, ast.ImportFrom):
+                assert (node.module or '').split('.')[0] != 'langgraph', str(py_file)
+
+    scopes = {item['scope_key']: item for item in AGENT_CAPABILITY_SCOPES}
+    for key in ('collab:read', 'collab:propose', 'collab:write'):
+        assert key in scopes
+        assert scopes[key]['default_enabled'] is False
+
+
+# ---------------------------------------------------------------------------
+# 2. DAG Cycle Detection & Cross-Space / Cross-Goal Edge Rejection
+# ---------------------------------------------------------------------------
+
+def test_would_create_cycle_detects_self_direct_indirect_and_allows_diamond():
+    a, b, c, d = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    assert collab_service.would_create_cycle([], a, a) is True
+    assert collab_service.would_create_cycle([(a, b)], b, a) is True
+    assert collab_service.would_create_cycle([(a, b), (b, c)], c, a) is True
+    assert collab_service.would_create_cycle([(a, b), (a, c), (b, d)], c, d) is False
+    assert collab_service.would_create_cycle([(a, b), (a, c), (b, d), (c, d)], d, a) is True
+
+
+@pytest.mark.asyncio
+async def test_create_edge_validated_blocks_cross_space_cross_goal_duplicate_and_cycle():
+    tenant_id = uuid.uuid4()
+    drawer_id = uuid.uuid4()
+    other_drawer_id = uuid.uuid4()
+    goal_id = uuid.uuid4()
+    other_goal_id = uuid.uuid4()
+    t1, t2 = uuid.uuid4(), uuid.uuid4()
+
+    db = _make_db_mock()
+    # Self-loop
+    with pytest.raises(HTTPException) as exc_self:
+        await collab_service.create_edge_validated(
+            db, tenant_id=tenant_id, drawer_id=drawer_id, goal_id=goal_id, from_task_id=t1, to_task_id=t1,
+        )
+    assert exc_self.value.status_code == 400
+
+    # Cross-drawer rejected
+    db.execute = AsyncMock(return_value=_ExecuteResult(rows=[
+        SimpleNamespace(id=t1, tenant_id=tenant_id, drawer_id=drawer_id, goal_id=goal_id),
+        SimpleNamespace(id=t2, tenant_id=tenant_id, drawer_id=other_drawer_id, goal_id=goal_id),
+    ]))
+    with pytest.raises(HTTPException) as exc_drawer:
+        await collab_service.create_edge_validated(
+            db, tenant_id=tenant_id, drawer_id=drawer_id, goal_id=goal_id, from_task_id=t1, to_task_id=t2,
+        )
+    assert exc_drawer.value.status_code == 400
+
+    # Cross-goal rejected
+    db.execute = AsyncMock(return_value=_ExecuteResult(rows=[
+        SimpleNamespace(id=t1, tenant_id=tenant_id, drawer_id=drawer_id, goal_id=goal_id),
+        SimpleNamespace(id=t2, tenant_id=tenant_id, drawer_id=drawer_id, goal_id=other_goal_id),
+    ]))
+    with pytest.raises(HTTPException) as exc_goal:
+        await collab_service.create_edge_validated(
+            db, tenant_id=tenant_id, drawer_id=drawer_id, goal_id=goal_id, from_task_id=t1, to_task_id=t2,
+        )
+    assert exc_goal.value.status_code == 400
+
+    # Duplicate rejected (409)
+    task_rows = [
+        SimpleNamespace(id=t1, tenant_id=tenant_id, drawer_id=drawer_id, goal_id=goal_id),
+        SimpleNamespace(id=t2, tenant_id=tenant_id, drawer_id=drawer_id, goal_id=goal_id),
+    ]
+    db.execute = AsyncMock(side_effect=[
+        _ExecuteResult(rows=task_rows),
+        _ExecuteResult(rows=[(t1, t2)]),
+    ])
+    with pytest.raises(HTTPException) as exc_dup:
+        await collab_service.create_edge_validated(
+            db, tenant_id=tenant_id, drawer_id=drawer_id, goal_id=goal_id, from_task_id=t1, to_task_id=t2,
+        )
+    assert exc_dup.value.status_code == 409
+
+    # Cycle A->B->A rejected (400)
+    db.execute = AsyncMock(side_effect=[
+        _ExecuteResult(rows=task_rows),
+        _ExecuteResult(rows=[(t2, t1)]),
+    ])
+    with pytest.raises(HTTPException) as exc_cycle:
+        await collab_service.create_edge_validated(
+            db, tenant_id=tenant_id, drawer_id=drawer_id, goal_id=goal_id, from_task_id=t1, to_task_id=t2,
+        )
+    assert exc_cycle.value.status_code == 400
+    assert '环路' in exc_cycle.value.detail
+
+
+# ---------------------------------------------------------------------------
+# 3. Downstream Unlock Event & Idempotency
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_unlock_downstream_tasks_waits_for_all_preds_and_is_idempotent():
+    tenant_id = uuid.uuid4()
+    owner_id = uuid.uuid4()
+    assignee_id = uuid.uuid4()
+    drawer = _make_drawer(tenant_id=tenant_id, owner_user_id=owner_id)
+    goal_id = uuid.uuid4()
+
+    pred_a = SimpleNamespace(
+        id=uuid.uuid4(), tenant_id=tenant_id, drawer_id=drawer.id, goal_id=goal_id,
+        title='上游A', status='done', version=2,
+    )
+    pred_b = SimpleNamespace(
+        id=uuid.uuid4(), tenant_id=tenant_id, drawer_id=drawer.id, goal_id=goal_id,
+        title='上游B', status='done', version=2,
+    )
+    downstream = SimpleNamespace(
+        id=uuid.uuid4(), tenant_id=tenant_id, drawer_id=drawer.id, goal_id=goal_id,
+        title='下游C', status='blocked', assignee_user_id=assignee_id, version=1, updated_at=None,
+    )
+    goal = SimpleNamespace(id=goal_id, owner_user_id=owner_id)
+
+    # Case 1: Only one of two predecessors is done -> must NOT unlock
+    db1 = _make_db_mock()
+    db1.execute = AsyncMock(side_effect=[
+        _ExecuteResult(rows=[SimpleNamespace(to_task_id=downstream.id)]),
+        _ExecuteResult(rows=[downstream]),
+        _ExecuteResult(rows=[pred_a.id, pred_b.id]),
+        _ExecuteResult(rows=['done', 'todo']),
+    ])
+    db1.scalar = AsyncMock(return_value=goal)
+    unblocked1 = await collab_service.unlock_downstream_tasks(
+        db1, drawer=drawer, completed_task=pred_a, actor_user_id=owner_id,
+    )
+    assert unblocked1 == []
+    assert downstream.status == 'blocked'
+    assert db1.added == []
+
+    # Case 2: All predecessors are done -> transitions blocked->todo & emits 1 EventDelivery
+    db2 = _make_db_mock()
+    db2.execute = AsyncMock(side_effect=[
+        _ExecuteResult(rows=[SimpleNamespace(to_task_id=downstream.id)]),
+        _ExecuteResult(rows=[downstream]),
+        _ExecuteResult(rows=[pred_a.id, pred_b.id]),
+        _ExecuteResult(rows=['done', 'done']),
+    ])
+    db2.scalar = AsyncMock(side_effect=[
+        goal,
+        None,  # No existing EventDelivery yet
+        SimpleNamespace(id=assignee_id, tenant_id=tenant_id, status='active'),
+    ])
+    with patch.object(
+        collab_service,
+        'resolve_drawer_access',
+        new=AsyncMock(return_value=ResolvedCapabilities(has_access=True, effective_role='editor', capabilities={'view_meta'})),
+    ):
+        unblocked2 = await collab_service.unlock_downstream_tasks(
+            db2, drawer=drawer, completed_task=pred_b, actor_user_id=owner_id,
+        )
+    assert unblocked2 == [downstream.id]
+    assert downstream.status == 'todo'
+    assert downstream.version == 2
+    deliveries = [obj for obj in db2.added if isinstance(obj, EventDelivery)]
+    assert len(deliveries) == 1
+    expected_idem = f'unblock:{downstream.id}:{pred_b.id}'
+    assert deliveries[0].event_type == 'collab.task.unblocked'
+    assert len(deliveries[0].event_id) <= 64
+    assert deliveries[0].payload_json['idempotency_key'] == expected_idem
+    assert deliveries[0].recipient_user_id == assignee_id
+
+    # Case 3: Triggering again for the same (downstream, pred_b) finds existing delivery -> idempotent
+    db3 = _make_db_mock()
+    db3.execute = AsyncMock(side_effect=[
+        _ExecuteResult(rows=[SimpleNamespace(to_task_id=downstream.id)]),
+        _ExecuteResult(rows=[downstream]),
+        _ExecuteResult(rows=[pred_a.id, pred_b.id]),
+        _ExecuteResult(rows=['done', 'done']),
+    ])
+    db3.scalar = AsyncMock(side_effect=[
+        goal,
+        uuid.uuid4(),  # Already exists in event_deliveries!
+    ])
+    unblocked3 = await collab_service.unlock_downstream_tasks(
+        db3, drawer=drawer, completed_task=pred_b, actor_user_id=owner_id,
+    )
+    assert unblocked3 == []
+    assert db3.added == []
+
+
+# ---------------------------------------------------------------------------
+# 4. PlanChangeProposal: Idempotency, Expiry 409, Human-Only Gate, Dual Audit
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_proposal_idempotent_create_and_cross_drawer_conflict():
+    tenant_id = uuid.uuid4()
+    drawer = _make_drawer(tenant_id=tenant_id)
+    principal = _make_principal(tenant_id=tenant_id)
+    ctx = collab_service.AuthorizedCollabContext(
+        drawer=drawer,
+        access=ResolvedCapabilities(has_access=True, effective_role='owner', capabilities={'view_meta', 'edit_own'}),
+    )
+    goal = SimpleNamespace(id=uuid.uuid4(), tenant_id=tenant_id, drawer_id=drawer.id)
+    existing = PlanChangeProposal(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        drawer_id=drawer.id,
+        goal_id=goal.id,
+        idempotency_key='idem-001',
+        summary='已存在提案',
+        changes_json=[{'op': 'create_task', 'after': {'title': 'T1'}}],
+        status='pending',
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        counter_note='',
+        created_by_user_id=principal.user.id,
+    )
+
+    db = _make_db_mock()
+    db.execute = AsyncMock(return_value=_ExecuteResult(scalar_one=existing))
+    prop, created = await collab_service.create_proposal_idempotent(
+        db, ctx=ctx, principal=principal, goal=goal, run_id='run-1',
+        idempotency_key='idem-001', summary='重复提交',
+        changes_json=[{'op': 'create_task', 'after': {'title': 'T1'}}], expires_at=None,
+    )
+    assert created is False
+    assert prop.id == existing.id
+    assert db.added == []
+
+    # Same idempotency_key belonging to another drawer -> 409 Conflict (never leak)
+    foreign_existing = SimpleNamespace(
+        id=uuid.uuid4(), tenant_id=tenant_id, drawer_id=uuid.uuid4(), goal_id=goal.id,
+    )
+    db.execute = AsyncMock(return_value=_ExecuteResult(scalar_one=foreign_existing))
+    with pytest.raises(HTTPException) as exc_conflict:
+        await collab_service.create_proposal_idempotent(
+            db, ctx=ctx, principal=principal, goal=goal, run_id='run-1',
+            idempotency_key='idem-001', summary='冲突',
+            changes_json=[{'op': 'create_task', 'after': {'title': 'T1'}}], expires_at=None,
+        )
+    assert exc_conflict.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_proposal_expired_returns_409_marks_expired_and_leaves_plan_untouched():
+    tenant_id = uuid.uuid4()
+    drawer = _make_drawer(tenant_id=tenant_id)
+    principal = _make_principal(tenant_id=tenant_id)
+    ctx = collab_service.AuthorizedCollabContext(
+        drawer=drawer,
+        access=ResolvedCapabilities(has_access=True, effective_role='owner', capabilities={'view_meta', 'edit_own'}),
+    )
+    expired_prop = SimpleNamespace(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        drawer_id=drawer.id,
+        goal_id=uuid.uuid4(),
+        run_id='run-exp',
+        summary='过期提案',
+        changes_json=[{'op': 'create_task', 'after': {'title': '不应创建'}}],
+        status='pending',
+        expires_at=datetime.now(timezone.utc) - timedelta(minutes=5),
+        counter_note='',
+        created_by_user_id=principal.user.id,
+        created_by_agent_token_id=uuid.uuid4(),
+        delegation_grant_id=uuid.uuid4(),
+        decided_by_user_id=None,
+        decided_at=None,
+    )
+    db = _make_db_mock()
+    db.scalar = AsyncMock(return_value=expired_prop)
+
+    with (
+        patch.object(collab_service, '_apply_proposal_changes', new=AsyncMock()) as apply_mock,
+        patch.object(collab_service, 'record_audit', new=AsyncMock()) as audit_mock,
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await collab_service.decide_proposal(
+                db, ctx=ctx, principal=principal, proposal_id=expired_prop.id, action='approve',
+            )
+    assert exc.value.status_code == 409
+    assert expired_prop.status == 'expired'
+    apply_mock.assert_not_awaited()
+    assert audit_mock.await_args.kwargs['result'] == 'denied_expired'
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_proposal_decide_blocks_agent_self_approval_and_records_dual_signature_on_human_approve():
+    tenant_id = uuid.uuid4()
+    drawer = _make_drawer(tenant_id=tenant_id)
+    agent_token_id = uuid.uuid4()
+    grant_id = uuid.uuid4()
+
+    # 1) Agent token attempting to approve -> 403
+    agent_principal = _make_principal(
+        tenant_id=tenant_id,
+        auth_mode='agent_api',
+        agent_token=SimpleNamespace(id=agent_token_id, agent_type='hermes'),
+    )
+    ctx = collab_service.AuthorizedCollabContext(
+        drawer=drawer,
+        access=ResolvedCapabilities(has_access=True, effective_role='editor', capabilities={'view_meta', 'edit_own'}),
+        delegation_grant=SimpleNamespace(id=grant_id),
+    )
+    db_agent = _make_db_mock()
+    with patch.object(collab_service, 'record_audit', new=AsyncMock()) as audit_mock:
+        with pytest.raises(HTTPException) as exc_403:
+            await collab_service.decide_proposal(
+                db_agent, ctx=ctx, principal=agent_principal, proposal_id=uuid.uuid4(), action='approve',
+            )
+    assert exc_403.value.status_code == 403
+    assert audit_mock.await_args.kwargs['result'] == 'denied_delegation'
+
+    # 2) Human Web user approving an agent-drafted proposal -> dual-signed audit + collab.proposal.decided event
+    human_principal = _make_principal(tenant_id=tenant_id, auth_mode='web_session')
+    proposal = SimpleNamespace(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        drawer_id=drawer.id,
+        goal_id=uuid.uuid4(),
+        run_id='run-ok',
+        summary='拆解为两步任务',
+        changes_json=[{'op': 'create_task', 'after': {'title': '第一步'}}],
+        status='pending',
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=2),
+        counter_note='',
+        created_by_user_id=human_principal.user.id,
+        created_by_agent_token_id=agent_token_id,
+        delegation_grant_id=grant_id,
+        decided_by_user_id=None,
+        decided_at=None,
+    )
+    db_ok = _make_db_mock()
+    db_ok.scalar = AsyncMock(return_value=proposal)
+
+    with (
+        patch.object(collab_service, '_apply_proposal_changes', new=AsyncMock(return_value=[])) as apply_mock,
+        patch.object(collab_service, 'record_audit', new=AsyncMock()) as audit_mock,
+        patch.object(collab_service, 'resolve_related_recipients', new=AsyncMock(return_value=[human_principal.user.id])),
+        patch.object(collab_service, 'publish_event', new=AsyncMock()) as pub_mock,
+    ):
+        result = await collab_service.decide_proposal(
+            db_ok, ctx=ctx, principal=human_principal, proposal_id=proposal.id, action='approve',
+        )
+    assert result.status == 'approved'
+    assert result.decided_by_user_id == human_principal.user.id
+    apply_mock.assert_awaited_once()
+    audit_kwargs = audit_mock.await_args.kwargs
+    assert audit_kwargs['actor_user_id'] == human_principal.user.id
+    assert audit_kwargs['agent_token_id'] == agent_token_id
+    assert audit_kwargs['delegation_grant_id'] == grant_id
+    assert pub_mock.await_args.kwargs['event_type'] == 'collab.proposal.decided'
+
+
+# ---------------------------------------------------------------------------
+# 5. Personal Rejection, Real-Time ACL, Privacy Exit Gate, and SpaceChat 6 Boundaries
+# ---------------------------------------------------------------------------
+
+def test_strictest_privacy_mode_ordering_and_fail_closed():
+    assert collab_service.strictest_privacy_mode(['cloud_allowed']) == 'cloud_allowed'
+    assert collab_service.strictest_privacy_mode(['cloud_allowed', 'local_only']) == 'local_only'
+    assert collab_service.strictest_privacy_mode(['cloud_allowed', 'local_only', 'disabled']) == 'disabled'
+    assert collab_service.strictest_privacy_mode(['cloud_allowed', 'unexpected_value']) == 'disabled'
+
+
+@pytest.mark.asyncio
+async def test_authorize_rejects_personal_non_collab_kicked_and_privacy_violations():
+    tenant_id = uuid.uuid4()
+    principal = _make_principal(tenant_id=tenant_id)
+    db = _make_db_mock()
+
+    # Personal drawer always rejected (403)
+    personal_drawer = _make_drawer(tenant_id=tenant_id, drawer_type='personal')
+    db.scalar = AsyncMock(return_value=personal_drawer)
+    with pytest.raises(HTTPException) as exc_personal:
+        await collab_service.authorize_collab_drawer(
+            db, principal, drawer_id=personal_drawer.id,
+            required_capability='view_meta', agent_scope='collab:read',
+            audit_action='collab.goal.list', audit_target_type='collab_goal',
+        )
+    assert exc_personal.value.status_code == 403
+    assert '个人私有空间' in exc_personal.value.detail
+
+    with pytest.raises(HTTPException) as exc_room_personal:
+        await collab_service.get_or_create_space_chat_room(db, drawer=personal_drawer)
+    assert exc_room_personal.value.status_code == 403
+
+    # Non-collab (company_public) rejected (403)
+    public_drawer = _make_drawer(tenant_id=tenant_id, drawer_type='company_public')
+    db.scalar = AsyncMock(return_value=public_drawer)
+    with pytest.raises(HTTPException) as exc_pub:
+        await collab_service.authorize_collab_drawer(
+            db, principal, drawer_id=public_drawer.id,
+            required_capability='view_meta', agent_scope='collab:read',
+            audit_action='collab.goal.list', audit_target_type='collab_goal',
+        )
+    assert exc_pub.value.status_code == 403
+
+    # Kicked member / revoked ACL gets immediate 403
+    collab_drawer = _make_drawer(tenant_id=tenant_id, drawer_type='collab', ai_privacy_mode='cloud_allowed')
+    db.scalar = AsyncMock(return_value=collab_drawer)
+    with patch.object(
+        collab_service, 'resolve_drawer_access', new=AsyncMock(return_value=ResolvedCapabilities(has_access=False)),
+    ):
+        with pytest.raises(HTTPException) as exc_kicked:
+            await collab_service.authorize_collab_drawer(
+                db, principal, drawer_id=collab_drawer.id,
+                required_capability='view_meta', agent_scope='collab:read',
+                audit_action='collab.goal.list', audit_target_type='collab_goal',
+            )
+    assert exc_kicked.value.status_code == 403
+
+    # disabled drawer: Human Web user allowed, Agent Token blocked (403 + denied_privacy)
+    disabled_drawer = _make_drawer(tenant_id=tenant_id, drawer_type='collab', ai_privacy_mode='disabled')
+    db.scalar = AsyncMock(return_value=disabled_drawer)
+    editor_acc = ResolvedCapabilities(has_access=True, effective_role='editor', capabilities={'view_meta', 'edit_own'})
+    with patch.object(collab_service, 'resolve_drawer_access', new=AsyncMock(return_value=editor_acc)):
+        human_ctx = await collab_service.authorize_collab_drawer(
+            db, principal, drawer_id=disabled_drawer.id,
+            required_capability='view_meta', agent_scope='collab:read',
+            audit_action='collab.goal.list', audit_target_type='collab_goal',
+        )
+        assert human_ctx.drawer.id == disabled_drawer.id
+
+    agent_principal = _make_principal(
+        tenant_id=tenant_id, auth_mode='agent_api',
+        agent_token=SimpleNamespace(id=uuid.uuid4(), agent_type='hermes'),
+    )
+    with (
+        patch.object(collab_service, 'resolve_drawer_access', new=AsyncMock(return_value=editor_acc)),
+        patch.object(collab_service, 'require_agent_delegation', new=AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))),
+        patch.object(collab_service, 'record_audit', new=AsyncMock()) as audit_mock,
+    ):
+        with pytest.raises(HTTPException) as exc_disabled:
+            await collab_service.authorize_collab_drawer(
+                db, agent_principal, drawer_id=disabled_drawer.id,
+                required_capability='view_meta', agent_scope='collab:read',
+                audit_action='collab.goal.list', audit_target_type='collab_goal',
+            )
+    assert exc_disabled.value.status_code == 403
+    assert audit_mock.await_args.kwargs['result'] == 'denied_privacy'
+
+    # local_only drawer: cloud model blocked, local_private allowed, external override blocked
+    local_drawer = _make_drawer(tenant_id=tenant_id, drawer_type='collab', ai_privacy_mode='local_only')
+    db.scalar = AsyncMock(return_value=local_drawer)
+    with (
+        patch.object(collab_service, 'resolve_drawer_access', new=AsyncMock(return_value=editor_acc)),
+        patch.object(collab_service, 'require_agent_delegation', new=AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))),
+        patch.object(collab_service, '_default_tenant_text_provider', new=AsyncMock(return_value=SimpleNamespace(is_local_private=False))),
+        patch.object(collab_service, 'record_audit', new=AsyncMock()) as audit_mock,
+    ):
+        with pytest.raises(HTTPException) as exc_local_cloud:
+            await collab_service.authorize_collab_drawer(
+                db, agent_principal, drawer_id=local_drawer.id,
+                required_capability='view_meta', agent_scope='collab:read',
+                audit_action='collab.goal.list', audit_target_type='collab_goal',
+            )
+    assert exc_local_cloud.value.status_code == 403
+    assert audit_mock.await_args.kwargs['result'] == 'denied_privacy'
+
+    with (
+        patch.object(collab_service, 'resolve_drawer_access', new=AsyncMock(return_value=editor_acc)),
+        patch.object(collab_service, 'require_agent_delegation', new=AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))),
+        patch.object(collab_service, '_default_tenant_text_provider', new=AsyncMock(return_value=SimpleNamespace(is_local_private=True))),
+        patch.object(collab_service, 'record_audit', new=AsyncMock()),
+    ):
+        ok_ctx = await collab_service.authorize_collab_drawer(
+            db, agent_principal, drawer_id=local_drawer.id,
+            required_capability='view_meta', agent_scope='collab:read',
+            audit_action='collab.goal.list', audit_target_type='collab_goal',
+            x_model_source='kernel_default',
+        )
+        assert ok_ctx.drawer.id == local_drawer.id
+
+        with pytest.raises(HTTPException) as exc_local_ext:
+            await collab_service.authorize_collab_drawer(
+                db, agent_principal, drawer_id=local_drawer.id,
+                required_capability='view_meta', agent_scope='collab:read',
+                audit_action='collab.goal.list', audit_target_type='collab_goal',
+                x_model_source='external',
+            )
+        assert exc_local_ext.value.status_code == 403
+
+
+def test_space_chat_schema_enforces_6_boundaries_and_rejects_extra_fields():
+    msg = SpaceChatMessageCreate(msg_type='text', content_text='@助手 帮我拆任务', mentions_assistant=True)
+    assert msg.mentions_assistant is True
+
+    with pytest.raises(ValidationError):
+        SpaceChatMessageCreate(msg_type='text', content_text='   ')
+
+    with pytest.raises(ValidationError):
+        SpaceChatMessageCreate.model_validate({
+            'msg_type': 'text',
+            'content_text': 'hi',
+            'sticker_pack_id': 'banned_social_field',
+        })
+
+    with pytest.raises(ValidationError):
+        SpaceChatMessageCreate.model_validate({
+            'msg_type': 'video_call',
+            'content_text': 'call',
+        })
+
+
+@pytest.mark.asyncio
+async def test_space_chat_post_forbids_user_spoofing_system_event_and_promotes_mention():
+    tenant_id = uuid.uuid4()
+    drawer = _make_drawer(tenant_id=tenant_id, drawer_type='collab', ai_privacy_mode='cloud_allowed')
+    principal = _make_principal(tenant_id=tenant_id, auth_mode='web_session')
+    ctx = collab_service.AuthorizedCollabContext(
+        drawer=drawer,
+        access=ResolvedCapabilities(has_access=True, effective_role='editor', capabilities={'view_meta', 'edit_own'}),
+    )
+    db = _make_db_mock()
+    room = SimpleNamespace(id=uuid.uuid4(), tenant_id=tenant_id, drawer_id=drawer.id)
+
+    # Regular user attempting system_event -> 403
+    with patch.object(space_chat_routes, 'authorize_collab_drawer', new=AsyncMock(return_value=ctx)):
+        with pytest.raises(HTTPException) as exc_sys:
+            await space_chat_routes.post_space_chat_message(
+                drawer_id=drawer.id,
+                body=SpaceChatMessageCreate(msg_type='system_event', content_text='fake'),
+                principal=principal,
+                db=db,
+                x_service_token=None,
+                x_model_source=None,
+            )
+    assert exc_sys.value.status_code == 403
+
+    # @助手 mention promotes text -> ai_command and prevents sender_type spoofing
+    with (
+        patch.object(space_chat_routes, 'authorize_collab_drawer', new=AsyncMock(return_value=ctx)) as auth_mock,
+        patch.object(space_chat_routes, 'get_or_create_space_chat_room', new=AsyncMock(return_value=room)),
+        patch.object(space_chat_routes, 'validate_space_chat_payload', new=AsyncMock(return_value={})),
+        patch.object(space_chat_routes, 'record_audit', new=AsyncMock()),
+        patch.object(space_chat_routes, 'resolve_related_recipients', new=AsyncMock(return_value=[principal.user.id])),
+        patch.object(space_chat_routes, 'publish_event', new=AsyncMock()) as pub_mock,
+    ):
+        out = await space_chat_routes.post_space_chat_message(
+            drawer_id=drawer.id,
+            body=SpaceChatMessageCreate(
+                msg_type='text',
+                content_text='@助手 请帮我们拆分下周发布计划',
+                mentions_assistant=True,
+                sender_type='system',  # Must be ignored for normal Web users
+            ),
+            principal=principal,
+            db=db,
+            x_service_token=None,
+            x_model_source=None,
+        )
+    assert auth_mock.await_args.kwargs['require_ai_privacy_check'] is True
+    assert out.msg_type == 'ai_command'
+    assert out.sender_type == 'user'
+    assert out.payload_json['mentions_assistant'] is True
+    assert pub_mock.await_args.kwargs['event_type'] == 'collab.chat.assistant_mentioned'
+
+
+@pytest.mark.asyncio
+async def test_apply_proposal_changes_supports_temp_ids_and_validates_dag_edges():
+    tenant_id = uuid.uuid4()
+    drawer = _make_drawer(tenant_id=tenant_id)
+    principal = _make_principal(tenant_id=tenant_id)
+    goal_id = uuid.uuid4()
+
+    proposal = SimpleNamespace(
+        id=uuid.uuid4(),
+        tenant_id=tenant_id,
+        drawer_id=drawer.id,
+        goal_id=goal_id,
+        created_by_user_id=principal.user.id,
+        created_by_agent_token_id=uuid.uuid4(),
+        changes_json=[
+            {'op': 'create_task', 'task_id': 'tmp_1', 'after': {'title': '需求调研'}},
+            {'op': 'create_task', 'task_id': 'tmp_2', 'after': {'title': '方案评审'}},
+            {'op': 'add_edge', 'after': {'from_task_id': 'tmp_1', 'to_task_id': 'tmp_2'}},
+        ],
+    )
+    db = _make_db_mock()
+    captured_edges: list[tuple[uuid.UUID, uuid.UUID]] = []
+
+    async def _fake_create_edge(db_arg, *, tenant_id, drawer_id, goal_id, from_task_id, to_task_id):
+        captured_edges.append((from_task_id, to_task_id))
+        return SimpleNamespace(id=uuid.uuid4(), from_task_id=from_task_id, to_task_id=to_task_id)
+
+    with patch.object(collab_service, 'create_edge_validated', new=AsyncMock(side_effect=_fake_create_edge)):
+        unblocked = await collab_service._apply_proposal_changes(
+            db, drawer=drawer, proposal=proposal, decider=principal,
+        )
+    assert unblocked == []
+    assert len(db.added) == 2
+    assert db.added[0].source_kind == 'ai_breakdown'
+    assert captured_edges == [(db.added[0].id, db.added[1].id)]
+
+
+@pytest.mark.asyncio
+async def test_http_asgi_routes_validate_and_enforce_personal_and_extra_field_blocks():
+    from httpx import ASGITransport, AsyncClient
+    from app.api.deps import get_current_principal
+    from app.db.session import get_db
+
+    tenant_id = uuid.uuid4()
+    principal = _make_principal(tenant_id=tenant_id)
+    personal_drawer = _make_drawer(tenant_id=tenant_id, drawer_type='personal')
+    db = _make_db_mock()
+    db.scalar = AsyncMock(return_value=personal_drawer)
+
+    async def _override_principal():
+        return principal
+
+    async def _override_db():
+        yield db
+
+    app.dependency_overrides[get_current_principal] = _override_principal
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as ac:
+            r_goals = await ac.get(f'/api/v1/drawers/{personal_drawer.id}/collab/goals')
+            assert r_goals.status_code == 403
+
+            r_chat = await ac.get(f'/api/v1/drawers/{personal_drawer.id}/chat/messages')
+            assert r_chat.status_code == 403
+
+            r_bad_social = await ac.post(
+                f'/api/v1/drawers/{personal_drawer.id}/chat/messages',
+                json={'msg_type': 'text', 'content_text': 'hi', 'moments_feed': True},
+            )
+            assert r_bad_social.status_code == 422
+    finally:
+        app.dependency_overrides.clear()
+

@@ -1,5 +1,5 @@
 import os; from contextlib import asynccontextmanager; from fastapi import Depends, FastAPI; from fastapi.middleware.cors import CORSMiddleware
-from app.api.routes import agents, agents_hub, assets, audit, auth, biz_registry, channel_runtime, chat, identity, drawers, governance, insights, internal_biz, internal_harness, mcp, models_admin, notifications, org, relays, search, skill_library, stewards, system, wiki, workstation
+from app.api.routes import agents, agents_hub, assets, audit, auth, biz_registry, channel_runtime, chat, collab, identity, drawers, governance, insights, internal_biz, internal_harness, mcp, models_admin, notifications, org, relays, search, skill_library, space_chat, stewards, system, wiki, workstation
 from app.core.config import get_settings; from app.db.session import AsyncSessionLocal
 from app.services.bootstrap_service import bootstrap_initial_data; from app.services.storage_service import ensure_bucket
 settings = get_settings()
@@ -30,6 +30,8 @@ app.include_router(identity.router, prefix=api_prefix); app.include_router(mcp.r
 app.include_router(skill_library.router, prefix=api_prefix); app.include_router(insights.router, prefix=api_prefix)
 app.include_router(relays.router, prefix=api_prefix); app.include_router(workstation.router, prefix=api_prefix)
 app.include_router(biz_registry.router, prefix=api_prefix)
+app.include_router(collab.router, prefix=api_prefix)
+app.include_router(space_chat.router, prefix=api_prefix)
 app.include_router(internal_harness.router, prefix=api_prefix)
 app.include_router(internal_biz.router, prefix=api_prefix)
 

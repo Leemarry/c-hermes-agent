@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://c-p.local/contracts/collab-goal-task.schema.json",
+  "title": "c-p collaborative space goal, task, DAG edge, and graph payload",
+  "type": "object",
+  "required": ["goal", "tasks", "edges", "proposals_pending"],
+  "additionalProperties": false,
+  "properties": {
+    "goal": { "$ref": "#/$defs/CollabGoal" },
+    "tasks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/CollabTask" }
+    },
+    "edges": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/CollabTaskEdge" }
+    },
+    "proposals_pending": {
+      "type": "array",
+      "items": { "$ref": "https://c-p.local/contracts/plan-change-proposal.schema.json" }
+    }
+  },
+  "$defs": {
+    "GoalStatus": {
+      "type": "string",
+      "enum": ["draft", "active", "completed", "archived"]
+    },
+    "CollabTaskStatus": {
+      "type": "string",
+      "enum": ["todo", "in_progress", "waiting_approval", "done", "blocked"]
+    },
+    "CollabTaskPriority": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "urgent"]
+    },
+    "CollabTaskSourceKind": {
+      "type": "string",
+      "enum": ["manual", "ai_breakdown"]
+    },
+    "CollabGoal": {
+      "type": "object",
+      "required": [
+        "id",
+        "tenant_id",
+        "drawer_id",
+        "title",
+        "description",
+        "owner_user_id",
+        "status",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "tenant_id": { "type": "string", "format": "uuid" },
+        "drawer_id": { "type": "string", "format": "uuid" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string" },
+        "owner_user_id": { "type": "string", "format": "uuid" },
+        "due_at": { "type": ["string", "null"], "format": "date-time" },
+        "status": { "$ref": "#/$defs/GoalStatus" },
+        "origin_id": { "type": ["string", "null"], "format": "uuid" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "CollabTask": {
+      "type": "object",
+      "required": [
+        "id",
+        "tenant_id",
+        "drawer_id",
+        "goal_id",
+        "title",
+        "description",
+        "status",
+        "priority",
+        "kanban_order",
+        "source_kind",
+        "version",
+        "created_by_user_id",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "tenant_id": { "type": "string", "format": "uuid" },
+        "drawer_id": { "type": "string", "format": "uuid" },
+        "goal_id": { "type": "string", "format": "uuid" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "description": { "type": "string" },
+        "assignee_user_id": { "type": ["string", "null"], "format": "uuid" },
+        "status": { "$ref": "#/$defs/CollabTaskStatus" },
+        "priority": { "$ref": "#/$defs/CollabTaskPriority" },
+        "due_at": { "type": ["string", "null"], "format": "date-time" },
+        "kanban_order": { "type": "integer" },
+        "source_kind": { "$ref": "#/$defs/CollabTaskSourceKind" },
+        "origin_id": { "type": ["string", "null"], "format": "uuid" },
+        "parent_asset_id": { "type": ["string", "null"], "format": "uuid" },
+        "version": { "type": "integer", "minimum": 1 },
+        "created_by_user_id": { "type": "string", "format": "uuid" },
+        "created_by_agent_token_id": { "type": ["string", "null"], "format": "uuid" },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "CollabTaskEdge": {
+      "type": "object",
+      "required": ["id", "tenant_id", "drawer_id", "goal_id", "from_task_id", "to_task_id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "tenant_id": { "type": "string", "format": "uuid" },
+        "drawer_id": { "type": "string", "format": "uuid" },
+        "goal_id": { "type": "string", "format": "uuid" },
+        "from_task_id": { "type": "string", "format": "uuid" },
+        "to_task_id": { "type": "string", "format": "uuid" },
+        "created_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  }
+}
