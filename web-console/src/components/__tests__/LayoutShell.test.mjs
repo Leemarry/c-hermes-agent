@@ -94,7 +94,8 @@ test("双排联动：FeedPanel / IdeasPanel 复用 SplitWorkspaceShell，左排�
   assert.match(shell, /ui-sheet-up fixed inset-0 z-40 flex flex-col bg-white/);
   assert.match(shell, /\(max-width: 1279\.98px\)/);
   assert.match(shell, /role="dialog"/);
-  assert.match(shell, /aria-label="引用对话"/);
+  assert.match(shell, /dialogLabel = "引用对话"/);
+  assert.match(shell, /aria-label=\{dialogLabel\}/);
   for (const rel of ["FeedPanel.tsx", "IdeasPanel.tsx"]) {
     const panel = sourceOf("components", "shell", rel);
     assert.match(panel, /<SplitWorkspaceShell/);

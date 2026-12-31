@@ -104,7 +104,7 @@ export function FeedPanel({
         <div className="mx-auto w-full max-w-[720px] px-4 py-6 sm:px-6 lg:py-8">
           <header className="mb-5 flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h1 className="ui-title-xl">动态</h1>
+              <h1 className="ui-page-title">动态</h1>
               <p className="ui-subtitle mt-1">文件更新和团队消息。</p>
             </div>
             <button type="button" onClick={() => setReloadNonce((n) => n + 1)} disabled={loading} aria-label="刷新动态" title="刷新动态" className="ui-icon-btn mt-1 shrink-0 disabled:opacity-40">

@@ -479,6 +479,15 @@ export function findFeishuChannel(agent: AgentHubItem | null | undefined) {
     null
   );
 }
+export function findWeixinChannel(agent: AgentHubItem | null | undefined) {
+  if (!agent) return null;
+  const list = [...(agent.channels || []), ...(agent.channel_accounts || [])];
+  return (
+    list.find((channel) => channel.platform === "weixin") ||
+    list.find((channel) => channel.platform === "wechat" || channel.platform === "weixin_dm") ||
+    null
+  );
+}
 export function channelStatusSummary(status: string): { label: string; tone: string } {
   return { label: CHANNEL_STATUS_LABEL[status] || status, tone: CHANNEL_STATUS_TONE[status] || "gray" };
 }
@@ -490,6 +499,23 @@ export function feishuChannelDisplay(
     return { label: "待管理员开通", tone: "gray", available: false, status: "unconfigured", detail: "" };
   }
   const channel = findFeishuChannel(agent);
+  const status = channel?.status || "unconfigured";
+  return {
+    label: CHANNEL_STATUS_LABEL[status] || status,
+    tone: CHANNEL_STATUS_TONE[status] || "gray",
+    available: true,
+    status,
+    detail: channel?.account_label || channel?.external_app_id || "",
+  };
+}
+export function weixinChannelDisplay(
+  agent: AgentHubItem | null | undefined,
+  capabilities: SystemCapabilities | null | undefined,
+): { label: string; tone: string; available: boolean; status: string; detail: string } {
+  if (!capabilities?.feishu_bot_qr_enabled) {
+    return { label: "待管理员开通", tone: "gray", available: false, status: "unconfigured", detail: "" };
+  }
+  const channel = findWeixinChannel(agent);
   const status = channel?.status || "unconfigured";
   return {
     label: CHANNEL_STATUS_LABEL[status] || status,

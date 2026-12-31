@@ -41,8 +41,10 @@ type SplitWorkspaceShellProps = {
   left: React.ReactNode;
   right: React.ReactNode;
   rightLabel: string;
+  /** 窄屏全屏滑入会话的 aria-label */
+  dialogLabel?: string;
 };
-export function SplitWorkspaceShell({ split, onSplitChange, left, right, rightLabel }: SplitWorkspaceShellProps) {
+export function SplitWorkspaceShell({ split, onSplitChange, left, right, rightLabel, dialogLabel = "引用对话" }: SplitWorkspaceShellProps) {
   const narrow = useNarrowViewport();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -54,7 +56,7 @@ export function SplitWorkspaceShell({ split, onSplitChange, left, right, rightLa
   }, [split, onSplitChange]);
   const overlay =
     mounted && split && narrow ? (
-      <div className="ui-sheet-up fixed inset-0 z-40 flex flex-col bg-white" role="dialog" aria-modal="true" aria-label="引用对话">
+      <div className="ui-sheet-up fixed inset-0 z-40 flex flex-col bg-white" role="dialog" aria-modal="true" aria-label={dialogLabel}>
         <div className="flex h-full min-h-0 flex-col bg-white">{left}</div>
       </div>
     ) : null;

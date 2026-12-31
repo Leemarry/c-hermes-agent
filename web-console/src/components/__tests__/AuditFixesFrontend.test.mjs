@@ -57,7 +57,8 @@ test("窄屏自适应：侧边栏在 <1024px 折叠为横向顶栏并强制收�
   assert.match(page, /app-sidebar-drawers/);
   assert.match(read("src/components/shell/IconRail.tsx"), /app-nav-label/);
   assert.match(read("src/components/shell/IconRail.tsx"), /app-sidebar/);
-  assert.match(page, /aria-label="切换抽屉"/);
+  assert.match(page, /openL2IfNarrow/);
+  assert.match(page, /mobileOpen=\{mobileL2Open\}/);
   assert.match(css, /@media \(max-width: 1023\.98px\)/);
   assert.match(css, /\.app-sidebar-nav-group\s*\{\s*display:\s*contents/);
   assert.match(css, /\.app-sidebar\s*\{[^}]*flex-direction:\s*row/);

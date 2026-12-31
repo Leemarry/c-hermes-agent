@@ -85,5 +85,7 @@ def test_hermes_runtime_source_allows_weixin_dm():
     root = Path(__file__).resolve().parents[2]
     runtime_src = (root / 'integrations' / 'hermes-drawer-hub' / 'hermes_runtime.py').read_text(encoding='utf-8')
     turn_src = (root / 'integrations' / 'hermes-drawer-hub' / 'turn.py').read_text(encoding='utf-8')
+    hub_src = (root / 'kernel' / 'app' / 'api' / 'routes' / 'agents_hub.py').read_text(encoding='utf-8')
     assert '"weixin_dm"' in runtime_src
     assert 'job.get("platform", "feishu")' in turn_src
+    assert "wx_owner_mode = 'self_runtime' if mount.runtime_type == 'self_runtime' else 'external_steward'" in hub_src

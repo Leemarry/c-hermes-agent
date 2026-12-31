@@ -59,7 +59,6 @@ test("drawer overview renders accessible drawer counts and actual quota, with op
       drawer("d", "公司知识库", { drawer_type: "company_public" }),
     ],
     quota,
-    onCreate() {},
     onAsk() {},
   });
   assert.match(html, /知识抽屉</);
@@ -68,9 +67,9 @@ test("drawer overview renders accessible drawer counts and actual quota, with op
   assert.match(html, /已用 256\.00 MB \/ 1\.00 GB/);
   assert.match(html, /已划拨 128\.00 MB/);
   assert.match(html, /width:25%/);
-  assert.match(html, /新建抽屉/);
+  assert.match(html, /搜索文件、图片和知识页/);
   assert.match(html, /问助手/);
-  assert.doesNotMatch(html, /上传图片/);
+  assert.doesNotMatch(html, /新建抽屉|上传图片/);
 });
 
 test("discoverable drawers are excluded from accessible counts and show only an apply action", () => {

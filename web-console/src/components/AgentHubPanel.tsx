@@ -1,7 +1,7 @@
 "use client";
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  Activity, AlertTriangle, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronUp, Copy,
+  Activity, AlertTriangle, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Copy,
   IdCard, KeyRound, Library, Plus, RefreshCw, Save, ShieldCheck, Sparkles, Trash2, Users, XCircle,
 } from "lucide-react";
 import { AgentsConsole } from "@/components/AgentsConsole";
@@ -13,8 +13,8 @@ import { AgentWizardModal } from "@/components/AgentWizardModal";
 import {
   SCENARIO_CARDS, activeModelDisplay, buildAgentModelUpdate, buildMcpSnippet, buildScenarioGrantUpdates,
   canManageDelegation, channelOptions, drawerIdsFromGrants, enabledGrantScopes, feishuChannelDisplay,
-  findFeishuChannel, isModelFormDirty, modelFormFromAgent, modelSourceLabel, rolePreset, scenarioPartial,
-  scenarioScopes, selectedScenariosFromGrants, type ModelFormState,
+  findFeishuChannel, findWeixinChannel, isModelFormDirty, modelFormFromAgent, modelSourceLabel, rolePreset,
+  scenarioPartial, scenarioScopes, selectedScenariosFromGrants, weixinChannelDisplay, type ModelFormState,
 } from "@/components/agentHubLogic";
 import {
   AiMark, Badge, Button, Card, Field, Input, Modal, Select, Skeleton, cn, copyToClipboard, useToast,
@@ -103,6 +103,7 @@ export function AgentHubPanel({
   const [modelForm, setModelForm] = useState<ModelFormState>(() => modelFormFromAgent(null));
   const [customOpen, setCustomOpen] = useState(false); const [activeModelDetailOpen, setActiveModelDetailOpen] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState("feishu");
+  const [expandedChannelId, setExpandedChannelId] = useState<string | null>(null);
   const [modelError, setModelError] = useState(""); const [modelProbe, setModelProbe] = useState<{ status: string; message: string } | null>(null);
   const [testingModel, setTestingModel] = useState(false); const [savingModel, setSavingModel] = useState(false);
   const [selectedScenarios, setSelectedScenarios] = useState<string[]>([]); const [changedScenarios, setChangedScenarios] = useState<string[]>([]);
@@ -192,12 +193,15 @@ export function AgentHubPanel({
     }
   }, [token]);
   const feishuDisplay = feishuChannelDisplay(selectedAgent, capabilities);
+  const weixinDisplay = weixinChannelDisplay(selectedAgent, capabilities);
   const feishuAvailable = capabilities?.feishu_bot_qr_enabled === true;
   const feishuChannel = findFeishuChannel(selectedAgent);
+  const weixinChannel = findWeixinChannel(selectedAgent);
   const boundChannels = [...(selectedAgent?.channels || []), ...(selectedAgent?.channel_accounts || [])].filter(
     (channel, index, list) => channel.status !== "unconfigured" && list.findIndex((item) => item.id === channel.id) === index,
   );
   const feishuBound = feishuAvailable && !!feishuChannel && feishuChannel.status !== "unconfigured";
+  const weixinBound = feishuAvailable && !!weixinChannel && weixinChannel.status !== "unconfigured";
   const channelList = channelOptions(capabilities);
   const feishuAgent = feishuTarget ? agents.find((agent) => agent.id === feishuTarget.agentId) || null : null;
   const mcpSnippet = buildMcpSnippet(origin);
@@ -217,11 +221,13 @@ export function AgentHubPanel({
   const modelLocked = !canManage || savingModel;
   const grantLocked = !canManage || savingGrants;
   const channelStateLabel = (platform: string) =>
-    (platform === "feishu" || platform === "weixin") && feishuAvailable ? "已开通·可扫码" : platform === "email" ? "可配通知" : "待开通";
+    platform === "feishu" ? (feishuBound ? "已接入" : feishuAvailable ? "已开通·可扫码" : "待开通")
+    : platform === "weixin" ? (weixinBound ? "已接入" : feishuAvailable ? "已开通·可扫码" : "待开通")
+    : platform === "email" ? "可配通知" : "待开通";
   const channelBadge = selectedChannel === "feishu"
     ? { tone: feishuDisplay.tone, label: feishuDisplay.label }
-    : selectedChannel === "weixin" && feishuAvailable
-      ? { tone: "green", label: "已开通·可扫码" }
+    : selectedChannel === "weixin"
+      ? (weixinBound ? { tone: weixinDisplay.tone, label: weixinDisplay.label } : feishuAvailable ? { tone: "blue", label: "可扫码接入" } : { tone: "gray", label: "待管理员开通" })
       : selectedChannel === "email"
         ? { tone: "blue", label: "可配通知推送" }
         : { tone: "gray", label: channelList.find((item) => item.platform === selectedChannel)?.statusText || "暂未接入" };
@@ -683,21 +689,6 @@ export function AgentHubPanel({
                 </Card>
                 <Card className="flex min-h-0 flex-col gap-3 p-4 xl:h-full xl:overflow-y-auto">
                   <CardHead icon={Sparkles} title="通道" desc="通过下拉菜单切换平台，配置后即可在聊天软件中对话。" right={<Badge tone={channelBadge.tone}>{channelBadge.label}</Badge>} />
-                  {boundChannels.length > 1 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="ui-group-label">已接入通道</span>
-                      {boundChannels.map((channel) => {
-                        const isFeishu = ["feishu", "feishu_group", "feishu_bot"].includes(channel.platform);
-                        const platform = isFeishu ? "feishu" : channel.platform;
-                        return (
-                          <button key={channel.id} type="button" onClick={() => setSelectedChannel(platform)} className={cn("ui-chip ui-press gap-1.5 transition", selectedChannel === platform ? "bg-[#0071e3]/10 text-[#0062c4]" : "hover:text-[#1d1d1f]")}>
-                            <span className={cn("h-1.5 w-1.5 rounded-full", channel.status === "connected" ? "bg-emerald-500" : "bg-amber-500")} />
-                            {channel.account_label || channel.external_app_id || (isFeishu ? "飞书机器人" : channel.platform)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
                   <p className="rounded-xl bg-black/[0.03] px-3 py-2 text-[11px] leading-5 text-slate-600">
                     <span className="font-semibold text-slate-800">两种接入方式：</span>
                     ① 用<b>公司统一 hermes-agent</b>（推荐）：下面选「飞书机器人」或「个人微信」直接扫码绑定，无需自己部署；
@@ -747,33 +738,132 @@ export function AgentHubPanel({
                           )}
                         </div>
                       )}
-                      {feishuBound && <p className="text-[11px] text-slate-500">每个助手可独立绑定自己的飞书机器人；同一个飞书账号也能同时私聊多个助手。</p>}
                       {feishuBound && feishuChannel!.last_error && (
                         <p className="rounded-xl bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700">最近错误：{feishuChannel!.last_error}</p>
                       )}
                       {feishuAvailable && (
                         <div className="flex flex-wrap gap-1.5">
-                          <Button size="xs" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan" })}>扫码新建</Button>
-                          <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "manual" })}>关联已有机器人</Button>
-                          <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "chats" })}>已接入群列表</Button>
+                          {feishuBound ? (
+                            <>
+                              <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "menu" })}>管理 / 配对码 / 解绑</Button>
+                              <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "chats" })}>已接入群列表</Button>
+                            </>
+                          ) : (
+                            <>
+                              <Button size="xs" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan" })}>扫码新建</Button>
+                              <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "manual" })}>关联已有机器人</Button>
+                              <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "chats" })}>已接入群列表</Button>
+                            </>
+                          )}
                         </div>
                       )}
                       {!feishuBound && feishuAvailable && (
                         <p className="text-[11px] text-slate-500">尚未绑定机器人：可扫码新建一个飞书机器人，或关联已有应用机器人。</p>
                       )}
                     </div>
+                  ) : selectedChannel === "weixin" ? (
+                    <div className="space-y-2.5 border-t border-black/[0.05] pt-3 text-xs leading-5 text-slate-600">
+                      {weixinBound ? (
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex min-w-0 items-start gap-2.5">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-black/[0.06] bg-white text-[#1d1d1f]"><AiMark {...ICON} /></span>
+                            <div className="min-w-0">
+                              <p className="text-[11px] font-semibold text-emerald-700">当前已接入个人微信</p>
+                              <p className="mt-0.5 truncate text-sm font-bold text-slate-900">{weixinChannel!.account_label || weixinChannel!.external_app_id || "个人微信"}</p>
+                              <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">{weixinChannel!.external_app_id || "已绑定微信通道"}</p>
+                            </div>
+                          </div>
+                          <Badge tone={weixinDisplay.tone}>{weixinDisplay.label}</Badge>
+                        </div>
+                      ) : (
+                        <p>{CHANNEL_NOTES.weixin}</p>
+                      )}
+                      <div className="flex flex-wrap gap-1.5">
+                        {feishuAvailable && (weixinBound ? (
+                          <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "menu", platform: "weixin" })}>管理 / 查看状态 / 解绑</Button>
+                        ) : (
+                          <Button size="xs" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan", platform: "weixin" })}>扫码登录微信</Button>
+                        ))}
+                        <Button size="xs" variant="outline" onClick={() => setActiveTab("external")}>前往外部接入 (MCP) <ArrowRight {...ICON_XS} /></Button>
+                      </div>
+                    </div>
                   ) : (
                     <div className="space-y-2.5 border-t border-black/[0.05] pt-3 text-xs leading-5 text-slate-600">
                       <p>{CHANNEL_NOTES[selectedChannel]}</p>
                       <div className="flex flex-wrap gap-1.5">
-                        {selectedChannel === "weixin" && feishuAvailable && (
-                          <>
-                            <Button size="xs" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan", platform: "weixin" })}>扫码登录微信</Button>
-                            <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "menu", platform: "weixin" })}>管理 / 解绑</Button>
-                          </>
-                        )}
                         {selectedChannel === "email" && <Button size="xs" variant="primary-soft" onClick={() => setNotifyModalOpen(true)}>配置邮箱通知</Button>}
                         <Button size="xs" variant="outline" onClick={() => setActiveTab("external")}>前往外部接入 (MCP) <ArrowRight {...ICON_XS} /></Button>
+                      </div>
+                    </div>
+                  )}
+                  {boundChannels.length > 0 && (
+                    <div className="space-y-1.5 border-t border-black/[0.05] pt-3">
+                      <div className="text-[11px] font-semibold text-slate-500">已接入通道</div>
+                      <div className="space-y-1.5">
+                        {boundChannels.map((channel) => {
+                          const isFeishu = ["feishu", "feishu_group", "feishu_bot"].includes(channel.platform);
+                          const isWx = ["weixin", "wechat", "weixin_dm"].includes(channel.platform);
+                          const modalPlatform: "feishu" | "weixin" | null = isWx ? "weixin" : isFeishu ? "feishu" : null;
+                          const title = isWx ? "个人微信" : isFeishu ? "飞书机器人" : channel.platform;
+                          const connected = channel.status === "connected";
+                          const expanded = expandedChannelId === channel.id;
+                          return (
+                            <div key={channel.id} className="rounded-xl border border-black/[0.07] bg-white px-3 py-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (modalPlatform) setSelectedChannel(modalPlatform);
+                                    setExpandedChannelId(expanded ? null : channel.id);
+                                  }}
+                                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-medium text-slate-900"
+                                >
+                                  {expanded ? <ChevronDown {...ICON_XS} className="shrink-0 text-slate-400" /> : <ChevronRight {...ICON_XS} className="shrink-0 text-slate-400" />}
+                                  <span className="truncate">{title}</span>
+                                  {channel.account_label && <span className="truncate text-[11px] font-normal text-slate-500">· {channel.account_label}</span>}
+                                </button>
+                                <div className="flex shrink-0 items-center gap-2 text-[11px]">
+                                  <span className={cn("inline-flex items-center gap-1 font-medium", connected ? "text-emerald-600" : "text-amber-600")}>
+                                    <span className={cn("h-1.5 w-1.5 rounded-full", connected ? "bg-emerald-500" : "bg-amber-500")} />
+                                    {connected ? "已接入" : "待确认"}
+                                  </span>
+                                  {modalPlatform && feishuAvailable && (
+                                    <>
+                                      <span className="text-slate-200">|</span>
+                                      <button
+                                        type="button"
+                                        aria-label={`管理或解绑${title}`}
+                                        title={`管理或解绑${title}`}
+                                        onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "menu", platform: modalPlatform })}
+                                        className="rounded p-1 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                              {expanded && (
+                                <div className="mt-2 space-y-1.5 border-t border-black/[0.05] pt-2 text-[11px] text-slate-500">
+                                  <div>账号标识：<span className="font-mono text-slate-700">{channel.external_app_id || "已绑定"}</span></div>
+                                  {channel.last_error && <div className="text-red-600">最近错误：{channel.last_error}</div>}
+                                  {modalPlatform && feishuAvailable && (
+                                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                      <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "menu", platform: modalPlatform })}>
+                                        {isWx ? "查看连接 / 解绑" : "查看状态 / 配对码 / 解绑"}
+                                      </Button>
+                                      {isFeishu && (
+                                        <Button size="xs" variant="outline" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "chats", platform: "feishu" })}>
+                                          已接入群列表
+                                        </Button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   )}

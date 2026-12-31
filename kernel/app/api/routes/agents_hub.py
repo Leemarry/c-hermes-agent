@@ -650,19 +650,20 @@ async def internal_feishu_pair(request: Request, db: DB) -> dict:
         if acc.has_access and not acc.via_audit_ticket:
             accessible_ids.append(str(drawer.id))
     binding = await db.scalar(select(ChannelBinding).where(ChannelBinding.tenant_id == tenant_id, ChannelBinding.platform == 'feishu_dm', ChannelBinding.external_chat_id == ext_chat_id))
+    owner_mode = 'self_runtime' if mount.runtime_type == 'self_runtime' else 'external_steward'
     if binding is not None:
         if binding.external_identity_link_id != link.id:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该飞书私聊已绑定其他身份，请联系管理员在「管理后台 → 通道与日志」处理')
         responders = list(binding.responder_mount_ids_json or [])
         if str(mount.id) not in responders:
             responders.append(str(mount.id))
+        binding.owner_mode = owner_mode
         binding.responder_mount_ids_json = responders
         binding.bound_drawer_ids_json = list(dict.fromkeys([*(binding.bound_drawer_ids_json or []), *accessible_ids]))
         binding.enabled = True
         if binding.primary_broadcaster_mount_id is None:
             binding.primary_broadcaster_mount_id = mount.id
     else:
-        owner_mode = 'self_runtime' if mount.runtime_type == 'self_runtime' else 'external_steward'
         binding = ChannelBinding(tenant_id=tenant_id, platform='feishu_dm', external_chat_id=ext_chat_id, external_identity_link_id=link.id, display_name=f'{user.display_name} 飞书私聊'[:120], bound_drawer_ids_json=accessible_ids, owner_mode=owner_mode, primary_broadcaster_mount_id=mount.id, responder_mount_ids_json=[str(mount.id)], max_agent_hops=2, realtime_broadcast_enabled=False, allow_ingest_files=False, enabled=True)
         db.add(binding)
     await redis.delete(fail_key)
@@ -1208,6 +1209,10 @@ async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, res
                     db.add(link); await db.flush()
                 else:
                     link.verified_at = now
+                wx_assignment = await db.scalar(select(AgentAssignment).where(AgentAssignment.tenant_id == tenant_id, AgentAssignment.mount_id == mount_uuid, AgentAssignment.user_id == owner_user.id))
+                if wx_assignment is None:
+                    db.add(AgentAssignment(tenant_id=tenant_id, mount_id=mount_uuid, user_id=owner_user.id, role='owner'))
+                wx_owner_mode = 'self_runtime' if mount.runtime_type == 'self_runtime' else 'external_steward'
                 active_drawers = (await db.scalars(select(Drawer).where(Drawer.tenant_id == tenant_id, Drawer.status == 'active', Drawer.ai_privacy_mode != 'disabled'))).all()
                 acc_ids: list[str] = []
                 for d in active_drawers:
@@ -1223,11 +1228,14 @@ async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, res
                         pass
                     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该微信私聊已绑定其他身份，请联系管理员在「管理后台 → 通道与日志」处理')
                 if binding is None:
-                    db.add(ChannelBinding(tenant_id=tenant_id, platform='weixin_dm', external_chat_id=ext_wx_user, external_identity_link_id=link.id, display_name=f'{owner_user.display_name} 个人微信'[:120], bound_drawer_ids_json=acc_ids, owner_mode='external_steward', primary_broadcaster_mount_id=mount_uuid, responder_mount_ids_json=[str(mount_uuid)], max_agent_hops=2, realtime_broadcast_enabled=False, allow_ingest_files=False, enabled=True))
+                    db.add(ChannelBinding(tenant_id=tenant_id, platform='weixin_dm', external_chat_id=ext_wx_user, external_identity_link_id=link.id, display_name=f'{owner_user.display_name} 个人微信'[:120], bound_drawer_ids_json=acc_ids, owner_mode=wx_owner_mode, primary_broadcaster_mount_id=mount_uuid, responder_mount_ids_json=[str(mount_uuid)], max_agent_hops=2, realtime_broadcast_enabled=False, allow_ingest_files=False, enabled=True))
                 else:
                     responders = list(binding.responder_mount_ids_json or [])
                     if str(mount_uuid) not in responders:
                         responders.append(str(mount_uuid))
+                    binding.owner_mode = wx_owner_mode
+                    if binding.primary_broadcaster_mount_id is None:
+                        binding.primary_broadcaster_mount_id = mount_uuid
                     binding.responder_mount_ids_json = responders
                     binding.bound_drawer_ids_json = list(dict.fromkeys([*(binding.bound_drawer_ids_json or []), *acc_ids]))
                     binding.enabled = True

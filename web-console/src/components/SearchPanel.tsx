@@ -39,14 +39,12 @@ export function SearchPanel({ token, accessibleDrawers, onOpenDrawer, focusNonce
     }
   };
   return (
-    <div className="ui-fade-in space-y-5">
-      <Card className="p-6">
-        <h2 className="ui-title flex items-center gap-2"><Search className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 权限强一致跨词语义模糊检索（Wiki + 向量/扩展词 + 图库 OCR）</h2>
-        <p className="ui-subtitle mt-1">支持跨词同义联想（如搜“应收账款逾期”自动匹配“货款未结清”）、图库画面及图片 OCR 文字检索；被屏蔽子分类与无权抽屉在 SQL 层彻底隔离。</p>
-        <form onSubmit={(e) => { e.preventDefault(); void executeSearch(query, drawerFilter); }} className="mt-4 flex flex-wrap gap-2">
+    <div className="ui-fade-in space-y-4">
+      <div className="space-y-3">
+        <form onSubmit={(e) => { e.preventDefault(); void executeSearch(query, drawerFilter); }} className="flex flex-wrap gap-2">
           <div className="relative min-w-[240px] flex-1">
             <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-[#8e8e93]" strokeWidth={1.75} />
-            <Input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)} aria-label="搜索关键词" placeholder="输入语义描述、客户名、图库画面内容或图片内文字..." className="rounded-xl py-2.5 pl-10 pr-9" />
+            <Input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)} aria-label="搜索关键词" placeholder="搜索文件、图片和知识页" className="rounded-xl py-2.5 pl-10 pr-9" />
             {query && (
               <button type="button" aria-label="清空搜索关键词" onClick={() => setQuery("")} className="ui-press absolute right-2.5 top-2.5 rounded-md p-1 text-[#8e8e93] transition hover:bg-black/[0.05] hover:text-[#666668]">
                 <X className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -57,26 +55,24 @@ export function SearchPanel({ token, accessibleDrawers, onOpenDrawer, focusNonce
             <option value="">全部有权限抽屉</option>
             {accessibleDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </Select>
-          <Button type="submit" size="lg" loading={loading} disabled={!query.trim()} className="rounded-xl px-6 font-semibold">{loading ? "智能扩展与检索中…" : "立即检索"}</Button>
+          <Button type="submit" size="lg" loading={loading} disabled={!query.trim()} className="rounded-xl px-6 font-semibold">{loading ? "搜索中…" : "搜索"}</Button>
         </form>
         {!searched && !loading && !error && (
-          <div className="mt-4 rounded-xl border border-dashed border-black/[0.1] p-4">
-            <div className="text-xs font-medium text-[#8e8e93]">试试这些搜索：</div>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {EXAMPLE_QUERIES.map((s) => (
-                <button key={s} type="button" onClick={() => setQuery(s)} className="ui-press rounded-full bg-[#f3f4f5] px-3 py-1 text-xs text-[#666668] transition-colors hover:bg-[#0071e3]/10 hover:text-[#0062c4]">{s}</button>
-              ))}
-            </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[#8e8e93]">
+            <span>试试：</span>
+            {EXAMPLE_QUERIES.map((s) => (
+              <button key={s} type="button" onClick={() => setQuery(s)} className="ui-press rounded-full bg-[#f3f4f5] px-3 py-1 text-xs text-[#666668] transition-colors hover:bg-[#0071e3]/10 hover:text-[#0062c4]">{s}</button>
+            ))}
           </div>
         )}
         {!loading && searched && expandedTerms.length > 0 && (
-          <div className="ui-fade-in mt-3 flex flex-wrap items-center gap-1.5 text-xs text-[#666668]">
+          <div className="ui-fade-in flex flex-wrap items-center gap-1.5 text-xs text-[#666668]">
             <Sparkles className="h-3.5 w-3.5 text-[#0071e3]" strokeWidth={1.75} />
-            <span>语义扩展检索词：</span>
+            <span>也搜了这些相关词：</span>
             {expandedTerms.map((t) => <Badge key={t} tone="purple" className="text-[11px]">{t}</Badge>)}
           </div>
         )}
-      </Card>
+      </div>
       {error && !loading && (
         <div className="ui-fade-in flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           <span className="flex items-center gap-2"><AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} /> {error}</span>
@@ -85,7 +81,7 @@ export function SearchPanel({ token, accessibleDrawers, onOpenDrawer, focusNonce
       )}
       {loading ? (
         <Card className="p-5" aria-label="正在检索">
-          <div className="mb-4 flex items-center gap-2 text-sm text-[#8e8e93]"><Sparkles className="h-4 w-4 animate-pulse text-[#0071e3]" strokeWidth={1.75} /> 正在做语义扩展与权限内混合检索…</div>
+          <div className="mb-4 flex items-center gap-2 text-sm text-[#8e8e93]"><Sparkles className="h-4 w-4 animate-pulse text-[#0071e3]" strokeWidth={1.75} /> 正在搜索…</div>
           <div className="space-y-4">
             {[0, 1, 2].map((i) => (
               <div key={i} className="flex items-start gap-3">

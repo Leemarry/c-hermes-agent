@@ -290,11 +290,17 @@ class WeixinConnector:
             return self.status(external_user_id=credentials.get('user_id') or None)
         if action != 'poll' or 'qrcode' not in session:
             return _reply(409)
-        async with wx._new_session() as http_session:
-            status_resp = await wx._api_get(
-                http_session, base_url=session['base_url'],
-                endpoint=f"{wx.EP_GET_QR_STATUS}?qrcode={session['qrcode']}",
-                timeout_ms=15000,
+        try:
+            async with wx._new_session() as http_session:
+                status_resp = await wx._api_get(
+                    http_session, base_url=session['base_url'],
+                    endpoint=f"{wx.EP_GET_QR_STATUS}?qrcode={session['qrcode']}",
+                    timeout_ms=12000,
+                )
+        except TimeoutError:
+            return _reply(
+                state='waiting', session_id=session['id'],
+                interval=_POLL_INTERVAL_SECONDS, expires_in=max(0, int(session['expires'] - monotonic())),
             )
         status = str(status_resp.get('status') or 'wait')
         if status == 'scaned_but_redirect' and status_resp.get('redirect_host'):

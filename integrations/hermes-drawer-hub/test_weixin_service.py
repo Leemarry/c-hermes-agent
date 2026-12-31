@@ -118,6 +118,17 @@ class WeixinServiceTest(unittest.TestCase):
                     self.assertNotIn(b'wx-secret-token', path.read_bytes())
 
                     r_unlink = await conn.manage(MOUNT, {'action': 'unlink'})
+                    self.assertEqual(r_unlink.status_code, 200)
+                    self.assertEqual(json.loads(r_unlink.body)['state'], 'idle')
+                    self.assertFalse(path.exists())
+
+                    # Long-poll TimeoutError during QR wait returns 200 waiting instead of 502
+                    r_scan2 = await conn.manage(MOUNT, {'action': 'scan'})
+                    sid2 = json.loads(r_scan2.body)['session_id']
+                    with patch.object(FAKE_WX, '_api_get', side_effect=TimeoutError):
+                        r_timeout = await conn.manage(MOUNT, {'action': 'poll', 'session_id': sid2})
+                        self.assertEqual(r_timeout.status_code, 200)
+                        self.assertEqual(json.loads(r_timeout.body)['state'], 'waiting')
                     self.assertEqual(json.loads(r_unlink.body)['state'], 'idle')
                     self.assertFalse(path.exists())
 

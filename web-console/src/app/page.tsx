@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft, Bell, BellRing, Building2, Check, ClipboardCheck, ExternalLink, Eye, EyeOff, FolderLock,
-  FolderOpen, GitBranch, HardDrive, Library, Lightbulb, Lock, LogOut, MessageSquare, Newspaper,
+  FolderOpen, GitBranch, HardDrive, House, Library, Lightbulb, Lock, LogOut, MessageSquare, Newspaper,
   Plug, Plus, RefreshCw, Search, Settings, Shield, User as UserIcon, Users,
 } from "lucide-react";
 import { AgentHubPanel } from "@/components/AgentHubPanel";
@@ -28,6 +28,8 @@ import { IconRail, type RailItem, type RailMenuEntry } from "@/components/shell/
 import { IdeasPanel } from "@/components/shell/IdeasPanel";
 import { SecondaryNav } from "@/components/shell/SecondaryNav";
 import { SettingsModal, type SettingsSection } from "@/components/shell/SettingsModal";
+import { SplitChatPane } from "@/components/shell/SplitChatPane";
+import { SplitWorkspaceShell } from "@/components/shell/SplitWorkspaceShell";
 import { WorkspaceShell } from "@/components/shell/WorkspaceShell";
 import { StewardCenter } from "@/components/StewardCenter";
 import { TenantOrgPanel } from "@/components/TenantOrgPanel";
@@ -46,7 +48,6 @@ const AUTH_FAILURE_RE = /凭证|令牌|401|账号已被禁用/;
 const NAV_BTN = "flex h-9 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-[13px] transition-colors";
 const NAV_ON = "bg-black/[0.055] font-semibold text-[#1d1d1f]";
 const NAV_OFF = "text-[#6e6e73] hover:bg-black/[0.04] hover:text-[#1d1d1f]";
-const GROUP_TITLE = "px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500";
 function buildBizEmbedUrl(entryUrl: string, token: string): string | null {
   try {
     const base = typeof window !== "undefined" ? window.location.origin : "http://localhost";
@@ -150,6 +151,8 @@ export default function HomePage() {
   const [mobileL2Open, setMobileL2Open] = useState(false); const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("account");
   const [searchFocusNonce, setSearchFocusNonce] = useState(0);
+  const [askOpen, setAskOpen] = useState(false);
+  useEffect(() => { if (section !== "workbench" || workbenchTab !== "overview") setAskOpen(false); }, [section, workbenchTab]);
   const [notifSummary, setNotifSummary] = useState<NotificationSummary>({ unread_count: 0, pending_approvals_count: 0, items: [] });
   const refreshRef = useRef<(activeToken?: string) => Promise<void>>(async () => {});
   useEffect(() => {
@@ -267,7 +270,7 @@ export default function HomePage() {
     setPassword("");
     setShowPassword(false);
     setLoginError(null); setBootError(null); setSection("workbench"); setWorkbenchTab("overview"); setAdminTab("overview");
-    setInboxOpen(false); setSettingsOpen(false); setMobileL2Open(false);
+    setInboxOpen(false); setSettingsOpen(false); setMobileL2Open(false); setAskOpen(false);
   };
   const handleCreateCollab = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -395,7 +398,7 @@ export default function HomePage() {
     {
       label: "日常办公",
       items: [
-        { key: "workbench", label: "首页", icon: Search },
+        { key: "workbench", label: "首页", icon: House },
         { key: "chat", label: "对话", icon: MessageSquare },
         { key: "approvals", label: "待办", icon: ClipboardCheck },
         { key: "ideas", label: "点子", icon: Lightbulb },
@@ -440,7 +443,7 @@ export default function HomePage() {
   const usedPct = quota && quota.quota_limit_bytes > 0 ? Math.min(100, Math.round(((quota.used_bytes + quota.allocated_to_children_bytes) / quota.quota_limit_bytes) * 100)) : 0;
   const drawerGroups = [
     { title: "个人", items: accessibleDrawers.filter((d) => d.drawer_type === "personal"), Icon: FolderLock, tone: "text-[#6e6e73]" },
-    { title: "协同", items: accessibleDrawers.filter((d) => d.drawer_type === "collab"), Icon: Users, tone: "text-[#6e6e73]", empty: "可从 10G 中划出 1G 建协同",
+    { title: "协同", items: accessibleDrawers.filter((d) => d.drawer_type === "collab"), Icon: Users, tone: "text-[#6e6e73]", empty: "还没有协同抽屉",
       action: { label: "划空间建", title: "从个人空间划出配额新建协同抽屉", onClick: () => setShowCreateCollab(true), cls: "bg-black/[0.05] text-[#6e6e73] hover:bg-black/[0.08]" } },
     { title: "公共", items: accessibleDrawers.filter((d) => d.drawer_type === "company_public" || d.drawer_type === "department"), Icon: Building2, tone: "text-[#6e6e73]",
       action: user.global_role === "super_admin" ? { label: "建项目库", title: "以总监管权限新建公司级或部门级公共项目库", onClick: () => setShowCreatePublic(true), cls: "bg-[#0071e3]/10 text-[#0071e3] hover:bg-[#0071e3]/15" } : undefined },
@@ -502,7 +505,7 @@ export default function HomePage() {
   );
   const l2Active = section === "admin" || section === "workbench" || section === "approvals" || isAssistantsGroup;
   const l2Label =
-    section === "admin" ? "管理后台导航" : section === "workbench" ? (workbenchTab === "search" ? "搜索导航" : "文件导航") : section === "approvals" ? "待办导航" : "AI 助手导航";
+    section === "admin" ? "管理后台导航" : section === "workbench" ? "文件导航" : section === "approvals" ? "待办导航" : "AI 助手导航";
   const filesFooter = (
     <button type="button" onClick={() => openSettings("account")} title="查看配额与系统文件" className="flex w-full items-center gap-2.5 rounded-2xl bg-[#f5f5f7] px-3 py-2.5 text-left transition hover:bg-black/[0.06]">
       <HardDrive className="h-4 w-4 shrink-0 text-[#6e6e73]" />
@@ -523,7 +526,7 @@ export default function HomePage() {
       }
       secondary={
         l2Active ? (
-          <SecondaryNav label={l2Label} mobileOpen={mobileL2Open} onCloseMobile={() => setMobileL2Open(false)} onSearch={openSearch} searchLabel={section === "workbench" && workbenchTab === "search" ? "搜索你有权限的抽屉与 Wiki" : "搜索"} footer={section === "workbench" && workbenchTab !== "search" ? filesFooter : undefined}>
+          <SecondaryNav label={l2Label} mobileOpen={mobileL2Open} onCloseMobile={() => setMobileL2Open(false)} footer={section === "workbench" ? filesFooter : undefined}>
             {section === "admin" && <p className="px-2.5 pb-2 text-[13px] font-bold text-[#1d1d1f]">后台设置与治理</p>}
             {section === "admin" && adminTabGroups.map((group) => (
               <div key={group.key} className="app-sidebar-nav-group mb-2 space-y-0.5">
@@ -531,37 +534,19 @@ export default function HomePage() {
                 {group.items.map(({ key, label }) => <NavBtn key={key} active={activeAdminTab === key} onClick={() => { setAdminTab(key); setMobileL2Open(false); }} icon={Shield}>{label}</NavBtn>)}
               </div>
             ))}
-            {section === "workbench" && workbenchTab === "search" && (
-              <div className="space-y-3">
-                <p className="px-2.5 text-xs leading-6 text-[#6e6e73]">全局检索文档、Wiki、动态、点子与会话，跨词同义联想并支持图库 OCR；被屏蔽子分类与无权抽屉在 SQL 层彻底隔离。</p>
-                <div>
-                  <p className={GROUP_TITLE}>可检索抽屉（{accessibleDrawers.length}）</p>
-                  <div className="space-y-0.5">
-                    {accessibleDrawers.map((d) => {
-                      const DrawerIcon = d.drawer_type === "personal" ? FolderLock : d.drawer_type === "collab" ? Users : Building2;
-                      return (
-                        <button key={d.id} type="button" onClick={() => { setSelectedDrawerId(d.id); setWorkbenchTab("drawer"); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-[#6e6e73] transition hover:bg-black/[0.04] hover:text-[#1d1d1f]">
-                          <DrawerIcon className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{d.name}</span>
-                        </button>
-                      );
-                    })}
-                    {accessibleDrawers.length === 0 && <p className="px-2.5 py-1.5 text-[11px] text-[#86868b]">暂无可检索的抽屉</p>}
-                  </div>
-                </div>
-              </div>
-            )}
-            {section === "workbench" && workbenchTab !== "search" && (
+            {section === "workbench" && (
               <div className="space-y-1">
-                <NavBtn active={workbenchTab === "overview"} onClick={() => setWorkbenchTab("overview")} icon={Search}>首页</NavBtn>
+                <NavBtn active={workbenchTab === "overview"} onClick={() => setWorkbenchTab("overview")} icon={House}>首页</NavBtn>
                 <div className="app-sidebar-drawers space-y-3 pt-2">
                   {drawerGroups.map(({ title, items, Icon, tone, empty, action }) => (
                     <div key={title}>
                       <div className="flex items-center justify-between px-2 pb-1">
                         <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{title}</p>
                         {action && (
-                          <button type="button" onClick={action.onClick} title={action.title} aria-label={action.label} className={cn("ui-press group relative inline-flex h-6 w-6 items-center justify-center rounded-full transition", action.cls)}>
-                            <Plus className="h-3 w-3" />
-                            <span className="pointer-events-none absolute right-0 top-7 z-50 whitespace-nowrap rounded-full border border-black/[0.06] bg-white px-2 py-0.5 text-[11px] font-medium text-[#1d1d1f] opacity-0 shadow-[var(--shadow-card)] transition group-hover:opacity-100 group-focus-visible:opacity-100">{action.label}</span>
+                          <button type="button" onClick={action.onClick} title={action.title} aria-label={action.label} className={cn("ui-press group relative inline-flex h-6 items-center gap-0.5 rounded-full px-1.5 text-[11px] font-medium transition", action.cls)}>
+                            <Plus className="h-3 w-3 shrink-0" strokeWidth={2} />
+                            <span>新建</span>
+                            <span className="pointer-events-none absolute right-0 top-7 z-50 whitespace-nowrap rounded-full border border-black/[0.06] bg-white px-2 py-0.5 text-[11px] font-medium text-[#1d1d1f] opacity-0 shadow-[var(--shadow-card)] transition group-hover:opacity-100 group-focus-visible:opacity-100">{action.title}</span>
                           </button>
                         )}
                       </div>
@@ -635,22 +620,37 @@ export default function HomePage() {
         <div ref={mainRef} className="ui-mobile-safe min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 lg:p-4 xl:p-5">
           {refreshing && <div className="ui-top-progress" aria-hidden="true" />}
           <Pane active={section === "workbench"} mounted={alive("workbench")}>
-            <div className="space-y-4">
-              {workbenchTab === "overview" ? (
-                <DrawerOverview drawers={accessibleDrawers} discoverable={discoverableDrawers} updates={notifSummary.items} quota={quota}
-                  onOpen={(id) => { setSelectedDrawerId(id); setWorkbenchTab("drawer"); }} onApply={setApplyTarget} onCreate={() => setShowCreateCollab(true)}
-                  onSearch={() => setWorkbenchTab("search")} onAsk={() => setSection("chat")} onApprovals={() => setSection("approvals")} onUpdate={(item) => void handleOpenNotificationItem(item)} />
-              ) : (
-                <PageHeader title="工作台" description="切换文件、图库与知识页，或搜索有权访问的资料。">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {accessibleDrawers.length > 0 && (
-                      <Select aria-label="切换抽屉" className="ui-input-sm max-w-[180px] lg:hidden" value={selectedDrawerId || ""} onChange={(e) => { setSelectedDrawerId(e.target.value); setWorkbenchTab("drawer"); }}>
-                        {accessibleDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                      </Select>
-                    )}
-                    <Tabs<WorkbenchTab> label="工作台视图" value={workbenchTab} onChange={setWorkbenchTab} items={[{ key: "overview", label: "抽屉总览" }, { key: "drawer", label: "抽屉与知识库" }, { key: "search", label: "全库检索" }]} />
-                  </div>
-                </PageHeader>
+            <div className={workbenchTab === "overview" ? undefined : "space-y-4"}>
+              {workbenchTab === "overview" && (
+                <SplitWorkspaceShell
+                  split={askOpen}
+                  onSplitChange={setAskOpen}
+                  rightLabel="知识抽屉"
+                  dialogLabel="问助手"
+                  left={
+                    <SplitChatPane
+                      token={token}
+                      accessibleDrawers={accessibleDrawers}
+                      discoverableDrawers={discoverableDrawers}
+                      onApplyDrawer={setApplyTarget}
+                      onOpenAssistants={() => { setAskOpen(false); setSection("assistants"); }}
+                      onOpenModelsAdmin={openModelsAdmin}
+                      onCreateDrawer={() => setShowCreateCollab(true)}
+                      onOpenDrawer={(id) => { setAskOpen(false); setSelectedDrawerId(id); setWorkbenchTab("drawer"); }}
+                      context={null}
+                      onClearContext={() => undefined}
+                      onCollapse={() => setAskOpen(false)}
+                      title="问助手"
+                      collapseLabel="收起问助手"
+                    />
+                  }
+                  right={
+                    <DrawerOverview drawers={accessibleDrawers} discoverable={discoverableDrawers} updates={notifSummary.items} quota={quota}
+                      onOpen={(id) => { setSelectedDrawerId(id); setWorkbenchTab("drawer"); }}
+                      onApply={setApplyTarget} onSearch={openSearch} onAsk={() => setAskOpen(true)}
+                      onApprovals={() => setSection("approvals")} onUpdate={(item) => void handleOpenNotificationItem(item)} />
+                  }
+                />
               )}
               <Pane active={workbenchTab === "search"} mounted={alive("workbench:search")}>
                 <SearchPanel token={token} focusNonce={searchFocusNonce} accessibleDrawers={accessibleDrawers} onOpenDrawer={(id) => { setSelectedDrawerId(id); setWorkbenchTab("drawer"); setSection("workbench"); }} />

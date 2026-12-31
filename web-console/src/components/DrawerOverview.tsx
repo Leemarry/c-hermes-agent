@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { ArrowRight, Bell, Building2, FileText, Folder, FolderLock, Plus, Search, Upload } from "lucide-react";
+import { ArrowRight, Bell, Building2, FileText, Folder, FolderLock, Search } from "lucide-react";
 import { formatBytes } from "@/lib/api";
 import { accessRoleLabel, eventTypeLabel, EVENT_TYPE_LABELS } from "@/lib/displayLabels";
 import type { Drawer, NotificationInboxItem, QuotaSummary } from "@/lib/types";
@@ -35,10 +35,10 @@ function DrawerCard({ drawer, onOpen }: { drawer: Drawer; onOpen: (id: string) =
 }
 type Props = {
   drawers: Drawer[]; discoverable: Drawer[]; updates: NotificationInboxItem[]; quota?: QuotaSummary | null;
-  onOpen: (id: string) => void; onApply: (drawer: Drawer) => void; onCreate?: () => void; onSearch: () => void;
-  onAsk?: () => void; onApprovals?: () => void; onUpload?: () => void; onUpdate?: (item: NotificationInboxItem) => void;
+  onOpen: (id: string) => void; onApply: (drawer: Drawer) => void; onSearch: () => void;
+  onAsk?: () => void; onApprovals?: () => void; onUpdate?: (item: NotificationInboxItem) => void;
 };
-export function DrawerOverview({ drawers, discoverable, updates, quota, onOpen, onApply, onCreate, onSearch, onAsk, onApprovals, onUpload, onUpdate }: Props) {
+export function DrawerOverview({ drawers, discoverable, updates, quota, onOpen, onApply, onSearch, onAsk, onApprovals, onUpdate }: Props) {
   const [filter, setFilter] = useState<DrawerFilter>("all");
   const drawerById = new Map(drawers.map((drawer) => [drawer.id, drawer]));
   const visibleUpdates = updates.filter((item) => {
@@ -69,40 +69,35 @@ export function DrawerOverview({ drawers, discoverable, updates, quota, onOpen, 
     return <li key={item.id}>{onUpdate ? <button type="button" className={className} onClick={() => onUpdate(item)}>{content}</button> : <div className={className}>{content}</div>}</li>;
   };
   return (
-    <section aria-labelledby="drawer-overview-title" className="space-y-3.5">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 id="drawer-overview-title" className="ui-title-xl">知识抽屉</h1>
-          <p className="mt-0.5 text-xs leading-relaxed text-[#8e8e93]">文件和团队知识，都在这里。</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {onCreate && <Button variant="outline" icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />} onClick={onCreate}>新建抽屉</Button>}{onUpload && <Button icon={<Upload className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />} onClick={onUpload}>上传图片 / 文档</Button>}
-        </div>
-      </header>
-      <div className="ui-composer flex flex-wrap items-center gap-2 py-1.5 pl-4 pr-1.5">
-        <button type="button" onClick={onSearch} className="flex min-w-0 grow items-center gap-2 py-2 text-left text-[13px] text-[#8e8e93] transition hover:text-[#1d1d1f] focus-visible:outline-2 focus-visible:outline-[#0071e3]"><Search className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />搜索文件、图片和知识页</button>
-        {onAsk && <button type="button" onClick={onAsk} className="ui-press inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[#0071e3] px-3.5 text-xs font-semibold text-white transition hover:bg-[#0077ed] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071e3]"><AiMark className="h-3.5 w-3.5" />问助手</button>}
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
+    <section aria-labelledby="drawer-overview-title" className="@container space-y-3.5">
+      <h1 id="drawer-overview-title" className="sr-only">知识抽屉</h1>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div role="group" aria-label="抽屉分类" className="flex flex-wrap gap-1.5">
           {filters.map(({ key, label }) => (
             <button key={key} type="button" aria-pressed={key === filter} onClick={() => setFilter(key)} className={cn("ui-press cursor-pointer rounded-full px-3 py-1.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071e3]", key === filter ? "bg-[#0071e3] text-white" : "bg-black/[0.045] text-[#3a3a3c] hover:bg-black/[0.07]")}>{label}<span className="ml-1 text-[11px] tabular-nums opacity-60">{drawers.filter((drawer) => isIncluded(drawer, key)).length}</span></button>
           ))}
         </div>
-        {quota && <p className="text-xs tabular-nums text-[#8e8e93]">已用 {formatBytes(quota.used_bytes)} / {formatBytes(quota.quota_limit_bytes)}{quota.allocated_to_children_bytes > 0 ? ` · 已划拨 ${formatBytes(quota.allocated_to_children_bytes)}` : ""}</p>}
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <button type="button" onClick={onSearch} className="flex h-8 min-w-0 max-w-[240px] items-center gap-2 rounded-full bg-[#f3f4f5] px-3 text-xs text-[#666668] transition hover:bg-[#ececee] hover:text-[#1d1d1f] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071e3]">
+            <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="truncate">搜索文件、图片和知识页</span>
+          </button>
+          {onAsk && <button type="button" onClick={onAsk} className="ui-press inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[#0071e3] px-3.5 text-xs font-semibold text-white transition hover:bg-[#0077ed] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071e3]"><AiMark className="h-3.5 w-3.5" />问助手</button>}
+          {quota && <p className="text-xs tabular-nums text-[#8e8e93]">已用 {formatBytes(quota.used_bytes)} / {formatBytes(quota.quota_limit_bytes)}{quota.allocated_to_children_bytes > 0 ? ` · 已划拨 ${formatBytes(quota.allocated_to_children_bytes)}` : ""}</p>}
+        </div>
       </div>
-      {filteredDrawers.length ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"> {filteredDrawers.map((drawer) => <DrawerCard key={drawer.id} drawer={drawer} onOpen={onOpen} />)} </div> : <p className="ui-card p-4 text-sm text-[#8e8e93]">这里还没有内容。</p>}
+      {filteredDrawers.length ? <div className="grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-3"> {filteredDrawers.map((drawer) => <DrawerCard key={drawer.id} drawer={drawer} onOpen={onOpen} />)} </div> : <p className="ui-card p-4 text-sm text-[#8e8e93]">这里还没有内容。</p>}
       {joinableDrawers.length > 0 && (
         <section aria-labelledby="drawer-overview-discovery">
           <h2 id="drawer-overview-discovery" className="mb-2 text-sm font-semibold text-[#111112]">可申请加入的抽屉</h2>
-          <ul className="grid gap-3 sm:grid-cols-2">
+          <ul className="grid gap-3 @lg:grid-cols-2">
             {joinableDrawers.map((drawer) => (
               <li key={drawer.id} className="ui-card flex min-w-0 items-center justify-between gap-2 px-3 py-2"><span className="break-words text-sm text-[#3a3a3c]">{drawer.name}</span><Button variant="outline" className="shrink-0" aria-label={`申请加入${drawer.name}`} onClick={() => onApply(drawer)}>申请加入</Button></li>
             ))}
           </ul>
         </section>
       )}
-      <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div className="grid items-start gap-3 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <section aria-labelledby="drawer-overview-recent" className="ui-card min-w-0 space-y-2.5 p-4">
           <h2 id="drawer-overview-recent" className="text-sm font-semibold text-[#111112]">最近更新</h2>
           {recent.length ? <ul className="space-y-2">{recent.map((item) => updateRow(item, true))}</ul> : <p className="text-xs text-[#8e8e93]">暂无更新。</p>}

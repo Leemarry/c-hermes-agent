@@ -181,7 +181,7 @@ export function AgentWizardModal({
     <Modal label="新建助手" className="max-h-[92vh] max-w-5xl overflow-auto p-6" onClose={handleClose}>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h3 className="ui-title-xl flex items-center gap-2"><Sparkles {...ICON} className="h-5 w-5 text-[#0071e3]" /> 新建助手</h3>
+          <h3 className="flex items-center gap-2 text-lg font-semibold tracking-tight text-slate-900"><Sparkles {...ICON} className="h-5 w-5 text-[#0071e3]" /> 新建助手</h3>
           <p className="mt-1 text-sm text-slate-500">
             {step === 1 && "第 1 步 / 共 3 步 · 选择角色并命名"}
             {step === 2 && `第 2 步 / 共 3 步 · 模型、${skillEnabled ? "技能、" : ""}抽屉与授权`}
