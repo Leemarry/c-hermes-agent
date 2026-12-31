@@ -3,97 +3,232 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>我的助手 · Harness 对话</title>
+    <title>快问 · Harness 对话</title>
     <style>
-      :root { color-scheme: light; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-      body { margin: 0; background: #f8fafc; color: #0f172a; }
-      main { max-width: 880px; margin: 0 auto; padding: 24px 16px 48px; }
-      header { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
-      h1 { font-size: 18px; margin: 0 auto 0 0; }
+      :root {
+        color-scheme: light;
+        --ink: #1d1d1f;
+        --muted: #6e6e73;
+        --line: rgba(0, 0, 0, 0.08);
+        --brand: #0071e3;
+        --accent: #5e5ce6;
+        --card: rgba(255, 255, 255, 0.82);
+        --shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 18px 44px -24px rgba(0, 0, 0, 0.22);
+        font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Segoe UI Variable", "Microsoft YaHei UI", sans-serif;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background:
+          radial-gradient(1100px 600px at 100% -10%, rgba(94, 92, 230, 0.12), transparent 60%),
+          radial-gradient(900px 560px at -10% 10%, rgba(0, 113, 227, 0.1), transparent 58%),
+          #f5f5f7;
+        color: var(--ink);
+        -webkit-font-smoothing: antialiased;
+        letter-spacing: -0.01em;
+      }
+      main { max-width: 1120px; margin: 0 auto; padding: 22px 20px 42px; }
+      header {
+        position: sticky; top: 14px; z-index: 10;
+        display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+        padding: 12px 16px; border-radius: 22px;
+        border: 1px solid rgba(255, 255, 255, 0.8);
+        background: rgba(255, 255, 255, 0.78);
+        box-shadow: var(--shadow);
+        backdrop-filter: blur(24px) saturate(180%);
+        -webkit-backdrop-filter: blur(24px) saturate(180%);
+      }
+      .brand { display: flex; align-items: center; gap: 11px; margin-right: auto; min-width: 0; }
+      .brand-mark {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0;
+        background: linear-gradient(145deg, #0071e3, #5e5ce6); color: #fff;
+        font-size: 16px; font-weight: 700;
+        box-shadow: 0 10px 22px -12px rgba(0, 113, 227, 0.7);
+      }
+      h1 { font-size: 16px; margin: 0; letter-spacing: -0.025em; }
+      .sub { margin: 2px 0 0; font-size: 11px; color: var(--muted); }
       input, textarea, button { font: inherit; }
-      input, textarea { width: 100%; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px; background: #fff; }
-      button { border: 0; border-radius: 10px; padding: 9px 14px; background: #0f172a; color: #fff; cursor: pointer; }
-      button.secondary { background: #e2e8f0; color: #0f172a; }
-      button:disabled { opacity: .5; cursor: not-allowed; }
-      .layout { display: grid; grid-template-columns: 220px 1fr; gap: 16px; }
-      @media (max-width: 720px) { .layout { grid-template-columns: 1fr; } }
-      .panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 12px; }
-      .sessions { display: flex; flex-direction: column; gap: 6px; }
-      .session { text-align: left; background: #f1f5f9; color: #0f172a; padding: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .messages { min-height: 360px; max-height: 58vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
-      .msg { border-radius: 12px; padding: 10px 12px; white-space: pre-wrap; line-height: 1.55; font-size: 14px; }
-      .msg.user { background: #0f172a; color: #fff; align-self: flex-end; max-width: 85%; }
-      .msg.assistant { background: #f1f5f9; align-self: flex-start; max-width: 95%; }
-      .citations { margin-top: 6px; font-size: 12px; color: #475569; }
-      .muted { color: #64748b; font-size: 13px; }
-      .row { display: flex; gap: 8px; align-items: flex-start; }
-      textarea { resize: vertical; min-height: 76px; }
+      input, textarea {
+        width: 100%; border: 1px solid rgba(0, 0, 0, 0.1); border-radius: 12px;
+        padding: 10px 12px; background: rgba(255, 255, 255, 0.84); color: var(--ink);
+        outline: none; transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+      }
+      input:focus, textarea:focus {
+        border-color: rgba(0, 113, 227, 0.55); background: #fff;
+        box-shadow: 0 0 0 4px rgba(0, 113, 227, 0.12);
+      }
+      .token { max-width: 300px; height: 36px; font-size: 12px; }
+      button {
+        border: 0; border-radius: 12px; padding: 9px 14px; cursor: pointer;
+        background: var(--brand); color: #fff; font-size: 13px; font-weight: 600;
+        box-shadow: 0 8px 18px -8px rgba(0, 113, 227, 0.65);
+        transition: background 0.18s ease, transform 0.14s ease, opacity 0.18s ease;
+      }
+      button:hover { background: #0077ed; }
+      button:active { transform: scale(0.98); }
+      button.secondary {
+        background: rgba(255, 255, 255, 0.82); color: var(--ink);
+        border: 1px solid rgba(0, 0, 0, 0.09); box-shadow: none;
+      }
+      button.secondary:hover { background: #fff; }
+      button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+      .layout { display: grid; grid-template-columns: 240px 1fr; gap: 16px; margin-top: 18px; }
+      @media (max-width: 780px) { .layout { grid-template-columns: 1fr; } }
+      .panel {
+        background: var(--card); border: 1px solid rgba(255, 255, 255, 0.78);
+        border-radius: 22px; padding: 14px; box-shadow: var(--shadow);
+        backdrop-filter: blur(22px) saturate(170%);
+        -webkit-backdrop-filter: blur(22px) saturate(170%);
+      }
+      .sessions { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+      .session {
+        width: 100%; text-align: left; background: transparent; color: var(--ink);
+        padding: 9px 10px; border-radius: 12px; font-weight: 500; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap; box-shadow: none;
+      }
+      .session:hover { background: rgba(0, 0, 0, 0.05); }
+      .session.active { background: rgba(0, 113, 227, 0.1); color: #0062c4; }
+      .new-chat { width: 100%; }
+      .chat-panel { display: flex; flex-direction: column; min-height: 560px; }
+      .messages {
+        flex: 1; min-height: 360px; max-height: 62vh; overflow-y: auto;
+        display: flex; flex-direction: column; gap: 12px; padding: 4px 2px 12px;
+      }
+      .empty { margin: auto; text-align: center; color: var(--muted); font-size: 14px; line-height: 1.8; }
+      .empty strong { display: block; color: var(--ink); font-size: 17px; margin-bottom: 4px; }
+      .msg { border-radius: 18px; padding: 11px 14px; white-space: pre-wrap; line-height: 1.65; font-size: 14px; max-width: 92%; }
+      .msg.user { background: #1d1d1f; color: #fff; align-self: flex-end; max-width: 82%; border-bottom-right-radius: 6px; }
+      .msg.assistant { background: rgba(0, 0, 0, 0.045); align-self: flex-start; border-bottom-left-radius: 6px; }
+      .citations { margin-top: 9px; display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
+      .citation {
+        display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px;
+        background: rgba(0, 113, 227, 0.1); color: #0062c4; font-size: 11px; font-weight: 600;
+        white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis;
+      }
+      .muted { color: var(--muted); font-size: 12px; }
+      .composer { display: flex; gap: 10px; align-items: flex-end; border-top: 1px solid rgba(0, 0, 0, 0.06); padding-top: 12px; }
+      .composer textarea { resize: vertical; min-height: 74px; border: 0; background: rgba(118, 118, 128, 0.09); box-shadow: none; }
+      .composer textarea:focus { background: #fff; box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.35); }
+      .composer button { height: 42px; min-width: 76px; }
+      .error { color: #b42318; font-size: 12px; min-height: 18px; margin-top: 8px; }
+      .hint { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
+      }
     </style>
   </head>
   <body>
     <main>
       <header>
-        <h1>我的助手 · Harness 对话</h1>
-        <input id="token" style="max-width: 320px" placeholder="粘贴登录 Token" />
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">快</span>
+          <div>
+            <h1>我的助手 · Harness 对话</h1>
+            <p class="sub">快问助手 · 只读 · 零记忆 · 零写权限</p>
+          </div>
+        </div>
+        <label class="sr-only" for="token" style="position:absolute;left:-9999px">登录 Token</label>
+        <input id="token" class="token" type="password" autocomplete="off" placeholder="粘贴登录 Token" />
         <button id="refresh" class="secondary" type="button">刷新会话</button>
       </header>
+
       <div class="layout">
         <aside class="panel">
-          <button id="new-chat" type="button" style="width: 100%; margin-bottom: 10px">新对话</button>
+          <button id="new-chat" class="new-chat" type="button">＋ 新对话</button>
           <div id="sessions" class="sessions"></div>
         </aside>
-        <section class="panel">
-          <div id="messages" class="messages"><div class="muted">输入问题开始对话。快问助手只读、零记忆、零写权限。</div></div>
-          <div class="row">
-            <textarea id="prompt" placeholder="问点什么…"></textarea>
+
+        <section class="panel chat-panel">
+          <div id="messages" class="messages" aria-live="polite">
+            <div class="empty"><strong>问点什么？</strong>我会先按你的权限检索知识库，再依据来源回答并标出引用。</div>
+          </div>
+          <div class="composer">
+            <label for="prompt" style="position:absolute;left:-9999px">问题</label>
+            <textarea id="prompt" placeholder="输入问题…（Ctrl / ⌘ + Enter 发送）"></textarea>
             <button id="send" type="button">发送</button>
           </div>
-          <div id="error" class="muted" style="color: #be123c; margin-top: 8px"></div>
+          <div id="error" class="error" role="alert"></div>
+          <div class="hint muted">
+            <span>回答仅基于当前账号可见资料</span>
+            <span id="status">就绪</span>
+          </div>
         </section>
       </div>
     </main>
+
     <script>
       const tokenEl = document.getElementById('token');
       const sessionsEl = document.getElementById('sessions');
       const messagesEl = document.getElementById('messages');
       const promptEl = document.getElementById('prompt');
       const errorEl = document.getElementById('error');
+      const statusEl = document.getElementById('status');
       const sendBtn = document.getElementById('send');
       let currentSession = null;
       let messages = [];
 
       tokenEl.value = localStorage.getItem('harness_token') || '';
-      tokenEl.addEventListener('change', () => { localStorage.setItem('harness_token', tokenEl.value.trim()); loadSessions(); });
+      tokenEl.addEventListener('change', () => {
+        localStorage.setItem('harness_token', tokenEl.value.trim());
+        loadSessions();
+      });
 
       function setError(message) { errorEl.textContent = message || ''; }
+      function setStatus(message) { statusEl.textContent = message || '就绪'; }
+
       async function api(path, options = {}) {
         const response = await fetch('/api/v1' + path, {
           ...options,
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tokenEl.value.trim(), ...(options.headers || {}) },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + tokenEl.value.trim(),
+            ...(options.headers || {}),
+          },
         });
         if (!response.ok) {
           let detail = '请求失败 (' + response.status + ')';
-          try { const data = await response.json(); if (typeof data.detail === 'string') detail = data.detail; } catch {}
+          try {
+            const data = await response.json();
+            if (typeof data.detail === 'string') detail = data.detail;
+          } catch {}
           throw new Error(detail);
         }
         return response.json();
       }
+
       function renderSessions(sessions) {
-        sessionsEl.innerHTML = '';
+        sessionsEl.replaceChildren();
         for (const session of sessions) {
           const button = document.createElement('button');
           button.type = 'button';
-          button.className = 'session';
+          button.className = 'session' + (session.id === currentSession ? ' active' : '');
           button.textContent = session.title || '未命名会话';
-          if (session.id === currentSession) button.style.outline = '2px solid #0f172a';
+          button.title = session.title || '未命名会话';
           button.onclick = () => openSession(session.id);
           sessionsEl.appendChild(button);
         }
-        if (!sessions.length) sessionsEl.innerHTML = '<div class="muted">还没有会话</div>';
+        if (!sessions.length) {
+          const empty = document.createElement('div');
+          empty.className = 'muted';
+          empty.textContent = '还没有会话';
+          sessionsEl.appendChild(empty);
+        }
       }
+
       function renderMessages() {
-        messagesEl.innerHTML = '';
-        if (!messages.length) messagesEl.innerHTML = '<div class="muted">输入问题开始对话。快问助手只读、零记忆、零写权限。</div>';
+        messagesEl.replaceChildren();
+        if (!messages.length) {
+          const empty = document.createElement('div');
+          empty.className = 'empty';
+          const strong = document.createElement('strong');
+          strong.textContent = '问点什么？';
+          empty.appendChild(strong);
+          empty.appendChild(document.createTextNode('我会先按你的权限检索知识库，再依据来源回答并标出引用。'));
+          messagesEl.appendChild(empty);
+          return;
+        }
         for (const message of messages) {
           const node = document.createElement('div');
           node.className = 'msg ' + (message.role === 'user' ? 'user' : 'assistant');
@@ -101,21 +236,35 @@
           if (message.citations && message.citations.length) {
             const cite = document.createElement('div');
             cite.className = 'citations';
-            cite.textContent = '引用：' + message.citations.map((item) => typeof item === 'string' ? item : (item.title || item.asset_id || JSON.stringify(item))).join('；');
+            for (const item of message.citations) {
+              const chip = document.createElement('span');
+              chip.className = 'citation';
+              chip.textContent = typeof item === 'string'
+                ? item
+                : (item.title || item.asset_id || '未命名来源');
+              if (typeof item === 'object' && item.snippet) chip.title = item.snippet;
+              cite.appendChild(chip);
+            }
             node.appendChild(cite);
           }
           messagesEl.appendChild(node);
         }
         messagesEl.scrollTop = messagesEl.scrollHeight;
       }
+
       async function loadSessions() {
-        if (!tokenEl.value.trim()) return;
+        if (!tokenEl.value.trim()) {
+          setStatus('等待 Token');
+          return;
+        }
         try {
           setError('');
           const data = await api('/chat/sessions');
           renderSessions(data.sessions || []);
-        } catch (error) { setError(error.message); }
+          setStatus('已同步');
+        } catch (error) { setError(error.message); setStatus('未连接'); }
       }
+
       async function openSession(id) {
         try {
           setError('');
@@ -126,33 +275,57 @@
           await loadSessions();
         } catch (error) { setError(error.message); }
       }
+
       async function send() {
         const prompt = promptEl.value.trim();
         if (!prompt) return;
         setError('');
         if (!tokenEl.value.trim()) { setError('请先填写 Token'); return; }
         sendBtn.disabled = true;
+        setStatus('检索并生成中…');
         messages.push({ role: 'user', content: prompt });
         renderMessages();
+        promptEl.value = '';
         try {
           const data = await api('/chat/ask', {
             method: 'POST',
             body: JSON.stringify({ prompt, session_id: currentSession }),
           });
           currentSession = data.session_id;
-          messages.push({ role: 'assistant', content: data.content || data.message?.content || '', citations: data.citations || [] });
-          promptEl.value = '';
+          const content = data.content || data.message?.content || '';
+          if (data.model_error && data.model_used === 'search-only') {
+            messages.push({ role: 'assistant', content: content, citations: data.citations || [] });
+            setError('模型暂不可用：' + data.model_error + '（已降级为检索摘要）');
+          } else {
+            messages.push({ role: 'assistant', content: content, citations: data.citations || [] });
+          }
           renderMessages();
           await loadSessions();
+          setStatus('完成');
         } catch (error) {
           setError(error.message);
-        } finally { sendBtn.disabled = false; }
+          setStatus('发送失败');
+          promptEl.value = prompt;
+        } finally {
+          sendBtn.disabled = false;
+          promptEl.focus();
+        }
       }
-      document.getElementById('new-chat').onclick = () => { currentSession = null; messages = []; renderMessages(); loadSessions(); };
+
+      document.getElementById('new-chat').onclick = () => {
+        currentSession = null;
+        messages = [];
+        renderMessages();
+        loadSessions();
+        promptEl.focus();
+      };
       document.getElementById('refresh').onclick = loadSessions;
       sendBtn.onclick = send;
-      promptEl.addEventListener('keydown', (event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') send(); });
-      loadSessions();
+      promptEl.addEventListener('keydown', (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') send();
+      });
+      if (tokenEl.value.trim()) loadSessions();
+      else setStatus('等待 Token');
     </script>
   </body>
 </html>

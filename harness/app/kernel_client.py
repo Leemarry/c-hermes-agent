@@ -26,8 +26,11 @@ class KernelClient:
         headers = {'Authorization': f'Bearer {token}'}
         if internal:
             headers['X-Service-Token'] = self.internal_token
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.request(method, f'{self.base_url}{path}', headers=headers, json=json, params=params)
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.request(method, f'{self.base_url}{path}', headers=headers, json=json, params=params)
+        except httpx.HTTPError as exc:
+            raise KernelClientError(f'Kernel 服务连接失败：{type(exc).__name__}') from exc
         if resp.status_code >= 400:
             detail = ''
             try:

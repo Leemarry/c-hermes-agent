@@ -4,6 +4,15 @@
 
 这份文档只做交接：当前做到哪、下一步是什么、怎么跑、哪里有坑。需求与实现细节看同目录 01–08，大方向看白皮书。
 
+## 0. 2026-12-31 第二轮增量（提交 `4d24e67` 之后）
+
+- **Docker 旧数据已清理**：新增 `scripts/cleanup-legacy-docker.ps1`（默认预演，白名单，卷默认保留）。已执行删除 8 个旧容器（`c-p-*` 6 个 + `program-v2-*` 2 个）、17 个旧镜像（`c-p-*`、`massage-v2-*`、`flexiv_massage:candidate-*`）、悬空镜像与 11.47GB build cache；`docker system df` 镜像由 11.99GB 降至 7.192GB，Build Cache 0B。QA 栈 `cplead1218-*`、其他运行中项目栈与 `c-p_*` 命名卷均保留。
+- **Harness 重构**：`harness/app/main.py` 拆为 `schemas.py` + `dependencies.py` + `routes/chat.py` + 装配入口；`llm.py` 增加模型配置解析、URL 归一化、环境变量兜底（`LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_ID`，仅联调用）与 `model_error` 降级提示；`kernel_client.py` 统一转换网络异常。Harness 单测 7 passed（用 `pytest -p no:cacheprovider`）。
+- **模型测试**：新增 `scripts/test-model-connection.ps1`。实测用户提供端点 `https://ai.muxllm.com/v1` 与 Key 可用，但模型 `deepseek-v4.1-flash-1214` 不在该 Key 分组可用列表（列表为 12 个 gpt-5.6/6.x 模型），调用返回 404 `model_not_found`；同一 Key 用 `gpt-6.3-astra` 通过 `/chat/completions` 与 Harness `_request_completion` 真实调用。密钥未入库、未打印。
+- **UI 设计系统 v2**：`web-console/src/app/globals.css` 追加通透玻璃态视觉覆盖层（不破坏旧别名类）；`components/ui.tsx` 重写格式化并升级按钮/徽章/弹层/Toast；`harness/web-chat/index.html` 与 `business-services/massage_store/web/{app.css,ui.tsx,main.tsx}` 同步改版。`web-console` tsc/114 组件测试/`next build` 通过；业务前端 `tsc + vite build` 通过。
+- **AI 代码地图**：新增 [开发 11 · AI 代码地图](./11-ai-code-map.md) 与 [开发 12 · 代码审查记录](./12-code-review-2026-12-31.md)，所有遗留问题已在 12 第 4 节列明。
+- **未变红线**：白皮书未改；未 push；未部署远端；P1 旧 Kernel 过渡代码与旧 `ChatPanel` 仍保留（见 12 §4）。
+
 ## 1. 当前阶段
 
 - **P0 文档定稿：已完成**（2026-12-31）。
@@ -48,6 +57,14 @@ docker compose up -d --build
 docker compose --profile hermes-feishu up -d --build
 docker compose config -q
 
+# 旧容器/镜像/构建缓存清理（默认预演；确认后加 -Execute；卷默认保留）
+pwsh -NoProfile -File scripts\cleanup-legacy-docker.ps1 -IncludeLegacyCandidates -PruneDangling -PruneBuildCache
+pwsh -NoProfile -File scripts\cleanup-legacy-docker.ps1 -Execute -IncludeLegacyCandidates -PruneDangling -PruneBuildCache
+
+# 模型连通性检查（密钥只走环境变量，不回显）
+# $env:CP_TEST_LLM_BASE_URL / CP_TEST_LLM_API_KEY / CP_TEST_LLM_MODEL_ID
+pwsh -NoProfile -File scripts\test-model-connection.ps1 -Json
+
 # 前端验证（web-console/ 下）
 npx tsc --noEmit
 node --test src/components/__tests__/*.test.mjs
@@ -60,7 +77,7 @@ npm run build
 
 # 分层单测（kernel\.venv 复用已装依赖）
 kernel\.venv\Scripts\python.exe -m pytest kernel/tests/test_biz_boundary.py -q
-kernel\.venv\Scripts\python.exe -m pytest harness/tests -q
+kernel\.venv\Scripts\python.exe -m pytest harness/tests -q -p no:cacheprovider
 kernel\.venv\Scripts\python.exe -m pytest business-services/massage_store/tests -q
 ```
 
@@ -68,7 +85,7 @@ kernel\.venv\Scripts\python.exe -m pytest business-services/massage_store/tests 
 
 ## 4. 坑与遗留
 
-- **白皮书未经用户确认不得修改**；不 `git reset --hard`；不 commit / push；不部署远端。
+- **白皮书未经用户确认不得修改**；不 `git reset --hard`；不 push；不部署远端（是否 commit 以用户当轮明确要求为准）。
 - **Windows 文件句柄 / 权限坑**：
   - 旧目录删除失败不是 ACL 问题，而是 Trae CN 对工作区目录持有 File 句柄；用 Sysinternals `handle64.exe -a <路径>` + `-c <句柄> -p <pid> -y` 关闭后可删。本次清理后 `handle64.exe` 与临时脚本已删除。
   - `desktop/src-tauri/target/` 仍残留 845 个空目录壳（原 2.6 GB 构建缓存文件已删，但 Trae CN 仍持有目录句柄，普通删除被拒）；属被 `.gitignore` 忽略的构建缓存，不影响构建与测试，需关闭 Trae 或管理员关闭句柄后再删。`tools/v3-temp/` 已彻底删除。

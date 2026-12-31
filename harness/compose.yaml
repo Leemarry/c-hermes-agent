@@ -9,6 +9,10 @@ services:
       HARNESS_DATABASE_URL: ${HARNESS_DATABASE_URL:-postgresql+asyncpg://drawer_hub:drawer_hub_secret@db:5432/drawer_hub_harness}
       KERNEL_BASE_URL: ${KERNEL_BASE_URL:-http://api:8000}
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL_ID: ${LLM_MODEL_ID:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-45}
     ports:
       - "${HARNESS_PORT:-8200}:8200"
 # Requires Kernel API (default http://api:8000) reachable on the same network.

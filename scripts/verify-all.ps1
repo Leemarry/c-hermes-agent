@@ -156,7 +156,8 @@ if ($SkipKernelFull) {
 # 5) Harness 测试（HTTP-only，不依赖 Kernel DB）
 $env:PYTHONPATH = Join-Path $Root 'harness'
 $code = Invoke-Logged 'harness' (Join-Path $Root 'harness') {
-  & $VenvPython -m pytest tests -q --tb=short
+  # 禁用 pytest cacheprovider：本机 .pytest_cache 路径在部分 Windows 句柄环境下会让 pytest 收尾阶段挂起
+  & $VenvPython -m pytest tests -q --tb=short -p no:cacheprovider
 }
 if ($code -eq 0) { Add-Result 'Harness 测试' 'PASS' } else { Add-Result 'Harness 测试' 'FAIL' "exit=$code" }
 

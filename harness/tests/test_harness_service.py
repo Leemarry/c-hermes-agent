@@ -78,6 +78,118 @@ async def test_chat_requires_kernel_identity_and_does_not_bypass_privacy_search(
         assert missing.status_code == 401
 
 
+def test_chat_completions_url_normalizes_openai_compatible_bases():
+    from app.llm import chat_completions_url
+
+    assert chat_completions_url('https://ai.muxllm.com/v1') == 'https://ai.muxllm.com/v1/chat/completions'
+    assert chat_completions_url('https://api.example.com') == 'https://api.example.com/v1/chat/completions'
+    assert chat_completions_url('https://api.example.com/v1/chat/completions/') == 'https://api.example.com/v1/chat/completions'
+    assert chat_completions_url('https://ark.example.com/api/v3') == 'https://ark.example.com/api/v3/chat/completions'
+
+
+class ConfiguredKernel(FakeKernel):
+    def __init__(self, *, configured: bool = True):
+        super().__init__()
+        self.configured = configured
+
+    async def model_config(self, token: str):
+        if not self.configured:
+            return {'configured': False}
+        return {
+            'configured': True,
+            'base_url': 'https://model.example/v1',
+            'api_key': 'test-key',
+            'model_id': 'test-model',
+            'api_protocol': 'openai_chat',
+        }
+
+
+async def test_ask_uses_configured_model_and_reports_model_metadata(monkeypatch):
+    import httpx as httpx_module
+
+    calls: list[dict] = []
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            calls.append({'url': url, 'headers': headers, 'json': json})
+            return httpx_module.Response(
+                200,
+                json={'choices': [{'message': {'role': 'assistant', 'content': '每月检查一次电源线 [1]'}}]},
+            )
+
+    monkeypatch.setattr('app.llm._http_client', lambda timeout: FakeAsyncClient())
+    app = create_app(store=MemoryChatStore(), kernel=ConfiguredKernel())
+    async with _client(app) as client:
+        resp = await client.post('/api/v1/chat/ask', headers={'Authorization': 'Bearer good'}, json={'prompt': '设备多久检查一次？'})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['content'] == '每月检查一次电源线 [1]'
+    assert body['model_used'] == 'test-model'
+    assert body['model_error'] is None
+    assert calls[0]['url'] == 'https://model.example/v1/chat/completions'
+    assert calls[0]['headers']['Authorization'] == 'Bearer test-key'
+    assert calls[0]['json']['model'] == 'test-model'
+
+
+async def test_ask_falls_back_to_search_summary_when_model_fails(monkeypatch):
+    import httpx as httpx_module
+
+    class FailingAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return httpx_module.Response(502, json={'error': 'bad gateway'})
+
+    monkeypatch.setattr('app.llm._http_client', lambda timeout: FailingAsyncClient())
+    app = create_app(store=MemoryChatStore(), kernel=ConfiguredKernel())
+    async with _client(app) as client:
+        resp = await client.post('/api/v1/chat/ask', headers={'Authorization': 'Bearer good'}, json={'prompt': '设备多久检查一次？'})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body['model_used'] == 'search-only'
+    assert 'HTTP 502' in body['model_error']
+    assert '每月检查一次电源线' in body['content']
+
+
+async def test_ask_uses_environment_model_fallback_when_kernel_has_no_provider(monkeypatch):
+    from app.config import get_harness_settings
+
+    monkeypatch.setenv('LLM_BASE_URL', 'https://env-model.example/v1')
+    monkeypatch.setenv('LLM_API_KEY', 'env-key')
+    monkeypatch.setenv('LLM_MODEL_ID', 'env-model')
+    get_harness_settings.cache_clear()
+    try:
+        from app.llm import resolve_model_config
+
+        class UnconfiguredKernel:
+            async def model_config(self, token: str):
+                return {'configured': False}
+
+        config = await resolve_model_config(UnconfiguredKernel(), 'token')
+        assert config is not None
+        assert config.source == 'environment'
+        assert config.model_id == 'env-model'
+        assert config.api_key == 'env-key'
+    finally:
+        get_harness_settings.cache_clear()
+
+
 def test_harness_static_boundary_no_kernel_imports_and_no_cross_db():
     root = Path(__file__).resolve().parents[1] / 'app'
     forbidden = ('app.biz_host', 'app.api', 'app.services', 'biz_host', 'drawer_hub:5432')

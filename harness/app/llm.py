@@ -1,7 +1,16 @@
-"""Model loop: Kernel provides privacy-filtered search hits and model provider config."""
+"""Model loop: Kernel provides privacy-filtered search hits and model provider config.
+
+Model provider resolution order:
+1. Kernel 模型管理台（按租户 + 默认 text_llm，密钥由 Kernel 解密后仅在内网返回）
+2. 进程环境变量 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_ID（用于本地联调或独立测试，不落库）
+
+任何情况下只向模型发送 Kernel 已按 ACL / 隐私出口闸门过滤后的检索片段。
+"""
 from __future__ import annotations
 
-import json
+import logging
+import re
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -9,81 +18,162 @@ import httpx
 from app.config import get_harness_settings
 from app.kernel_client import KernelClient, KernelClientError
 
+logger = logging.getLogger(__name__)
 
-def _format_sources(hits: list[dict[str, Any]]) -> str:
+_SYSTEM_PROMPT = (
+    '你是企业知识库快问助手。只依据给定来源回答，不确定时明确说明，'
+    '并在句末用 [编号] 引用来源。'
+)
+_VERSION_SEGMENT = re.compile(r'/(?:api/)?v\d+(?:\.\d+)?$', re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ModelConfig:
+    base_url: str
+    model_id: str
+    source: str
+    api_key: str = ''
+    api_protocol: str = 'openai_chat'
+
+
+def chat_completions_url(base_url: str) -> str:
+    """Normalize a user-supplied OpenAI-compatible base URL into a chat endpoint."""
+    base = (base_url or '').strip().rstrip('/')
+    if not base:
+        raise ValueError('模型 base_url 为空')
+    if base.endswith('/chat/completions'):
+        return base
+    if _VERSION_SEGMENT.search(base):
+        return f'{base}/chat/completions'
+    return f'{base}/v1/chat/completions'
+
+
+def format_sources(hits: list[dict[str, Any]]) -> str:
     lines: list[str] = []
     for idx, hit in enumerate(hits, start=1):
         title = hit.get('title') or hit.get('asset_name') or hit.get('name') or f'来源 {idx}'
-        snippet = hit.get('snippet') or hit.get('content') or hit.get('text') or ''
-        if len(str(snippet)) > 300:
-            snippet = str(snippet)[:300] + '…'
+        snippet = str(hit.get('snippet') or hit.get('content') or hit.get('text') or '')
+        if len(snippet) > 300:
+            snippet = snippet[:300] + '…'
         lines.append(f'[{idx}] {title}: {snippet}')
     return '\n'.join(lines)
 
 
-def _citations(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    results: list[dict[str, Any]] = []
-    for hit in hits:
-        results.append({
+def build_citations(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
             'title': hit.get('title') or hit.get('asset_name') or hit.get('name') or '',
             'asset_id': hit.get('asset_id') or hit.get('id'),
             'drawer_id': hit.get('drawer_id'),
             'wiki_page_id': hit.get('wiki_page_id'),
             'snippet': hit.get('snippet') or hit.get('content') or hit.get('text') or '',
-        })
-    return results
+        }
+        for hit in hits
+    ]
 
 
-async def _call_model(kernel: KernelClient, token: str, prompt: str, sources: str) -> str | None:
-    config = await kernel.model_config(token)
-    if not config.get('configured') or not config.get('base_url') or not config.get('model_id'):
-        return None
-    base = str(config['base_url']).rstrip('/')
+async def resolve_model_config(kernel: KernelClient, token: str) -> ModelConfig | None:
+    """Pick the tenant's default model, falling back to process-level test settings."""
+    try:
+        config = await kernel.model_config(token)
+    except KernelClientError:
+        config = {}
+    if config.get('configured') and config.get('base_url') and config.get('model_id'):
+        return ModelConfig(
+            base_url=str(config['base_url']),
+            api_key=str(config.get('api_key') or ''),
+            model_id=str(config['model_id']),
+            api_protocol=str(config.get('api_protocol') or 'openai_chat'),
+            source='kernel-provider',
+        )
+    settings = get_harness_settings()
+    if settings.llm_base_url and settings.llm_model_id:
+        return ModelConfig(
+            base_url=settings.llm_base_url,
+            api_key=settings.llm_api_key,
+            model_id=settings.llm_model_id,
+            source='environment',
+        )
+    return None
+
+
+def _http_client(timeout: float) -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=timeout)
+
+
+async def _request_completion(config: ModelConfig, prompt: str, sources: str) -> tuple[str | None, str | None]:
+    try:
+        url = chat_completions_url(config.base_url)
+    except ValueError as exc:
+        return None, str(exc)
     headers = {'Content-Type': 'application/json'}
-    if config.get('api_key'):
-        headers['Authorization'] = f"Bearer {config['api_key']}"
+    if config.api_key:
+        headers['Authorization'] = f'Bearer {config.api_key}'
     body = {
-        'model': config['model_id'],
+        'model': config.model_id,
         'messages': [
-            {'role': 'system', 'content': '你是企业知识库快问助手。只依据给定来源回答，不确定时明确说明，并在句末用 [编号] 引用来源。'},
+            {'role': 'system', 'content': _SYSTEM_PROMPT},
             {'role': 'user', 'content': f'问题：{prompt}\n\n来源：\n{sources or "（无命中）"}'},
         ],
         'max_tokens': 800,
     }
-    async with httpx.AsyncClient(timeout=get_harness_settings().request_timeout_seconds) as client:
-        resp = await client.post(f'{base}/chat/completions', headers=headers, json=body)
+    timeout = get_harness_settings().llm_timeout_seconds
+    try:
+        async with _http_client(timeout) as client:
+            resp = await client.post(url, headers=headers, json=body)
+    except httpx.HTTPError as exc:
+        logger.warning('LLM request failed: %s', type(exc).__name__)
+        return None, '模型服务连接失败或超时'
     if resp.status_code >= 400:
-        return None
-    data = resp.json()
+        logger.warning('LLM endpoint returned HTTP %s', resp.status_code)
+        return None, f'模型服务返回 HTTP {resp.status_code}'
+    try:
+        data = resp.json()
+    except ValueError:
+        return None, '模型服务返回了非 JSON 响应'
     choices = data.get('choices') or []
     if not choices:
-        return None
-    message = choices[0].get('message') or {}
-    content = message.get('content')
+        return None, '模型响应为空'
+    content = (choices[0].get('message') or {}).get('content')
     if isinstance(content, list):
         content = ''.join(str(part.get('text') or '') for part in content if isinstance(part, dict))
-    return str(content).strip() if content else None
+    text = str(content).strip() if content else ''
+    return (text or None), (None if text else '模型没有返回正文')
 
 
-async def answer_question(*, kernel: KernelClient, token: str, prompt: str, drawer_id: str | None = None) -> dict[str, Any]:
-    client = kernel
-    search_payload = await client.search(token, prompt, limit=get_harness_settings().max_search_hits, drawer_id=drawer_id)
+async def answer_question(
+    *, kernel: KernelClient, token: str, prompt: str, drawer_id: str | None = None,
+) -> dict[str, Any]:
+    settings = get_harness_settings()
+    search_payload = await kernel.search(token, prompt, limit=settings.max_search_hits, drawer_id=drawer_id)
     hits = list(search_payload.get('hits') or [])
-    sources = _format_sources(hits)
-    citations = _citations(hits)
-    try:
-        content = await _call_model(kernel, token, prompt, sources)
-    except KernelClientError:
-        content = None
+    sources = format_sources(hits)
+    citations = build_citations(hits)
+
+    config = await resolve_model_config(kernel, token)
+    content: str | None = None
+    model_error: str | None = None
+    if config is None:
+        model_error = '未配置可用语言模型'
+    else:
+        content, model_error = await _request_completion(config, prompt, sources)
+
+    model_used = 'search-only'
     if content is None:
-        if hits:
+        if hits and config is None:
             content = '（未配置可用语言模型，以下为权限内检索结果摘要）\n' + sources
+        elif hits:
+            content = '（语言模型暂时不可用，以下为权限内检索结果摘要）\n' + sources
         else:
-            content = '当前权限范围内没有检索到可用资料，且未配置语言模型。'
+            content = '当前权限范围内没有检索到可用资料，且未配置可用语言模型。'
+    elif config is not None:
+        model_used = config.model_id
+
     return {
         'content': content,
         'status': 'ok',
         'citations': citations,
         'expanded_terms': search_payload.get('expanded_terms') or [],
-        'model_used': 'kernel-provider' if content and not content.startswith('（未配置') else 'search-only',
+        'model_used': model_used,
+        'model_error': model_error,
     }

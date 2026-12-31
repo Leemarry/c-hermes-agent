@@ -16,6 +16,8 @@
 | 08 | [08-biz-massage-store.md](./08-biz-massage-store.md) | 按摩门店业务详规（P2 前的同进程实现基线） |
 | 09 | [09-handover.md](./09-handover.md) | 交接文档：当前状态、已完成 / 待办、环境与命令、已知问题与坑 |
 | 10 | [10-three-layer-independence-cleanup-plan.md](./10-three-layer-independence-cleanup-plan.md) | 已确认执行计划：三层独立化（P1 Harness + P2 业务服务）与代码清理整理 |
+| 11 | [11-ai-code-map.md](./11-ai-code-map.md) | **AI 代码地图**：进程/端口/目录职责、路由地图、数据流、表隔离、代码查询姿势与改前检查清单 |
+| 12 | [12-code-review-2026-12-31.md](./12-code-review-2026-12-31.md) | 2026-12-31 代码审查与整改记录：Docker 清理、Harness 重构、UI 设计系统 v2、模型连通性实测、残留债务 |
 
 ## 规则
 

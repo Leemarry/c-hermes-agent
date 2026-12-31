@@ -112,6 +112,11 @@ services:
       HARNESS_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-drawer_hub}:${POSTGRES_PASSWORD:-drawer_hub_secret}@db:5432/drawer_hub_harness
       KERNEL_BASE_URL: http://api:8000
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
+      # 可选：仅当 Kernel 租户模型管理台未配置默认文本模型时兜底；生产建议用管理台配置
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL_ID: ${LLM_MODEL_ID:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-45}
     ports:
       - "${HARNESS_BIND:-127.0.0.1}:${HARNESS_PORT:-8200}:8200"
     healthcheck:

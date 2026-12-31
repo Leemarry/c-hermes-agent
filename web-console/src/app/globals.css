@@ -953,3 +953,212 @@ input:-webkit-autofill:focus {
     @apply hover:border-slate-200;
   }
 }
+
+/* ==========================================================================
+   Design System v2 · 2026-12-31
+   Apple-inspired calm workspace: translucent surfaces, quiet depth, crisp type.
+   Component class names stay compatible with existing screens; this block
+   overrides legacy tokens without touching every panel.
+   ========================================================================== */
+:root {
+  --bg-canvas: #f5f5f7;
+  --ink-primary: #1d1d1f;
+  --ink-secondary: #6e6e73;
+  --surface: rgba(255, 255, 255, 0.82);
+  --line: rgba(0, 0, 0, 0.08);
+  --brand: #0071e3;
+  --brand-indigo: #5e5ce6;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 14px 36px -20px rgba(0, 0, 0, 0.18);
+  --shadow-float: 0 28px 70px -24px rgba(0, 0, 0, 0.28);
+  --surface-strong: rgba(255, 255, 255, 0.94);
+  --surface-muted: rgba(118, 118, 128, 0.08);
+  --accent-soft: rgba(0, 113, 227, 0.1);
+}
+html { color-scheme: light; }
+body {
+  background:
+    radial-gradient(1200px 620px at 92% -12%, rgba(94, 92, 230, 0.11), transparent 60%),
+    radial-gradient(900px 520px at -8% 8%, rgba(0, 113, 227, 0.09), transparent 60%),
+    var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Segoe UI Variable", "Microsoft YaHei UI", sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  letter-spacing: -0.01em;
+}
+.ui-card {
+  border-radius: 1.25rem;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  transition: box-shadow 0.24s cubic-bezier(0.2, 0.8, 0.2, 1), border-color 0.24s ease, transform 0.24s ease;
+}
+.ui-card:hover {
+  border-color: rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 20px 46px -24px rgba(0, 0, 0, 0.24);
+}
+.ui-input {
+  border-radius: 0.85rem;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: rgba(255, 255, 255, 0.82);
+  padding: 0.55rem 0.85rem;
+  font-size: 0.875rem;
+  color: var(--ink-primary);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.02);
+}
+.ui-input:focus {
+  border-color: rgba(0, 113, 227, 0.55);
+  background: #fff;
+  box-shadow: 0 0 0 4px rgba(0, 113, 227, 0.12);
+}
+.ui-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  letter-spacing: 0.01em;
+}
+.ui-page-head {
+  border-radius: 1.25rem;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.68));
+  padding: 1rem 1.25rem;
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+}
+.ui-page-head h2 {
+  font-size: 1.05rem !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.025em;
+  color: var(--ink-primary) !important;
+}
+.ui-page-head p { color: var(--ink-secondary) !important; }
+.ui-page-icon {
+  height: 2.5rem;
+  width: 2.5rem;
+  border-radius: 0.9rem;
+  background: linear-gradient(145deg, #0071e3, #5e5ce6);
+  box-shadow: 0 10px 24px -12px rgba(0, 113, 227, 0.65);
+}
+.ui-tabs {
+  border-radius: 1rem;
+  border: 1px solid rgba(0, 0, 0, 0.05);
+  background: rgba(118, 118, 128, 0.09);
+  padding: 0.25rem;
+  gap: 0.15rem;
+}
+.ui-tab {
+  border-radius: 0.75rem;
+  padding: 0.5rem 0.95rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.ui-tab:hover { color: var(--ink-primary); background: rgba(255, 255, 255, 0.5); }
+.ui-tab-active {
+  color: var(--ink-primary);
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 12px -6px rgba(0, 0, 0, 0.18);
+}
+.ui-stat {
+  border-radius: 1.25rem;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.66));
+  padding: 1rem 1.1rem;
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+}
+.ui-stat::after { opacity: 0.055; height: 84px; width: 84px; right: -22px; top: -26px; }
+.ui-btn {
+  border-radius: 0.8rem;
+  letter-spacing: -0.005em;
+}
+.ui-btn:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px rgba(0, 113, 227, 0.5); }
+.ui-backdrop {
+  background: rgba(20, 20, 22, 0.42);
+  backdrop-filter: blur(16px) saturate(120%);
+  -webkit-backdrop-filter: blur(16px) saturate(120%);
+}
+.ui-modal-panel {
+  border-radius: 1.5rem;
+  box-shadow: 0 36px 90px -24px rgba(0, 0, 0, 0.42);
+}
+.ui-toast {
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: 0 18px 44px -18px rgba(0, 0, 0, 0.3);
+}
+input, select, textarea { border-radius: 0.85rem; }
+:where(a, summary, [tabindex]:not([tabindex="-1"])):focus-visible { outline-color: var(--brand); }
+::selection { background: rgba(0, 113, 227, 0.18); }
+*::-webkit-scrollbar-thumb { background: rgba(60, 60, 67, 0.24); }
+*::-webkit-scrollbar-thumb:hover { background: rgba(60, 60, 67, 0.4); }
+
+/* Workspace shell: floating translucent sidebar and calmer header */
+.app-sidebar {
+  background: rgba(252, 252, 253, 0.8) !important;
+  border-right-color: rgba(0, 0, 0, 0.06) !important;
+  box-shadow: 1px 0 0 rgba(0, 0, 0, 0.02), 16px 0 40px -32px rgba(0, 0, 0, 0.18) !important;
+  backdrop-filter: blur(28px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+}
+.app-sidebar-head { border-bottom-color: rgba(0, 0, 0, 0.05) !important; }
+.app-sidebar-nav .app-nav-btn {
+  border-radius: 0.85rem;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+.app-sidebar .bg-slate-100 {
+  background: rgba(0, 0, 0, 0.055);
+}
+.app-sidebar-user {
+  border-color: rgba(0, 0, 0, 0.05) !important;
+  background: rgba(118, 118, 128, 0.07) !important;
+  border-radius: 1rem;
+}
+.app-sidebar-drawers { border-top-color: rgba(0, 0, 0, 0.06) !important; }
+.app-sidebar-foot { border-top-color: rgba(0, 0, 0, 0.06) !important; }
+.app-sidebar-status { color: var(--ink-secondary) !important; }
+
+/* Softer default shadows and rounded corners for Tailwind-style widgets */
+.rounded-2xl { border-radius: 1.1rem; }
+.rounded-xl { border-radius: 0.9rem; }
+header.sticky, .sticky.top-0 {
+  backdrop-filter: blur(20px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+}
+main::-webkit-scrollbar { width: 10px; }
+@media (max-width: 1023.98px) {
+  .app-sidebar {
+    background: rgba(252, 252, 253, 0.92) !important;
+    border-bottom-color: rgba(0, 0, 0, 0.06) !important;
+    box-shadow: 0 8px 24px -18px rgba(0, 0, 0, 0.18) !important;
+  }
+}
+
+/* Login / auth first impression */
+.ui-auth-bg { background: transparent; }
+.auth-shell {
+  border-radius: 32px;
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 32px 90px -34px rgba(0, 0, 0, 0.32), 0 2px 0 rgba(255, 255, 255, 0.8) inset;
+  backdrop-filter: blur(30px) saturate(180%);
+  -webkit-backdrop-filter: blur(30px) saturate(180%);
+}
+.auth-intro {
+  background:
+    radial-gradient(420px 300px at 100% 0%, rgba(94, 92, 230, 0.22), transparent 65%),
+    linear-gradient(155deg, #f2f7ff, #e8e9ff 58%, #f6f6f9);
+  padding: 48px 44px 26px;
+}
+.auth-intro strong { color: #1d1d1f; font-weight: 700; letter-spacing: -0.02em; }
+.auth-intro h2 { color: #1d1d1f; letter-spacing: -0.04em; line-height: 1.12; margin: 58px 0 12px; }
+.auth-intro p { color: #515154; line-height: 1.7; }
+.auth-shell .ui-login-card { padding: 48px 54px; }
+.auth-shell .ui-login-card > * + * { margin-top: 22px; }

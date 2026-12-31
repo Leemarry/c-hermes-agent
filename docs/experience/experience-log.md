@@ -76,3 +76,27 @@
 - 做法：新增本地 `types.ts`（`BizPageProps`）、`package.json`、`tsconfig.json`、`vite.config.ts`、`index.html`、`main.tsx`、`app.css`；`api.ts` 的通用 `request<T>` 保留，上传资产改为直接 `fetch('/api/v1/drawers/<id>/assets')`；`react-proxy` 改为直接 `import "react"`；开发环境用 Vite `server.proxy` 区分 `/api/v1/biz` → 业务服务、`/api/v1` → Kernel。
 - 可复用原则：业务前端独立化先清掉宿主别名，再补自己的构建入口与代理规则；生产由前置网关按同路径转发，不要求业务前端直连不同端口。
 - 边界 / 反例：不要复制整套 web-console 依赖；页面只用本地组件与最小 API 客户端即可独立构建。
+
+## 2026-12-31 · 旧 Docker 容器与镜像清理：先预演白名单，再执行，默认保留命名卷
+
+- 来源：运维 / 清理
+- 场景：本机 Docker 混有本项目旧 `c-p` 栈、已退出的旧预览容器、大量历史候选镜像、其他正在运行的项目栈，以及 11GB+ 构建缓存。
+- 做法：写 `scripts/cleanup-legacy-docker.ps1`：默认 dry-run，逐项列出 `would-remove`；只按精确名称/前缀处理白名单容器与镜像（`c-p-*`、`program-v2-*`、`massage-v2-*`、`flexiv_massage:candidate-*`），绝不 `docker system prune -a`；`-PruneDangling/-PruneBuildCache` 单独开关；命名卷默认保留，需显式 `-PurgeProjectVolumes` 才删；`-Json` 输出汇总与失败项，失败返回非零。执行前后用 `docker system df` 对比。
+- 可复用原则：清理共享 Docker 主机时，先枚举并分类「本项目旧资源 / 其他项目运行中 / 数据卷」；清理脚本的默认模式必须是只读预演，破坏性动作显式开启；QA 测试库若仍被测试依赖要保留。
+- 边界 / 反例：不要用宽泛 prune 或按镜像大小判断归属；`volume rm` 可能永久丢数据库；不要把密钥写进清理脚本或日志。
+
+## 2026-12-31 · 模型测试：Key 有效不等于指定模型可用
+
+- 来源：踩坑 / 模型联调
+- 场景：用户提供 OpenAI 兼容端点、Key 与模型 ID；直接调 `/chat/completions` 返回 404。
+- 做法：先用 GET `/models` 验证 Key 与端点并对比请求的模型 ID 是否在可用列表；若不在，脚本返回独立退出码 3 并输出可用列表摘要（只给模型名、不回显 Key），再用同一 Key 的可用模型验证 `/chat/completions` 与业务调用链，区分「端点/Key 问题」与「模型未开通」。Harness 的模型调用抽成 `chat_completions_url()` / `_request_completion()` 支持环境变量兜底，错误只记录类型与 HTTP 状态码。
+- 可复用原则：模型配置诊断按 `/models` → 模型存在性 → `/chat/completions` → 业务实际调用分层验证；任何一层失败不要静默换成别的模型上线。
+- 边界 / 反例：不要把测试密钥写进仓库、脚本默认值或聊天回复；不要因为某个模型不可用就删掉用户指定的模型 ID 配置。
+
+## 2026-12-31 · 本机 pytest 收尾挂起：先试 `-p no:cacheprovider`
+
+- 来源：踩坑 / Windows
+- 场景：Harness 下 pytest 已打印 `100%` 与通过结果后进程不退出；同一环境下纯探测测试也复现，换 `-o asyncio_mode=strict` / `-c NUL` 均无效，加 `-p no:cacheprovider` 后立即退出并输出汇总。
+- 做法：回归脚本对 Harness 测试加 `-p no:cacheprovider`，单测命令同步；测试仍真实运行，仅关闭 `.pytest_cache` 写盘。
+- 可复用原则：先区分测试未跑完与收尾/缓存阶段挂起（看输出是否已到 `[100%]`），再用禁用单个插件做二分。
+- 边界 / 反例：不要把 `no:cacheprovider` 当成修复业务代码的理由；若换环境仍挂起需查文件句柄/杀毒扫描。
