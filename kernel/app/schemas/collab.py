@@ -4,11 +4,16 @@ Field names and enums strictly follow docs/development/17-collab-tasks-execution
 """
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+MAX_CHAT_PAYLOAD_BYTES = 16 * 1024
+KANBAN_ORDER_MIN = -1_000_000
+KANBAN_ORDER_MAX = 1_000_000
 
 GoalStatus = Literal['draft', 'active', 'completed', 'archived']
 CollabTaskStatus = Literal['todo', 'in_progress', 'waiting_approval', 'done', 'blocked']
@@ -80,7 +85,7 @@ class CollabTaskCreate(BaseModel):
     status: CollabTaskStatus = 'todo'
     priority: CollabTaskPriority = 'medium'
     due_at: datetime | None = None
-    kanban_order: int = 0
+    kanban_order: int = Field(default=0, ge=KANBAN_ORDER_MIN, le=KANBAN_ORDER_MAX)
     source_kind: CollabTaskSourceKind = 'manual'
     origin_id: uuid.UUID | None = None
     parent_asset_id: uuid.UUID | None = None
@@ -98,7 +103,7 @@ class CollabTaskUpdate(BaseModel):
     status: CollabTaskStatus | None = None
     priority: CollabTaskPriority | None = None
     due_at: datetime | None = None
-    kanban_order: int | None = None
+    kanban_order: int | None = Field(default=None, ge=KANBAN_ORDER_MIN, le=KANBAN_ORDER_MAX)
     expected_version: int | None = Field(default=None, ge=1)
 
     @field_validator('title')
@@ -222,6 +227,9 @@ class SpaceChatMessageCreate(BaseModel):
     def _validate_content(self) -> 'SpaceChatMessageCreate':
         if self.msg_type in ('text', 'ai_command') and not self.content_text.strip():
             raise ValueError('消息内容不能为空')
+        encoded_size = len(json.dumps(self.payload_json, ensure_ascii=False).encode('utf-8'))
+        if encoded_size > MAX_CHAT_PAYLOAD_BYTES:
+            raise ValueError(f'payload_json 体积超出上限（最大 {MAX_CHAT_PAYLOAD_BYTES} 字节）')
         return self
 
 

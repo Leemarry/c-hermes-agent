@@ -205,7 +205,7 @@ def test_contracts_json_schemas_match_frozen_spec():
 def test_all_contract_rest_routes_registered_on_app():
     openapi_paths = app.openapi()['paths']
     route_methods: dict[str, set[str]] = {
-        path: {m.upper() for m in spec.keys()}
+        path: {m.upper() for m in spec}
         for path, spec in openapi_paths.items()
     }
 
@@ -506,11 +506,11 @@ async def test_proposal_expired_returns_409_marks_expired_and_leaves_plan_untouc
     with (
         patch.object(collab_service, '_apply_proposal_changes', new=AsyncMock()) as apply_mock,
         patch.object(collab_service, 'record_audit', new=AsyncMock()) as audit_mock,
+        pytest.raises(HTTPException) as exc,
     ):
-        with pytest.raises(HTTPException) as exc:
-            await collab_service.decide_proposal(
-                db, ctx=ctx, principal=principal, proposal_id=expired_prop.id, action='approve',
-            )
+        await collab_service.decide_proposal(
+            db, ctx=ctx, principal=principal, proposal_id=expired_prop.id, action='approve',
+        )
     assert exc.value.status_code == 409
     assert expired_prop.status == 'expired'
     apply_mock.assert_not_awaited()
@@ -537,11 +537,13 @@ async def test_proposal_decide_blocks_agent_self_approval_and_records_dual_signa
         delegation_grant=SimpleNamespace(id=grant_id),
     )
     db_agent = _make_db_mock()
-    with patch.object(collab_service, 'record_audit', new=AsyncMock()) as audit_mock:
-        with pytest.raises(HTTPException) as exc_403:
-            await collab_service.decide_proposal(
-                db_agent, ctx=ctx, principal=agent_principal, proposal_id=uuid.uuid4(), action='approve',
-            )
+    with (
+        patch.object(collab_service, 'record_audit', new=AsyncMock()) as audit_mock,
+        pytest.raises(HTTPException) as exc_403,
+    ):
+        await collab_service.decide_proposal(
+            db_agent, ctx=ctx, principal=agent_principal, proposal_id=uuid.uuid4(), action='approve',
+        )
     assert exc_403.value.status_code == 403
     assert audit_mock.await_args.kwargs['result'] == 'denied_delegation'
 
@@ -633,15 +635,17 @@ async def test_authorize_rejects_personal_non_collab_kicked_and_privacy_violatio
     # Kicked member / revoked ACL gets immediate 403
     collab_drawer = _make_drawer(tenant_id=tenant_id, drawer_type='collab', ai_privacy_mode='cloud_allowed')
     db.scalar = AsyncMock(return_value=collab_drawer)
-    with patch.object(
-        collab_service, 'resolve_drawer_access', new=AsyncMock(return_value=ResolvedCapabilities(has_access=False)),
+    with (
+        patch.object(
+            collab_service, 'resolve_drawer_access', new=AsyncMock(return_value=ResolvedCapabilities(has_access=False)),
+        ),
+        pytest.raises(HTTPException) as exc_kicked,
     ):
-        with pytest.raises(HTTPException) as exc_kicked:
-            await collab_service.authorize_collab_drawer(
-                db, principal, drawer_id=collab_drawer.id,
-                required_capability='view_meta', agent_scope='collab:read',
-                audit_action='collab.goal.list', audit_target_type='collab_goal',
-            )
+        await collab_service.authorize_collab_drawer(
+            db, principal, drawer_id=collab_drawer.id,
+            required_capability='view_meta', agent_scope='collab:read',
+            audit_action='collab.goal.list', audit_target_type='collab_goal',
+        )
     assert exc_kicked.value.status_code == 403
 
     # disabled drawer: Human Web user allowed, Agent Token blocked (403 + denied_privacy)
@@ -664,13 +668,13 @@ async def test_authorize_rejects_personal_non_collab_kicked_and_privacy_violatio
         patch.object(collab_service, 'resolve_drawer_access', new=AsyncMock(return_value=editor_acc)),
         patch.object(collab_service, 'require_agent_delegation', new=AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))),
         patch.object(collab_service, 'record_audit', new=AsyncMock()) as audit_mock,
+        pytest.raises(HTTPException) as exc_disabled,
     ):
-        with pytest.raises(HTTPException) as exc_disabled:
-            await collab_service.authorize_collab_drawer(
-                db, agent_principal, drawer_id=disabled_drawer.id,
-                required_capability='view_meta', agent_scope='collab:read',
-                audit_action='collab.goal.list', audit_target_type='collab_goal',
-            )
+        await collab_service.authorize_collab_drawer(
+            db, agent_principal, drawer_id=disabled_drawer.id,
+            required_capability='view_meta', agent_scope='collab:read',
+            audit_action='collab.goal.list', audit_target_type='collab_goal',
+        )
     assert exc_disabled.value.status_code == 403
     assert audit_mock.await_args.kwargs['result'] == 'denied_privacy'
 
@@ -682,13 +686,13 @@ async def test_authorize_rejects_personal_non_collab_kicked_and_privacy_violatio
         patch.object(collab_service, 'require_agent_delegation', new=AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4()))),
         patch.object(collab_service, '_default_tenant_text_provider', new=AsyncMock(return_value=SimpleNamespace(is_local_private=False))),
         patch.object(collab_service, 'record_audit', new=AsyncMock()) as audit_mock,
+        pytest.raises(HTTPException) as exc_local_cloud,
     ):
-        with pytest.raises(HTTPException) as exc_local_cloud:
-            await collab_service.authorize_collab_drawer(
-                db, agent_principal, drawer_id=local_drawer.id,
-                required_capability='view_meta', agent_scope='collab:read',
-                audit_action='collab.goal.list', audit_target_type='collab_goal',
-            )
+        await collab_service.authorize_collab_drawer(
+            db, agent_principal, drawer_id=local_drawer.id,
+            required_capability='view_meta', agent_scope='collab:read',
+            audit_action='collab.goal.list', audit_target_type='collab_goal',
+        )
     assert exc_local_cloud.value.status_code == 403
     assert audit_mock.await_args.kwargs['result'] == 'denied_privacy'
 
@@ -750,16 +754,18 @@ async def test_space_chat_post_forbids_user_spoofing_system_event_and_promotes_m
     room = SimpleNamespace(id=uuid.uuid4(), tenant_id=tenant_id, drawer_id=drawer.id)
 
     # Regular user attempting system_event -> 403
-    with patch.object(space_chat_routes, 'authorize_collab_drawer', new=AsyncMock(return_value=ctx)):
-        with pytest.raises(HTTPException) as exc_sys:
-            await space_chat_routes.post_space_chat_message(
-                drawer_id=drawer.id,
-                body=SpaceChatMessageCreate(msg_type='system_event', content_text='fake'),
-                principal=principal,
-                db=db,
-                x_service_token=None,
-                x_model_source=None,
-            )
+    with (
+        patch.object(space_chat_routes, 'authorize_collab_drawer', new=AsyncMock(return_value=ctx)),
+        pytest.raises(HTTPException) as exc_sys,
+    ):
+        await space_chat_routes.post_space_chat_message(
+            drawer_id=drawer.id,
+            body=SpaceChatMessageCreate(msg_type='system_event', content_text='fake'),
+            principal=principal,
+            db=db,
+            x_service_token=None,
+            x_model_source=None,
+        )
     assert exc_sys.value.status_code == 403
 
     # @助手 mention promotes text -> ai_command and prevents sender_type spoofing
@@ -891,13 +897,15 @@ async def test_resolve_parent_asset_origin_validates_same_drawer_and_acl():
     # Asset exists but user lacks view_meta -> 403
     asset = SimpleNamespace(id=asset_id, drawer_id=drawer.id, tenant_id=tenant_id, origin_id=origin_id, is_deleted=False)
     db.scalar = AsyncMock(return_value=asset)
-    with patch.object(
-        collab_service, 'resolve_asset_access', new=AsyncMock(return_value=ResolvedCapabilities(has_access=False)),
+    with (
+        patch.object(
+            collab_service, 'resolve_asset_access', new=AsyncMock(return_value=ResolvedCapabilities(has_access=False)),
+        ),
+        pytest.raises(HTTPException) as exc_403,
     ):
-        with pytest.raises(HTTPException) as exc_403:
-            await collab_service.resolve_parent_asset_origin(
-                db, drawer=drawer, principal=principal, parent_asset_id=asset_id, explicit_origin_id=None,
-            )
+        await collab_service.resolve_parent_asset_origin(
+            db, drawer=drawer, principal=principal, parent_asset_id=asset_id, explicit_origin_id=None,
+        )
     assert exc_403.value.status_code == 403
 
     # Readable asset inherits origin_id when explicit_origin_id is omitted
@@ -1195,6 +1203,71 @@ async def test_all_14_http_endpoints_end_to_end_via_asgi_transport():
                     assert r.status_code == 201 and r.json()['sender_type'] == 'user' and r.json()['msg_type'] == 'text'
     finally:
         app.dependency_overrides.clear()
+
+
+def test_quality_guards_reject_malformed_proposals_kanban_bounds_and_oversized_chat_payload():
+    from app.schemas.collab import CollabTaskCreate
+
+    # Oversized SpaceChat payload_json (>16KB) rejected
+    with pytest.raises(ValidationError):
+        SpaceChatMessageCreate(
+            msg_type='text',
+            content_text='ok',
+            payload_json={'blob': 'x' * 20000},
+        )
+
+    # Out-of-range kanban_order rejected
+    with pytest.raises(ValidationError):
+        CollabTaskCreate(title='溢出排序', kanban_order=999_999_999)
+
+    # Malformed proposal changes rejected upfront (400) before persisting
+    bad_cases = [
+        [],
+        [{'op': 'create_task', 'after': {}}],
+        [{'op': 'create_task', 'after': {'title': ['not-a-str']}}],
+        [{'op': 'create_task', 'after': {'title': 'ok', 'kanban_order': True}}],
+        [{'op': 'create_task', 'after': {'title': 'ok', 'kanban_order': 10_000_000}}],
+        [{'op': 'update_task', 'after': {'title': 'no-task-id'}}],
+        [{'op': 'delete_task', 'before': {}}],
+        [{'op': 'add_edge', 'after': {'from_task_id': str(uuid.uuid4())}}],
+        [{'op': 'remove_edge', 'before': {}}],
+    ]
+    for case in bad_cases:
+        with pytest.raises(HTTPException) as exc:
+            collab_service.validate_proposal_changes(case)
+        assert exc.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_apply_proposal_skips_unlock_for_task_deleted_in_same_proposal():
+    tenant_id = uuid.uuid4()
+    drawer = _make_drawer(tenant_id=tenant_id)
+    principal = _make_principal(tenant_id=tenant_id)
+    goal_id = uuid.uuid4()
+    tid = uuid.uuid4()
+    task_row = SimpleNamespace(
+        id=tid, tenant_id=tenant_id, drawer_id=drawer.id, goal_id=goal_id,
+        title='临时任务', description='', assignee_user_id=None, status='todo',
+        priority='medium', due_at=None, kanban_order=0, version=1, updated_at=None,
+    )
+    proposal = SimpleNamespace(
+        id=uuid.uuid4(), tenant_id=tenant_id, drawer_id=drawer.id, goal_id=goal_id,
+        created_by_user_id=principal.user.id, created_by_agent_token_id=None,
+        changes_json=[
+            {'op': 'update_task', 'task_id': str(tid), 'after': {'status': 'done'}},
+            {'op': 'delete_task', 'task_id': str(tid)},
+        ],
+    )
+    db = _make_db_mock()
+    db.scalar = AsyncMock(side_effect=[task_row, task_row])
+    db.execute = AsyncMock()
+    with patch.object(collab_service, 'unlock_downstream_tasks', new=AsyncMock()) as unlock_mock:
+        unblocked = await collab_service._apply_proposal_changes(
+            db, drawer=drawer, proposal=proposal, decider=principal,
+        )
+    assert unblocked == []
+    unlock_mock.assert_not_awaited()
+
 
 
 

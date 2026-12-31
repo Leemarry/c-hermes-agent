@@ -624,6 +624,85 @@ def _parse_optional_datetime(raw: Any, field_name: str) -> datetime | None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'无效的时间字段: {field_name}') from exc
 
 
+def _parse_kanban_order(raw: Any) -> int:
+    if raw is None:
+        return 0
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='kanban_order 必须为整数')
+    if raw < -1_000_000 or raw > 1_000_000:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='kanban_order 超出允许范围')
+    return raw
+
+
+def _require_str_field(raw: Any, *, field_name: str, max_length: int, allow_empty: bool = False) -> str:
+    if not isinstance(raw, str):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'{field_name} 必须为字符串')
+    value = raw.strip() if not allow_empty else raw
+    if not allow_empty and not value:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'{field_name} 不能为空')
+    if len(value) > max_length:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'{field_name} 长度不能超过 {max_length}')
+    return value
+
+
+def validate_proposal_changes(changes_json: list[dict[str, Any]]) -> None:
+    """Eagerly validate PlanChangeProposal changes_json structure before persisting."""
+    if not changes_json:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='提案变更列表不能为空')
+    for idx, item in enumerate(changes_json):
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'提案第 {idx + 1} 项格式无效')
+        op = item.get('op')
+        before = item.get('before') if isinstance(item.get('before'), dict) else {}
+        after = item.get('after') if isinstance(item.get('after'), dict) else {}
+
+        if op == 'create_task':
+            _require_str_field(after.get('title'), field_name='create_task.after.title', max_length=240)
+            if 'description' in after and after['description'] is not None:
+                _require_str_field(after['description'], field_name='create_task.after.description', max_length=10000, allow_empty=True)
+            if 'status' in after and after['status'] is not None and after['status'] not in TASK_STATUSES:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"非法任务状态: {after['status']}")
+            if 'priority' in after and after['priority'] is not None and after['priority'] not in TASK_PRIORITIES:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"非法任务优先级: {after['priority']}")
+            if 'source_kind' in after and after['source_kind'] is not None and after['source_kind'] not in TASK_SOURCE_KINDS:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"非法任务来源: {after['source_kind']}")
+            if 'kanban_order' in after:
+                _parse_kanban_order(after['kanban_order'])
+            if 'due_at' in after:
+                _parse_optional_datetime(after['due_at'], 'due_at')
+        elif op == 'update_task':
+            if not (item.get('task_id') or after.get('id')):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='update_task 缺少 task_id')
+            if 'title' in after and after['title'] is not None:
+                _require_str_field(after['title'], field_name='update_task.after.title', max_length=240)
+            if 'description' in after and after['description'] is not None:
+                _require_str_field(after['description'], field_name='update_task.after.description', max_length=10000, allow_empty=True)
+            if 'status' in after and after['status'] is not None and after['status'] not in TASK_STATUSES:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"非法任务状态: {after['status']}")
+            if 'priority' in after and after['priority'] is not None and after['priority'] not in TASK_PRIORITIES:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"非法任务优先级: {after['priority']}")
+            if 'kanban_order' in after and after['kanban_order'] is not None:
+                _parse_kanban_order(after['kanban_order'])
+            if 'due_at' in after:
+                _parse_optional_datetime(after['due_at'], 'due_at')
+        elif op == 'delete_task':
+            if not (item.get('task_id') or before.get('id')):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='delete_task 缺少 task_id')
+        elif op == 'add_edge':
+            if not after.get('from_task_id') or not after.get('to_task_id'):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='add_edge 缺少 from_task_id 或 to_task_id')
+        elif op == 'remove_edge':
+            has_id = bool(after.get('edge_id') or before.get('edge_id') or item.get('edge_id'))
+            has_pair = bool(
+                (before.get('from_task_id') or after.get('from_task_id'))
+                and (before.get('to_task_id') or after.get('to_task_id'))
+            )
+            if not has_id and not has_pair:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='remove_edge 需指定 edge_id 或起止任务 ID')
+        else:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'不支持的提案操作: {op}')
+
+
 async def create_proposal_idempotent(
     db: AsyncSession,
     *,
@@ -640,6 +719,7 @@ async def create_proposal_idempotent(
     key = idempotency_key.strip()
     if not key:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='idempotency_key 不能为空')
+    validate_proposal_changes(changes_json)
 
     existing = (await db.execute(
         select(PlanChangeProposal)
@@ -678,7 +758,7 @@ async def create_proposal_idempotent(
         async with db.begin_nested():
             db.add(proposal)
             await db.flush()
-    except IntegrityError:
+    except IntegrityError as exc:
         existing = (await db.execute(
             select(PlanChangeProposal)
             .where(PlanChangeProposal.idempotency_key == key)
@@ -691,7 +771,7 @@ async def create_proposal_idempotent(
             and existing.goal_id == goal.id
         ):
             return existing, False
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='提案幂等键冲突')
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='提案幂等键冲突') from exc
 
     await record_audit(
         db,
@@ -725,7 +805,9 @@ async def _apply_proposal_changes(
     """Apply proposal.changes_json atomically within the caller's transaction; return newly completed task IDs."""
     temp_id_map: dict[str, uuid.UUID] = {}
     completed_tasks: list[CollabTask] = []
+    deleted_task_ids: set[uuid.UUID] = set()
     now = utcnow()
+    validate_proposal_changes(proposal.changes_json or [])
 
     def _resolve_task_ref(raw_ref: Any, field_name: str) -> uuid.UUID:
         if raw_ref is None or str(raw_ref).strip() == '':
@@ -745,9 +827,11 @@ async def _apply_proposal_changes(
         after = item.get('after') if isinstance(item.get('after'), dict) else {}
 
         if op == 'create_task':
-            title = str(after.get('title') or '').strip()
-            if not title or len(title) > 240:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='create_task 需要有效的 title')
+            title = _require_str_field(after.get('title'), field_name='create_task.after.title', max_length=240)
+            description = (
+                _require_str_field(after['description'], field_name='create_task.after.description', max_length=10000, allow_empty=True)
+                if after.get('description') is not None else ''
+            )
             task_status = str(after.get('status') or 'todo')
             if task_status not in TASK_STATUSES:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'非法任务状态: {task_status}')
@@ -779,12 +863,12 @@ async def _apply_proposal_changes(
                 drawer_id=drawer.id,
                 goal_id=proposal.goal_id,
                 title=title,
-                description=str(after.get('description') or ''),
+                description=description,
                 assignee_user_id=assignee_id,
                 status=task_status,
                 priority=priority,
                 due_at=_parse_optional_datetime(after.get('due_at'), 'due_at'),
-                kanban_order=int(after.get('kanban_order') or 0),
+                kanban_order=_parse_kanban_order(after.get('kanban_order')),
                 source_kind=source_kind,
                 origin_id=origin_id,
                 parent_asset_id=parent_asset_id,
@@ -813,12 +897,11 @@ async def _apply_proposal_changes(
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f'待更新任务不存在: {target_id}')
             prev_status = task.status
             if 'title' in after and after['title'] is not None:
-                title = str(after['title']).strip()
-                if not title or len(title) > 240:
-                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='update_task 需要有效的 title')
-                task.title = title
+                task.title = _require_str_field(after['title'], field_name='update_task.after.title', max_length=240)
             if 'description' in after and after['description'] is not None:
-                task.description = str(after['description'])
+                task.description = _require_str_field(
+                    after['description'], field_name='update_task.after.description', max_length=10000, allow_empty=True,
+                )
             if 'assignee_user_id' in after:
                 assignee_id = _parse_optional_uuid(after['assignee_user_id'], 'assignee_user_id')
                 if assignee_id is not None:
@@ -837,7 +920,7 @@ async def _apply_proposal_changes(
             if 'due_at' in after:
                 task.due_at = _parse_optional_datetime(after['due_at'], 'due_at')
             if 'kanban_order' in after and after['kanban_order'] is not None:
-                task.kanban_order = int(after['kanban_order'])
+                task.kanban_order = _parse_kanban_order(after['kanban_order'])
             task.version += 1
             task.updated_at = now
             await db.flush()
@@ -862,6 +945,7 @@ async def _apply_proposal_changes(
                     or_(CollabTaskEdge.from_task_id == task.id, CollabTaskEdge.to_task_id == task.id),
                 )
             )
+            deleted_task_ids.add(task.id)
             await db.delete(task)
             await db.flush()
 
@@ -912,6 +996,8 @@ async def _apply_proposal_changes(
 
     unblocked_ids: list[uuid.UUID] = []
     for completed in completed_tasks:
+        if completed.id in deleted_task_ids:
+            continue
         unblocked_ids.extend(
             await unlock_downstream_tasks(
                 db,

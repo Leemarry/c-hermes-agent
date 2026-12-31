@@ -51,6 +51,7 @@ router = APIRouter(prefix='/drawers/{drawer_id}/collab', tags=['Collab Tasks'])
 async def list_collab_goals(
     drawer_id: uuid.UUID,
     goal_status: GoalStatus | None = Query(default=None, alias='status'),
+    limit: int = Query(default=100, ge=1, le=500),
     principal: AuthPrincipal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
@@ -73,7 +74,7 @@ async def list_collab_goals(
     )
     if goal_status is not None:
         stmt = stmt.where(CollabGoal.status == goal_status)
-    rows = (await db.execute(stmt.order_by(CollabGoal.created_at.desc(), CollabGoal.id.desc()))).scalars().all()
+    rows = (await db.execute(stmt.order_by(CollabGoal.created_at.desc(), CollabGoal.id.desc()).limit(limit))).scalars().all()
     return [CollabGoalOut.model_validate(row) for row in rows]
 
 
@@ -577,6 +578,7 @@ async def list_plan_change_proposals(
     drawer_id: uuid.UUID,
     goal_id: uuid.UUID | None = Query(default=None),
     proposal_status: ProposalStatus | None = Query(default=None, alias='status'),
+    limit: int = Query(default=100, ge=1, le=500),
     principal: AuthPrincipal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
@@ -602,7 +604,7 @@ async def list_plan_change_proposals(
     if proposal_status is not None:
         stmt = stmt.where(PlanChangeProposal.status == proposal_status)
     rows = (await db.execute(
-        stmt.order_by(PlanChangeProposal.created_at.desc(), PlanChangeProposal.id.desc())
+        stmt.order_by(PlanChangeProposal.created_at.desc(), PlanChangeProposal.id.desc()).limit(limit)
     )).scalars().all()
     return [PlanChangeProposalOut.model_validate(r) for r in rows]
 
