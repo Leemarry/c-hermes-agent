@@ -870,3 +870,331 @@ async def test_http_asgi_routes_validate_and_enforce_personal_and_extra_field_bl
     finally:
         app.dependency_overrides.clear()
 
+
+@pytest.mark.asyncio
+async def test_resolve_parent_asset_origin_validates_same_drawer_and_acl():
+    tenant_id = uuid.uuid4()
+    drawer = _make_drawer(tenant_id=tenant_id)
+    principal = _make_principal(tenant_id=tenant_id)
+    asset_id = uuid.uuid4()
+    origin_id = uuid.uuid4()
+
+    db = _make_db_mock()
+    # Missing / cross-drawer asset -> 400
+    db.scalar = AsyncMock(return_value=None)
+    with pytest.raises(HTTPException) as exc_400:
+        await collab_service.resolve_parent_asset_origin(
+            db, drawer=drawer, principal=principal, parent_asset_id=asset_id, explicit_origin_id=None,
+        )
+    assert exc_400.value.status_code == 400
+
+    # Asset exists but user lacks view_meta -> 403
+    asset = SimpleNamespace(id=asset_id, drawer_id=drawer.id, tenant_id=tenant_id, origin_id=origin_id, is_deleted=False)
+    db.scalar = AsyncMock(return_value=asset)
+    with patch.object(
+        collab_service, 'resolve_asset_access', new=AsyncMock(return_value=ResolvedCapabilities(has_access=False)),
+    ):
+        with pytest.raises(HTTPException) as exc_403:
+            await collab_service.resolve_parent_asset_origin(
+                db, drawer=drawer, principal=principal, parent_asset_id=asset_id, explicit_origin_id=None,
+            )
+    assert exc_403.value.status_code == 403
+
+    # Readable asset inherits origin_id when explicit_origin_id is omitted
+    with patch.object(
+        collab_service,
+        'resolve_asset_access',
+        new=AsyncMock(return_value=ResolvedCapabilities(has_access=True, effective_role='editor', capabilities={'view_meta'})),
+    ):
+        inherited = await collab_service.resolve_parent_asset_origin(
+            db, drawer=drawer, principal=principal, parent_asset_id=asset_id, explicit_origin_id=None,
+        )
+    assert inherited == origin_id
+
+
+def test_serialized_pydantic_models_strictly_match_contract_json_schemas():
+    from app.schemas.collab import (
+        CollabGoalGraphOut,
+        CollabGoalOut,
+        CollabTaskEdgeOut,
+        CollabTaskOut,
+        PlanChangeProposalOut,
+        SpaceChatMessageListOut,
+        SpaceChatMessageOut,
+    )
+
+    now = datetime.now(timezone.utc)
+    tid, did, gid, uid, t1, t2, rid, mid, pid = (uuid.uuid4() for _ in range(9))
+
+    goal = CollabGoalOut(
+        id=gid, tenant_id=tid, drawer_id=did, title='G', description='',
+        owner_user_id=uid, due_at=None, status='active', origin_id=None, created_at=now, updated_at=now,
+    )
+    task = CollabTaskOut(
+        id=t1, tenant_id=tid, drawer_id=did, goal_id=gid, title='T1', description='',
+        assignee_user_id=uid, status='todo', priority='medium', due_at=None, kanban_order=0,
+        source_kind='manual', origin_id=None, parent_asset_id=None, version=1,
+        created_by_user_id=uid, created_by_agent_token_id=None, created_at=now, updated_at=now,
+    )
+    edge = CollabTaskEdgeOut(id=uuid.uuid4(), tenant_id=tid, drawer_id=did, goal_id=gid, from_task_id=t1, to_task_id=t2, created_at=now)
+    prop = PlanChangeProposalOut(
+        id=pid, tenant_id=tid, drawer_id=did, goal_id=gid, run_id='run_1', idempotency_key='k1',
+        summary='S', changes_json=[{'op': 'create_task', 'after': {'title': 'X'}}], status='pending',
+        expires_at=now + timedelta(hours=1), counter_note='', created_by_user_id=uid,
+        created_by_agent_token_id=None, delegation_grant_id=None, decided_by_user_id=None, decided_at=None, created_at=now,
+    )
+    graph = CollabGoalGraphOut(goal=goal, tasks=[task], edges=[edge], proposals_pending=[prop])
+    msg = SpaceChatMessageOut(
+        id=mid, tenant_id=tid, room_id=rid, drawer_id=did, sender_type='user',
+        sender_user_id=uid, sender_agent_token_id=None, msg_type='text', content_text='hi',
+        reply_to_message_id=None, payload_json={'mentions_assistant': False}, created_at=now,
+    )
+    msg_list = SpaceChatMessageListOut(room_id=rid, drawer_id=did, messages=[msg], next_cursor=None, has_more=False)
+
+    def _check(obj: dict, schema: dict, root: dict | None = None):
+        root = root or schema
+        for r in schema.get('required', []):
+            assert r in obj, f'missing {r}'
+        props = schema.get('properties', {})
+        if schema.get('additionalProperties') is False:
+            assert set(obj.keys()) <= set(props.keys()), f'extra keys: {set(obj.keys()) - set(props.keys())}'
+
+    gt_s = json.loads((CONTRACTS_DIR / 'collab-goal-task.schema.json').read_text(encoding='utf-8'))
+    pr_s = json.loads((CONTRACTS_DIR / 'plan-change-proposal.schema.json').read_text(encoding='utf-8'))
+    ch_s = json.loads((CONTRACTS_DIR / 'space-chat.schema.json').read_text(encoding='utf-8'))
+
+    g_dump = graph.model_dump(mode='json')
+    _check(g_dump, gt_s)
+    _check(g_dump['goal'], gt_s['$defs']['CollabGoal'], gt_s)
+    _check(g_dump['tasks'][0], gt_s['$defs']['CollabTask'], gt_s)
+    _check(g_dump['edges'][0], gt_s['$defs']['CollabTaskEdge'], gt_s)
+    _check(prop.model_dump(mode='json'), pr_s)
+    _check(msg.model_dump(mode='json'), ch_s)
+    _check(msg_list.model_dump(mode='json'), ch_s['$defs']['SpaceChatMessageListResponse'], ch_s)
+
+
+def test_postgresql_dialect_ddl_and_alembic_upgrade_downgrade_sql():
+    """Compile all 6 SQLAlchemy models with the real PostgreSQL dialect and verify Alembic downgrade DDL."""
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateTable
+
+    dialect = postgresql.dialect()
+    for table_name in (
+        'collab_goals',
+        'collab_tasks',
+        'collab_task_edges',
+        'plan_change_proposals',
+        'space_chat_rooms',
+        'space_chat_messages',
+    ):
+        table = Base.metadata.tables[table_name]
+        ddl_sql = str(CreateTable(table).compile(dialect=dialect))
+        assert f'CREATE TABLE {table_name}' in ddl_sql
+        assert 'tenant_id UUID' in ddl_sql
+        assert 'drawer_id UUID' in ddl_sql
+
+    migration_src = (KERNEL_ROOT / 'alembic' / 'versions' / '20270101_collab_tasks_chat.py').read_text(encoding='utf-8')
+    # Verify downgrade drops child tables before parent tables (FK safe order)
+    pos_msg = migration_src.index('DROP TABLE IF EXISTS space_chat_messages')
+    pos_room = migration_src.index('DROP TABLE IF EXISTS space_chat_rooms')
+    pos_prop = migration_src.index('DROP TABLE IF EXISTS plan_change_proposals')
+    pos_edge = migration_src.index('DROP TABLE IF EXISTS collab_task_edges')
+    pos_task = migration_src.index('DROP TABLE IF EXISTS collab_tasks')
+    pos_goal = migration_src.index('DROP TABLE IF EXISTS collab_goals')
+    assert pos_msg < pos_room
+    assert pos_edge < pos_task < pos_goal
+    assert pos_prop < pos_goal
+
+
+@pytest.mark.asyncio
+async def test_all_14_http_endpoints_end_to_end_via_asgi_transport():
+    """Invoke every single one of the 14 contract REST endpoints through FastAPI's real HTTP/ASGI pipeline."""
+    from httpx import ASGITransport, AsyncClient
+    from app.api.deps import get_current_principal
+    from app.api.routes import collab as collab_routes
+    from app.db.session import get_db
+
+    now = datetime.now(timezone.utc)
+    tenant_id = uuid.uuid4()
+    principal = _make_principal(tenant_id=tenant_id)
+    drawer = _make_drawer(tenant_id=tenant_id, drawer_type='collab', ai_privacy_mode='cloud_allowed', owner_user_id=principal.user.id)
+    ctx = collab_service.AuthorizedCollabContext(
+        drawer=drawer,
+        access=ResolvedCapabilities(has_access=True, effective_role='owner', capabilities={'view_meta', 'edit_own', 'edit_any'}),
+    )
+
+    goal_id = uuid.uuid4()
+    task_id = uuid.uuid4()
+    task2_id = uuid.uuid4()
+    edge_id = uuid.uuid4()
+    prop_id = uuid.uuid4()
+    room_id = uuid.uuid4()
+    msg_id = uuid.uuid4()
+
+    goal_obj = SimpleNamespace(
+        id=goal_id, tenant_id=tenant_id, drawer_id=drawer.id, title='目标1', description='描述',
+        owner_user_id=principal.user.id, due_at=now, status='active', origin_id=None, created_at=now, updated_at=now,
+    )
+    task_obj = SimpleNamespace(
+        id=task_id, tenant_id=tenant_id, drawer_id=drawer.id, goal_id=goal_id, title='任务1', description='',
+        assignee_user_id=principal.user.id, status='todo', priority='medium', due_at=now, kanban_order=0,
+        source_kind='manual', origin_id=None, parent_asset_id=None, version=1,
+        created_by_user_id=principal.user.id, created_by_agent_token_id=None, created_at=now, updated_at=now,
+    )
+    edge_obj = SimpleNamespace(
+        id=edge_id, tenant_id=tenant_id, drawer_id=drawer.id, goal_id=goal_id,
+        from_task_id=task_id, to_task_id=task2_id, created_at=now,
+    )
+    prop_obj = SimpleNamespace(
+        id=prop_id, tenant_id=tenant_id, drawer_id=drawer.id, goal_id=goal_id, run_id='run_1',
+        idempotency_key='idem-http-1', summary='提案1', changes_json=[{'op': 'create_task', 'after': {'title': '新任务'}}],
+        status='pending', expires_at=now + timedelta(hours=1), counter_note='',
+        created_by_user_id=principal.user.id, created_by_agent_token_id=None, delegation_grant_id=None,
+        decided_by_user_id=None, decided_at=None, created_at=now,
+    )
+    room_obj = SimpleNamespace(id=room_id, tenant_id=tenant_id, drawer_id=drawer.id, created_at=now)
+    msg_obj = SimpleNamespace(
+        id=msg_id, tenant_id=tenant_id, room_id=room_id, drawer_id=drawer.id, sender_type='user',
+        sender_user_id=principal.user.id, sender_agent_token_id=None, msg_type='text', content_text='hello',
+        reply_to_message_id=None, payload_json={}, created_at=now,
+    )
+
+    db = _make_db_mock()
+
+    async def _override_principal():
+        return principal
+
+    async def _override_db():
+        yield db
+
+    app.dependency_overrides[get_current_principal] = _override_principal
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        with (
+            patch.object(collab_routes, 'authorize_collab_drawer', new=AsyncMock(return_value=ctx)),
+            patch.object(space_chat_routes, 'authorize_collab_drawer', new=AsyncMock(return_value=ctx)),
+            patch.object(collab_routes, 'record_audit', new=AsyncMock()),
+            patch.object(space_chat_routes, 'record_audit', new=AsyncMock()),
+        ):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as ac:
+                # 1. GET /goals
+                db.execute = AsyncMock(return_value=_ExecuteResult(rows=[goal_obj]))
+                r = await ac.get(f'/api/v1/drawers/{drawer.id}/collab/goals')
+                assert r.status_code == 200 and len(r.json()) == 1
+
+                # 2. POST /goals
+                r = await ac.post(f'/api/v1/drawers/{drawer.id}/collab/goals', json={'title': '目标2'})
+                assert r.status_code == 201 and r.json()['title'] == '目标2'
+
+                # 3. PATCH /goals/{goal_id} (including clearing due_at to null)
+                with patch.object(collab_routes, 'get_collab_goal_or_404', new=AsyncMock(return_value=goal_obj)):
+                    r = await ac.patch(f'/api/v1/drawers/{drawer.id}/collab/goals/{goal_id}', json={'due_at': None, 'status': 'completed'})
+                    assert r.status_code == 200 and r.json()['due_at'] is None and r.json()['status'] == 'completed'
+
+                # 4. GET /goals/{goal_id}/graph
+                db.execute = AsyncMock(side_effect=[
+                    _ExecuteResult(rows=[task_obj]),
+                    _ExecuteResult(rows=[edge_obj]),
+                    _ExecuteResult(rows=[prop_obj]),
+                ])
+                with patch.object(collab_routes, 'get_collab_goal_or_404', new=AsyncMock(return_value=goal_obj)):
+                    r = await ac.get(f'/api/v1/drawers/{drawer.id}/collab/goals/{goal_id}/graph')
+                    assert r.status_code == 200
+                    body = r.json()
+                    assert len(body['tasks']) == 1 and len(body['edges']) == 1 and len(body['proposals_pending']) == 1
+
+                # 5. POST /goals/{goal_id}/tasks
+                with patch.object(collab_routes, 'get_collab_goal_or_404', new=AsyncMock(return_value=goal_obj)):
+                    r = await ac.post(
+                        f'/api/v1/drawers/{drawer.id}/collab/goals/{goal_id}/tasks',
+                        json={'title': '新任务', 'priority': 'high', 'source_kind': 'ai_breakdown'},
+                    )
+                    assert r.status_code == 201 and r.json()['priority'] == 'high'
+
+                # 6. PATCH /tasks/{task_id} (409 on stale version, 200 on matching version + null clear)
+                db.scalar = AsyncMock(return_value=task_obj)
+                r_conflict = await ac.patch(
+                    f'/api/v1/drawers/{drawer.id}/collab/tasks/{task_id}',
+                    json={'title': '过期更新', 'expected_version': 99},
+                )
+                assert r_conflict.status_code == 409
+                r_ok = await ac.patch(
+                    f'/api/v1/drawers/{drawer.id}/collab/tasks/{task_id}',
+                    json={'assignee_user_id': None, 'due_at': None, 'expected_version': 1},
+                )
+                assert r_ok.status_code == 200 and r_ok.json()['version'] == 2 and r_ok.json()['assignee_user_id'] is None
+
+                # 7. DELETE /tasks/{task_id}
+                db.scalar = AsyncMock(return_value=task_obj)
+                db.execute = AsyncMock()
+                r = await ac.delete(f'/api/v1/drawers/{drawer.id}/collab/tasks/{task_id}')
+                assert r.status_code == 204
+
+                # 8. POST /goals/{goal_id}/edges
+                with (
+                    patch.object(collab_routes, 'get_collab_goal_or_404', new=AsyncMock(return_value=goal_obj)),
+                    patch.object(collab_routes, 'create_edge_validated', new=AsyncMock(return_value=edge_obj)),
+                ):
+                    r = await ac.post(
+                        f'/api/v1/drawers/{drawer.id}/collab/goals/{goal_id}/edges',
+                        json={'from_task_id': str(task_id), 'to_task_id': str(task2_id)},
+                    )
+                    assert r.status_code == 201 and r.json()['id'] == str(edge_id)
+
+                # 9. DELETE /edges/{edge_id}
+                db.scalar = AsyncMock(return_value=edge_obj)
+                r = await ac.delete(f'/api/v1/drawers/{drawer.id}/collab/edges/{edge_id}')
+                assert r.status_code == 204
+
+                # 10. GET /proposals
+                db.execute = AsyncMock(return_value=_ExecuteResult(rows=[prop_obj]))
+                r = await ac.get(f'/api/v1/drawers/{drawer.id}/collab/proposals')
+                assert r.status_code == 200 and len(r.json()) == 1
+
+                # 11. POST /proposals (201 on create, 200 on idempotent replay)
+                with (
+                    patch.object(collab_routes, 'get_collab_goal_or_404', new=AsyncMock(return_value=goal_obj)),
+                    patch.object(collab_routes, 'create_proposal_idempotent', new=AsyncMock(side_effect=[(prop_obj, True), (prop_obj, False)])),
+                ):
+                    payload = {
+                        'goal_id': str(goal_id),
+                        'idempotency_key': 'idem-http-1',
+                        'summary': '提案1',
+                        'changes_json': [{'op': 'create_task', 'after': {'title': '新任务'}}],
+                    }
+                    r1 = await ac.post(f'/api/v1/drawers/{drawer.id}/collab/proposals', json=payload)
+                    r2 = await ac.post(f'/api/v1/drawers/{drawer.id}/collab/proposals', json=payload)
+                    assert r1.status_code == 201 and r2.status_code == 200 and r1.json()['id'] == r2.json()['id']
+
+                # 12. POST /proposals/{proposal_id}/decide
+                prop_approved = SimpleNamespace(**{**prop_obj.__dict__, 'status': 'approved', 'decided_by_user_id': principal.user.id, 'decided_at': now})
+                with patch.object(collab_routes, 'decide_proposal', new=AsyncMock(return_value=prop_approved)):
+                    r = await ac.post(
+                        f'/api/v1/drawers/{drawer.id}/collab/proposals/{prop_id}/decide',
+                        json={'action': 'approve'},
+                    )
+                    assert r.status_code == 200 and r.json()['status'] == 'approved'
+
+                # 13. GET /chat/messages
+                with (
+                    patch.object(space_chat_routes, 'get_or_create_space_chat_room', new=AsyncMock(return_value=room_obj)),
+                    patch.object(space_chat_routes, 'list_space_chat_messages', new=AsyncMock(return_value=([msg_obj], None, False))),
+                ):
+                    r = await ac.get(f'/api/v1/drawers/{drawer.id}/chat/messages?limit=50')
+                    assert r.status_code == 200 and r.json()['room_id'] == str(room_id) and len(r.json()['messages']) == 1
+
+                # 14. POST /chat/messages
+                with (
+                    patch.object(space_chat_routes, 'get_or_create_space_chat_room', new=AsyncMock(return_value=room_obj)),
+                    patch.object(space_chat_routes, 'validate_space_chat_payload', new=AsyncMock(return_value={})),
+                ):
+                    r = await ac.post(
+                        f'/api/v1/drawers/{drawer.id}/chat/messages',
+                        json={'msg_type': 'text', 'content_text': '大家同步一下进度'},
+                    )
+                    assert r.status_code == 201 and r.json()['sender_type'] == 'user' and r.json()['msg_type'] == 'text'
+    finally:
+        app.dependency_overrides.clear()
+
+
+

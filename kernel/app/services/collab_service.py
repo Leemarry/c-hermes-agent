@@ -298,6 +298,31 @@ async def authorize_collab_drawer(
     )
 
 
+async def resolve_parent_asset_origin(
+    db: AsyncSession,
+    *,
+    drawer: Drawer,
+    principal: AuthPrincipal,
+    parent_asset_id: uuid.UUID,
+    explicit_origin_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    """Verify parent_asset_id exists in the same collab drawer and is readable; inherit origin_id."""
+    asset = await db.scalar(
+        select(AssetNode).where(
+            AssetNode.tenant_id == drawer.tenant_id,
+            AssetNode.drawer_id == drawer.id,
+            AssetNode.id == parent_asset_id,
+            AssetNode.is_deleted.is_(False),
+        )
+    )
+    if asset is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='指定的来源文件 parent_asset_id 不在当前协作空间中')
+    asset_acc = await resolve_asset_access(db, principal.user, drawer, asset)
+    if not asset_acc.allows('view_meta'):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='无权关联该来源文件')
+    return explicit_origin_id or asset.origin_id
+
+
 async def ensure_active_tenant_user(db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID, label: str = '用户') -> User:
     user = await db.scalar(
         select(User).where(User.tenant_id == tenant_id, User.id == user_id, User.status == 'active')
@@ -738,17 +763,14 @@ async def _apply_proposal_changes(
                 await ensure_active_tenant_user(db, drawer.tenant_id, assignee_id, label='负责人')
             origin_id = _parse_optional_uuid(after.get('origin_id'), 'origin_id')
             parent_asset_id = _parse_optional_uuid(after.get('parent_asset_id'), 'parent_asset_id')
-            if origin_id is None and parent_asset_id is not None:
-                asset = await db.scalar(
-                    select(AssetNode).where(
-                        AssetNode.tenant_id == drawer.tenant_id,
-                        AssetNode.drawer_id == drawer.id,
-                        AssetNode.id == parent_asset_id,
-                        AssetNode.is_deleted.is_(False),
-                    )
+            if parent_asset_id is not None:
+                origin_id = await resolve_parent_asset_origin(
+                    db,
+                    drawer=drawer,
+                    principal=decider,
+                    parent_asset_id=parent_asset_id,
+                    explicit_origin_id=origin_id,
                 )
-                if asset is not None:
-                    origin_id = asset.origin_id
 
             raw_id_alias = item.get('task_id') or after.get('temp_id') or after.get('id')
             new_task = CollabTask(

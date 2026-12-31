@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_principal
 from app.db.session import get_db
-from app.models.asset import AssetNode
 from app.models.collab import CollabGoal, CollabTask, CollabTaskEdge, PlanChangeProposal, utcnow
 from app.schemas.collab import (
     CollabGoalCreate,
@@ -40,6 +39,7 @@ from app.services.collab_service import (
     ensure_active_tenant_user,
     ensure_utc,
     get_collab_goal_or_404,
+    resolve_parent_asset_origin,
     unlock_downstream_tasks,
 )
 from app.services.permission_service import AuthPrincipal
@@ -271,17 +271,14 @@ async def create_collab_task(
         await ensure_active_tenant_user(db, principal.tenant_id, body.assignee_user_id, label='负责人')
 
     origin_id = body.origin_id
-    if origin_id is None and body.parent_asset_id is not None:
-        asset = await db.scalar(
-            select(AssetNode).where(
-                AssetNode.tenant_id == principal.tenant_id,
-                AssetNode.drawer_id == ctx.drawer.id,
-                AssetNode.id == body.parent_asset_id,
-                AssetNode.is_deleted.is_(False),
-            )
+    if body.parent_asset_id is not None:
+        origin_id = await resolve_parent_asset_origin(
+            db,
+            drawer=ctx.drawer,
+            principal=principal,
+            parent_asset_id=body.parent_asset_id,
+            explicit_origin_id=origin_id,
         )
-        if asset is not None:
-            origin_id = asset.origin_id
 
     task = CollabTask(
         tenant_id=principal.tenant_id,
