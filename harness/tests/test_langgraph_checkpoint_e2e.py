@@ -14,6 +14,7 @@ import json
 import os
 import re
 import socket
+import sys
 import tomllib
 import uuid
 from pathlib import Path
@@ -599,8 +600,7 @@ async def test_privacy_blocked_kernel_fails_run_closed_before_llm_or_any_write(m
     assert kernel.writes == [], f'隐私拦截后仍调用了写接口: {kernel.writes}'
 
 
-@pytest.mark.asyncio
-async def test_langgraph_postgres_checkpointer_resume_across_new_connection_writes_once():
+def test_langgraph_postgres_checkpointer_resume_across_new_connection_writes_once():
     """真实 PostgreSQL 检查点库（库名须 *_test/-test）：异步连接 1 跑图暂停 → 关闭连接池 → 全新连接 2 重建图恢复 → 写接口只 1 次。"""
     _require_langgraph()
     try:
@@ -609,54 +609,66 @@ async def test_langgraph_postgres_checkpointer_resume_across_new_connection_writ
         pytest.skip(f'SKIPPED: 当前环境缺少 langgraph-checkpoint-postgres / psycopg（{exc}）')
     raw_url = _test_database_url_from_env()
 
-    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver  # noqa: PLC0415
-    from langgraph.types import Command  # noqa: PLC0415
+    async def _run_checkpoint_resume() -> None:
+        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver  # noqa: PLC0415
+        from langgraph.types import Command  # noqa: PLC0415
 
-    from app.collab_graph import RunContext, build_collab_graph  # noqa: PLC0415
-    from app.config import HarnessSettings  # noqa: PLC0415
-    from app.run_events import RunEmitter, RunEventBus  # noqa: PLC0415
-    from app.run_store import MemoryRunStore  # noqa: PLC0415
+        from app.collab_graph import RunContext, build_collab_graph  # noqa: PLC0415
+        from app.config import HarnessSettings  # noqa: PLC0415
+        from app.run_events import RunEmitter, RunEventBus  # noqa: PLC0415
+        from app.run_store import MemoryRunStore  # noqa: PLC0415
 
-    settings = HarnessSettings(collab_max_tasks=6, collab_proposal_ttl_minutes=30)
-    kernel = _LaneEFakeKernel()
-    run_store = MemoryRunStore()
-    run_id = f'run_{uuid.uuid4().hex[:20]}'
-    thread_id = f'lane-e-thread-{uuid.uuid4().hex[:12]}'
-    config = {'configurable': {'thread_id': thread_id}}
+        settings = HarnessSettings(collab_max_tasks=6, collab_proposal_ttl_minutes=30)
+        kernel = _LaneEFakeKernel()
+        run_store = MemoryRunStore()
+        run_id = f'run_{uuid.uuid4().hex[:20]}'
+        thread_id = f'lane-e-thread-{uuid.uuid4().hex[:12]}'
+        config = {'configurable': {'thread_id': thread_id}}
 
-    def _make_ctx() -> RunContext:
-        emitter = RunEmitter(
-            run_id=run_id, thread_id=thread_id, store=run_store, bus=RunEventBus(), start_seq=0,
-        )
-        return RunContext(token='good-token', kernel=kernel, emitter=emitter, store=run_store, settings=settings)
+        def _make_ctx() -> RunContext:
+            emitter = RunEmitter(
+                run_id=run_id, thread_id=thread_id, store=run_store, bus=RunEventBus(), start_seq=0,
+            )
+            return RunContext(token='good-token', kernel=kernel, emitter=emitter, store=run_store, settings=settings)
 
-    initial_state = {
-        'run_id': run_id, 'thread_id': thread_id, 'tenant_id': 'tenant-1', 'user_id': 'user-1',
-        'drawer_id': 'drawer-e', 'goal_id': 'goal-e', 'room_id': 'room-e',
-        'instruction': '把目标拆成可执行任务并标注依赖', 'evidence': [],
-    }
+        initial_state = {
+            'run_id': run_id, 'thread_id': thread_id, 'tenant_id': 'tenant-1', 'user_id': 'user-1',
+            'drawer_id': 'drawer-e', 'goal_id': 'goal-e', 'room_id': 'room-e',
+            'instruction': '把目标拆成可执行任务并标注依赖', 'evidence': [],
+        }
 
-    async with AsyncPostgresSaver.from_conn_string(raw_url) as saver1:
-        await saver1.setup()
-        graph1 = build_collab_graph(saver1)
-        first = await graph1.ainvoke(initial_state, config=config, context=_make_ctx())
-        assert first.get('__interrupt__'), f'图未在 interrupt() 暂停: keys={list(first.keys())}'
-        assert kernel.create_proposal_calls == 1, kernel.create_proposal_calls
-        assert kernel.decide_calls == 0 and kernel.upload_calls == 0
-        snapshot = await graph1.aget_state(config)
-        assert snapshot.interrupts, 'PostgreSQL 检查点中未持久化中断上下文'
+        async with AsyncPostgresSaver.from_conn_string(raw_url) as saver1:
+            await saver1.setup()
+            graph1 = build_collab_graph(saver1)
+            first = await graph1.ainvoke(initial_state, config=config, context=_make_ctx())
+            assert first.get('__interrupt__'), f'图未在 interrupt() 暂停: keys={list(first.keys())}'
+            assert kernel.create_proposal_calls == 1, kernel.create_proposal_calls
+            assert kernel.decide_calls == 0 and kernel.upload_calls == 0
+            snapshot = await graph1.aget_state(config)
+            assert snapshot.interrupts, 'PostgreSQL 检查点中未持久化中断上下文'
 
-    # 全新 psycopg 连接 + 全新 compile 的 StateGraph，仅从 PostgreSQL 检查点恢复
-    async with AsyncPostgresSaver.from_conn_string(raw_url) as saver2:
-        await saver2.setup()
-        graph2 = build_collab_graph(saver2)
-        resume_value = {'proposal_id': 'prop-e1', 'action': 'approve', 'counter_note': '',
-                        'extra_instructions': [], 'inbox_item_ids': []}
-        result = await graph2.ainvoke(Command(resume=resume_value), config=config, context=_make_ctx())
-        assert result.get('decision_applied', {}).get('applied') is True, result.get('decision_applied')
+        # 全新 psycopg 连接 + 全新 compile 的 StateGraph，仅从 PostgreSQL 检查点恢复
+        async with AsyncPostgresSaver.from_conn_string(raw_url) as saver2:
+            await saver2.setup()
+            graph2 = build_collab_graph(saver2)
+            resume_value = {'proposal_id': 'prop-e1', 'action': 'approve', 'counter_note': '',
+                            'extra_instructions': [], 'inbox_item_ids': []}
+            result = await graph2.ainvoke(Command(resume=resume_value), config=config, context=_make_ctx())
+            assert result.get('decision_applied', {}).get('applied') is True, result.get('decision_applied')
 
-    assert kernel.create_proposal_calls == 1, f'跨连接恢复后重复起草提案: {kernel.create_proposal_calls}'
-    assert kernel.decide_calls == 1, f'decide 应恰好 1 次，实际 {kernel.decide_calls}'
-    assert kernel.upload_calls == 1, f'报告上传应恰好 1 次，实际 {kernel.upload_calls}'
-    assert [w['op'] for w in kernel.writes] == [
-        'create_proposal', 'decide_proposal', 'upload_asset', 'post_chat_message'], kernel.writes
+        assert kernel.create_proposal_calls == 1, f'跨连接恢复后重复起草提案: {kernel.create_proposal_calls}'
+        assert kernel.decide_calls == 1, f'decide 应恰好 1 次，实际 {kernel.decide_calls}'
+        assert kernel.upload_calls == 1, f'报告上传应恰好 1 次，实际 {kernel.upload_calls}'
+        assert [w['op'] for w in kernel.writes] == [
+            'create_proposal', 'decide_proposal', 'upload_asset', 'post_chat_message'], kernel.writes
+
+    # Windows 默认 ProactorEventLoop 与 psycopg 异步不兼容，本用例切 Selector 事件循环真实连接 PostgreSQL。
+    previous_policy = None
+    if sys.platform == 'win32':
+        previous_policy = asyncio.get_event_loop_policy()
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    try:
+        asyncio.run(_run_checkpoint_resume())
+    finally:
+        if previous_policy is not None:
+            asyncio.set_event_loop_policy(previous_policy)
