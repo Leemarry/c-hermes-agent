@@ -13,6 +13,7 @@ import json
 import logging
 import time
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from sqlalchemy import delete, or_, select
@@ -569,6 +570,7 @@ async def update_collab_task(
     drawer_id: uuid.UUID,
     task_id: uuid.UUID,
     body: CollabTaskUpdate,
+    request: Request,
     principal: AuthPrincipal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
@@ -695,6 +697,20 @@ async def update_collab_task(
     )
     await db.commit()
     await db.refresh(task)
+    if (
+        'status' in fields
+        and previous_status != 'done'
+        and task.status == 'done'
+        and unblocked_ids
+    ):
+        await _try_auto_relay_downstream(
+            db,
+            request=request,
+            principal=principal,
+            ctx=ctx,
+            goal=goal,
+            unblocked_ids=unblocked_ids,
+        )
     skill_id = getattr(task, 'skill_package_id', None)
     skill_map = await get_skill_name_map(
         db, tenant_id=principal.tenant_id, skill_ids=[skill_id]
@@ -709,6 +725,66 @@ async def update_collab_task(
         skill_name=skill_map.get(skill_id) if skill_id else None,
         asset_title=asset_map.get(deliv_asset_id) if deliv_asset_id else None,
     )
+
+
+async def _try_auto_relay_downstream(
+    db: AsyncSession,
+    *,
+    request: Request,
+    principal: AuthPrincipal,
+    ctx: Any,
+    goal: CollabGoal,
+    unblocked_ids: list[uuid.UUID],
+) -> list[str]:
+    """Non-blocking auto-relay for newly unblocked cloud_ai downstream tasks (never breaks completion/approval)."""
+    auto_triggered_run_ids: list[str] = []
+    if (
+        not getattr(goal, 'auto_relay_enabled', False)
+        or not unblocked_ids
+        or ctx.drawer.ai_privacy_mode == 'disabled'
+    ):
+        return auto_triggered_run_ids
+    bearer = _extract_bearer_token(request)
+    if not bearer:
+        return auto_triggered_run_ids
+    downstream_ai = (
+        (
+            await db.execute(
+                select(CollabTask).where(
+                    CollabTask.tenant_id == principal.tenant_id,
+                    CollabTask.drawer_id == ctx.drawer.id,
+                    CollabTask.id.in_(unblocked_ids),
+                    CollabTask.executor_kind == 'cloud_ai',
+                    CollabTask.status == 'todo',
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    changed = False
+    for d_task in downstream_ai:
+        try:
+            run_info = await trigger_harness_task_run(
+                bearer_token=bearer,
+                drawer_id=ctx.drawer.id,
+                goal_id=goal.id,
+                task=d_task,
+            )
+            run_id = str(run_info.get('run_id') or run_info.get('id') or '')
+            if run_id:
+                d_task.execution_run_id = run_id
+                d_task.status = 'in_progress'
+                d_task.updated_at = utcnow()
+                auto_triggered_run_ids.append(run_id)
+                changed = True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                'Auto-relay downstream task %s skipped (%s)', d_task.id, type(exc).__name__
+            )
+    if changed:
+        await db.commit()
+    return auto_triggered_run_ids
 
 
 async def _task_dto(db: AsyncSession, *, tenant_id: uuid.UUID, task: CollabTask) -> CollabTaskOut:
@@ -969,51 +1045,15 @@ async def review_collab_task(
     await db.refresh(task)
 
     # Non-blocking auto-relay for newly unblocked cloud_ai downstream tasks (never breaks approval)
-    if (
-        body.action == 'approve'
-        and getattr(goal, 'auto_relay_enabled', False)
-        and unblocked_ids
-        and ctx.drawer.ai_privacy_mode != 'disabled'
-    ):
-        bearer = _extract_bearer_token(request)
-        if bearer:
-            downstream_ai = (
-                (
-                    await db.execute(
-                        select(CollabTask).where(
-                            CollabTask.tenant_id == principal.tenant_id,
-                            CollabTask.drawer_id == ctx.drawer.id,
-                            CollabTask.id.in_(unblocked_ids),
-                            CollabTask.executor_kind == 'cloud_ai',
-                            CollabTask.status == 'todo',
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            changed = False
-            for d_task in downstream_ai:
-                try:
-                    run_info = await trigger_harness_task_run(
-                        bearer_token=bearer,
-                        drawer_id=ctx.drawer.id,
-                        goal_id=goal.id,
-                        task=d_task,
-                    )
-                    run_id = str(run_info.get('run_id') or run_info.get('id') or '')
-                    if run_id:
-                        d_task.execution_run_id = run_id
-                        d_task.status = 'in_progress'
-                        d_task.updated_at = utcnow()
-                        auto_triggered_run_ids.append(run_id)
-                        changed = True
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning(
-                        'Auto-relay downstream task %s skipped (%s)', d_task.id, type(exc).__name__
-                    )
-            if changed:
-                await db.commit()
+    if body.action == 'approve':
+        auto_triggered_run_ids = await _try_auto_relay_downstream(
+            db,
+            request=request,
+            principal=principal,
+            ctx=ctx,
+            goal=goal,
+            unblocked_ids=unblocked_ids,
+        )
 
     return TaskReviewOut(
         task=await _task_dto(db, tenant_id=principal.tenant_id, task=task),

@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_web_session
 from app.biz_registry.loader import all_biz_chat_agents, is_module_enabled_for_tenant
@@ -161,7 +161,10 @@ async def list_chat_sessions(drawer_id: uuid.UUID | None = Query(default=None), 
     if not include_archived:
         stmt = stmt.where(WebChatSession.archived_at.is_(None))
     if drawer_id is not None:
-        stmt = stmt.where(WebChatSession.drawer_ids_json.contains([str(drawer_id)]))
+        stmt = stmt.where(
+            WebChatSession.drawer_ids_json.contains([str(drawer_id)]),
+            func.jsonb_array_length(WebChatSession.drawer_ids_json) == 1,
+        )
     return [_serialize_session(r) for r in (await db.execute(stmt.order_by(WebChatSession.updated_at.desc()).limit(60))).scalars().all()]
 
 

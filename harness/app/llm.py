@@ -8,8 +8,10 @@ Model provider resolution order:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import ssl
 from dataclasses import dataclass
 from typing import Any
 
@@ -150,6 +152,43 @@ def _http_client(timeout: float) -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=timeout)
 
 
+_RETRYABLE_STATUS_CODES = {502, 503, 504}
+_LLM_RETRY_ATTEMPTS = 3
+_LLM_RETRY_BASE_DELAY = 0.5
+
+
+async def _post_llm_with_retry(
+    url: str,
+    *,
+    headers: dict[str, str],
+    body: dict[str, Any],
+    timeout: float,
+) -> tuple[httpx.Response | None, str | None]:
+    """POST to an OpenAI-compatible endpoint with bounded retry on transient TLS/network/5xx errors."""
+    last_exc: Exception | None = None
+    for attempt in range(1, _LLM_RETRY_ATTEMPTS + 1):
+        try:
+            async with _http_client(timeout) as client:
+                resp = await client.post(url, headers=headers, json=body)
+        except (httpx.TransportError, ssl.SSLError, OSError) as exc:
+            last_exc = exc
+            logger.warning('LLM transport error on attempt %s/%s: %s', attempt, _LLM_RETRY_ATTEMPTS, type(exc).__name__)
+            if attempt < _LLM_RETRY_ATTEMPTS:
+                await asyncio.sleep(_LLM_RETRY_BASE_DELAY * attempt)
+                continue
+            return None, '模型服务连接波动或超时，请稍后重试'
+        except httpx.HTTPError as exc:
+            logger.warning('LLM request failed: %s', type(exc).__name__)
+            return None, '模型服务连接失败或超时'
+        if resp.status_code in _RETRYABLE_STATUS_CODES and attempt < _LLM_RETRY_ATTEMPTS:
+            logger.warning('LLM endpoint returned transient HTTP %s (attempt %s/%s)', resp.status_code, attempt, _LLM_RETRY_ATTEMPTS)
+            await asyncio.sleep(_LLM_RETRY_BASE_DELAY * attempt)
+            continue
+        return resp, None
+    logger.warning('LLM request exhausted retries: %s', type(last_exc).__name__ if last_exc else 'unknown')
+    return None, '模型服务连接波动或超时，请稍后重试'
+
+
 async def _request_completion(config: ModelConfig, prompt: str, sources: str) -> tuple[str | None, str | None]:
     try:
         url = chat_completions_url(config.base_url)
@@ -167,12 +206,9 @@ async def _request_completion(config: ModelConfig, prompt: str, sources: str) ->
         'max_tokens': 800,
     }
     timeout = get_harness_settings().llm_timeout_seconds
-    try:
-        async with _http_client(timeout) as client:
-            resp = await client.post(url, headers=headers, json=body)
-    except httpx.HTTPError as exc:
-        logger.warning('LLM request failed: %s', type(exc).__name__)
-        return None, '模型服务连接失败或超时'
+    resp, req_error = await _post_llm_with_retry(url, headers=headers, body=body, timeout=timeout)
+    if req_error or resp is None:
+        return None, req_error or '模型服务连接失败或超时'
     if resp.status_code >= 400:
         logger.warning('LLM endpoint returned HTTP %s', resp.status_code)
         return None, f'模型服务返回 HTTP {resp.status_code}'
@@ -239,12 +275,9 @@ async def complete_text_with_usage(
         'temperature': temperature,
     }
     timeout = get_harness_settings().llm_timeout_seconds
-    try:
-        async with _http_client(timeout) as client:
-            resp = await client.post(url, headers=headers, json=body)
-    except httpx.HTTPError as exc:
-        logger.warning('LLM request failed: %s', type(exc).__name__)
-        return None, '模型服务连接失败或超时', empty_usage
+    resp, req_error = await _post_llm_with_retry(url, headers=headers, body=body, timeout=timeout)
+    if req_error or resp is None:
+        return None, req_error or '模型服务连接失败或超时', empty_usage
     if resp.status_code >= 400:
         logger.warning('LLM endpoint returned HTTP %s', resp.status_code)
         return None, f'模型服务返回 HTTP {resp.status_code}', empty_usage

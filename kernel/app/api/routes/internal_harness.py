@@ -21,7 +21,7 @@ from app.models.drawer import Drawer
 from app.models.wiki_and_ai import AiModelProvider
 from app.services.audit_service import record_audit
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
-from app.services.search_service import federated_hybrid_search
+from app.services.search_service import federated_hybrid_search, fetch_recent_drawer_chunks
 
 router = APIRouter(
     prefix='/internal/harness',
@@ -35,6 +35,7 @@ class HarnessSearchRequest(BaseModel):
     drawer_id: uuid.UUID | None = None
     limit: int = Field(default=8, ge=1, le=50)
     model_source: Literal['kernel_default', 'external'] = 'kernel_default'
+    fallback_recent: bool = False
 
 
 async def _choose_default_text_provider(db: AsyncSession, tenant_id: uuid.UUID) -> AiModelProvider | None:
@@ -129,6 +130,18 @@ async def harness_privacy_gated_search(
             agent=True,
             max_privacy_mode=max_privacy_mode,
         )
+        if body.fallback_recent and body.drawer_id is not None and len(hits) < body.limit:
+            existing_assets = {str(h.get('asset_id')) for h in hits if h.get('asset_id')}
+            extra_hits = await fetch_recent_drawer_chunks(
+                db,
+                user=principal.user,
+                drawer_id=body.drawer_id,
+                limit=body.limit - len(hits),
+                exclude_asset_ids=existing_assets,
+                max_privacy_mode=max_privacy_mode,
+                agent=True,
+            )
+            hits.extend(extra_hits)
 
     await record_audit(
         db,

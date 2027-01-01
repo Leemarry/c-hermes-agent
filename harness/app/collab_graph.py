@@ -242,22 +242,49 @@ def _filter_acyclic_edges(node_ids: set[str], edges: list[dict[str, Any]]) -> tu
     return kept, dropped
 
 
-def _sanitize_hits(hits: list[dict[str, Any]], *, can_read_local: bool, limit: int) -> list[dict[str, Any]]:
+def _sanitize_hits(
+    hits: list[dict[str, Any]], *, can_read_local: bool, limit: int, max_chars: int = 900
+) -> list[dict[str, Any]]:
     sanitized: list[dict[str, Any]] = []
     for hit in hits:
         mode = hit.get('ai_privacy_mode')
         if mode == 'disabled' or (mode == 'local_only' and not can_read_local):
             continue
-        snippet = str(hit.get('snippet') or hit.get('content') or hit.get('text') or '')
+        snippet = str(hit.get('snippet') or hit.get('excerpt') or hit.get('content') or hit.get('text') or '')
         sanitized.append({
             'title': str(hit.get('title') or hit.get('asset_name') or hit.get('name') or '来源')[:160],
             'asset_id': hit.get('asset_id') or hit.get('id'),
             'drawer_id': hit.get('drawer_id'),
-            'snippet': snippet[:300], 'evidence_tier': 'verified',
+            'snippet': snippet[:max_chars], 'evidence_tier': 'verified',
         })
         if len(sanitized) >= max(1, int(limit)):
             break
     return sanitized
+
+
+async def _search_drawer(
+    kernel: Any,
+    token: str,
+    query: str,
+    *,
+    limit: int,
+    drawer_id: str | None = None,
+    model_source: str = 'kernel_default',
+    fallback_recent: bool = False,
+) -> dict[str, Any]:
+    """Call kernel.search with optional fallback_recent while staying compatible with legacy test doubles."""
+    kwargs: dict[str, Any] = {'limit': limit, 'drawer_id': drawer_id}
+    if model_source != 'kernel_default':
+        kwargs['model_source'] = model_source
+    if fallback_recent:
+        try:
+            return await kernel.search(token, query, fallback_recent=True, **kwargs)
+        except TypeError:
+            pass
+    try:
+        return await kernel.search(token, query, model_source=model_source, limit=limit, drawer_id=drawer_id)
+    except TypeError:
+        return await kernel.search(token, query, limit=limit, drawer_id=drawer_id)
 
 
 def _extract_json_payload(text: str) -> Any | None:
@@ -543,8 +570,10 @@ async def step_research(state: CollabRunState, runtime: Any) -> dict[str, Any]:
         tool_count = await _emit_tools_ready(ctx, state, tool_started)
         query = (state.get('instruction') or goal.get('title') or '协作任务').strip()[:400]
         started = time.perf_counter()
-        search_payload = await kernel.search(ctx.token, query, limit=ctx.settings.max_search_hits,
-                                             drawer_id=state['drawer_id'], model_source=model_source)
+        search_payload = await _search_drawer(
+            kernel, ctx.token, query, limit=ctx.settings.max_search_hits,
+            drawer_id=state['drawer_id'], model_source=model_source, fallback_recent=True,
+        )
         if search_payload.get('privacy_blocked'):
             step.update({'evidence_tier': 'verified', 'status': 'failed', 'payload': {'privacy_blocked': True}})
             raise PrivacyGateError(str(search_payload.get('blocked_reason') or '当前空间禁止 AI 读取。'))
@@ -1045,8 +1074,17 @@ async def step_task_research(state: CollabRunState, runtime: Any) -> dict[str, A
         hits: list[dict[str, Any]] = []
         search_started = time.perf_counter()
         try:
-            res = await kernel.search(ctx.token, query, limit=min(6, ctx.settings.max_search_hits), drawer_id=state['drawer_id'])
-            hits = list((res or {}).get('hits') or [])
+            res = await _search_drawer(
+                kernel, ctx.token, query,
+                limit=min(6, ctx.settings.max_search_hits),
+                drawer_id=state['drawer_id'],
+                fallback_recent=True,
+            )
+            if isinstance(res, dict) and res.get('privacy_blocked'):
+                raise PrivacyGateError(str(res.get('blocked_reason') or '当前空间禁止 AI 读取。'))
+            raw_hits = list((res or {}).get('hits') or []) if isinstance(res, dict) else []
+            can_read_local = bool(isinstance(res, dict) and res.get('is_local_private', False))
+            hits = _sanitize_hits(raw_hits, can_read_local=can_read_local, limit=min(6, ctx.settings.max_search_hits))
             await _emit_tool(
                 emitter, STEP_TASK_RESEARCH, '任务上下文与资料收集', search_started,
                 'kernel.search', f'空间检索命中 {len(hits)} 条参考资料', hits=len(hits),
@@ -1092,7 +1130,7 @@ async def step_task_execute(state: CollabRunState, runtime: Any) -> dict[str, An
         skill_hint = str(target.get('skill_name') or '')
         review_note = str(target.get('review_note') or '').strip()
         hits_text = '\n'.join(
-            f'- {str(h.get("title") or "资料")}: {str(h.get("snippet") or "")[:240]}'
+            f'- {str(h.get("title") or "资料")}: {str(h.get("snippet") or h.get("excerpt") or "")[:900]}'
             for h in (state.get('research_hits') or [])[:6]
         ) or '（无额外检索资料）'
         assist_rule = (
@@ -1109,7 +1147,8 @@ async def step_task_execute(state: CollabRunState, runtime: Any) -> dict[str, An
         )
         sys_prompt = (
             '你是企业协作空间里的专业 AI 执行伙伴。请严格基于给定任务说明、验收标准与空间参考资料产出交付物，'
-            '不得编造未提供的企业机密数据。'
+            '不得编造未提供的企业机密数据；只要【空间参考资料】或【上游交付摘要】中给出了真实数值、区域表现、异常项或预算明细，'
+            '必须直接引用并汇总分析，严禁留空或输出【____】、【待填】之类的空白占位模板。'
             + assist_rule
             + (' ' + svg_rule if svg_rule else '')
             + (' ' + html_rule if html_rule else '')

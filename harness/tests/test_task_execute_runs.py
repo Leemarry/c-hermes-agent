@@ -240,3 +240,108 @@ async def test_task_execute_concurrency_queue_and_cancel_run(monkeypatch):
                 break
             await asyncio.sleep(0.05)
         assert s1['status'] == 'completed'
+
+
+@pytest.mark.asyncio
+async def test_task_execute_consumes_kernel_excerpt_with_fallback_recent(monkeypatch):
+    import app.collab_graph as cg
+
+    captured_prompts: list[str] = []
+    search_calls: list[dict] = []
+
+    class ExcerptKernel(TaskExecFakeKernel):
+        async def search(self, token: str, query: str, **kwargs):
+            search_calls.append({'query': query, **kwargs})
+            return {
+                'hits': [
+                    {
+                        'asset_id': 'a-q1',
+                        'title': '01-2026Q1经营数据简报.txt',
+                        'excerpt': ('前文指标说明。' * 50) + '华东区 3 月高峰客服超时，流失率上升 5.8%。',
+                    },
+                    {
+                        'asset_id': 'a-q2',
+                        'title': '02-Q2增长活动预算与风险说明.md',
+                        'excerpt': '总预算 36 万元，精准投放 14 万元，老客裂变 9.5 万元。',
+                    },
+                ],
+                'privacy_blocked': False,
+                'is_local_private': False,
+            }
+
+    async def fake_complete(config, *, system_prompt, user_prompt, max_tokens=1200, temperature=0.2):
+        captured_prompts.append(user_prompt)
+        return '已汇总华东区 3 月客服超时异常及 36 万元 Q2 预算分配。', None
+
+    monkeypatch.setattr(cg, 'complete_text', fake_complete)
+    kernel = ExcerptKernel()
+    store = MemoryRunStore()
+    app = create_app(
+        store=MemoryChatStore(), kernel=kernel, run_store=store,
+        checkpointer=InMemorySaver(), settings=HarnessSettings(max_concurrent_task_runs=2),
+    )
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://harness') as client:
+        r = await client.post(
+            '/api/harness/runs',
+            headers={'Authorization': 'Bearer owner'},
+            json={'drawer_id': 'drawer-1', 'goal_id': 'goal-1', 'mode': 'task_execute', 'task_id': 'task-1', 'executor_kind': 'cloud_ai', 'output_format': 'md'},
+        )
+        assert r.status_code == 201, r.text
+        run_id = r.json()['id']
+        for _ in range(80):
+            s = (await client.get(f'/api/harness/runs/{run_id}', headers={'Authorization': 'Bearer owner'})).json()
+            if s['status'] in ('completed', 'failed'):
+                break
+            await asyncio.sleep(0.05)
+        assert s['status'] == 'completed', s
+
+    assert search_calls and search_calls[0].get('fallback_recent') is True
+    assert captured_prompts
+    assert '华东区 3 月高峰客服超时' in captured_prompts[0]
+    assert '总预算 36 万元' in captured_prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_complete_text_with_usage_retries_transient_ssl_error(monkeypatch):
+    import ssl
+    import app.llm as llm_mod
+
+    attempts = {'n': 0}
+
+    class FlakyClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, *, headers=None, json=None):
+            attempts['n'] += 1
+            if attempts['n'] == 1:
+                raise ssl.SSLError('[SSL] record layer failure (_ssl.c:2581)')
+            return httpx.Response(
+                200,
+                json={
+                    'choices': [{'message': {'content': '重试后生成成功'}}],
+                    'usage': {'prompt_tokens': 12, 'completion_tokens': 8, 'total_tokens': 20},
+                },
+            )
+
+    monkeypatch.setattr(llm_mod, '_http_client', lambda _timeout: FlakyClient())
+    monkeypatch.setattr(llm_mod, '_LLM_RETRY_BASE_DELAY', 0.0)
+
+    cfg = llm_mod.ModelConfig(
+        base_url='https://mock.local/v1',
+        api_key='sk-test',
+        model_id='mock-model',
+        source='kernel-provider',
+        is_local_private=False,
+    )
+    text, err, usage = await llm_mod.complete_text_with_usage(
+        cfg, system_prompt='sys', user_prompt='hi', max_tokens=100,
+    )
+    assert err is None
+    assert text == '重试后生成成功'
+    assert usage['total_tokens'] == 20
+    assert attempts['n'] == 2

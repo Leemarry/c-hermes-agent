@@ -76,6 +76,11 @@ export function ChatPanel({
   const matchesAssistant = useCallback((s: ChatSession) =>
     (s.mount_id || null) === (selectedAssistant.mount_id || null) && (s.module_agent_id || null) === (selectedAssistant.module_agent_id || null),
   [selectedAssistant.mount_id, selectedAssistant.module_agent_id]);
+  const matchesScope = useCallback((s: ChatSession, scopeId = selectedScopeId) => {
+    const ids = Array.isArray(s.drawer_ids) ? s.drawer_ids : [];
+    if (scopeId && scopeId !== ALL_SCOPE) return ids.length === 1 && ids[0] === scopeId;
+    return accessibleDrawers.length <= 1 || ids.length !== 1;
+  }, [selectedScopeId, accessibleDrawers.length]);
   const visibleSessions = sessions.filter((session) => matchesAssistant(session) && !session.archived_at);
   const archivedSessions = sessions.filter((s) => matchesAssistant(s) && Boolean(s.archived_at));
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
@@ -128,13 +133,14 @@ export function ChatPanel({
     try {
       const rows = await api.listChatSessions(token, selectedScopeId === ALL_SCOPE ? undefined : selectedScopeId, true);
       if (reqVer !== sessionLoadVersionRef.current) return;
-      setSessions(rows);
-      const filtered = rows.filter((r) => matchesAssistant(r) && !r.archived_at);
+      const scopedRows = selectedScopeId === ALL_SCOPE ? rows : rows.filter((r) => matchesScope(r, selectedScopeId));
+      setSessions(scopedRows);
+      const filtered = scopedRows.filter((r) => matchesAssistant(r) && matchesScope(r, selectedScopeId) && !r.archived_at);
       setActiveSessionId((cur) => (cur && filtered.some((r) => r.id === cur) ? cur : filtered[0]?.id || null));
     } catch (err) {
       if (reqVer === sessionLoadVersionRef.current) setError(err instanceof Error ? err.message : "读取问答历史失败");
     }
-  }, [token, selectedScopeId, matchesAssistant]);
+  }, [token, selectedScopeId, matchesAssistant, matchesScope]);
   useEffect(() => { void loadSessions(); }, [loadSessions]);
   useEffect(() => {
     if (!context || !contextSessionTitle) return;
@@ -253,7 +259,8 @@ export function ChatPanel({
     setSending(true); setDraft(""); setPendingUserText(content);
     let createdSessionId: string | null = null;
     try {
-      let sessionId = activeSessionId;
+      const currentSession = activeSessionId ? sessions.find((s) => s.id === activeSessionId) || null : null;
+      let sessionId = currentSession && matchesScope(currentSession, scopeId) ? currentSession.id : null;
       if (!sessionId) {
         const title = contextSessionTitle || "新对话";
         const created = scopeId === ALL_SCOPE

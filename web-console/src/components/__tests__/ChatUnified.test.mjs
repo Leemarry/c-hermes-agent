@@ -117,3 +117,10 @@ test("统一对话：ChatPanel 只发对话与助手列表请求，不直接发�
   ]);
   assert.doesNotMatch(chatSource, /updateAgentHubModel|addAgentAssignment|deleteAgentHub|uploadAsset/);
 });
+
+test("统一对话：切换单空间范围时严格隔离多空间会话，绝不沿用旧全部文件会话", () => {
+  const chatSource = sourceOf("components", "ChatPanel.tsx");
+  assert.match(chatSource, /const matchesScope = useCallback/);
+  assert.match(chatSource, /ids\.length === 1 && ids\[0\] === scopeId/);
+  assert.match(chatSource, /matchesScope\(currentSession, scopeId\)/);
+});

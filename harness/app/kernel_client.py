@@ -59,10 +59,13 @@ class KernelClient:
         limit: int = 8,
         drawer_id: str | None = None,
         model_source: str = 'kernel_default',
+        fallback_recent: bool = False,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {'query': query, 'limit': limit, 'model_source': model_source}
         if drawer_id:
             body['drawer_id'] = drawer_id
+        if fallback_recent:
+            body['fallback_recent'] = True
         return await self._request('POST', '/api/v1/internal/harness/search', token=token, json=body, internal=True)
 
     async def model_config(self, token: str) -> dict[str, Any]:

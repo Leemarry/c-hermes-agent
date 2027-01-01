@@ -3,7 +3,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from sqlalchemy import Text, and_, cast, false, func, or_, select
+from sqlalchemy import Text, and_, case, cast, false, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.asset import AssetNode, AssetShare, AssetVersion, Collection, OriginRecord
 from app.models.drawer import CollectionGrant, Drawer, DrawerGrant
@@ -38,15 +38,61 @@ class AclDrawerFilter:
         return collection_id in (self.download_collection_ids or set())
 
 
+_QUERY_SPLIT_RE = re.compile(r'[\s,，、;；/|？?！!。：:（）()“”"\'「」【】《》]+')
+_ALNUM_TOKEN_RE = re.compile(r'[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*')
+_METRIC_TOKEN_RE = re.compile(r'\d+(?:\.\d+)?[万亿元%月日年周]')
+_CJK_FILLER_RE = re.compile(
+    r'(?:请问|根据|帮我|告诉我|查一下|看一下|一下|什么|哪些|多少|一共|怎么|为什么|有没有|是否|出了|这个|那个|以及|或者|怎么看|如何|的|了|吗|呢|啊|吧|和|与|及|里)'
+)
+_CJK_RUN_RE = re.compile(r'[\u4e00-\u9fff]{2,}')
+
+
+def _append_unique_term(terms: list[str], value: str) -> None:
+    cleaned = value.strip()
+    if not cleaned:
+        return
+    if len(cleaned) == 1 and '\u4e00' <= cleaned <= '\u9fff':
+        return
+    if cleaned not in terms:
+        terms.append(cleaned)
+
+
 def _tokenize_query(q: str) -> list[str]:
-    raw_parts = [p.strip() for p in re.split('[\\s,，、;；/|]+', q) if p.strip()]
-    terms: list[str] = []
-    for p in raw_parts:
-        if p not in terms:
-            terms.append(p)
-    if q.strip() and q.strip() not in terms:
-        terms.insert(0, q.strip())
-    return terms[:10]
+    q_clean = q.strip()
+    if not q_clean:
+        return []
+    primary: list[str] = []
+    secondary: list[str] = []
+    if len(q_clean) <= 64:
+        _append_unique_term(primary, q_clean)
+    raw_parts = [p.strip() for p in _QUERY_SPLIT_RE.split(q_clean) if p.strip()]
+    for part in raw_parts:
+        if len(part) <= 32:
+            _append_unique_term(primary, part)
+        for tok in _METRIC_TOKEN_RE.findall(part):
+            _append_unique_term(primary, tok)
+        for tok in _ALNUM_TOKEN_RE.findall(part):
+            if len(tok) >= 2:
+                _append_unique_term(primary, tok)
+        stripped = _CJK_FILLER_RE.sub(' ', part)
+        for run in _CJK_RUN_RE.findall(stripped):
+            if len(run) <= 8:
+                _append_unique_term(primary, run)
+            if len(run) > 4:
+                _append_unique_term(secondary, run[:3])
+                _append_unique_term(secondary, run[-2:])
+                for idx in range(0, len(run) - 1, 2):
+                    _append_unique_term(secondary, run[idx : idx + 2])
+            elif len(run) == 4:
+                _append_unique_term(secondary, run[:2])
+                _append_unique_term(secondary, run[2:])
+            elif len(run) == 3:
+                _append_unique_term(secondary, run[:2])
+                _append_unique_term(secondary, run[1:])
+    terms = list(primary)
+    for tok in secondary:
+        _append_unique_term(terms, tok)
+    return terms[:20]
 
 
 async def _expand_query_terms_with_llm(
@@ -77,18 +123,54 @@ async def _expand_query_terms_with_llm(
                     base_terms.append(t)
     except Exception:
         pass
-    return base_terms[:12]
+    return base_terms[:24]
 
 
 def _score_text_terms(text: str, terms: list[str]) -> float:
-    if not text:
+    if not text or not terms:
         return 0.0
     low = text.lower()
-    exact = 1.0 if terms and terms[0].lower() in low else 0.0
-    matched = sum((1 for t in terms if t.lower() in low))
-    if matched == 0:
+    exact = 1.0 if terms[0].lower() in low else 0.0
+    matched = [t for t in terms if t.lower() in low]
+    if not matched:
         return 0.0
-    return min(0.99, 0.65 + 0.2 * exact + 0.06 * matched)
+    weighted_hits = sum(2.0 if len(t) >= 3 else 1.0 for t in matched)
+    max_weight = max(1.0, sum(2.0 if len(t) >= 3 else 1.0 for t in terms))
+    coverage = min(1.0, weighted_hits / max_weight)
+    bonus = min(0.18, 0.025 * len(matched))
+    return min(0.99, 0.55 + 0.12 * exact + 0.28 * coverage + bonus)
+
+
+def _sql_term_hit_score(col, terms: list[str]):
+    if not terms:
+        return literal(0)
+    expr = literal(0)
+    for t in terms:
+        weight = 2 if len(t) >= 3 else 1
+        expr = expr + case((col.ilike(f'%{t}%'), weight), else_=0)
+    return expr
+
+
+def _extract_relevant_excerpt(text: str, terms: list[str], *, max_len: int = 900) -> str:
+    if not text or len(text) <= max_len:
+        return text or ''
+    low = text.lower()
+    best_pos: int | None = None
+    search_terms = sorted(
+        (t for t in terms if t and len(t) <= 32),
+        key=lambda item: (-len(item), terms.index(item)),
+    )
+    for term in search_terms:
+        idx = low.find(term.lower())
+        if idx >= 0:
+            best_pos = idx
+            break
+    if best_pos is None or best_pos < max_len - 180:
+        return text[:max_len]
+    start = max(0, best_pos - 200)
+    end = min(len(text), start + max_len)
+    start = max(0, end - max_len)
+    return text[start:end]
 
 
 async def compute_user_acl_filters(
@@ -361,10 +443,19 @@ async def federated_hybrid_search(
             or_(WikiPage.title.ilike(f'%{t}%'), WikiPage.content_md.ilike(f'%{t}%')) for t in terms
         ]
         term_conds.append(func.similarity(WikiPage.content_md, q_clean) > 0.12)
+        wiki_hit_score = (
+            _sql_term_hit_score(WikiPage.title, terms) * 2
+            + _sql_term_hit_score(WikiPage.content_md, terms)
+        )
         wiki_stmt = (
             select(WikiPage)
             .where(WikiPage.tenant_id == user.tenant_id, wiki_clause, or_(*term_conds))
-            .limit(limit)
+            .order_by(
+                wiki_hit_score.desc(),
+                func.similarity(WikiPage.content_md, q_clean).desc(),
+                WikiPage.updated_at.desc(),
+            )
+            .limit(max(limit * 2, 20))
         )
         for wp in (await db.execute(wiki_stmt)).scalars().all():
             f = acl_map[wp.drawer_id]
@@ -384,7 +475,7 @@ async def federated_hybrid_search(
                     'asset_id': None,
                     'origin_id': None,
                     'title': wp.title,
-                    'excerpt': wp.content_md[:360],
+                    'excerpt': _extract_relevant_excerpt(wp.content_md, terms, max_len=900),
                     'can_download': False,
                     'has_thumbnail': False,
                 }
@@ -422,9 +513,19 @@ async def federated_hybrid_search(
                 pass
         chunk_term_conds = [DocumentChunk.content_text.ilike(f'%{t}%') for t in terms]
         chunk_term_conds.append(func.similarity(DocumentChunk.content_text, q_clean) > 0.12)
-        kw_stmt = select(DocumentChunk).where(chunk_clause, or_(*chunk_term_conds)).limit(limit * 2)
+        chunk_hit_score = _sql_term_hit_score(DocumentChunk.content_text, terms)
+        kw_stmt = (
+            select(DocumentChunk)
+            .where(chunk_clause, or_(*chunk_term_conds))
+            .order_by(
+                chunk_hit_score.desc(),
+                func.similarity(DocumentChunk.content_text, q_clean).desc(),
+                DocumentChunk.created_at.desc(),
+            )
+            .limit(max(limit * 4, 40))
+        )
         for c_row in (await db.execute(kw_stmt)).scalars().all():
-            kw_score = max(0.7, _score_text_terms(c_row.content_text, terms))
+            kw_score = max(0.62, _score_text_terms(c_row.content_text, terms))
             chunk_rows.append((c_row, kw_score))
         asset_ids = list({c_row.asset_id for c_row, _ in chunk_rows if c_row.asset_id})
         if asset_ids:
@@ -527,7 +628,7 @@ async def federated_hybrid_search(
                         'origin_id': str(asset.origin_id),
                         'origin_uploader_name': uploader.display_name if uploader else 'Unknown',
                         'title': asset.title,
-                        'excerpt': c_row.content_text[:360],
+                        'excerpt': _extract_relevant_excerpt(c_row.content_text, terms, max_len=900),
                         'can_download': not published_only
                         and f.allows_download(asset.collection_id),
                         'has_thumbnail': has_thumb,
@@ -554,6 +655,10 @@ async def federated_hybrid_search(
             )
             for t in terms
         ]
+        asset_hit_score = (
+            _sql_term_hit_score(AssetNode.title, terms) * 2
+            + _sql_term_hit_score(cast(AssetNode.tags_json, Text), terms)
+        )
         asset_stmt = (
             select(AssetNode)
             .where(
@@ -562,7 +667,8 @@ async def federated_hybrid_search(
                 AssetNode.is_deleted.is_(False),
                 or_(*asset_conds),
             )
-            .limit(limit)
+            .order_by(asset_hit_score.desc(), AssetNode.created_at.desc())
+            .limit(max(limit * 2, 20))
         )
         matched_assets = (await db.execute(asset_stmt)).scalars().all()
         matched_version_ids = list(
@@ -586,6 +692,30 @@ async def federated_hybrid_search(
             else {}
         )
         seen_asset_ids = {r.get('asset_id') for r in results}
+        missing_excerpt_asset_ids = [
+            asset.id
+            for asset in matched_assets
+            if str(asset.id) not in seen_asset_ids
+        ]
+        first_chunk_by_asset: dict[uuid.UUID, str] = {}
+        if missing_excerpt_asset_ids:
+            first_chunks = (
+                (
+                    await db.execute(
+                        select(DocumentChunk)
+                        .where(
+                            DocumentChunk.tenant_id == user.tenant_id,
+                            DocumentChunk.asset_id.in_(missing_excerpt_asset_ids),
+                        )
+                        .order_by(DocumentChunk.asset_id.asc(), DocumentChunk.chunk_index.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for fc in first_chunks:
+                if fc.asset_id and fc.asset_id not in first_chunk_by_asset and (fc.content_text or '').strip():
+                    first_chunk_by_asset[fc.asset_id] = fc.content_text
         for asset in matched_assets:
             if str(asset.id) in seen_asset_ids:
                 continue
@@ -597,8 +727,10 @@ async def federated_hybrid_search(
             meta = asset.extracted_metadata_json or {}
             v_desc = meta.get('vision_description') or ''
             v_ocr = meta.get('ocr_text') or ''
+            chunk_preview = first_chunk_by_asset.get(asset.id) or ''
             excerpt = (
                 f'{v_desc} {v_ocr}'.strip()[:300]
+                or (_extract_relevant_excerpt(chunk_preview, terms, max_len=900) if chunk_preview else '')
                 or f'文件命中（v{asset.current_version_num}, {asset.mime_type}）'
             )
             has_thumb = bool(ver and ver.thumbnail_object_key)
@@ -720,4 +852,109 @@ async def federated_hybrid_search(
                     }
                 )
     results.sort(key=lambda x: x['score'], reverse=True)
-    return (results[:limit], terms)
+    # Prevent a single multi-chunk document from hogging every search slot across drawers
+    diversified: list[dict] = []
+    overflow: list[dict] = []
+    per_asset_counts: dict[str, int] = {}
+    for item in results:
+        aid = item.get('asset_id')
+        if aid:
+            count = per_asset_counts.get(aid, 0)
+            if count >= 2:
+                overflow.append(item)
+                continue
+            per_asset_counts[aid] = count + 1
+        diversified.append(item)
+        if len(diversified) >= limit:
+            break
+    if len(diversified) < limit:
+        diversified.extend(overflow[: limit - len(diversified)])
+    return (diversified[:limit], terms)
+
+
+async def fetch_recent_drawer_chunks(
+    db: AsyncSession,
+    *,
+    user: User,
+    drawer_id: uuid.UUID,
+    limit: int = 6,
+    exclude_asset_ids: set[str] | None = None,
+    max_privacy_mode: str | None = None,
+    agent: bool = True,
+) -> list[dict]:
+    """Privacy-gated fallback: return representative published chunks from a single drawer.
+
+    Enforces the exact same SQL-layer ACL, published_only, and privacy exit gate as
+    ``federated_hybrid_search``. Used when a collaboration task searches its own space
+    with a generic template title that does not share an exact substring with uploaded docs.
+    """
+    if limit <= 0:
+        return []
+    acl_map = await compute_user_acl_filters(
+        db,
+        user,
+        target_drawer_id=drawer_id,
+        agent=agent,
+        max_privacy_mode=max_privacy_mode,
+    )
+    drawer_filter = acl_map.get(drawer_id)
+    if drawer_filter is None:
+        return []
+    asset_clause = and_(
+        collection_acl_clause(AssetNode, acl_map),
+        AssetNode.publish_status == 'published',
+        AssetNode.is_deleted.is_(False),
+    )
+    stmt = (
+        select(DocumentChunk, AssetNode)
+        .join(
+            AssetNode,
+            and_(
+                AssetNode.id == DocumentChunk.asset_id,
+                AssetNode.tenant_id == user.tenant_id,
+                AssetNode.drawer_id == drawer_id,
+                AssetNode.collection_id.is_not_distinct_from(DocumentChunk.collection_id),
+            ),
+        )
+        .where(
+            DocumentChunk.tenant_id == user.tenant_id,
+            DocumentChunk.drawer_id == drawer_id,
+            collection_acl_clause(DocumentChunk, acl_map),
+            asset_clause,
+        )
+        .order_by(
+            case((func.length(DocumentChunk.content_text) >= 60, 1), else_=0).desc(),
+            AssetNode.created_at.desc(),
+            DocumentChunk.chunk_index.asc(),
+        )
+        .limit(max(limit * 6, 24))
+    )
+    excluded = {str(aid) for aid in (exclude_asset_ids or set()) if aid}
+    fallback_hits: list[dict] = []
+    for c_row, asset in (await db.execute(stmt)).all():
+        aid = str(asset.id)
+        if aid in excluded:
+            continue
+        excluded.add(aid)
+        fallback_hits.append(
+            {
+                'hit_type': 'chunk',
+                'score': 0.62,
+                'drawer_id': str(asset.drawer_id),
+                'drawer_name': drawer_filter.drawer.name,
+                'collection_id': str(asset.collection_id) if asset.collection_id else None,
+                'wiki_page_id': None,
+                'asset_id': aid,
+                'origin_id': str(asset.origin_id),
+                'title': asset.title,
+                'excerpt': (c_row.content_text or '')[:900],
+                'can_download': False,
+                'has_thumbnail': False,
+                'thumbnail_url': None,
+                'preview_url': None,
+                'download_url': None,
+            }
+        )
+        if len(fallback_hits) >= limit:
+            break
+    return fallback_hits
