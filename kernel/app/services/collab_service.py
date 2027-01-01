@@ -723,13 +723,14 @@ async def create_proposal_idempotent(
 
     existing = (await db.execute(
         select(PlanChangeProposal)
-        .where(PlanChangeProposal.idempotency_key == key)
-        .execution_options(tenant_bypass=True)
+        .where(
+            PlanChangeProposal.tenant_id == principal.tenant_id,
+            PlanChangeProposal.idempotency_key == key,
+        )
     )).scalar_one_or_none()
     if existing is not None:
         if (
-            existing.tenant_id != principal.tenant_id
-            or existing.drawer_id != ctx.drawer.id
+            existing.drawer_id != ctx.drawer.id
             or existing.goal_id != goal.id
         ):
             raise HTTPException(
@@ -761,12 +762,13 @@ async def create_proposal_idempotent(
     except IntegrityError as exc:
         existing = (await db.execute(
             select(PlanChangeProposal)
-            .where(PlanChangeProposal.idempotency_key == key)
-            .execution_options(tenant_bypass=True)
+            .where(
+                PlanChangeProposal.tenant_id == principal.tenant_id,
+                PlanChangeProposal.idempotency_key == key,
+            )
         )).scalar_one_or_none()
         if (
             existing is not None
-            and existing.tenant_id == principal.tenant_id
             and existing.drawer_id == ctx.drawer.id
             and existing.goal_id == goal.id
         ):

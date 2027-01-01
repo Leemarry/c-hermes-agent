@@ -102,7 +102,7 @@ def upgrade() -> None:
             decided_by_user_id uuid REFERENCES users(id),
             decided_at timestamp with time zone,
             created_at timestamp with time zone NOT NULL DEFAULT now(),
-            CONSTRAINT uq_plan_change_proposals_idempotency_key UNIQUE (idempotency_key),
+            CONSTRAINT uq_plan_change_proposals_tenant_idempotency_key UNIQUE (tenant_id, idempotency_key),
             CONSTRAINT ck_plan_change_proposals_status CHECK (status IN ('pending','approved','counter_proposed','rejected','expired'))
         )
     """))

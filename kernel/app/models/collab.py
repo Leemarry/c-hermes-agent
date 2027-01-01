@@ -93,7 +93,7 @@ class CollabTaskEdge(TenantScopedMixin, Base):
 class PlanChangeProposal(TenantScopedMixin, Base):
     __tablename__ = 'plan_change_proposals'
     __table_args__ = (
-        UniqueConstraint('idempotency_key', name='uq_plan_change_proposals_idempotency_key'),
+        UniqueConstraint('tenant_id', 'idempotency_key', name='uq_plan_change_proposals_tenant_idempotency_key'),
         CheckConstraint(
             "status IN ('pending','approved','counter_proposed','rejected','expired')",
             name='ck_plan_change_proposals_status',

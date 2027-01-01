@@ -112,11 +112,30 @@ async def test_collab_migration_schema_parity_downgrade_upgrade_and_append_only(
         await db.commit()
 
 
+async def _ensure_lisi_user(client) -> tuple[str, dict]:
+    """Bootstrap seeds admin/subadmin/zhangsan only; create lisi explicitly via org API."""
+    admin_tok, _ = await login_user(client, 'admin', 'Admin@123456')
+    resp = await client.post(
+        '/api/v1/org/users',
+        headers=auth_headers(admin_tok),
+        json={
+            'username': 'lisi',
+            'email': 'lisi@company.local',
+            'password': 'User@123456',
+            'display_name': '李四（员工）',
+            'global_role': 'employee',
+            'quota_limit_gb': 10,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    return await login_user(client, 'lisi', 'User@123456')
+
+
 @pytest.mark.asyncio
 async def test_collab_full_lifecycle_dag_unlock_proposals_and_space_chat(client, db_session_factory):
     owner_tok, owner_user = await login_user(client, 'zhangsan', 'User@123456')
     owner_h = auth_headers(owner_tok)
-    collab_tok, collab_user = await login_user(client, 'lisi', 'User@123456')
+    collab_tok, collab_user = await _ensure_lisi_user(client)
     collab_h = auth_headers(collab_tok)
 
     # 1. Personal & company_public drawers must be rejected (403)
@@ -537,7 +556,7 @@ async def test_collab_realtime_acl_revocation_and_privacy_exit_gate(client, db_s
     admin_h = auth_headers(admin_tok)
     owner_tok, _ = await login_user(client, 'zhangsan', 'User@123456')
     owner_h = auth_headers(owner_tok)
-    member_tok, member_user = await login_user(client, 'lisi', 'User@123456')
+    member_tok, member_user = await _ensure_lisi_user(client)
     member_h = auth_headers(member_tok)
 
     drw = (await client.post(
