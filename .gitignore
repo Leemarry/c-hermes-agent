@@ -27,6 +27,7 @@ business-services/**/web/*.tsbuildinfo
 # Local data / IDE / temp
 .tmp/
 .vite/
+*.local.md
 /docs/TEST-ACCOUNTS.local.md
 .DS_Store
 *.log
