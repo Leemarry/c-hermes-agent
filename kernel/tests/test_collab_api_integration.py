@@ -495,12 +495,24 @@ async def test_collab_full_lifecycle_dag_unlock_proposals_and_space_chat(client,
     # Verify dual-signature audit & collab.proposal.decided event in real DB
     async with db_session_factory() as db:
         audit_row = await db.scalar(
-            select(AuditLog).where(AuditLog.action == 'collab.proposal.approve', AuditLog.target_id == uuid.UUID(prop_id))
+            select(AuditLog).where(
+                AuditLog.action == 'collab.proposal.approve',
+                AuditLog.target_id == uuid.UUID(prop_id),
+                AuditLog.result == 'success',
+            )
         )
         assert audit_row is not None
         assert audit_row.actor_user_id == uuid.UUID(owner_user['id'])
         assert audit_row.agent_token_id == uuid.UUID(ag_id)
         assert audit_row.delegation_grant_id is not None
+        denied_row = await db.scalar(
+            select(AuditLog).where(
+                AuditLog.action == 'collab.proposal.approve',
+                AuditLog.target_id == uuid.UUID(prop_id),
+                AuditLog.result == 'denied_delegation',
+            )
+        )
+        assert denied_row is not None and denied_row.agent_token_id == uuid.UUID(ag_id)
         decided_events = (await db.execute(
             select(EventDelivery).where(EventDelivery.event_type == 'collab.proposal.decided')
         )).scalars().all()

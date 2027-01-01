@@ -230,14 +230,16 @@ export function groupMessagesByDay(messages: readonly SpaceChatMessage[], nowMs:
   return groups;
 }
 
-/** 消息时间 HH:mm：按本地时区显示（带 Z / 时区偏移的时间戳不直接截 UTC 字符串）。 */
-export function messageTimeLabel(createdAt: string | null | undefined): string {
-  if (!createdAt) return "";
-  const ms = Date.parse(createdAt);
+/** 时间戳转本地 HH:mm（带 Z / 偏移时不截 UTC 字符串）；消息时间与提案到期共用。 */
+export function messageTimeLabel(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
   if (Number.isFinite(ms)) return localClockLabel(ms);
-  const match = /T(\d{2}:\d{2})/.exec(createdAt);
+  const match = /T(\d{2}:\d{2})/.exec(iso);
   return match ? match[1] : "";
 }
+
+export const expiryClockLabel = messageTimeLabel;
 
 /* 提案确认倒计时 ------------------------------------------------------------ */
 
@@ -253,12 +255,12 @@ export function proposalCountdown(expiresAt: string | null | undefined, nowMs: n
   const remaining = expiresMs - nowMs;
   if (remaining <= 0) return { expired: true, remainingMs: 0, label: "已作废，原计划不变" };
   if (remaining >= 3600000) {
-    const totalMinutes = Math.floor(remaining / 60000);
-    return { expired: false, remainingMs: remaining, label: `还剩 ${Math.floor(totalMinutes / 60)} 小时 ${totalMinutes % 60} 分` };
+    const mins = Math.floor(remaining / 60000);
+    return { expired: false, remainingMs: remaining, label: `还剩 ${Math.floor(mins / 60)} 小时 ${mins % 60} 分` };
   }
   if (remaining >= 60000) {
-    const totalSeconds = Math.floor(remaining / 1000);
-    return { expired: false, remainingMs: remaining, label: `还剩 ${Math.floor(totalSeconds / 60)} 分 ${totalSeconds % 60} 秒` };
+    const secs = Math.floor(remaining / 1000);
+    return { expired: false, remainingMs: remaining, label: `还剩 ${Math.floor(secs / 60)} 分 ${secs % 60} 秒` };
   }
   return { expired: false, remainingMs: remaining, label: `还剩 ${Math.max(0, Math.ceil(remaining / 1000))} 秒` };
 }
@@ -266,15 +268,6 @@ export function proposalCountdown(expiresAt: string | null | undefined, nowMs: n
 export function isProposalExpired(expiresAt: string | null | undefined, nowMs: number): boolean {
   const expiresMs = typeof expiresAt === "string" ? Date.parse(expiresAt) : NaN;
   return Number.isFinite(expiresMs) && nowMs >= expiresMs;
-}
-
-/** 提案到期时刻 HH:mm：按本地时区显示，与倒计时文案保持一致口径。 */
-export function expiryClockLabel(expiresAt: string | null | undefined): string {
-  if (!expiresAt) return "";
-  const ms = Date.parse(expiresAt);
-  if (Number.isFinite(ms)) return localClockLabel(ms);
-  const match = /T(\d{2}:\d{2})/.exec(expiresAt);
-  return match ? match[1] : "";
 }
 
 /* 空间与权限 ---------------------------------------------------------------- */

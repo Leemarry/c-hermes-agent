@@ -1196,7 +1196,7 @@ test("静态边界：无卡通动物 / 机器人 / 表情类图标；harness REA
 test("静态边界：站内轻群聊严守 6 项边界（不出现越界社交/音视频能力）", () => {
   const spaceChatDir = path.join(srcRoot, "components", "space-chat");
   const files = fs.readdirSync(spaceChatDir).filter((name) => /\.(ts|tsx)$/.test(name));
-  assert.deepEqual(files.sort(), ["ProposalRefCard.tsx", "SpaceChatMessageItem.tsx", "SpaceChatPanel.tsx", "spaceChatLogic.ts"]);
+  assert.deepEqual(files.sort(), ["ProposalRefCard.tsx", "SpaceChatMessageItem.tsx", "SpaceChatPanel.tsx", "SpaceChatWorkspace.tsx", "spaceChatLogic.ts"]);
   const forbidden = /getUserMedia|RTCPeerConnection|MediaRecorder|朋友圈|表情|好友|已读|音视频|通话|sticker|emoji|moments|read_receipt/i;
   const forbiddenTag = /<(audio|video)\b/i;
   for (const name of files) {

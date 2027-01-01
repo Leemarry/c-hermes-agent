@@ -1,6 +1,6 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ArrowLeft, ListTodo, Plus, RefreshCw, Target } from "lucide-react";
+import { AlertCircle, ArrowLeft, ListTodo, MessageSquare, Plus, RefreshCw, Target } from "lucide-react";
 import { Badge, Button, EmptyState, MenuSelect, PageHeader, Skeleton, Tabs, btnClass, useToast } from "@/components/ui";
 import { api as kernelApi } from "@/lib/api";
 import {
@@ -321,6 +321,14 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
                 <a href="/" className="ui-pill h-9 text-xs" aria-label="返回工作台">
                   <ArrowLeft className="h-4 w-4 opacity-60" strokeWidth={1.75} aria-hidden="true" />
                   工作台
+                </a>
+                <a
+                  href={`/spaces/${encodeURIComponent(drawerId)}/chat`}
+                  className="ui-pill h-9 text-xs"
+                  aria-label="打开协作空间轻群聊"
+                >
+                  <MessageSquare className="h-4 w-4 opacity-60" strokeWidth={1.75} aria-hidden="true" />
+                  轻群聊
                 </a>
                 {mockMode && <Badge tone="gray">演示数据</Badge>}
                 <button

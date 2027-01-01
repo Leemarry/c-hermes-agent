@@ -821,6 +821,31 @@ async def _apply_proposal_changes(
         assert parsed is not None
         return parsed
 
+    def _validated_enum(raw: Any, allowed: set[str] | frozenset[str], label: str) -> str:
+        val = str(raw)
+        if val not in allowed:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'非法{label}: {val}')
+        return val
+
+    async def _lock_goal_task(target_id: uuid.UUID, verb: str) -> CollabTask:
+        found = await db.scalar(
+            select(CollabTask).where(
+                CollabTask.tenant_id == drawer.tenant_id,
+                CollabTask.drawer_id == drawer.id,
+                CollabTask.goal_id == proposal.goal_id,
+                CollabTask.id == target_id,
+            ).with_for_update()
+        )
+        if found is None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f'待{verb}任务不存在: {target_id}')
+        return found
+
+    async def _validated_assignee(raw: Any) -> uuid.UUID | None:
+        assignee_id = _parse_optional_uuid(raw, 'assignee_user_id')
+        if assignee_id is not None:
+            await ensure_active_tenant_user(db, drawer.tenant_id, assignee_id, label='负责人')
+        return assignee_id
+
     for idx, item in enumerate(proposal.changes_json or []):
         if not isinstance(item, dict):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'提案第 {idx + 1} 项格式无效')
@@ -834,47 +859,25 @@ async def _apply_proposal_changes(
                 _require_str_field(after['description'], field_name='create_task.after.description', max_length=10000, allow_empty=True)
                 if after.get('description') is not None else ''
             )
-            task_status = str(after.get('status') or 'todo')
-            if task_status not in TASK_STATUSES:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'非法任务状态: {task_status}')
-            priority = str(after.get('priority') or 'medium')
-            if priority not in TASK_PRIORITIES:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'非法任务优先级: {priority}')
+            task_status = _validated_enum(after.get('status') or 'todo', TASK_STATUSES, '任务状态')
+            priority = _validated_enum(after.get('priority') or 'medium', TASK_PRIORITIES, '任务优先级')
             default_source = 'ai_breakdown' if proposal.created_by_agent_token_id else 'manual'
-            source_kind = str(after.get('source_kind') or default_source)
-            if source_kind not in TASK_SOURCE_KINDS:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'非法任务来源: {source_kind}')
-            assignee_id = _parse_optional_uuid(after.get('assignee_user_id'), 'assignee_user_id')
-            if assignee_id is not None:
-                await ensure_active_tenant_user(db, drawer.tenant_id, assignee_id, label='负责人')
+            source_kind = _validated_enum(after.get('source_kind') or default_source, TASK_SOURCE_KINDS, '任务来源')
+            assignee_id = await _validated_assignee(after.get('assignee_user_id'))
             origin_id = _parse_optional_uuid(after.get('origin_id'), 'origin_id')
             parent_asset_id = _parse_optional_uuid(after.get('parent_asset_id'), 'parent_asset_id')
             if parent_asset_id is not None:
                 origin_id = await resolve_parent_asset_origin(
-                    db,
-                    drawer=drawer,
-                    principal=decider,
-                    parent_asset_id=parent_asset_id,
-                    explicit_origin_id=origin_id,
+                    db, drawer=drawer, principal=decider,
+                    parent_asset_id=parent_asset_id, explicit_origin_id=origin_id,
                 )
-
             raw_id_alias = item.get('task_id') or after.get('temp_id') or after.get('id')
             new_task = CollabTask(
-                id=uuid.uuid4(),
-                tenant_id=drawer.tenant_id,
-                drawer_id=drawer.id,
-                goal_id=proposal.goal_id,
-                title=title,
-                description=description,
-                assignee_user_id=assignee_id,
-                status=task_status,
-                priority=priority,
-                due_at=_parse_optional_datetime(after.get('due_at'), 'due_at'),
-                kanban_order=_parse_kanban_order(after.get('kanban_order')),
-                source_kind=source_kind,
-                origin_id=origin_id,
-                parent_asset_id=parent_asset_id,
-                version=1,
+                id=uuid.uuid4(), tenant_id=drawer.tenant_id, drawer_id=drawer.id, goal_id=proposal.goal_id,
+                title=title, description=description, assignee_user_id=assignee_id, status=task_status,
+                priority=priority, due_at=_parse_optional_datetime(after.get('due_at'), 'due_at'),
+                kanban_order=_parse_kanban_order(after.get('kanban_order')), source_kind=source_kind,
+                origin_id=origin_id, parent_asset_id=parent_asset_id, version=1,
                 created_by_user_id=proposal.created_by_user_id,
                 created_by_agent_token_id=proposal.created_by_agent_token_id,
             )
@@ -886,42 +889,23 @@ async def _apply_proposal_changes(
                 completed_tasks.append(new_task)
 
         elif op == 'update_task':
-            target_id = _resolve_task_ref(item.get('task_id') or after.get('id'), 'task_id')
-            task = await db.scalar(
-                select(CollabTask).where(
-                    CollabTask.tenant_id == drawer.tenant_id,
-                    CollabTask.drawer_id == drawer.id,
-                    CollabTask.goal_id == proposal.goal_id,
-                    CollabTask.id == target_id,
-                ).with_for_update()
-            )
-            if task is None:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f'待更新任务不存在: {target_id}')
+            task = await _lock_goal_task(_resolve_task_ref(item.get('task_id') or after.get('id'), 'task_id'), '更新')
             prev_status = task.status
-            if 'title' in after and after['title'] is not None:
+            if after.get('title') is not None:
                 task.title = _require_str_field(after['title'], field_name='update_task.after.title', max_length=240)
-            if 'description' in after and after['description'] is not None:
+            if after.get('description') is not None:
                 task.description = _require_str_field(
                     after['description'], field_name='update_task.after.description', max_length=10000, allow_empty=True,
                 )
             if 'assignee_user_id' in after:
-                assignee_id = _parse_optional_uuid(after['assignee_user_id'], 'assignee_user_id')
-                if assignee_id is not None:
-                    await ensure_active_tenant_user(db, drawer.tenant_id, assignee_id, label='负责人')
-                task.assignee_user_id = assignee_id
-            if 'status' in after and after['status'] is not None:
-                new_status = str(after['status'])
-                if new_status not in TASK_STATUSES:
-                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'非法任务状态: {new_status}')
-                task.status = new_status
-            if 'priority' in after and after['priority'] is not None:
-                new_priority = str(after['priority'])
-                if new_priority not in TASK_PRIORITIES:
-                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'非法任务优先级: {new_priority}')
-                task.priority = new_priority
+                task.assignee_user_id = await _validated_assignee(after['assignee_user_id'])
+            if after.get('status') is not None:
+                task.status = _validated_enum(after['status'], TASK_STATUSES, '任务状态')
+            if after.get('priority') is not None:
+                task.priority = _validated_enum(after['priority'], TASK_PRIORITIES, '任务优先级')
             if 'due_at' in after:
                 task.due_at = _parse_optional_datetime(after['due_at'], 'due_at')
-            if 'kanban_order' in after and after['kanban_order'] is not None:
+            if after.get('kanban_order') is not None:
                 task.kanban_order = _parse_kanban_order(after['kanban_order'])
             task.version += 1
             task.updated_at = now
@@ -930,17 +914,7 @@ async def _apply_proposal_changes(
                 completed_tasks.append(task)
 
         elif op == 'delete_task':
-            target_id = _resolve_task_ref(item.get('task_id') or before.get('id'), 'task_id')
-            task = await db.scalar(
-                select(CollabTask).where(
-                    CollabTask.tenant_id == drawer.tenant_id,
-                    CollabTask.drawer_id == drawer.id,
-                    CollabTask.goal_id == proposal.goal_id,
-                    CollabTask.id == target_id,
-                ).with_for_update()
-            )
-            if task is None:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f'待删除任务不存在: {target_id}')
+            task = await _lock_goal_task(_resolve_task_ref(item.get('task_id') or before.get('id'), 'task_id'), '删除')
             await db.execute(
                 delete(CollabTaskEdge).where(
                     CollabTaskEdge.tenant_id == drawer.tenant_id,
@@ -952,42 +926,27 @@ async def _apply_proposal_changes(
             await db.flush()
 
         elif op == 'add_edge':
-            from_id = _resolve_task_ref(after.get('from_task_id'), 'from_task_id')
-            to_id = _resolve_task_ref(after.get('to_task_id'), 'to_task_id')
             await create_edge_validated(
-                db,
-                tenant_id=drawer.tenant_id,
-                drawer_id=drawer.id,
-                goal_id=proposal.goal_id,
-                from_task_id=from_id,
-                to_task_id=to_id,
+                db, tenant_id=drawer.tenant_id, drawer_id=drawer.id, goal_id=proposal.goal_id,
+                from_task_id=_resolve_task_ref(after.get('from_task_id'), 'from_task_id'),
+                to_task_id=_resolve_task_ref(after.get('to_task_id'), 'to_task_id'),
             )
 
         elif op == 'remove_edge':
             raw_edge_id = after.get('edge_id') or before.get('edge_id') or item.get('edge_id')
-            edge: CollabTaskEdge | None = None
+            edge_filters = [
+                CollabTaskEdge.tenant_id == drawer.tenant_id,
+                CollabTaskEdge.drawer_id == drawer.id,
+                CollabTaskEdge.goal_id == proposal.goal_id,
+            ]
             if raw_edge_id is not None:
-                edge_id = _parse_optional_uuid(raw_edge_id, 'edge_id')
-                edge = await db.scalar(
-                    select(CollabTaskEdge).where(
-                        CollabTaskEdge.tenant_id == drawer.tenant_id,
-                        CollabTaskEdge.drawer_id == drawer.id,
-                        CollabTaskEdge.goal_id == proposal.goal_id,
-                        CollabTaskEdge.id == edge_id,
-                    )
-                )
+                edge_filters.append(CollabTaskEdge.id == _parse_optional_uuid(raw_edge_id, 'edge_id'))
             else:
-                from_id = _resolve_task_ref(before.get('from_task_id') or after.get('from_task_id'), 'from_task_id')
-                to_id = _resolve_task_ref(before.get('to_task_id') or after.get('to_task_id'), 'to_task_id')
-                edge = await db.scalar(
-                    select(CollabTaskEdge).where(
-                        CollabTaskEdge.tenant_id == drawer.tenant_id,
-                        CollabTaskEdge.drawer_id == drawer.id,
-                        CollabTaskEdge.goal_id == proposal.goal_id,
-                        CollabTaskEdge.from_task_id == from_id,
-                        CollabTaskEdge.to_task_id == to_id,
-                    )
-                )
+                edge_filters.extend([
+                    CollabTaskEdge.from_task_id == _resolve_task_ref(before.get('from_task_id') or after.get('from_task_id'), 'from_task_id'),
+                    CollabTaskEdge.to_task_id == _resolve_task_ref(before.get('to_task_id') or after.get('to_task_id'), 'to_task_id'),
+                ])
+            edge = await db.scalar(select(CollabTaskEdge).where(*edge_filters))
             if edge is None:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='待移除的任务依赖边不存在')
             await db.delete(edge)

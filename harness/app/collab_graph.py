@@ -809,34 +809,12 @@ async def step_delivery_check(state: CollabRunState, runtime: Any) -> dict[str, 
         changes = list(state.get('changes_json') or [])
         tasks = list(state.get('breakdown_tasks') or [])
         edges = list(state.get('breakdown_edges') or [])
-        checks: list[dict[str, Any]] = []
-
-        checks.append({
-            'id': 'proposal_drafted',
-            'label': '计划变更提案已起草',
-            'passed': bool(state.get('proposal_id')) and len(changes) > 0,
-            'evidence_tier': 'derived',
-            'detail': f'共 {len(changes)} 项变更',
-        })
         bad_titles = [t.get('title') for t in tasks
                       if not str(t.get('title') or '').strip() or len(str(t.get('title') or '')) > 240]
-        checks.append({
-            'id': 'task_titles_valid',
-            'label': '任务标题非空且不超过 240 字',
-            'passed': bool(tasks) and not bad_titles,
-            'evidence_tier': 'derived',
-            'detail': f'{len(tasks)} 个任务' if not bad_titles else f'异常任务数 {len(bad_titles)}',
-        })
         node_ids = {t['task_id'] for t in tasks}
-        edges_valid = all(e.get('from_task_id') in node_ids and e.get('to_task_id') in node_ids for e in edges)
-        dag_ok = is_acyclic(node_ids, edges) if node_ids else False
-        checks.append({
-            'id': 'plan_dag_acyclic',
-            'label': '任务依赖为有向无环图且引用有效',
-            'passed': bool(edges_valid and dag_ok),
-            'evidence_tier': 'derived',
-            'detail': f'{len(edges)} 条依赖',
-        })
+        dag_ok = bool(node_ids) and all(
+            e.get('from_task_id') in node_ids and e.get('to_task_id') in node_ids for e in edges
+        ) and is_acyclic(node_ids, edges)
         if action == 'approve':
             decision_ok = bool(applied_info.get('ok') and applied_info.get('applied'))
             decision_label = '确认结果已应用到任务图'
@@ -847,64 +825,36 @@ async def step_delivery_check(state: CollabRunState, runtime: Any) -> dict[str, 
             decision_label = '确认结果已记录（原计划未改动）'
             decision_detail = (f'动作 {action} 已记录，原计划保持不变' if decision_ok
                                else (applied_info.get('detail') or '确认结果未能记录'))
-        checks.append({
-            'id': 'decision_recorded',
-            'label': decision_label,
-            'passed': decision_ok,
-            'evidence_tier': 'verified',
-            'detail': decision_detail[:240],
-        })
-        checks.append({
-            'id': 'source_trace_attached',
-            'label': '来源与血缘已标注',
-            'passed': bool(state.get('goal')),
-            'evidence_tier': 'verified',
-            'detail': f'goal_id={state.get("goal_id")}',
-        })
         unassigned = sum(1 for t in tasks if not t.get('assignee_user_id'))
-        checks.append({
-            'id': 'assignee_note',
-            'label': '负责人指派检查',
-            'passed': True,
-            'evidence_tier': 'derived',
-            'detail': (f'{unassigned} 个任务未指定负责人，待成员认领' if unassigned else '全部任务已指定负责人'),
-            'warning': bool(unassigned),
-        })
+
+        def _chk(cid: str, label: str, ok: bool, tier: str, detail: str, *, warning: bool = False) -> dict[str, Any]:
+            item: dict[str, Any] = {'id': cid, 'label': label, 'passed': ok, 'evidence_tier': tier, 'detail': detail}
+            if warning:
+                item['warning'] = True
+            return item
+
+        checks = [
+            _chk('proposal_drafted', '计划变更提案已起草', bool(state.get('proposal_id')) and bool(changes), 'derived', f'共 {len(changes)} 项变更'),
+            _chk('task_titles_valid', '任务标题非空且不超过 240 字', bool(tasks) and not bad_titles, 'derived', f'{len(tasks)} 个任务' if not bad_titles else f'异常任务数 {len(bad_titles)}'),
+            _chk('plan_dag_acyclic', '任务依赖为有向无环图且引用有效', dag_ok, 'derived', f'{len(edges)} 条依赖'),
+            _chk('decision_recorded', decision_label, decision_ok, 'verified', decision_detail[:240]),
+            _chk('source_trace_attached', '来源与血缘已标注', bool(state.get('goal')), 'verified', f'goal_id={state.get("goal_id")}'),
+            _chk('assignee_note', '负责人指派检查', True, 'derived', f'{unassigned} 个任务未指定负责人，待成员认领' if unassigned else '全部任务已指定负责人', warning=bool(unassigned)),
+        ]
         passed = all(c['passed'] for c in checks)
         tier_summary = summarize_evidence_tiers(state.get('evidence') or [])
         await emitter.emit(
-            'delivery_check',
-            step_id=STEP_DELIVERY_CHECK,
-            step_label='交付自检',
-            duration_ms=0,
-            status='done' if passed else 'failed',
-            evidence_tier='derived',
+            'delivery_check', step_id=STEP_DELIVERY_CHECK, step_label='交付自检',
+            duration_ms=0, status='done' if passed else 'failed', evidence_tier='derived',
             payload={
-                'passed': passed,
-                'checks': checks,
-                'summary': {
-                    'total': len(checks),
-                    'passed': sum(1 for c in checks if c['passed']),
-                    'warning': sum(1 for c in checks if c.get('warning')),
-                },
-                'evidence_tier_summary': tier_summary,
+                'passed': passed, 'checks': checks, 'evidence_tier_summary': tier_summary,
+                'summary': {'total': len(checks), 'passed': sum(1 for c in checks if c['passed']), 'warning': sum(1 for c in checks if c.get('warning'))},
             },
         )
-        evidence = list(state.get('evidence') or [])
-        evidence.append({
-            'key': 'delivery_check',
-            'tier': 'derived',
-            'source': 'harness:delivery_check',
-            'detail': f'passed={passed}',
-        })
+        evidence = [*list(state.get('evidence') or []), {'key': 'delivery_check', 'tier': 'derived', 'source': 'harness:delivery_check', 'detail': f'passed={passed}'}]
         step['evidence_tier'] = 'derived'
         step['status'] = 'done' if passed else 'failed'
-        step['payload'] = {
-            'passed': passed,
-            'check_count': len(checks),
-            'failed_ids': [c['id'] for c in checks if not c['passed']],
-            'evidence_tier_summary': tier_summary,
-        }
+        step['payload'] = {'passed': passed, 'check_count': len(checks), 'failed_ids': [c['id'] for c in checks if not c['passed']], 'evidence_tier_summary': tier_summary}
         return {'delivery_checks': checks, 'delivery_passed': passed, 'evidence': evidence}
 
 

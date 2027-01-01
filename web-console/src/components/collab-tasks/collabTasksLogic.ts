@@ -59,13 +59,12 @@ export const PROPOSAL_OP_LABELS: Record<ProposalOp, string> = {
   remove_edge: "移除依赖",
 };
 
-export function taskStatusLabel(status: string): string {
-  return TASK_STATUS_LABELS[status as TaskStatus] ?? status;
-}
+const lookup = (map: Record<string, string>, key: string, fallback = key) => map[key] ?? fallback;
 
-export function taskPriorityLabel(priority: string): string {
-  return TASK_PRIORITY_LABELS[priority as TaskPriority] ?? priority;
-}
+export const taskStatusLabel = (status: string): string => lookup(TASK_STATUS_LABELS, status);
+export const taskPriorityLabel = (priority: string): string => lookup(TASK_PRIORITY_LABELS, priority);
+export const goalStatusLabel = (status: string): string => lookup(GOAL_STATUS_LABELS, status);
+export const proposalStatusLabel = (status: string): string => lookup(PROPOSAL_STATUS_LABELS, status);
 
 /* 语义色只用于状态：已完成绿 / 待审批琥珀 / 受阻红 / 进行中品牌蓝 / 待办中性灰。 */
 const TASK_STATUS_BADGE_TONE: Record<TaskStatus, string> = {
@@ -91,25 +90,9 @@ const TASK_STATUS_DOT_CLASS: Record<TaskStatus, string> = {
   blocked: "bg-[var(--danger)]",
 };
 
-export function taskStatusBadgeTone(status: string): string {
-  return TASK_STATUS_BADGE_TONE[status as TaskStatus] ?? "gray";
-}
-
-export function taskPriorityBadgeTone(priority: string): string {
-  return TASK_PRIORITY_BADGE_TONE[priority as TaskPriority] ?? "gray";
-}
-
-export function taskStatusDotClass(status: string): string {
-  return TASK_STATUS_DOT_CLASS[status as TaskStatus] ?? TASK_STATUS_DOT_CLASS.todo;
-}
-
-export function goalStatusLabel(status: string): string {
-  return GOAL_STATUS_LABELS[status as GoalStatus] ?? status;
-}
-
-export function proposalStatusLabel(status: string): string {
-  return PROPOSAL_STATUS_LABELS[status as ProposalStatus] ?? status;
-}
+export const taskStatusBadgeTone = (status: string): string => lookup(TASK_STATUS_BADGE_TONE, status, "gray");
+export const taskPriorityBadgeTone = (priority: string): string => lookup(TASK_PRIORITY_BADGE_TONE, priority, "gray");
+export const taskStatusDotClass = (status: string): string => lookup(TASK_STATUS_DOT_CLASS, status, TASK_STATUS_DOT_CLASS.todo);
 
 /* ---------- 排序与分组 ---------- */
 
