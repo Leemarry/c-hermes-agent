@@ -73,8 +73,12 @@ def build_citations(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-async def resolve_model_config(kernel: KernelClient, token: str) -> ModelConfig | None:
-    """Pick the tenant's default model, falling back to process-level test settings."""
+async def resolve_model_config(kernel: KernelClient, token: str, *, allow_environment: bool = True) -> ModelConfig | None:
+    """Pick the tenant's default model, falling back to process-level test settings.
+
+    Collaboration runs pass ``allow_environment=False`` so they use only the system
+    「模型管理台」OpenAI-compatible configuration (never a stray process env provider).
+    """
     try:
         config = await kernel.model_config(token)
     except KernelClientError:
@@ -88,6 +92,8 @@ async def resolve_model_config(kernel: KernelClient, token: str) -> ModelConfig 
             source='kernel-provider',
             is_local_private=bool(config.get('is_local_private', False)),
         )
+    if not allow_environment:
+        return None
     settings = get_harness_settings()
     if settings.llm_base_url and settings.llm_model_id:
         return ModelConfig(
@@ -119,6 +125,59 @@ async def _request_completion(config: ModelConfig, prompt: str, sources: str) ->
             {'role': 'user', 'content': f'问题：{prompt}\n\n来源：\n{sources or "（无命中）"}'},
         ],
         'max_tokens': 800,
+    }
+    timeout = get_harness_settings().llm_timeout_seconds
+    try:
+        async with _http_client(timeout) as client:
+            resp = await client.post(url, headers=headers, json=body)
+    except httpx.HTTPError as exc:
+        logger.warning('LLM request failed: %s', type(exc).__name__)
+        return None, '模型服务连接失败或超时'
+    if resp.status_code >= 400:
+        logger.warning('LLM endpoint returned HTTP %s', resp.status_code)
+        return None, f'模型服务返回 HTTP {resp.status_code}'
+    try:
+        data = resp.json()
+    except ValueError:
+        return None, '模型服务返回了非 JSON 响应'
+    choices = data.get('choices') or []
+    if not choices:
+        return None, '模型响应为空'
+    content = (choices[0].get('message') or {}).get('content')
+    if isinstance(content, list):
+        content = ''.join(str(part.get('text') or '') for part in content if isinstance(part, dict))
+    text = str(content).strip() if content else ''
+    return (text or None), (None if text else '模型没有返回正文')
+
+
+async def complete_text(
+    config: ModelConfig,
+    *,
+    system_prompt: str,
+    user_prompt: str,
+    max_tokens: int = 1200,
+    temperature: float = 0.2,
+) -> tuple[str | None, str | None]:
+    """Generic OpenAI-compatible chat completion for Harness flows (no vendor hardcoding).
+
+    Reuses the same ``_http_client`` hook as quick-ask so tests can inject a mock transport.
+    Returns ``(text, error)`` and never logs the API key.
+    """
+    try:
+        url = chat_completions_url(config.base_url)
+    except ValueError as exc:
+        return None, str(exc)
+    headers = {'Content-Type': 'application/json'}
+    if config.api_key:
+        headers['Authorization'] = f'Bearer {config.api_key}'
+    body = {
+        'model': config.model_id,
+        'messages': [
+            {'role': 'system', 'content': system_prompt},
+            {'role': 'user', 'content': user_prompt},
+        ],
+        'max_tokens': max_tokens,
+        'temperature': temperature,
     }
     timeout = get_harness_settings().llm_timeout_seconds
     try:

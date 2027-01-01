@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, text
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -35,3 +35,62 @@ class HarnessChatMessage(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     citations_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=text('now()'))
+
+
+class HarnessRun(Base):
+    """A single AI collaboration run (LangGraph thread) owned by the Harness service."""
+
+    __tablename__ = 'harness_runs'
+    __table_args__ = (
+        # At most one active run per thread (drawer:goal:room); finished runs never block a new one.
+        Index(
+            'uq_harness_runs_active_thread', 'thread_id', unique=True,
+            postgresql_where=text("status IN ('running', 'awaiting_approval')"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    thread_id: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    drawer_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    goal_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    room_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False, default='')
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default='running', index=True)
+    proposal_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    decision: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    report_asset_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=text('now()'))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow, server_default=text('now()'))
+
+
+class HarnessRunEvent(Base):
+    """Append-only SSE event log for a run (replay + live waterfall)."""
+
+    __tablename__ = 'harness_run_events'
+    __table_args__ = (UniqueConstraint('run_id', 'seq', name='uq_harness_run_events_run_seq'),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(64), ForeignKey('harness_runs.id', ondelete='CASCADE'), nullable=False, index=True)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=text('now()'))
+
+
+class RunInboxItem(Base):
+    """Queued follow-up message for a run (contract table name: ``run_inbox``)."""
+
+    __tablename__ = 'run_inbox'
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(64), ForeignKey('harness_runs.id', ondelete='CASCADE'), nullable=False, index=True)
+    tenant_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default='queue')
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default='queued', index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=text('now()'))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow, server_default=text('now()'))
