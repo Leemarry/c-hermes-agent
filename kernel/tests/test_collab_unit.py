@@ -132,11 +132,13 @@ def test_alembic_head_and_ddl_match_models():
     cfg.set_main_option('script_location', str(KERNEL_ROOT / 'alembic'))
     scripts = ScriptDirectory.from_config(cfg)
     heads = scripts.get_heads()
-    assert heads == ['20270106_collab_step_skill']
+    assert heads == ['20270108_collab_flow_tpl']
     assert len(heads[0]) <= 32
 
     revs = [r.revision for r in scripts.walk_revisions()]
-    assert revs[:7] == [
+    assert revs[:9] == [
+        '20270108_collab_flow_tpl',
+        '20270107_collab_task_exec',
         '20270106_collab_step_skill',
         '20270105_agent_token_kind',
         '20270104_drop_oauth_sessions',
@@ -148,7 +150,9 @@ def test_alembic_head_and_ddl_match_models():
 
     migration_src = (KERNEL_ROOT / 'alembic' / 'versions' / '20270101_collab_tasks_chat.py').read_text(encoding='utf-8')
     step_skill_migration_src = (KERNEL_ROOT / 'alembic' / 'versions' / '20270106_collab_step_skill.py').read_text(encoding='utf-8')
-    all_collab_migration_src = migration_src + '\n' + step_skill_migration_src
+    task_exec_migration_src = (KERNEL_ROOT / 'alembic' / 'versions' / '20270107_collab_task_exec.py').read_text(encoding='utf-8')
+    flow_tpl_migration_src = (KERNEL_ROOT / 'alembic' / 'versions' / '20270108_collab_flow_tpl.py').read_text(encoding='utf-8')
+    all_collab_migration_src = '\n'.join((migration_src, step_skill_migration_src, task_exec_migration_src, flow_tpl_migration_src))
     expected_tables = (
         'collab_goals',
         'collab_tasks',
@@ -166,6 +170,9 @@ def test_alembic_head_and_ddl_match_models():
         for idx in table.indexes:
             assert idx.name in all_collab_migration_src, f'Index {idx.name} missing from migration DDL'
     assert 'ix_collab_tasks_skill_package_id' in step_skill_migration_src
+    assert 'ix_collab_tasks_deliverable_asset_id' in task_exec_migration_src
+    assert 'ix_collab_tasks_execution_run_id' in task_exec_migration_src
+    assert 'ix_collab_flow_templates_drawer_id' in flow_tpl_migration_src
 
     assignee_migration_src = (KERNEL_ROOT / 'alembic' / 'versions' / '20270102_collab_task_assignees.py').read_text(encoding='utf-8')
     assignee_table = Base.metadata.tables['collab_task_assignees']

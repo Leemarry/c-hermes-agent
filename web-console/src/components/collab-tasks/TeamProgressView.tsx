@@ -22,9 +22,11 @@ function hostingLabel(tier?: string | null): string {
 }
 
 function runBadgeMeta(status: string): { label: string; tone: "blue" | "amber" | "green" | "red" | "gray" } {
+  if (status === "queued") return { label: "排队中", tone: "gray" };
   if (status === "running") return { label: "AI 执行中", tone: "blue" };
   if (status === "awaiting_approval") return { label: "待人工确认", tone: "amber" };
   if (status === "completed") return { label: "已完成", tone: "green" };
+  if (status === "cancelled") return { label: "已停止", tone: "gray" };
   if (status === "failed") return { label: "运行失败", tone: "red" };
   return { label: status, tone: "gray" };
 }
@@ -152,7 +154,10 @@ export function TeamProgressView({
     list.push(run);
     runsByUser.set(run.user_id, list);
   }
-  const activeRunCount = runs.filter((r) => r.status === "running" || r.status === "awaiting_approval").length;
+  const activeRunCount = runs.filter((r) => r.status === "queued" || r.status === "running" || r.status === "awaiting_approval").length;
+  const taskTitleById = new Map<string, string>();
+  for (const m of data.members) for (const t of m.tasks) taskTitleById.set(t.id, t.title);
+  for (const t of data.unassigned_tasks) taskTitleById.set(t.id, t.title);
 
   return (
     <div className="space-y-3" data-testid="team-progress-view">
@@ -182,8 +187,8 @@ export function TeamProgressView({
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {data.members.map((member) => {
-          const memberRuns = (runsByUser.get(member.user_id) ?? []).slice(0, 3);
-          const activeRuns = memberRuns.filter((r) => r.status === "running" || r.status === "awaiting_approval");
+          const memberRuns = (runsByUser.get(member.user_id) ?? []).slice(0, 4);
+          const activeRuns = memberRuns.filter((r) => r.status === "queued" || r.status === "running" || r.status === "awaiting_approval");
           const shownRuns = activeRuns.length > 0 ? activeRuns : memberRuns.slice(0, 1);
           const initial = (member.display_name || member.username || "?").slice(0, 1).toUpperCase();
           return (
@@ -210,6 +215,15 @@ export function TeamProgressView({
                       <div key={run.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                         <AiMark className="h-3.5 w-3.5 shrink-0 text-[var(--brand)]" />
                         <Badge tone={meta.tone}>{meta.label}</Badge>
+                        {run.task_id && taskTitleById.get(run.task_id) && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenTask(run.task_id as string)}
+                            className="max-w-[180px] truncate font-medium text-[var(--ink-primary)] hover:text-[var(--brand)]"
+                          >
+                            {taskTitleById.get(run.task_id)}
+                          </button>
+                        )}
                         <span className="text-[var(--ink-secondary)]">第 {run.attempt_number ?? 1} 次</span>
                         <span className="text-[11px] text-[var(--ink-tertiary)]">{hostingLabel(run.hosting_tier)}</span>
                         {run.current_step_label && <span className="truncate text-[var(--ink-primary)]">· {run.current_step_label}</span>}

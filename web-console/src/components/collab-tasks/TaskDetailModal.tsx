@@ -1,23 +1,30 @@
 "use client";
 import React, { useMemo, useState } from "react";
-import { LockOpen, Pencil, Plus, Trash2, Wrench, X } from "lucide-react";
-import { Badge, Button, CloseButton, Field, Input, MenuSelect, Modal, Textarea } from "@/components/ui";
+import { Check, ExternalLink, FileText, LockOpen, Pencil, Play, Plus, RotateCcw, Square, Trash2, Wrench, X } from "lucide-react";
+import { AiMark, Badge, Button, CloseButton, Field, Input, MenuSelect, Modal, Textarea } from "@/components/ui";
 import type {
   CollabTask,
   CollabUserOption,
+  TaskDeliverableSubmitPayload,
   TaskEdge,
+  TaskExecutorKind,
+  TaskOutputFormat,
   TaskPriority,
+  TaskReviewAction,
   TaskStatus,
   TaskUpdatePayload,
 } from "@/lib/collab-tasks-api";
+import type { HarnessRunSummary } from "@/lib/space-chat-api";
 import { AssigneePicker } from "./AssigneePicker";
 import type { SkillOption } from "./TaskCreateModals";
 import {
   TASK_STATUS_ORDER,
   checkDependency,
+  executorKindLabel,
   formatAssigneeNames,
   formatDateTime,
   fromDateTimeLocalValue,
+  outputFormatLabel,
   taskAssigneeIds,
   taskPriorityBadgeTone,
   taskPriorityLabel,
@@ -27,6 +34,8 @@ import {
 } from "./collabTasksLogic";
 
 const PRIORITY_VALUES: TaskPriority[] = ["low", "medium", "high", "urgent"];
+const EXECUTOR_VALUES: TaskExecutorKind[] = ["cloud_ai", "ai_assist", "human"];
+const OUTPUT_FORMAT_VALUES: TaskOutputFormat[] = ["html", "txt", "md", "svg", "png"];
 
 function sameIds(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
@@ -44,11 +53,16 @@ export function TaskDetailModal({
   skills = [],
   unlocked,
   canEdit = false,
+  activeRun = null,
   onClose,
   onUpdate,
   onDelete,
   onAddEdge,
   onDeleteEdge,
+  onTriggerAiRun,
+  onCancelAiRun,
+  onSubmitDeliverable,
+  onReviewTask,
 }: {
   task: CollabTask;
   tasks: CollabTask[];
@@ -58,11 +72,16 @@ export function TaskDetailModal({
   unlocked: boolean;
   /** 有编辑权限且目标未归档时才展示编辑 / 删除 / 依赖增删入口（后端仍会独立校验 ACL 与归档状态）。 */
   canEdit?: boolean;
+  activeRun?: HarnessRunSummary | null;
   onClose: () => void;
   onUpdate?: (taskId: string, payload: TaskUpdatePayload) => Promise<boolean>;
   onDelete?: (taskId: string) => Promise<boolean>;
   onAddEdge?: (fromTaskId: string, toTaskId: string) => Promise<boolean>;
   onDeleteEdge?: (edgeId: string) => Promise<boolean>;
+  onTriggerAiRun?: (taskId: string, outputFormat?: TaskOutputFormat) => Promise<boolean>;
+  onCancelAiRun?: (runId: string) => Promise<boolean>;
+  onSubmitDeliverable?: (taskId: string, payload: TaskDeliverableSubmitPayload) => Promise<boolean>;
+  onReviewTask?: (taskId: string, action: TaskReviewAction, note?: string) => Promise<boolean>;
 }) {
   const taskById = useMemo(() => new Map(tasks.map((item) => [item.id, item])), [tasks]);
   const userById = useMemo(() => new Map(users.map((user) => [user.id, user])), [users]);
@@ -83,6 +102,8 @@ export function TaskDetailModal({
   const [title, setTitle] = useState(task.title);
   const [stepCode, setStepCode] = useState(task.step_code ?? "");
   const [skillId, setSkillId] = useState(task.skill_package_id ?? "");
+  const [executorKind, setExecutorKind] = useState<TaskExecutorKind>(task.executor_kind ?? "human");
+  const [outputFormat, setOutputFormat] = useState<TaskOutputFormat>(task.output_format ?? "html");
   const [description, setDescription] = useState(task.description ?? "");
   const [status, setStatus] = useState<TaskStatus>(task.status);
   const [priority, setPriority] = useState<TaskPriority>(task.priority);
@@ -92,6 +113,14 @@ export function TaskDetailModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [relationBusy, setRelationBusy] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [showDeliverForm, setShowDeliverForm] = useState(false);
+  const [deliverNote, setDeliverNote] = useState(task.deliverable_note ?? "");
+  const [deliverLink, setDeliverLink] = useState(task.deliverable_link ?? "");
+  const [deliverBusy, setDeliverBusy] = useState(false);
+  const [showRejectBox, setShowRejectBox] = useState(false);
+  const [rejectNote, setRejectNote] = useState("");
+  const [reviewBusy, setReviewBusy] = useState(false);
 
   const canEditBasics = canEdit && Boolean(onUpdate);
   const canDelete = canEdit && Boolean(onDelete);
@@ -101,6 +130,8 @@ export function TaskDetailModal({
     setTitle(task.title);
     setStepCode(task.step_code ?? "");
     setSkillId(task.skill_package_id ?? "");
+    setExecutorKind(task.executor_kind ?? "human");
+    setOutputFormat(task.output_format ?? "html");
     setDescription(task.description ?? "");
     setStatus(task.status);
     setPriority(task.priority);
@@ -128,6 +159,8 @@ export function TaskDetailModal({
     if (dueValue !== toDateTimeLocalValue(task.due_at)) payload.due_at = fromDateTimeLocalValue(dueValue);
     if (stepCode.trim() !== (task.step_code ?? "")) payload.step_code = stepCode.trim() || null;
     if ((skillId || null) !== (task.skill_package_id ?? null)) payload.skill_package_id = skillId || null;
+    if (executorKind !== (task.executor_kind ?? "human")) payload.executor_kind = executorKind;
+    if (outputFormat !== (task.output_format ?? "html")) payload.output_format = outputFormat;
     if (!sameIds(editAssigneeIds, assigneeIds)) payload.assignee_user_ids = editAssigneeIds;
     if (Object.keys(payload).length === 0) {
       setEditing(false);
@@ -338,6 +371,28 @@ export function TaskDetailModal({
             </Field>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="谁来做">
+              <MenuSelect
+                label="选择任务执行方式"
+                value={executorKind}
+                onChange={(value) => setExecutorKind(value as TaskExecutorKind)}
+                options={EXECUTOR_VALUES.map((value) => ({ value, label: executorKindLabel(value) }))}
+                className="h-9 w-full justify-between"
+                menuWidth={240}
+              />
+            </Field>
+            <Field label="成品格式">
+              <MenuSelect
+                label="选择交付产物格式"
+                value={outputFormat}
+                onChange={(value) => setOutputFormat(value as TaskOutputFormat)}
+                options={OUTPUT_FORMAT_VALUES.map((value) => ({ value, label: outputFormatLabel(value) }))}
+                className="h-9 w-full justify-between"
+                menuWidth={220}
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <AssigneePicker users={users} value={editAssigneeIds} onChange={setEditAssigneeIds} disabled={saving} />
             <Field label="+ Skill（挂载技能）">
               <MenuSelect
@@ -368,7 +423,199 @@ export function TaskDetailModal({
             {task.description || "暂无说明"}
           </p>
 
+          {/* W1：AI 执行入口（仅 cloud_ai / ai_assist 展示；human 不展示） */}
+          {canEdit && (task.executor_kind === "cloud_ai" || task.executor_kind === "ai_assist") && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--line-soft)] bg-[var(--fill-subtle)]/60 px-3 py-2.5" data-testid="task-ai-exec-bar">
+              <div className="flex min-w-0 items-center gap-2 text-xs">
+                <AiMark className="h-4 w-4 shrink-0 text-[var(--brand)]" />
+                <span className="font-medium text-[var(--ink-primary)]">{executorKindLabel(task.executor_kind)}</span>
+                <span className="text-[11px] text-[var(--ink-tertiary)]">· {outputFormatLabel(task.output_format)}</span>
+                {activeRun && (activeRun.status === "queued" || activeRun.status === "running") && (
+                  <Badge tone={activeRun.status === "running" ? "blue" : "gray"}>
+                    {activeRun.status === "queued" ? "排队中" : "AI 执行中"}
+                  </Badge>
+                )}
+                {activeRun && activeRun.status === "failed" && <Badge tone="red">上次失败</Badge>}
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {activeRun && (activeRun.status === "queued" || activeRun.status === "running") && onCancelAiRun ? (
+                  <Button
+                    variant="danger-outline"
+                    size="xs"
+                    loading={aiBusy}
+                    icon={<Square className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                    onClick={async () => {
+                      setAiBusy(true);
+                      try { await onCancelAiRun(activeRun.id); } finally { setAiBusy(false); }
+                    }}
+                  >
+                    停止
+                  </Button>
+                ) : onTriggerAiRun && task.status !== "done" ? (
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    loading={aiBusy}
+                    icon={activeRun?.status === "failed" ? <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} /> : <Play className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                    onClick={async () => {
+                      setAiBusy(true);
+                      try { await onTriggerAiRun(task.id, task.output_format); } finally { setAiBusy(false); }
+                    }}
+                  >
+                    {activeRun?.status === "failed"
+                      ? "重试 AI 执行"
+                      : task.executor_kind === "ai_assist"
+                        ? "AI 先帮我准备"
+                        : "让 AI 来做"}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          {/* W1：交付物区 */}
+          <section className="mt-3 rounded-xl border border-[var(--line-soft)] bg-[var(--surface)] p-3" aria-label="任务交付物" data-testid="task-deliverable-section">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--ink-primary)]">
+                <FileText className="h-3.5 w-3.5 text-[var(--brand)]" strokeWidth={1.75} aria-hidden="true" />
+                交付物
+              </span>
+              {canEdit && onSubmitDeliverable && task.status !== "done" && (
+                <Button variant="ghost" size="xs" onClick={() => { setDeliverNote(task.deliverable_note ?? ""); setDeliverLink(task.deliverable_link ?? ""); setShowDeliverForm((v) => !v); }}>
+                  {showDeliverForm ? "收起" : "提交交付物"}
+                </Button>
+              )}
+            </div>
+            {task.deliverable_note || task.deliverable_asset_id || task.deliverable_link ? (
+              <div className="mt-2 space-y-1.5 text-xs">
+                {task.deliverable_note && <p className="whitespace-pre-wrap text-[var(--ink-secondary)]">{task.deliverable_note}</p>}
+                <div className="flex flex-wrap items-center gap-2">
+                  {task.deliverable_asset_id && (
+                    <a
+                      href={`/api/v1/assets/${encodeURIComponent(task.deliverable_asset_id)}/content?download=false`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--fill-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--brand)] hover:bg-[var(--brand)]/10"
+                    >
+                      <FileText className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      {task.deliverable_asset_title || "查看空间成品文件"}
+                    </a>
+                  )}
+                  {task.deliverable_link && /^https?:\/\//i.test(task.deliverable_link) && (
+                    <a
+                      href={task.deliverable_link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-[var(--brand)] underline"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      打开交付链接
+                    </a>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <p className="mt-1.5 text-xs text-[var(--ink-tertiary)]">暂未提交交付物</p>
+            )}
+            {task.progress_note && (
+              <p className="mt-1.5 text-[11px] text-[var(--ink-secondary)]">最新进展：{task.progress_note}</p>
+            )}
+            {showDeliverForm && onSubmitDeliverable && (
+              <div className="mt-2.5 space-y-2 border-t border-[var(--line-soft)] pt-2.5">
+                <Textarea value={deliverNote} onChange={(e) => setDeliverNote(e.target.value)} rows={2} placeholder="一句话说明交付内容（可选填交付链接）" disabled={deliverBusy} />
+                <Input value={deliverLink} onChange={(e) => setDeliverLink(e.target.value)} placeholder="交付链接（可选，仅支持 http:// 或 https://）" disabled={deliverBusy} />
+                <div className="flex justify-end gap-2">
+                  <Button variant="ghost" size="xs" disabled={deliverBusy} onClick={() => setShowDeliverForm(false)}>取消</Button>
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    loading={deliverBusy}
+                    disabled={!deliverNote.trim() && !deliverLink.trim() && !task.deliverable_asset_id}
+                    onClick={async () => {
+                      setDeliverBusy(true);
+                      try {
+                        const ok = await onSubmitDeliverable(task.id, {
+                          deliverable_note: deliverNote.trim(),
+                          deliverable_link: deliverLink.trim() || null,
+                        });
+                        if (ok) setShowDeliverForm(false);
+                      } finally { setDeliverBusy(false); }
+                    }}
+                  >
+                    提交并转待确认
+                  </Button>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* W1：验收区 */}
+          {(task.review_note || (task.status === "waiting_approval" && canEdit && onReviewTask)) && (
+            <section className="mt-3 rounded-xl border border-[var(--line-soft)] bg-[var(--fill-subtle)]/50 p-3" aria-label="任务验收" data-testid="task-review-section">
+              {task.review_note && (
+                <p className="text-xs text-[var(--ink-secondary)]">
+                  <span className="font-medium text-[var(--ink-primary)]">上次验收意见：</span>
+                  {task.review_note}
+                </p>
+              )}
+              {task.status === "waiting_approval" && canEdit && onReviewTask && (
+                <div className="mt-2 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--ink-primary)]">负责人验收</span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        disabled={reviewBusy}
+                        onClick={() => setShowRejectBox((v) => !v)}
+                      >
+                        打回修改
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        loading={reviewBusy}
+                        icon={<Check className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                        onClick={async () => {
+                          setReviewBusy(true);
+                          try { await onReviewTask(task.id, "approve"); } finally { setReviewBusy(false); }
+                        }}
+                      >
+                        通过
+                      </Button>
+                    </div>
+                  </div>
+                  {showRejectBox && (
+                    <div className="space-y-2 pt-1">
+                      <Textarea value={rejectNote} onChange={(e) => setRejectNote(e.target.value)} rows={2} placeholder="写清需要修改的地方（打回必填）" disabled={reviewBusy} />
+                      <div className="flex justify-end gap-2">
+                        <Button variant="ghost" size="xs" disabled={reviewBusy} onClick={() => setShowRejectBox(false)}>取消</Button>
+                        <Button
+                          variant="danger"
+                          size="xs"
+                          loading={reviewBusy}
+                          disabled={!rejectNote.trim()}
+                          onClick={async () => {
+                            setReviewBusy(true);
+                            try {
+                              const ok = await onReviewTask(task.id, "reject", rejectNote.trim());
+                              if (ok) { setRejectNote(""); setShowRejectBox(false); }
+                            } finally { setReviewBusy(false); }
+                          }}
+                        >
+                          确认打回
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
           <dl className="mt-4 grid grid-cols-[76px_1fr] gap-x-3 gap-y-2.5 text-[13px]">
+            <dt className="text-[var(--ink-tertiary)]">执行方式</dt>
+            <dd className="text-[var(--ink-primary)]">{executorKindLabel(task.executor_kind)} · {outputFormatLabel(task.output_format)}</dd>
             <dt className="text-[var(--ink-tertiary)]">负责人</dt>
             <dd className="text-[var(--ink-primary)]">{formatAssigneeNames(assigneeIds, userById, 6)}</dd>
             <dt className="text-[var(--ink-tertiary)]">截止时间</dt>

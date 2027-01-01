@@ -193,3 +193,40 @@ def forward_signed_callback(
             return json.loads(resp.read().decode('utf-8'))
     except urllib.error.HTTPError as exc:
         raise RuntimeError(f'底座回调失败：HTTP {exc.code}') from exc
+
+
+def forward_to_external_callback_endpoint(
+    *,
+    hub_url: str,
+    user_token: str,
+    service_token: str,
+    callback_token: str,
+    secret: str,
+    channel: str = 'feishu',
+    counter_note: str = '',
+    post_json: Callable[[str, Mapping[str, Any], Mapping[str, str]], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Verify locally then forward signed token directly to Kernel's unified /external-callback endpoint."""
+    verified = verify_callback_token(callback_token, secret=secret)
+    drawer_id = verified['drawer_id']
+    url = f"{hub_url.rstrip('/')}/api/v1/drawers/{drawer_id}/collab/external-callback"
+    body: dict[str, Any] = {
+        'callback_token': callback_token,
+        'counter_note': counter_note[:2000],
+        'channel': channel[:32],
+    }
+    headers = {
+        'Content-Type': 'application/json',
+        'Authorization': f'Bearer {user_token}',
+        'X-Service-Token': service_token,
+    }
+    if post_json is not None:
+        return post_json(url, body, headers)
+    req = urllib.request.Request(
+        url, data=json.dumps(body, ensure_ascii=False).encode('utf-8'), headers=headers, method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20.0) as resp:
+            return json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f'底座外部回调接口失败：HTTP {exc.code}') from exc

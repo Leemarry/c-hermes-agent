@@ -12,10 +12,10 @@ import {
   Clock, Eye, Flag, Fullscreen, GitBranch, ListFilter, LockOpen, Map as MapIcon, Minus, Move, Plus,
   Search, SearchX, Trash2, UserRound, Workflow, Wrench, X,
 } from "lucide-react";
-import { Button, Spinner, cn, useToast } from "@/components/ui";
+import { AiMark, Button, Spinner, cn, useToast } from "@/components/ui";
 import type { CollabTask, CollabUserOption, TaskEdge, TaskStatus } from "@/lib/collab-tasks-api";
 import {
-  TASK_NODE_HEIGHT, TASK_NODE_WIDTH, TASK_STATUS_ORDER, checkDependency, filterGraphTaskIds,
+  TASK_NODE_HEIGHT, TASK_NODE_WIDTH, TASK_STATUS_ORDER, checkDependency, executorKindLabel, filterGraphTaskIds,
   formatAssigneeNames, formatDateTime, formatMonthDay, layoutTaskGraph, mergeNodePositions,
   taskAssigneeIds, taskPriorityLabel, taskStatusLabel, traceDependencyChain,
   type GraphStatusFilter, type NodePositionMap,
@@ -93,6 +93,11 @@ function TaskNode({ data, dragging }: NodeProps<TaskFlowNode>) {
           <span>{taskStatusLabel(task.status)}</span>
         </span>
         <span className="collab-node-marks">
+          {task.executor_kind && task.executor_kind !== "human" && (
+            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--brand)]" title={executorKindLabel(task.executor_kind)}>
+              <AiMark className="h-3.5 w-3.5" />
+            </span>
+          )}
           {task.step_code && <span className="collab-node-step-code tabular-nums">{task.step_code}</span>}
           {unlocked && <span className="collab-node-unlocked" title="上游已完成，已解锁"><LockOpen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /><span className="sr-only">已解锁</span></span>}
           {task.priority !== "low" && (

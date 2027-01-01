@@ -182,6 +182,34 @@ class KernelClient:
             raise KernelClientError(detail or f'Kernel HTTP {resp.status_code}', status_code=resp.status_code)
         return resp.json()
 
+    async def submit_task_deliverable(
+        self,
+        token: str,
+        drawer_id: str,
+        task_id: str,
+        *,
+        deliverable_note: str,
+        deliverable_asset_id: str | None = None,
+        deliverable_link: str | None = None,
+        keep_status: bool = False,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            'deliverable_note': deliverable_note,
+            'deliverable_asset_id': deliverable_asset_id,
+            'deliverable_link': deliverable_link,
+            'keep_status': keep_status,
+        }
+        path = f'/api/v1/drawers/{drawer_id}/collab/tasks/{task_id}/submit-deliverable'
+        return await self._request('POST', path, token=token, json=body, internal=True)
+
+    async def update_task_progress(
+        self, token: str, drawer_id: str, task_id: str, *, progress_note: str
+    ) -> dict[str, Any]:
+        path = f'/api/v1/drawers/{drawer_id}/collab/tasks/{task_id}'
+        return await self._request(
+            'PATCH', path, token=token, json={'progress_note': progress_note[:500]}, internal=True
+        )
+
 
 def http_client_factory(transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
     """Test helper allowing MockTransport injection without network."""

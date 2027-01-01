@@ -89,6 +89,18 @@ AGENT_CAPABILITY_SCOPES = [
         'default_enabled': False,
     },
     {
+        'scope_key': 'collab:task:read',
+        'label': '读取我负责及待我确认的协作任务详情与验收标准',
+        'risk': 'low',
+        'default_enabled': False,
+    },
+    {
+        'scope_key': 'collab:task:deliver',
+        'label': '代我提交协作任务成品交付物并汇报任务进度',
+        'risk': 'medium',
+        'default_enabled': False,
+    },
+    {
         'scope_key': 'kb:search',
         'label': '检索我有权限的知识库与文件目录',
         'risk': 'low',

@@ -338,6 +338,10 @@ export interface HarnessRunSummary {
   pending_action_json?: Record<string, unknown> | null;
   status: string;
   proposal_id?: string | null;
+  task_id?: string | null;
+  executor_kind?: string | null;
+  output_format?: string | null;
+  deliverable_asset_id?: string | null;
   decision?: string | null;
   report_asset_id?: string | null;
   current_step_label?: string;
@@ -371,6 +375,16 @@ export async function resumeActionGate(
   return request<unknown>(harnessUrl(`${runsPath()}/${enc(runId)}/action-gate`, harnessBase), token, {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+}
+
+export async function cancelHarnessRun(
+  token: string,
+  runId: string,
+  harnessBase = "",
+): Promise<HarnessRunSummary> {
+  return request<HarnessRunSummary>(harnessUrl(`${runsPath()}/${enc(runId)}/cancel`, harnessBase), token, {
+    method: "POST",
   });
 }
 

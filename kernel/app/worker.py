@@ -11,6 +11,7 @@ from app.core.config import get_settings
 from app.core.tenant import DEFAULT_TENANT_ID, tenant_scope
 from app.db.session import AsyncSessionLocal
 from app.models.tenant import Tenant
+from app.services.collab_due_reminder import run_due_collab_task_reminders
 from app.services.digest_service import run_due_digests
 from app.services.event_service import NOTIFY_QUEUE_KEY, process_notification_delivery
 from app.services.insight_service import (
@@ -260,7 +261,15 @@ async def _run_scheduled_tick(redis_conn: Redis, slot: str, now: datetime) -> No
                         patrol_runs = await run_due_patrol_rules(
                             db, now=now, redis_client=redis_conn
                         )
+                        due_reminders = await run_due_collab_task_reminders(db, now=now)
                         await db.commit()
+                if due_reminders:
+                    logger.info(
+                        'Dispatched %d collab task due reminder(s) for tenant %s slot %s',
+                        due_reminders,
+                        tenant_id,
+                        slot,
+                    )
                 if assistant_jobs:
                     logger.info(
                         'Queued %d assistant schedule job(s) for tenant %s slot %s',

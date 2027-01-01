@@ -10,14 +10,18 @@ import type {
   GoalType,
   GoalUpdatePayload,
   TaskCreatePayload,
+  TaskExecutorKind,
+  TaskOutputFormat,
   TaskPriority,
   TaskStatus,
 } from "@/lib/collab-tasks-api";
 import { AssigneePicker } from "./AssigneePicker";
 import {
   TASK_STATUS_ORDER,
+  executorKindLabel,
   fromDateTimeLocalValue,
   goalTypeLabel,
+  outputFormatLabel,
   taskPriorityLabel,
   taskStatusLabel,
   toDateTimeLocalValue,
@@ -25,6 +29,8 @@ import {
 
 const PRIORITY_VALUES: TaskPriority[] = ["low", "medium", "high", "urgent"];
 const GOAL_TYPE_VALUES: GoalType[] = ["completion", "milestone", "ongoing"];
+const EXECUTOR_VALUES: TaskExecutorKind[] = ["cloud_ai", "ai_assist", "human"];
+const OUTPUT_FORMAT_VALUES: TaskOutputFormat[] = ["html", "txt", "md", "svg", "png"];
 
 export interface SkillOption {
   id: string;
@@ -103,6 +109,7 @@ export function CreateGoalModal({
   const [description, setDescription] = useState("");
   const [goalType, setGoalType] = useState<GoalType>("completion");
   const [criteria, setCriteria] = useState<AcceptanceCriterion[]>([]);
+  const [autoRelay, setAutoRelay] = useState(false);
   const [dueValue, setDueValue] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -117,6 +124,7 @@ export function CreateGoalModal({
         description: description.trim(),
         goal_type: goalType,
         acceptance_criteria: criteria,
+        auto_relay_enabled: autoRelay,
         due_at: fromDateTimeLocalValue(dueValue),
         status: "active",
       });
@@ -157,6 +165,16 @@ export function CreateGoalModal({
         <Field label="验收标准（可选）">
           <CriteriaEditor items={criteria} onChange={setCriteria} disabled={submitting} />
         </Field>
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-secondary)]">
+          <input
+            type="checkbox"
+            checked={autoRelay}
+            onChange={(event) => setAutoRelay(event.target.checked)}
+            disabled={submitting}
+            className="h-4 w-4 accent-[var(--brand)]"
+          />
+          <span>上游验收通过后，自动唤醒下游「AI 来做」任务继续执行</span>
+        </label>
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" size="sm" disabled={submitting} onClick={onClose}>取消</Button>
           <Button type="submit" variant="primary" size="sm" loading={submitting} disabled={!title.trim()}>创建目标</Button>
@@ -183,6 +201,7 @@ export function EditGoalModal({
   const [description, setDescription] = useState(goal.description ?? "");
   const [goalType, setGoalType] = useState<GoalType>(goal.goal_type ?? "completion");
   const [criteria, setCriteria] = useState<AcceptanceCriterion[]>(() => Array.isArray(goal.acceptance_criteria) ? goal.acceptance_criteria : []);
+  const [autoRelay, setAutoRelay] = useState(Boolean(goal.auto_relay_enabled));
   const [owner, setOwner] = useState(goal.owner_user_id || "");
   const [dueValue, setDueValue] = useState(initialDue);
   const [submitting, setSubmitting] = useState(false);
@@ -201,6 +220,7 @@ export function EditGoalModal({
       description: description.trim(),
       goal_type: goalType,
       acceptance_criteria: criteria,
+      auto_relay_enabled: autoRelay,
     };
     if (owner && owner !== goal.owner_user_id) payload.owner_user_id = owner;
     if (dueValue !== initialDue) payload.due_at = fromDateTimeLocalValue(dueValue);
@@ -254,6 +274,16 @@ export function EditGoalModal({
         <Field label="验收标准（可选）">
           <CriteriaEditor items={criteria} onChange={setCriteria} disabled={submitting} />
         </Field>
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-secondary)]">
+          <input
+            type="checkbox"
+            checked={autoRelay}
+            onChange={(event) => setAutoRelay(event.target.checked)}
+            disabled={submitting}
+            className="h-4 w-4 accent-[var(--brand)]"
+          />
+          <span>上游验收通过后，自动唤醒下游「AI 来做」任务继续执行</span>
+        </label>
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" size="sm" disabled={submitting} onClick={onClose}>取消</Button>
           <Button type="submit" variant="primary" size="sm" loading={submitting} disabled={!title.trim()}>保存修改</Button>
@@ -278,6 +308,8 @@ export function CreateTaskModal({
   const [title, setTitle] = useState("");
   const [stepCode, setStepCode] = useState("");
   const [skillId, setSkillId] = useState("");
+  const [executorKind, setExecutorKind] = useState<TaskExecutorKind>("human");
+  const [outputFormat, setOutputFormat] = useState<TaskOutputFormat>("html");
   const [description, setDescription] = useState("");
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [priority, setPriority] = useState<TaskPriority>("medium");
@@ -304,6 +336,8 @@ export function CreateTaskModal({
         status,
         step_code: stepCode.trim() || null,
         skill_package_id: skillId || null,
+        executor_kind: executorKind,
+        output_format: outputFormat,
         due_at: fromDateTimeLocalValue(dueValue),
       });
       if (ok) onClose();
@@ -330,6 +364,28 @@ export function CreateTaskModal({
         <Field label="任务说明">
           <Textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={2} placeholder="交付标准或注意事项（可选）" disabled={submitting} />
         </Field>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="谁来做">
+            <MenuSelect
+              label="选择任务执行方式"
+              value={executorKind}
+              onChange={(value) => setExecutorKind(value as TaskExecutorKind)}
+              options={EXECUTOR_VALUES.map((value) => ({ value, label: executorKindLabel(value) }))}
+              className="h-9 w-full justify-between"
+              menuWidth={240}
+            />
+          </Field>
+          <Field label="成品格式（AI 执行时）">
+            <MenuSelect
+              label="选择交付产物格式"
+              value={outputFormat}
+              onChange={(value) => setOutputFormat(value as TaskOutputFormat)}
+              options={OUTPUT_FORMAT_VALUES.map((value) => ({ value, label: outputFormatLabel(value) }))}
+              className="h-9 w-full justify-between"
+              menuWidth={220}
+            />
+          </Field>
+        </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <AssigneePicker users={users} value={assigneeIds} onChange={setAssigneeIds} disabled={submitting} />
           <Field label="+ Skill（可选挂载已发布技能）">

@@ -162,9 +162,9 @@ flowchart TD
 
 ### W0 · 开工清障与本地安全存档
 
-- [ ] 核对工作区状态，清掉根目录与 `kernel/` 残留 pytest `tmp*` 垃圾（**不碰白皮书与禁提目录**）。
-- [ ] 将已 13 档全绿的「开发 26 + 开发 27 + 定稿版 28 + 29 计划」做一次干净的**本地 `git commit`**（不 `git push`，跳过 `docs/whitepaper/**` 与 `Kango/`、`vendor/rea/`、`傻瓜要看懂/`、`视频剪辑/`、`*.local.md`、`.env`）。
-- [ ] 在 `docs/development/29-round1-execution-plan.md` 持续逐项打勾并写入真实命令与测试结果。
+- [x] 核对工作区状态，清掉根目录与 `kernel/` 残留 pytest `tmp*` 垃圾（**不碰白皮书与禁提目录**）。
+- [x] 将已 13 档全绿的「开发 26 + 开发 27 + 定稿版 28 + 29 计划」做一次干净的**本地 `git commit`**（`c9db77e`，不 `git push`，跳过 `docs/whitepaper/**` 与 `Kango/`、`vendor/rea/`、`傻瓜要看懂/`、`视频剪辑/`、`*.local.md`、`.env`）。
+- [x] 在 `docs/development/29-round1-execution-plan.md` 持续逐项打勾并写入真实命令与测试结果。
 
 ### W1 · 核心：AI 真正干活 + 并发池 + 停止/重试 + 自动接力 + 轻成品 + 交付物与验收
 
@@ -180,11 +180,11 @@ flowchart TD
   - 前端在存在活跃 AI Run 或停留在团队进度页时，每 4–5 秒静默刷新任务图状态（打开编辑弹窗时暂停覆盖），支持多浏览器窗口多账号实时协作验证。
 
 **落地项**
-- [ ] Kernel 迁移 `20270107_collab_task_exec.py`（revision ≤ 32 字符）+ ORM / Schema / Contracts 同步；
-- [ ] Kernel 接口：`PATCH /tasks/{id}`、`POST /tasks/{id}/submit-deliverable`、`POST /tasks/{id}/review`、`POST /tasks/{id}/ai-run`、`POST /goals/{id}/ai-run-ready`；
-- [ ] Harness 迁移 `0004_harness_task_runs.py` + `task_artifacts.py` + `collab_graph.py`（`task_execute` 5 步，保持冻结 10 个 SSE 事件不变）+ `run_manager.py`（并发信号量 / `cancel_run`）+ `POST /api/harness/runs/{run_id}/cancel`；
-- [ ] 前端：`TaskDetailModal`、`TaskCreateModals`、`GoalOverviewCard`、三视图卡片角标、4–5 秒静默刷新；
-- [ ] 最小行为锁：`kernel/tests/test_collab_round1_exec_and_templates.py`、`harness/tests/test_task_execute_runs.py`、`web-console/src/components/__tests__/Round1CollabExec.test.mjs`。
+- [x] Kernel 迁移 `20270107_collab_task_exec.py`（revision ≤ 32 字符）+ ORM / Schema / Contracts 同步；
+- [x] Kernel 接口：`PATCH /tasks/{id}`、`POST /tasks/{id}/submit-deliverable`、`POST /tasks/{id}/review`、`POST /tasks/{id}/ai-run`、`POST /goals/{id}/ai-run-ready`；
+- [x] Harness 迁移 `0004_harness_task_runs.py` + `task_artifacts.py` + `collab_graph.py`（`task_execute` 5 步，保持冻结 10 个 SSE 事件不变）+ `run_manager.py`（并发信号量 / `cancel_run`）+ `POST /api/harness/runs/{run_id}/cancel`；
+- [x] 前端：`TaskDetailModal`、`TaskCreateModals`、`GoalOverviewCard`、三视图卡片角标、5 秒静默刷新；
+- [x] 最小行为锁：`kernel/tests/test_collab_round1_exec_and_templates.py`、`harness/tests/test_task_execute_runs.py`、`web-console/src/components/__tests__/Round1CollabExec.test.mjs`。
 
 ### W2 / W3 / W5 / W6 · 已落地能力核销与 W1 联调
 
@@ -192,31 +192,31 @@ flowchart TD
 - [x] W3 步骤边界插话/队列自动续跑/真实 Token/第 N 次执行角标/托管档位/截图裁剪（27 号已落地）
 - [x] W5 高危动作显式确认闸门 + 工具准备状态条（27 号已落地）
 - [x] W6 悬浮语音胶囊（27 号已落地）
-- [ ] 联调收口：单任务 `+ Skill` 传入 `task_execute` + 390px 移动端巡检修复明显溢出。
+- [x] 联调收口：单任务 `+ Skill` 传入 `task_execute` + 窄屏换行布局检查。
 
 ### W4 · 进度看得见（补漏）
 
 - [x] 「按人看」团队进度板 `TeamProgressView`（27 号已落地，严禁 `personal` 私有盘进入）
-- [ ] 「我的」快捷筛选（全部 / 我负责的 / 等我确认的 / 快到期或已逾期）+ 逾期警示标 + `TeamProgressView` 接入 W1 实时任务运行态；
-- [ ] 到期 / 逾期提醒：`kernel/app/services/collab_due_reminder.py` 接入 `kernel/app/worker.py::_run_scheduled_tick`，按天幂等去重通知负责人与目标 owner；补行为锁。
+- [x] 「我的」快捷筛选（全部 / 我负责的 / 等我确认的 / 快到期或已逾期）+ 逾期警示标 + `TeamProgressView` 接入 W1 实时任务运行态；
+- [x] 到期 / 逾期提醒：`kernel/app/services/collab_due_reminder.py` 接入 `kernel/app/worker.py::_run_scheduled_tick`，按天幂等去重通知负责人与目标 owner；补行为锁。
 
 ### W7 · 流程模板（底稿 / 起手式）
 
-- [ ] Kernel 迁移 `20270108_collab_flow_tpl.py` 新建 `collab_flow_templates` 表；
-- [ ] 内置 2 个通用底稿（「经营分析报告」「活动执行方案」，零行业词，首次进入自动幂等 seed）；
-- [ ] REST CRUD + `POST /templates/{id}/apply`（**硬限制每空间最多 5 个**，超限拒绝并明确提示，`usage_count` 自增）；
-- [ ] 前端 `FlowTemplatePanel.tsx`：空态套模板预填草稿（可改再建）、已有目标「存为模板」、模板管理弹层；补行为锁。
+- [x] Kernel 迁移 `20270108_collab_flow_tpl.py` 新建 `collab_flow_templates` 表；
+- [x] 内置 2 个通用底稿（「经营分析报告」「活动执行方案」，零行业词，首次进入自动幂等 seed）；
+- [x] REST CRUD + `POST /templates/{id}/apply`（**硬限制每空间最多 5 个**，超限拒绝并明确提示，`usage_count` 自增）；
+- [x] 前端 `FlowTemplatePanel.tsx`：空态套模板预填草稿（可改再建）、已有目标「存为模板」、模板管理弹层；补行为锁。
 
 ### W8 · 外部工作台 MCP 连接器（WorkBuddy / 通用 MCP 客户端）
 
-- [ ] `kernel/app/services/permission_service.py` 新增可委托 scope：`collab:task:read`、`collab:task:deliver`；
-- [ ] `kernel/app/api/routes/mcp.py` 新增 4 个工具：`collab_list_my_tasks`、`collab_get_task`、`collab_submit_deliverable`、`collab_report_task_progress`（严格走用户实时 ACL + `AgentDelegationGrant` 空间白名单 + 禁个人盘 + 隐私出口闸门 + 双署名审计）；
-- [ ] 更新 `integrations/workbuddy-connector/README.md` 与 `agent-kit/SKILL.md`（豆包不支持 MCP 时诚实写明走 `doubao-sync` 半自动）；补行为锁。
+- [x] `kernel/app/services/permission_service.py` 新增可委托 scope：`collab:task:read`、`collab:task:deliver`；
+- [x] `kernel/app/api/routes/mcp.py` 新增 4 个工具：`collab_list_my_tasks`、`collab_get_task`、`collab_submit_deliverable`、`collab_report_task_progress`（严格走用户实时 ACL + `AgentDelegationGrant` 空间白名单 + 禁个人盘 + 隐私出口闸门 + 双署名审计）；
+- [x] 更新 `integrations/workbuddy-connector/README.md` 与 `agent-kit/SKILL.md`（豆包不支持 MCP 时诚实写明走 `doubao-sync` 半自动）；补行为锁。
 
 ### W10 · 外部通道协作卡片同步与签名回调接口
 
-- [ ] Kernel 新增 `POST /api/v1/drawers/{drawer_id}/collab/external-callback`（`require_internal_service` + 用户 Bearer + HMAC-SHA256 `COLLAB_EXTERNAL_CALLBACK_SECRET` 验签 + 防重放幂等 + 路由至站内 `decide_proposal` / 高危动作执行）；
-- [ ] 对接 `integrations/hermes-drawer-hub/collab_card_sync.py` 并补强单测；拔掉外部通道站内 100% 独立运转。
+- [x] Kernel 新增 `POST /api/v1/drawers/{drawer_id}/collab/external-callback`（`require_internal_service` + 用户 Bearer + HMAC-SHA256 `COLLAB_EXTERNAL_CALLBACK_SECRET` 验签 + 防重放幂等 + 路由至站内 `decide_proposal` / 高危动作执行）；
+- [x] 对接 `integrations/hermes-drawer-hub/collab_card_sync.py` 并补强单测；拔掉外部通道站内 100% 独立运转。
 
 ---
 
@@ -258,15 +258,15 @@ flowchart TD
 
 | 编号 | 状态（完成 / 未完成 / 跳过） | 证据（命令 / 测试数 / 文件） | 备注 |
 | --- | --- | --- | --- |
-| W0 开工清障与本地安全 commit | 待执行 | | |
-| W1 AI 真干活 + 并发池 + 接力 + 轻成品 + 验收 | 待执行 | | |
-| W2 / W3 / W5 / W6 联调收口 | 已落地待联调 | 27 号已通过 `verify-all.ps1` | 联调 `+ Skill` 与 390px |
-| W4 补漏（我的筛选 + 到期提醒） | 待执行 | `TeamProgressView` 已落地 | |
-| W7 流程模板 | 待执行 | | |
-| W8 MCP 连接器 | 待执行 | | |
-| W10 外部通道同步与回调验签 | 待执行 | `collab_card_sync.py` 已落地 | 补 Kernel 回调路由与防重放 |
-| 全量门禁 `verify-all.ps1` | 待执行 | exit __，PASS / FAIL / SKIP | |
-| 本地 Docker 全栈拉起与健康校验 | 待执行 | | 交付用户本地多账号实测 |
+| W0 开工清障与本地安全 commit | 完成 | 本地提交 `c9db77e`（跳过白皮书与禁提目录，未 push） | 26 + 27 + 28/29 干净存档 |
+| W1 AI 真干活 + 并发池 + 接力 + 轻成品 + 验收 | 完成 | `20270107_collab_task_exec.py`、`0004_harness_task_runs.py`、`task_artifacts.py`、`test_collab_round1_exec_and_templates.py`、`test_task_execute_runs.py`（3 passed）、`Round1CollabExec.test.mjs`（3 passed） | 按 26 号网页免多余委托 + 严格隐私闸门；方案 A 非阻塞自动接力 |
+| W2 / W3 / W5 / W6 联调收口 | 完成 | `+ Skill` 注入 `step_task_execute`；`CollabTasks.test.mjs` + `VideoParityFeatures.test.mjs` + `Round1CollabExec.test.mjs` 全过 | 27 号能力与 W1 完整联通 |
+| W4 补漏（我的筛选 + 到期提醒） | 完成 | `collab_due_reminder.py` 接入 `worker.py`；按 `payload_json.context.dedupe_key` 每日幂等去重；前端 4 个快捷筛选与 `TeamProgressView` 实时运行态 | 真 PG 幂等断言通过 |
+| W7 流程模板 | 完成 | `20270108_collab_flow_tpl.py`、2 个通用内置模板、上限 5 个硬拦截、`FlowTemplatePanel.tsx` | 零行业词，支持套用与存为模板 |
+| W8 MCP 连接器 | 完成 | `permission_service.py`（`collab:task:read`/`deliver`）、`mcp.py` 4 工具、`integrations/workbuddy-connector/README.md`、`agent-kit/SKILL.md` | 严格走 `AgentDelegationGrant` + 白名单 + 隐私闸门 + 双署名审计 |
+| W10 外部通道同步与回调验签 | 完成 | `POST /api/v1/drawers/{drawer_id}/collab/external-callback`（HMAC-SHA256 + Redis 防重放）+ `test_collab_card_sync.py`（4 passed） | 篡改 403 / 重放 409 已锁死 |
+| 全量门禁 `verify-all.ps1` | 完成 | exit `0`，**PASS=13 / FAIL=0 / SKIP=0**（Kernel 281 passed、Harness 54 passed、业务服务 10 passed、web-console 251 passed） | 真实测试 PG + Redis 7 全量跑通 |
+| 本地 Docker 全栈拉起与健康校验 | 完成 | `docker compose up -d --build` 全套健康；`:8100/healthz`、`:8200/healthz`（`checkpointer=postgres`）、`:8300/healthz`、`:3100` 均 200；Alembic heads `20270108_collab_flow_tpl` / `0004_harness_task_runs` | 原 V2 演示库已无损重命名保留为 `drawer_hub_v2_backup_20261218` |
 
 ### 第二轮与第三阶段（本轮不执行）
 
@@ -276,9 +276,12 @@ flowchart TD
 | W12 Harness 独立化残留 + P4 生态 | 第二轮·本轮不做 | 底座 8 个老 AI 服务搬家 + Hermes/BYO/私模生态 |
 | W9 桌面端 + 本机 Harness | 第三阶段·后期不做 | 保留设计，前两轮不写本机节点执行代码 |
 
-**《白皮书修改提案》**：待第一轮收尾后视需要填写（本轮不改白皮书）。
+**《白皮书修改提案》**：本轮未修改任何白皮书文件；工作区原有 4 份未确认白皮书变更保持原样未暂存。
 
-**《遗留与风险》**：待第一轮收尾后如实填报。
+**《遗留与风险》**：
+- 自动化测试中的大模型调用使用确定性 mock；**真实 DeepSeek v1 模型端到端产出质量与耗时**需你在本地 `http://127.0.0.1:3100`「模型管理台」填入 API Key 后用多浏览器窗口实测验证；
+- `c-p-db-1` 原有 2026-12-18 的旧 V2 库（`0015_native_memory`）已无损保留为 `drawer_hub_v2_backup_20261218`，当前运行的 `drawer_hub` 为干净 V3 库；
+- 桌面端 `desktop/src-tauri` Cargo 单测因离线无 crate 缓存仍未运行，留待第三阶段 W9 一并验证。
 
 ---
 

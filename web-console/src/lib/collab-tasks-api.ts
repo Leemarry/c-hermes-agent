@@ -13,6 +13,10 @@ export type GoalType = "completion" | "milestone" | "ongoing";
 export type TaskStatus = "todo" | "in_progress" | "waiting_approval" | "done" | "blocked";
 export type TaskPriority = "low" | "medium" | "high" | "urgent";
 export type TaskSourceKind = "manual" | "ai_breakdown";
+export type TaskExecutorKind = "cloud_ai" | "ai_assist" | "human";
+export type TaskOutputFormat = "txt" | "md" | "html" | "svg" | "png";
+export type TaskReviewAction = "approve" | "reject";
+export type FlowTemplateOrigin = "builtin" | "saved" | "manual";
 export type ProposalStatus = "pending" | "approved" | "counter_proposed" | "rejected" | "expired";
 export type ProposalOp = "create_task" | "update_task" | "delete_task" | "add_edge" | "remove_edge";
 export type ProposalDecisionAction = "approve" | "counter_propose" | "reject";
@@ -32,6 +36,7 @@ export interface CollabGoal {
   description: string;
   goal_type?: GoalType;
   acceptance_criteria?: AcceptanceCriterion[];
+  auto_relay_enabled?: boolean;
   owner_user_id: string;
   due_at: string | null;
   status: GoalStatus;
@@ -58,6 +63,15 @@ export interface CollabTask {
   step_code?: string | null;
   skill_package_id?: string | null;
   skill_name?: string | null;
+  executor_kind?: TaskExecutorKind;
+  output_format?: TaskOutputFormat;
+  deliverable_note?: string;
+  deliverable_asset_id?: string | null;
+  deliverable_asset_title?: string | null;
+  deliverable_link?: string | null;
+  review_note?: string;
+  execution_run_id?: string | null;
+  progress_note?: string;
   canvas_x?: number | null;
   canvas_y?: number | null;
   source_kind: TaskSourceKind;
@@ -127,6 +141,7 @@ export interface GoalCreatePayload {
   description?: string;
   goal_type?: GoalType;
   acceptance_criteria?: AcceptanceCriterion[];
+  auto_relay_enabled?: boolean;
   owner_user_id?: string;
   due_at?: string | null;
   status?: GoalStatus;
@@ -138,6 +153,7 @@ export interface GoalUpdatePayload {
   description?: string;
   goal_type?: GoalType;
   acceptance_criteria?: AcceptanceCriterion[];
+  auto_relay_enabled?: boolean;
   owner_user_id?: string;
   due_at?: string | null;
   status?: GoalStatus;
@@ -156,6 +172,8 @@ export interface TaskCreatePayload {
   kanban_order?: number;
   step_code?: string | null;
   skill_package_id?: string | null;
+  executor_kind?: TaskExecutorKind;
+  output_format?: TaskOutputFormat;
   source_kind?: TaskSourceKind;
   origin_id?: string | null;
   parent_asset_id?: string | null;
@@ -173,6 +191,13 @@ export interface TaskUpdatePayload {
   kanban_order?: number;
   step_code?: string | null;
   skill_package_id?: string | null;
+  executor_kind?: TaskExecutorKind;
+  output_format?: TaskOutputFormat;
+  deliverable_note?: string;
+  deliverable_asset_id?: string | null;
+  deliverable_link?: string | null;
+  execution_run_id?: string | null;
+  progress_note?: string;
   canvas_x?: number | null;
   canvas_y?: number | null;
   expected_version?: number;
@@ -232,7 +257,91 @@ export interface TeamProgressTask {
   overdue: boolean;
   skill_package_id?: string | null;
   skill_name?: string | null;
+  executor_kind?: TaskExecutorKind;
+  output_format?: TaskOutputFormat;
+  execution_run_id?: string | null;
+  deliverable_asset_id?: string | null;
+  progress_note?: string;
   blocked_by_titles: string[];
+}
+
+export interface TaskDeliverableSubmitPayload {
+  deliverable_note?: string;
+  deliverable_asset_id?: string | null;
+  deliverable_link?: string | null;
+  keep_status?: boolean;
+}
+
+export interface TaskReviewPayload {
+  action: TaskReviewAction;
+  note?: string;
+}
+
+export interface TaskReviewResponse {
+  task: CollabTask;
+  unblocked_task_ids: string[];
+  auto_triggered_run_ids: string[];
+}
+
+export interface TaskAiRunPayload {
+  prompt?: string;
+  output_format?: TaskOutputFormat;
+}
+
+export interface TaskAiRunResponse {
+  task: CollabTask;
+  run_id: string;
+  status: string;
+}
+
+export interface GoalBatchRunResponse {
+  goal_id: string;
+  started: Array<{ task_id: string; title: string; run_id: string; status: string }>;
+  skipped: Array<{ task_id: string; title: string; reason: string }>;
+}
+
+export interface FlowTemplateStep {
+  step_code?: string | null;
+  title: string;
+  description?: string;
+  executor_kind?: TaskExecutorKind;
+  output_format?: TaskOutputFormat;
+  depends_on_steps?: string[];
+}
+
+export interface CollabFlowTemplate {
+  id: string;
+  tenant_id: string;
+  drawer_id: string;
+  name: string;
+  note: string;
+  deliverable_shape: string;
+  task_steps: FlowTemplateStep[];
+  kickoff_prompt: string;
+  acceptance_checklist: string[];
+  origin: FlowTemplateOrigin;
+  usage_count: number;
+  created_by_user_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FlowTemplateCreatePayload {
+  name: string;
+  note?: string;
+  deliverable_shape?: string;
+  task_steps?: FlowTemplateStep[];
+  kickoff_prompt?: string;
+  acceptance_checklist?: string[];
+  source_goal_id?: string;
+}
+
+export interface FlowTemplateApplyPayload {
+  title?: string;
+  description?: string;
+  auto_relay_enabled?: boolean;
+  acceptance_checklist?: string[];
+  task_steps?: FlowTemplateStep[];
 }
 
 export interface TeamProgressMember {
@@ -268,6 +377,15 @@ export interface CollabTasksClient {
   deleteTask(taskId: string): Promise<void>;
   addEdge(goalId: string, payload: EdgeCreatePayload): Promise<TaskEdge>;
   deleteEdge(edgeId: string): Promise<void>;
+  submitTaskDeliverable(taskId: string, payload: TaskDeliverableSubmitPayload): Promise<CollabTask>;
+  reviewTask(taskId: string, payload: TaskReviewPayload): Promise<TaskReviewResponse>;
+  triggerTaskAiRun(taskId: string, payload?: TaskAiRunPayload): Promise<TaskAiRunResponse>;
+  triggerGoalBatchAiRun(goalId: string): Promise<GoalBatchRunResponse>;
+  listTemplates(): Promise<CollabFlowTemplate[]>;
+  createTemplate(payload: FlowTemplateCreatePayload): Promise<CollabFlowTemplate>;
+  updateTemplate(templateId: string, payload: Partial<FlowTemplateCreatePayload>): Promise<CollabFlowTemplate>;
+  deleteTemplate(templateId: string): Promise<void>;
+  applyTemplate(templateId: string, payload?: FlowTemplateApplyPayload): Promise<GoalGraph>;
   listProposals(): Promise<PlanChangeProposal[]>;
   createProposal(payload: ProposalCreatePayload): Promise<PlanChangeProposal>;
   decideProposal(proposalId: string, payload: ProposalDecisionPayload): Promise<PlanChangeProposal>;
@@ -371,6 +489,21 @@ export function createCollabTasksApi(options: CollabTasksClientOptions): CollabT
     deleteTask: (taskId) => request<void>("DELETE", `/tasks/${enc(taskId)}`),
     addEdge: (goalId, payload) => request<TaskEdge>("POST", `/goals/${enc(goalId)}/edges`, payload),
     deleteEdge: (edgeId) => request<void>("DELETE", `/edges/${enc(edgeId)}`),
+    submitTaskDeliverable: (taskId, payload) =>
+      request<CollabTask>("POST", `/tasks/${enc(taskId)}/submit-deliverable`, payload),
+    reviewTask: (taskId, payload) =>
+      request<TaskReviewResponse>("POST", `/tasks/${enc(taskId)}/review`, payload),
+    triggerTaskAiRun: (taskId, payload = {}) =>
+      request<TaskAiRunResponse>("POST", `/tasks/${enc(taskId)}/ai-run`, payload),
+    triggerGoalBatchAiRun: (goalId) =>
+      request<GoalBatchRunResponse>("POST", `/goals/${enc(goalId)}/ai-run-ready`),
+    listTemplates: () => request<CollabFlowTemplate[]>("GET", "/templates"),
+    createTemplate: (payload) => request<CollabFlowTemplate>("POST", "/templates", payload),
+    updateTemplate: (templateId, payload) =>
+      request<CollabFlowTemplate>("PATCH", `/templates/${enc(templateId)}`, payload),
+    deleteTemplate: (templateId) => request<void>("DELETE", `/templates/${enc(templateId)}`),
+    applyTemplate: (templateId, payload = {}) =>
+      request<GoalGraph>("POST", `/templates/${enc(templateId)}/apply`, payload),
     listProposals: () => request<PlanChangeProposal[]>("GET", "/proposals"),
     createProposal: (payload) => request<PlanChangeProposal>("POST", "/proposals", payload),
     decideProposal: (proposalId, payload) =>

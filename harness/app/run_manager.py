@@ -22,8 +22,8 @@ from app.run_store import ActiveRunConflictError
 
 logger = logging.getLogger(__name__)
 
-TERMINAL_RUN_STATUSES = ('completed', 'failed')
-ACTIVE_RUN_STATUSES = ('running', 'awaiting_approval')
+TERMINAL_RUN_STATUSES = ('completed', 'failed', 'cancelled')
+ACTIVE_RUN_STATUSES = ('queued', 'running', 'awaiting_approval')
 
 
 class RunNotFoundError(LookupError):
@@ -69,7 +69,9 @@ def _hosting_tier_for(permission_tier: str) -> str:
     return 'cloud_confirm'
 
 
-def build_thread_id(drawer_id: str, goal_id: str, room_id: str | None) -> str:
+def build_thread_id(drawer_id: str, goal_id: str, room_id: str | None, task_id: str | None = None) -> str:
+    if task_id:
+        return f'drawer:{drawer_id}:goal:{goal_id}:task:{task_id}'
     return f'drawer:{drawer_id}:goal:{goal_id}:room:{room_id or "none"}'
 
 
@@ -92,6 +94,7 @@ class RunManager:
         self.bus = bus or RunEventBus()
         self.graph = build_collab_graph(checkpointer)
         self._tasks: dict[str, asyncio.Task[Any]] = {}
+        self._task_semaphore = asyncio.Semaphore(max(1, int(self.settings.max_concurrent_task_runs)))
 
     def rebuild_graph(self) -> Any:
         """Recompile the StateGraph against the same checkpointer (simulates a service restart)."""
@@ -113,16 +116,23 @@ class RunManager:
         goal_id: str, room_id: str | None, prompt: str, mode: str = 'breakdown',
         permission_tier: str = 'ask_before_write', skill_ids: list[str] | None = None,
         action_request: dict[str, Any] | None = None, parent_run_id: str | None = None,
+        task_id: str | None = None, executor_kind: str | None = None, output_format: str | None = None,
     ) -> dict[str, Any]:
         if mode == 'action_gate' and not action_request:
             raise RunValidationError('高危外部动作确认模式需要提供 action_request')
+        if mode == 'task_execute' and not (task_id or '').strip():
+            raise RunValidationError('任务执行模式需要提供 task_id')
         hosting_tier = _hosting_tier_for(permission_tier)
-        thread_id = build_thread_id(drawer_id, goal_id, room_id)
+        clean_task_id = str(task_id).strip() if task_id else None
+        thread_id = build_thread_id(drawer_id, goal_id, room_id, task_id=clean_task_id if mode == 'task_execute' else None)
+        initial_status = 'queued' if mode == 'task_execute' else 'running'
         try:
             run = await self.store.create_run(
                 thread_id=thread_id, user_id=user_id, tenant_id=tenant_id,
                 drawer_id=drawer_id, goal_id=goal_id, room_id=room_id, prompt=prompt,
                 mode=mode, hosting_tier=hosting_tier, parent_run_id=parent_run_id,
+                task_id=clean_task_id, executor_kind=executor_kind, output_format=output_format,
+                initial_status=initial_status,
             )
         except ActiveRunConflictError:
             await self._reconcile_blocking_run(token=token, drawer_id=drawer_id, goal_id=goal_id, thread_id=thread_id)
@@ -131,13 +141,20 @@ class RunManager:
                     thread_id=thread_id, user_id=user_id, tenant_id=tenant_id,
                     drawer_id=drawer_id, goal_id=goal_id, room_id=room_id, prompt=prompt,
                     mode=mode, hosting_tier=hosting_tier, parent_run_id=parent_run_id,
+                    task_id=clean_task_id, executor_kind=executor_kind, output_format=output_format,
+                    initial_status=initial_status,
                 )
             except ActiveRunConflictError as exc2:
-                raise RunConflictError('该目标已有进行中的协作运行，请先完成或等待其结束') from exc2
+                msg = '该任务已有进行中的 AI 执行，请先等待或停止' if mode == 'task_execute' else '该目标已有进行中的协作运行，请先完成或等待其结束'
+                raise RunConflictError(msg) from exc2
         actual_run_id = str(run.get('id') or '')
+        if initial_status == 'queued':
+            await self._emit_queue_event(run, {'action': 'task_queued', 'task_id': clean_task_id, 'run_id': actual_run_id})
         graph_input = {
             'run_id': actual_run_id, 'thread_id': thread_id, 'tenant_id': tenant_id, 'user_id': user_id,
             'drawer_id': drawer_id, 'goal_id': goal_id, 'room_id': room_id, 'mode': mode,
+            'task_id': clean_task_id, 'executor_kind': executor_kind or 'cloud_ai', 'output_format': output_format or 'html',
+            'target_task': {}, 'upstream_notes': [], 'task_output_text': '', 'task_summary': '', 'deliverable_asset_id': '',
             'permission_tier': permission_tier, 'hosting_tier': hosting_tier,
             'skill_ids': [str(s) for s in (skill_ids or [])][:20],
             'attempt_number': int(run.get('attempt_number') or 1),
@@ -247,9 +264,9 @@ class RunManager:
 
     async def recover_orphaned_runs(self) -> int:
         recovered = 0
-        for run in await self.store.list_runs_by_status(('running',)):
+        for run in await self.store.list_runs_by_status(('queued', 'running')):
             run_id, message = str(run['id']), 'Harness 服务在运行完成前中断，本次运行已终止，请重新发起协作运行'
-            if not await self.store.transition_run_status(run_id=run_id, expected='running', new='failed', error=message):
+            if not await self.store.transition_run_status(run_id=run_id, expected=('queued', 'running'), new='failed', error=message):
                 continue
             emitter = RunEmitter(run_id=run_id, thread_id=str(run.get('thread_id') or ''), store=self.store, bus=self.bus, start_seq=await self.store.max_event_seq(run_id))
             await emitter.emit('run_failed', step_id='run', step_label='执行失败', duration_ms=0, status='failed', evidence_tier='unknown',
@@ -322,6 +339,30 @@ class RunManager:
     async def get_run(self, *, run_id: str, user_id: str, token: str) -> dict[str, Any]:
         return await self._require_run(run_id=run_id, user_id=user_id, token=token, need='view')
 
+    async def cancel_run(self, *, run_id: str, token: str, user_id: str) -> dict[str, Any]:
+        run = await self._require_run(run_id=run_id, user_id=user_id, token=token, need='edit')
+        if run['status'] in TERMINAL_RUN_STATUSES:
+            return run
+        message = '用户已停止本次任务执行'
+        transitioned = await self.store.transition_run_status(
+            run_id=run_id, expected=ACTIVE_RUN_STATUSES, new='cancelled', error=message,
+        )
+        task = self._tasks.get(run_id)
+        if task is not None and not task.done():
+            task.cancel()
+        if transitioned:
+            emitter = RunEmitter(
+                run_id=run_id, thread_id=str(run.get('thread_id') or ''),
+                store=self.store, bus=self.bus, start_seq=await self.store.max_event_seq(run_id),
+            )
+            await emitter.emit(
+                'run_failed', step_id='run', step_label='已停止执行', duration_ms=0,
+                status='failed', evidence_tier='verified',
+                payload={'status': 'cancelled', 'run_id': run_id, 'error': message, 'cancelled': True},
+            )
+            self.bus.wake(run_id)
+        return await self.store.get_run(run_id=run_id) or {**run, 'status': 'cancelled', 'error': message}
+
     def _track(self, run_id: str, task: asyncio.Task[Any]) -> None:
         self._tasks[run_id] = task
 
@@ -350,26 +391,37 @@ class RunManager:
             token=token, kernel=self.kernel, emitter=emitter, store=self.store, settings=self.settings,
         )
         started = time.perf_counter()
+        use_task_pool = (run.get('mode') == 'task_execute' and graph_input is not None)
         try:
-            if emit_started:
-                await emitter.emit(
-                    'run_started', step_id='run', step_label='开始执行', duration_ms=0, status='running', evidence_tier='derived',
-                    payload={
-                        'run_id': run_id, 'thread_id': thread_id, 'drawer_id': run.get('drawer_id'),
-                        'goal_id': run.get('goal_id'), 'room_id': run.get('room_id'),
-                        'mode': run.get('mode') or 'breakdown',
-                        'attempt_number': int(run.get('attempt_number') or 1),
-                        'hosting_tier': run.get('hosting_tier') or 'cloud_confirm',
-                        'parent_run_id': run.get('parent_run_id'),
-                        'prompt_summary': str(run.get('prompt') or '')[:120],
-                    },
-                )
-            config = {'configurable': {'thread_id': thread_id}}
-            if graph_input is not None:
-                result = await self.graph.ainvoke(graph_input, config=config, context=ctx)
-            else:
-                from langgraph.types import Command
-                result = await self.graph.ainvoke(Command(resume=dict(resume_value or {})), config=config, context=ctx)
+            if use_task_pool:
+                await self._task_semaphore.acquire()
+            try:
+                if use_task_pool:
+                    if not await self.store.transition_run_status(run_id=run_id, expected='queued', new='running'):
+                        return
+                if emit_started:
+                    await emitter.emit(
+                        'run_started', step_id='run', step_label='开始执行', duration_ms=0, status='running', evidence_tier='derived',
+                        payload={
+                            'run_id': run_id, 'thread_id': thread_id, 'drawer_id': run.get('drawer_id'),
+                            'goal_id': run.get('goal_id'), 'room_id': run.get('room_id'),
+                            'mode': run.get('mode') or 'breakdown',
+                            'task_id': run.get('task_id'),
+                            'attempt_number': int(run.get('attempt_number') or 1),
+                            'hosting_tier': run.get('hosting_tier') or 'cloud_confirm',
+                            'parent_run_id': run.get('parent_run_id'),
+                            'prompt_summary': str(run.get('prompt') or '')[:120],
+                        },
+                    )
+                config = {'configurable': {'thread_id': thread_id}}
+                if graph_input is not None:
+                    result = await self.graph.ainvoke(graph_input, config=config, context=ctx)
+                else:
+                    from langgraph.types import Command
+                    result = await self.graph.ainvoke(Command(resume=dict(resume_value or {})), config=config, context=ctx)
+            finally:
+                if use_task_pool:
+                    self._task_semaphore.release()
             values = result if isinstance(result, dict) else {}
             tokens_in = int(values.get('tokens_in') or 0)
             tokens_out = int(values.get('tokens_out') or 0)
@@ -444,7 +496,7 @@ class RunManager:
         except asyncio.CancelledError:
             message = 'Harness 服务正在关闭，本次运行已中断，请重新发起协作运行'
             try:
-                if await self.store.transition_run_status(run_id=run_id, expected='running', new='failed', error=message):
+                if await self.store.transition_run_status(run_id=run_id, expected=('queued', 'running'), new='failed', error=message):
                     await emitter.emit('run_failed', step_id='run', step_label='执行失败', duration_ms=int((time.perf_counter() - started) * 1000),
                                        status='failed', evidence_tier='unknown', payload={'status': 'failed', 'run_id': run_id, 'error': message, 'error_type': 'RunCancelledOnShutdown'})
                     self.bus.wake(run_id)

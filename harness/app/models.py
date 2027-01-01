@@ -45,7 +45,7 @@ class HarnessRun(Base):
         # At most one active run per thread (drawer:goal:room); finished runs never block a new one.
         Index(
             'uq_harness_runs_active_thread', 'thread_id', unique=True,
-            postgresql_where=text("status IN ('running', 'awaiting_approval')"),
+            postgresql_where=text("status IN ('queued', 'running', 'awaiting_approval')"),
         ),
     )
 
@@ -58,6 +58,10 @@ class HarnessRun(Base):
     room_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     prompt: Mapped[str] = mapped_column(Text, nullable=False, default='')
     mode: Mapped[str] = mapped_column(String(24), nullable=False, default='breakdown', server_default='breakdown')
+    task_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    executor_kind: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    output_format: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    deliverable_asset_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     attempt_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default='1')
     hosting_tier: Mapped[str] = mapped_column(String(24), nullable=False, default='cloud_confirm', server_default='cloud_confirm')
     tokens_in: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')

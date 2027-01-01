@@ -13,9 +13,10 @@ from app.models import HarnessRun, HarnessRunEvent, RunInboxItem
 
 RUN_UPDATABLE_FIELDS = {
     'status', 'proposal_id', 'decision', 'report_asset_id', 'error', 'prompt', 'room_id',
-    'mode', 'hosting_tier', 'tokens_in', 'tokens_out', 'cost_cents', 'tool_count', 'pending_action_json',
+    'mode', 'task_id', 'executor_kind', 'output_format', 'deliverable_asset_id',
+    'hosting_tier', 'tokens_in', 'tokens_out', 'cost_cents', 'tool_count', 'pending_action_json',
 }
-ACTIVE_STATUSES = ('running', 'awaiting_approval')
+ACTIVE_STATUSES = ('queued', 'running', 'awaiting_approval')
 
 
 class ActiveRunConflictError(RuntimeError):
@@ -37,6 +38,10 @@ def _run_dict(row: HarnessRun) -> dict[str, Any]:
         'id': row.id, 'run_id': row.id, 'thread_id': row.thread_id, 'user_id': row.user_id,
         'tenant_id': row.tenant_id, 'drawer_id': row.drawer_id, 'goal_id': row.goal_id,
         'room_id': row.room_id, 'prompt': row.prompt, 'mode': getattr(row, 'mode', 'breakdown') or 'breakdown',
+        'task_id': getattr(row, 'task_id', None),
+        'executor_kind': getattr(row, 'executor_kind', None),
+        'output_format': getattr(row, 'output_format', None),
+        'deliverable_asset_id': getattr(row, 'deliverable_asset_id', None),
         'attempt_number': int(getattr(row, 'attempt_number', 1) or 1),
         'hosting_tier': getattr(row, 'hosting_tier', 'cloud_confirm') or 'cloud_confirm',
         'tokens_in': tokens_in, 'tokens_out': tokens_out, 'total_tokens': tokens_in + tokens_out,
@@ -57,7 +62,7 @@ def _public_inbox(data: Any) -> dict[str, Any]:
 
 
 class RunStore(Protocol):
-    async def create_run(self, *, thread_id: str, user_id: str, tenant_id: str, drawer_id: str, goal_id: str, room_id: str | None, prompt: str, mode: str = 'breakdown', hosting_tier: str = 'cloud_confirm', parent_run_id: str | None = None) -> dict[str, Any]: ...
+    async def create_run(self, *, thread_id: str, user_id: str, tenant_id: str, drawer_id: str, goal_id: str, room_id: str | None, prompt: str, mode: str = 'breakdown', hosting_tier: str = 'cloud_confirm', parent_run_id: str | None = None, task_id: str | None = None, executor_kind: str | None = None, output_format: str | None = None, initial_status: str = 'running') -> dict[str, Any]: ...
     async def get_run(self, *, run_id: str, user_id: str | None = None) -> dict[str, Any] | None: ...
     async def get_active_run_by_thread(self, thread_id: str) -> dict[str, Any] | None: ...
     async def list_runs(self, *, drawer_id: str, goal_id: str | None = None, active_only: bool = False, limit: int = 50) -> list[dict[str, Any]]: ...
@@ -82,15 +87,18 @@ class SqlRunStore:
     async def create_run(self, *, thread_id: str, user_id: str, tenant_id: str, drawer_id: str,
                          goal_id: str, room_id: str | None, prompt: str,
                          mode: str = 'breakdown', hosting_tier: str = 'cloud_confirm',
-                         parent_run_id: str | None = None) -> dict[str, Any]:
+                         parent_run_id: str | None = None, task_id: str | None = None,
+                         executor_kind: str | None = None, output_format: str | None = None,
+                         initial_status: str = 'running') -> dict[str, Any]:
         try:
             async with AsyncSessionLocal() as db:
                 prev_count = int((await db.scalar(select(func.count(HarnessRun.id)).where(HarnessRun.thread_id == thread_id))) or 0)
                 row = HarnessRun(
                     id=_new_id('run'), thread_id=thread_id, user_id=user_id, tenant_id=tenant_id,
                     drawer_id=drawer_id, goal_id=goal_id, room_id=room_id, prompt=prompt,
-                    mode=mode, attempt_number=prev_count + 1, hosting_tier=hosting_tier,
-                    parent_run_id=parent_run_id, status='running',
+                    mode=mode, task_id=task_id, executor_kind=executor_kind, output_format=output_format,
+                    attempt_number=prev_count + 1, hosting_tier=hosting_tier,
+                    parent_run_id=parent_run_id, status=initial_status,
                 )
                 db.add(row); await db.commit(); await db.refresh(row)
                 return _run_dict(row)
@@ -295,7 +303,9 @@ class MemoryRunStore:
     async def create_run(self, *, thread_id: str, user_id: str, tenant_id: str, drawer_id: str,
                          goal_id: str, room_id: str | None, prompt: str,
                          mode: str = 'breakdown', hosting_tier: str = 'cloud_confirm',
-                         parent_run_id: str | None = None) -> dict[str, Any]:
+                         parent_run_id: str | None = None, task_id: str | None = None,
+                         executor_kind: str | None = None, output_format: str | None = None,
+                         initial_status: str = 'running') -> dict[str, Any]:
         if any(r['thread_id'] == thread_id and r['status'] in ACTIVE_STATUSES for r in self.runs.values()):
             raise ActiveRunConflictError('该目标已有进行中的协作运行，请先完成或等待其结束')
         prev_count = sum(1 for r in self.runs.values() if r['thread_id'] == thread_id)
@@ -303,10 +313,11 @@ class MemoryRunStore:
         row = {
             'id': run_id, 'run_id': run_id, 'thread_id': thread_id, 'user_id': user_id, 'tenant_id': tenant_id,
             'drawer_id': drawer_id, 'goal_id': goal_id, 'room_id': room_id, 'prompt': prompt,
-            'mode': mode, 'attempt_number': prev_count + 1, 'hosting_tier': hosting_tier,
+            'mode': mode, 'task_id': task_id, 'executor_kind': executor_kind, 'output_format': output_format,
+            'deliverable_asset_id': None, 'attempt_number': prev_count + 1, 'hosting_tier': hosting_tier,
             'tokens_in': 0, 'tokens_out': 0, 'total_tokens': 0, 'cost_cents': None, 'tool_count': 0,
             'pending_action_json': None, 'parent_run_id': parent_run_id,
-            'status': 'running', 'proposal_id': None, 'decision': None, 'report_asset_id': None, 'error': None,
+            'status': initial_status, 'proposal_id': None, 'decision': None, 'report_asset_id': None, 'error': None,
             'created_at': now, 'updated_at': now,
         }
         self.runs[run_id], self.events[run_id] = row, []

@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 
 from app.checkpointer import PostgresCheckpointerLifecycle
-from app.config import get_harness_settings
+from app.config import HarnessSettings, get_harness_settings
 from app.kernel_client import KernelClient
 from app.routes.chat import router as chat_router
 from app.routes.runs import router as runs_router
@@ -32,8 +32,9 @@ def create_app(
     run_store: RunStore | None = None,
     checkpointer: object | None = None,
     run_manager: object | None = None,
+    settings: HarnessSettings | None = None,
 ) -> FastAPI:
-    settings = get_harness_settings()
+    settings = settings or get_harness_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

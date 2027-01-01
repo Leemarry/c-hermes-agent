@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  AlertCircle, Archive, ArrowLeft, CheckCircle2, Clock, ListTodo, MessageSquare,
+  AlertCircle, Archive, ArrowLeft, BookmarkPlus, CheckCircle2, Clock, FileStack, ListTodo, MessageSquare,
   MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Sparkles, Target, X,
 } from "lucide-react";
 import { AiMark, Badge, Button, CloseButton, EmptyState, InfoTip, MenuSelect, Modal, Skeleton, Tabs, btnClass, cn, useToast } from "@/components/ui";
@@ -10,14 +10,16 @@ import "./collab-tasks.css";
 import { RunProgressCard } from "@/components/run-progress/RunProgressCard";
 import { useRunEventStream } from "@/components/run-progress/useRunEventStream";
 import { api as kernelApi, getStoredToken } from "@/lib/api";
-import { decideProposalAndResume, resumeActionGate, startHarnessRun } from "@/lib/space-chat-api";
+import { cancelHarnessRun, decideProposalAndResume, listHarnessRuns, resumeActionGate, startHarnessRun, type HarnessRunSummary } from "@/lib/space-chat-api";
 import {
-  createCollabTasksApi, type CollabGoal, type CollabTask, type CollabUserOption,
-  type GoalCreatePayload, type GoalGraph, type GoalStatus, type GoalUpdatePayload,
+  createCollabTasksApi, type CollabFlowTemplate, type CollabGoal, type CollabTask, type CollabUserOption,
+  type FlowTemplateApplyPayload, type GoalCreatePayload, type GoalGraph, type GoalStatus, type GoalUpdatePayload,
   type PlanChangeProposal, type ProposalDecisionAction, type TaskCreatePayload,
+  type TaskDeliverableSubmitPayload, type TaskOutputFormat, type TaskReviewAction,
   type TaskStatus, type TaskUpdatePayload,
 } from "@/lib/collab-tasks-api";
 import { AiBreakdownModal } from "./AiBreakdownModal";
+import { FlowTemplateEmptyCards, ManageTemplatesModal, SaveAsTemplateModal } from "./FlowTemplatePanel";
 import { GoalOverviewCard } from "./GoalOverviewCard";
 import { KanbanView } from "./KanbanView";
 import { PlanChangeProposalCard } from "./PlanChangeProposalCard";
@@ -26,12 +28,18 @@ import { TaskDetailModal } from "./TaskDetailModal";
 import { TaskGraphView } from "./TaskGraphView";
 import { TaskListView } from "./TaskListView";
 import { TeamProgressView } from "./TeamProgressView";
-import { applyServerTaskUpdates, computeUnlockedTaskIds, goalStatusLabel, planTaskMove, type CollabTaskView } from "./collabTasksLogic";
+import { applyServerTaskUpdates, computeUnlockedTaskIds, filterTasksByQuickScope, goalStatusLabel, planTaskMove, type CollabTaskView, type QuickTaskFilter } from "./collabTasksLogic";
 
 const VIEW_ITEMS: ReadonlyArray<{ key: CollabTaskView; label: string }> = [
   { key: "kanban", label: "看板" }, { key: "graph", label: "连线图" }, { key: "list", label: "列表" }, { key: "team", label: "团队进度" },
 ];
-type WorkspaceModal = "none" | "goal" | "task" | "editGoal" | "archive" | "breakdown";
+const QUICK_FILTER_ITEMS: ReadonlyArray<{ key: QuickTaskFilter; label: string }> = [
+  { key: "all", label: "全部" },
+  { key: "mine", label: "我负责的" },
+  { key: "awaiting_review", label: "等我确认" },
+  { key: "due_soon", label: "快到期与逾期" },
+];
+type WorkspaceModal = "none" | "goal" | "task" | "editGoal" | "archive" | "breakdown" | "saveTemplate" | "manageTemplates";
 type HeaderMenuAction = { key: string; label: string; icon: React.ReactNode; onSelect: () => void; className?: string };
 
 function HeaderMoreMenu({ actions, label = "更多操作" }: { actions: HeaderMenuAction[]; label?: string }) {
@@ -98,6 +106,11 @@ export function CollabTasksWorkspace({
   const [graph, setGraph] = useState<GoalGraph | null>(null);
   const [users, setUsers] = useState<CollabUserOption[]>([]);
   const [skills, setSkills] = useState<SkillOption[]>([]);
+  const [templates, setTemplates] = useState<CollabFlowTemplate[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [quickFilter, setQuickFilter] = useState<QuickTaskFilter>("all");
+  const [drawerRuns, setDrawerRuns] = useState<HarnessRunSummary[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
   const [actionGateBusy, setActionGateBusy] = useState(false);
   const [teamRefreshNonce, setTeamRefreshNonce] = useState(0);
   const [loadingGoals, setLoadingGoals] = useState(true);
@@ -115,6 +128,15 @@ export function CollabTasksWorkspace({
   const goalIdRef = useRef(goalId); goalIdRef.current = goalId;
   const graphRef = useRef(graph); graphRef.current = graph;
   const mutationSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (!token || !ready) return;
+    let cancelled = false;
+    void kernelApi.me(token).then((u) => {
+      if (!cancelled && u?.id) setCurrentUserId(String(u.id));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [token, ready]);
 
   useEffect(() => {
     if (canEdit !== undefined || !ready) return;
@@ -139,6 +161,10 @@ export function CollabTasksWorkspace({
         if (cancelled) return;
         setGoals(list);
         setGoalId((prev) => (list.some((g) => g.id === prev) ? prev : list[0]?.id ?? ""));
+        try {
+          const tplRows = await client.listTemplates();
+          if (!cancelled) setTemplates(tplRows);
+        } catch { /* 模板读取失败不阻断协作主流程 */ }
         try {
           const roster = await client.listMembers();
           if (!cancelled) setUsers(roster.map((u) => ({ id: u.id, display_name: u.display_name, username: u.username })));
@@ -175,11 +201,15 @@ export function CollabTasksWorkspace({
     let cancelled = false;
     const silentRefresh = async () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      if (modal !== "none") return;
       const seq = mutationSeqRef.current;
       try {
-        const data = await client.getGraph(goalId);
+        const [data, runs] = await Promise.all([
+          client.getGraph(goalId),
+          listHarnessRuns(token, drawerId, { goalId, limit: 30 }).catch(() => [] as HarnessRunSummary[]),
+        ]);
         if (cancelled || goalIdRef.current !== goalId || mutationSeqRef.current !== seq) return;
-        setGraph(data); setGraphError(null);
+        setGraph(data); setGraphError(null); setDrawerRuns(runs);
       } catch { /* 静默轮询失败不打断编辑 */ }
     };
     void silentRefresh();
@@ -189,7 +219,7 @@ export function CollabTasksWorkspace({
     const onVisible = () => { if (document.visibilityState === "visible") void silentRefresh(); };
     document.addEventListener("visibilitychange", onVisible);
     return () => { cancelled = true; window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
-  }, [active, ready, token, goalId, client]);
+  }, [active, ready, token, goalId, drawerId, client, modal]);
 
   const refreshGraph = useCallback(async () => {
     if (!goalId) return;
@@ -228,6 +258,31 @@ export function CollabTasksWorkspace({
 
   const goal = graph?.goal ?? goals.find((it) => it.id === goalId) ?? null;
   const tasks = graph?.tasks ?? [], edges = graph?.edges ?? [], proposals = graph?.proposals_pending ?? [];
+  const filteredTasks = useMemo(
+    () => filterTasksByQuickScope(tasks, quickFilter, currentUserId, Date.now()),
+    [tasks, quickFilter, currentUserId],
+  );
+  const runByTaskId = useMemo(() => {
+    const map = new Map<string, HarnessRunSummary>();
+    for (const run of drawerRuns) {
+      if (run.task_id && !map.has(run.task_id)) map.set(run.task_id, run);
+    }
+    return map;
+  }, [drawerRuns]);
+  const readyAiCount = useMemo(() => {
+    const taskById = new Map(tasks.map((t) => [t.id, t]));
+    const upByTask = new Map<string, string[]>();
+    for (const e of edges) {
+      const list = upByTask.get(e.to_task_id) ?? [];
+      list.push(e.from_task_id);
+      upByTask.set(e.to_task_id, list);
+    }
+    return tasks.filter((t) => {
+      if (t.executor_kind !== "cloud_ai" || t.status !== "todo") return false;
+      const parents = upByTask.get(t.id) ?? [];
+      return parents.every((pid) => taskById.get(pid)?.status === "done");
+    }).length;
+  }, [tasks, edges]);
   const unlockedIds = useMemo(() => computeUnlockedTaskIds(tasks, edges), [tasks, edges]);
   const goalLocked = goal?.status === "archived";
   const hasEditCapability = canEdit ?? capabilityCanEdit ?? true;
@@ -430,6 +485,150 @@ export function CollabTasksWorkspace({
     await applyGoalPatch({ acceptance_criteria: next }, done ? "验收标准已达成" : "已取消达成标记", "更新验收标准失败");
   }, [goal, goalLocked, effectiveCanEdit, applyGoalPatch]);
 
+  const handleToggleAutoRelay = useCallback(async (enabled: boolean) => {
+    if (!goal || goalLocked || !effectiveCanEdit) return;
+    await applyGoalPatch(
+      { auto_relay_enabled: enabled },
+      enabled ? "已开启自动接力：上游通过后将自动唤醒下游 AI 任务" : "已关闭自动接力",
+      "更新自动接力设置失败",
+    );
+  }, [goal, goalLocked, effectiveCanEdit, applyGoalPatch]);
+
+  const handleTriggerTaskAiRun = useCallback(async (taskId: string, outputFormat?: TaskOutputFormat): Promise<boolean> => {
+    if (goalLocked || !effectiveCanEdit) { toast.error("目标已归档或无编辑权限"); return false; }
+    try {
+      const res = await client.triggerTaskAiRun(taskId, outputFormat ? { output_format: outputFormat } : {});
+      if (res.run_id) { lastRunSigRef.current = ""; setActiveRunId(res.run_id); }
+      toast.success(res.status === "queued" ? "AI 任务已加入并发队列" : "AI 已开始执行该任务");
+      await refreshGraph();
+      setTeamRefreshNonce((v) => v + 1);
+      return true;
+    } catch (err) {
+      toast.error((err as Error).message || "启动 AI 任务失败");
+      return false;
+    }
+  }, [client, effectiveCanEdit, goalLocked, refreshGraph, toast]);
+
+  const handleCancelTaskRun = useCallback(async (runId: string): Promise<boolean> => {
+    if (!token) return false;
+    try {
+      await cancelHarnessRun(token, runId);
+      toast.info("已停止该任务执行");
+      await refreshGraph();
+      setTeamRefreshNonce((v) => v + 1);
+      return true;
+    } catch (err) {
+      toast.error((err as Error).message || "停止运行失败");
+      return false;
+    }
+  }, [token, refreshGraph, toast]);
+
+  const handleBatchRunReady = useCallback(async () => {
+    if (!goal || goalLocked || !effectiveCanEdit || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      const res = await client.triggerGoalBatchAiRun(goal.id);
+      if (res.started.length > 0) {
+        lastRunSigRef.current = "";
+        setActiveRunId(res.started[0].run_id);
+        toast.success(`已批量启动 ${res.started.length} 条 AI 任务${res.skipped.length ? `（跳过 ${res.skipped.length} 条）` : ""}`);
+      } else {
+        toast.info("当前没有可立即启动的就绪 AI 任务");
+      }
+      await refreshGraph();
+      setTeamRefreshNonce((v) => v + 1);
+    } catch (err) {
+      toast.error((err as Error).message || "批量启动失败");
+    } finally {
+      setBatchBusy(false);
+    }
+  }, [batchBusy, client, effectiveCanEdit, goal, goalLocked, refreshGraph, toast]);
+
+  const handleSubmitDeliverable = useCallback(async (taskId: string, payload: TaskDeliverableSubmitPayload): Promise<boolean> => {
+    if (goalLocked || !effectiveCanEdit) return false;
+    try {
+      await client.submitTaskDeliverable(taskId, payload);
+      toast.success("交付物已提交，任务进入待确认");
+      await refreshGraph();
+      setTeamRefreshNonce((v) => v + 1);
+      return true;
+    } catch (err) {
+      toast.error((err as Error).message || "提交交付物失败");
+      return false;
+    }
+  }, [client, effectiveCanEdit, goalLocked, refreshGraph, toast]);
+
+  const handleReviewTask = useCallback(async (taskId: string, action: TaskReviewAction, note?: string): Promise<boolean> => {
+    if (goalLocked || !effectiveCanEdit) return false;
+    try {
+      const res = await client.reviewTask(taskId, { action, note });
+      if (action === "approve") {
+        const relayNote = res.auto_triggered_run_ids.length > 0
+          ? `，已自动唤醒 ${res.auto_triggered_run_ids.length} 条下游 AI 任务`
+          : res.unblocked_task_ids.length > 0
+            ? `，已解锁 ${res.unblocked_task_ids.length} 条下游任务`
+            : "";
+        toast.success(`验收通过${relayNote}`);
+        if (res.auto_triggered_run_ids[0]) {
+          lastRunSigRef.current = "";
+          setActiveRunId(res.auto_triggered_run_ids[0]);
+        }
+      } else {
+        toast.info("已打回修改，意见已记录");
+      }
+      await refreshGraph();
+      setTeamRefreshNonce((v) => v + 1);
+      return true;
+    } catch (err) {
+      toast.error((err as Error).message || "验收操作失败");
+      return false;
+    }
+  }, [client, effectiveCanEdit, goalLocked, refreshGraph, toast]);
+
+  const handleApplyTemplate = useCallback(async (templateId: string, payload: FlowTemplateApplyPayload): Promise<boolean> => {
+    try {
+      const createdGraph = await client.applyTemplate(templateId, payload);
+      setGoals((p) => [createdGraph.goal, ...p]);
+      setGraph(createdGraph);
+      setGoalId(createdGraph.goal.id);
+      setProposalFeedback([]);
+      setGraphError(null);
+      setActiveRunId(null);
+      lastRunSigRef.current = "";
+      void client.listTemplates().then(setTemplates).catch(() => {});
+      toast.success(`已按模板创建目标「${createdGraph.goal.title}」（含 ${createdGraph.tasks.length} 条任务）`);
+      return true;
+    } catch (err) {
+      toast.error((err as Error).message || "套用模板失败");
+      return false;
+    }
+  }, [client, toast]);
+
+  const handleSaveAsTemplate = useCallback(async (name: string, note: string): Promise<boolean> => {
+    if (!goal) return false;
+    try {
+      const created = await client.createTemplate({ name, note, source_goal_id: goal.id });
+      setTemplates((p) => [created, ...p]);
+      toast.success(`已存为模板「${created.name}」`);
+      return true;
+    } catch (err) {
+      toast.error((err as Error).message || "保存模板失败");
+      return false;
+    }
+  }, [client, goal, toast]);
+
+  const handleDeleteTemplate = useCallback(async (templateId: string): Promise<boolean> => {
+    try {
+      await client.deleteTemplate(templateId);
+      setTemplates((p) => p.filter((t) => t.id !== templateId));
+      toast.success("模板已删除");
+      return true;
+    } catch (err) {
+      toast.error((err as Error).message || "删除模板失败");
+      return false;
+    }
+  }, [client, toast]);
+
   const handleGoalStatus = useCallback(async (next: GoalStatus) => {
     if (!goal) return;
     try {
@@ -474,6 +673,10 @@ export function CollabTasksWorkspace({
   }
   if (hasEditCapability) {
     goalMenuActions.push({ key: "add-goal", label: "添加目标", icon: <Plus className="h-4 w-4" strokeWidth={1.75} />, onSelect: () => setModal("goal") });
+    if (goal && graph) {
+      goalMenuActions.push({ key: "save-template", label: "存为模板", icon: <BookmarkPlus className="h-4 w-4" strokeWidth={1.75} />, onSelect: () => setModal("saveTemplate") });
+    }
+    goalMenuActions.push({ key: "manage-templates", label: "流程模板管理", icon: <FileStack className="h-4 w-4" strokeWidth={1.75} />, onSelect: () => setModal("manageTemplates") });
   }
 
   const aiBreakdownButton = goal && graph && effectiveCanEdit ? (
@@ -529,6 +732,7 @@ export function CollabTasksWorkspace({
               <span className="text-sm font-medium text-[var(--ink-primary)]">还没有协作目标</span>
               <span className="text-xs">{hasEditCapability ? "先立一个目标，再把任务拆开、连上依赖，让团队和 AI 一起推进。" : "当前账号只有查看权限，空间内有编辑权限的成员创建目标后会显示在这里。"}</span>
               {hasEditCapability && <Button variant="primary" size="sm" icon={<Plus className="h-4 w-4" strokeWidth={1.75} />} onClick={() => setModal("goal")}>新建目标</Button>}
+              <FlowTemplateEmptyCards templates={templates} canEdit={hasEditCapability} onApply={handleApplyTemplate} />
             </EmptyState>
           ) : (
             <>
@@ -568,8 +772,12 @@ export function CollabTasksWorkspace({
                   goal={goal}
                   taskTotal={tasks.length}
                   taskDone={tasks.filter((t) => t.status === "done").length}
+                  readyAiCount={readyAiCount}
+                  batchBusy={batchBusy}
                   canEdit={effectiveCanEdit}
                   onToggleCriterion={handleToggleCriterion}
+                  onToggleAutoRelay={handleToggleAutoRelay}
+                  onBatchRunReady={handleBatchRunReady}
                 />
               )}
               {allTasksDone && hasEditCapability && (
@@ -598,6 +806,26 @@ export function CollabTasksWorkspace({
               <div className="space-y-3">
                 <div className="collab-viewbar">
                   <Tabs<CollabTaskView> label="任务视图" value={view} onChange={setView} items={VIEW_ITEMS} />
+                  {view !== "team" && (
+                    <div className="flex flex-wrap items-center gap-1" role="group" aria-label="快捷筛选" data-testid="quick-task-filters">
+                      {QUICK_FILTER_ITEMS.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          aria-pressed={quickFilter === item.key}
+                          onClick={() => setQuickFilter(item.key)}
+                          className={cn(
+                            "ui-press rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                            quickFilter === item.key
+                              ? "border-[var(--brand)] bg-[var(--brand)] text-white"
+                              : "border-[var(--line-soft)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:bg-[var(--fill-subtle)]",
+                          )}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div className="collab-viewbar-meta">
                     {proposals.length > 0 && (
                       <span className="collab-pending-chip"><Clock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />{proposals.length} 条待确认</span>
@@ -636,20 +864,47 @@ export function CollabTasksWorkspace({
                     )}
                   </EmptyState>
                 ) : view === "kanban" ? (
-                  <KanbanView tasks={tasks} users={users} unlockedIds={unlockedIds} movingTaskId={movingTaskId} readOnly={!effectiveCanEdit} onMove={(id, st, idx) => void handleMoveTask(id, st, idx)} onOpenTask={setDetailTaskId} />
+                  <KanbanView tasks={filteredTasks} users={users} unlockedIds={unlockedIds} movingTaskId={movingTaskId} readOnly={!effectiveCanEdit} onMove={(id, st, idx) => void handleMoveTask(id, st, idx)} onOpenTask={setDetailTaskId} />
                 ) : view === "graph" ? (
-                  <TaskGraphView key={graph.goal.id} goalId={graph.goal.id} tasks={tasks} edges={edges} users={users} unlockedIds={unlockedIds} canEdit={effectiveCanEdit} onSelectTask={setDetailTaskId} onAddEdge={handleAddEdge} onDeleteEdge={handleDeleteEdge} onPersistPosition={handlePersistPosition} onResetPositions={handleResetPositions} />
+                  <TaskGraphView key={graph.goal.id} goalId={graph.goal.id} tasks={filteredTasks} edges={edges} users={users} unlockedIds={unlockedIds} canEdit={effectiveCanEdit} onSelectTask={setDetailTaskId} onAddEdge={handleAddEdge} onDeleteEdge={handleDeleteEdge} onPersistPosition={handlePersistPosition} onResetPositions={handleResetPositions} />
                 ) : (
-                  <TaskListView tasks={tasks} users={users} unlockedIds={unlockedIds} onOpenTask={setDetailTaskId} />
+                  <TaskListView tasks={filteredTasks} users={users} unlockedIds={unlockedIds} onOpenTask={setDetailTaskId} />
                 )}
               </div>
             </>
           )}
-          {detailTask && <TaskDetailModal key={detailTask.id} task={detailTask} tasks={tasks} edges={edges} users={users} skills={skills} unlocked={unlockedIds.includes(detailTask.id)} canEdit={effectiveCanEdit} onClose={() => setDetailTaskId(null)} onUpdate={handleUpdateTask} onDelete={handleDeleteTask} onAddEdge={handleAddEdge} onDeleteEdge={handleDeleteEdge} />}
+          {detailTask && (
+            <TaskDetailModal
+              key={detailTask.id}
+              task={detailTask}
+              tasks={tasks}
+              edges={edges}
+              users={users}
+              skills={skills}
+              unlocked={unlockedIds.includes(detailTask.id)}
+              canEdit={effectiveCanEdit}
+              activeRun={runByTaskId.get(detailTask.id) ?? null}
+              onClose={() => setDetailTaskId(null)}
+              onUpdate={handleUpdateTask}
+              onDelete={handleDeleteTask}
+              onAddEdge={handleAddEdge}
+              onDeleteEdge={handleDeleteEdge}
+              onTriggerAiRun={handleTriggerTaskAiRun}
+              onCancelAiRun={handleCancelTaskRun}
+              onSubmitDeliverable={handleSubmitDeliverable}
+              onReviewTask={handleReviewTask}
+            />
+          )}
           {modal === "goal" && hasEditCapability && <CreateGoalModal onClose={() => setModal("none")} onCreate={handleCreateGoal} />}
           {modal === "task" && goal && effectiveCanEdit && <CreateTaskModal users={users} skills={skills} onClose={() => setModal("none")} onCreate={handleCreateTask} />}
           {modal === "editGoal" && goal && effectiveCanEdit && <EditGoalModal key={goal.id} goal={goal} users={users} onClose={() => setModal("none")} onSave={(p) => applyGoalPatch(p, "目标已更新", "更新目标失败")} />}
           {modal === "breakdown" && goal && effectiveCanEdit && <AiBreakdownModal goalTitle={goal.title} onClose={() => setModal("none")} onStart={handleStartBreakdown} />}
+          {modal === "saveTemplate" && goal && hasEditCapability && (
+            <SaveAsTemplateModal goalTitle={goal.title} templateCount={templates.length} onClose={() => setModal("none")} onSave={handleSaveAsTemplate} />
+          )}
+          {modal === "manageTemplates" && hasEditCapability && (
+            <ManageTemplatesModal templates={templates} canEdit={hasEditCapability} onClose={() => setModal("none")} onApply={handleApplyTemplate} onDelete={handleDeleteTemplate} />
+          )}
           {modal === "archive" && goal && hasEditCapability && (
             <Modal label="确认归档目标" className="max-w-md p-5" onClose={() => setModal("none")}>
               <div className="flex items-center justify-between gap-3">

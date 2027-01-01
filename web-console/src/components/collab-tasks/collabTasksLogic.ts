@@ -15,11 +15,67 @@ import type {
   ProposalStatus,
   TaskChange,
   TaskEdge,
+  TaskExecutorKind,
+  TaskOutputFormat,
   TaskPriority,
   TaskStatus,
 } from "../../lib/collab-tasks-api";
 
 export type CollabTaskView = "kanban" | "graph" | "list" | "team";
+export type QuickTaskFilter = "all" | "mine" | "awaiting_review" | "due_soon";
+
+export const EXECUTOR_KIND_LABELS: Record<TaskExecutorKind, string> = {
+  cloud_ai: "AI 来做（云电脑）",
+  ai_assist: "AI 先打底，我来收尾",
+  human: "我来做",
+};
+
+export const EXECUTOR_KIND_SHORT: Record<TaskExecutorKind, string> = {
+  cloud_ai: "AI 来做",
+  ai_assist: "AI 打底",
+  human: "人工",
+};
+
+export const OUTPUT_FORMAT_LABELS: Record<TaskOutputFormat, string> = {
+  html: "交互网页 HTML",
+  txt: "纯文本 TXT",
+  md: "Markdown 文档",
+  svg: "矢量简图 SVG",
+  png: "轻量图片 PNG",
+};
+
+export const executorKindLabel = (kind?: string | null, short = false): string => {
+  const map = short ? EXECUTOR_KIND_SHORT : EXECUTOR_KIND_LABELS;
+  return kind && map[kind as TaskExecutorKind] ? map[kind as TaskExecutorKind] : map.human;
+};
+
+export const outputFormatLabel = (fmt?: string | null): string =>
+  fmt && OUTPUT_FORMAT_LABELS[fmt as TaskOutputFormat]
+    ? OUTPUT_FORMAT_LABELS[fmt as TaskOutputFormat]
+    : OUTPUT_FORMAT_LABELS.html;
+
+export function isTaskDueSoon(task: CollabTask, now: number, windowHours = 24): boolean {
+  if (!task.due_at || task.status === "done") return false;
+  const due = Date.parse(task.due_at);
+  return Number.isFinite(due) && due >= now && due <= now + windowHours * 3600 * 1000;
+}
+
+export function filterTasksByQuickScope(
+  tasks: CollabTask[],
+  scope: QuickTaskFilter,
+  currentUserId: string | null,
+  now: number,
+): CollabTask[] {
+  if (scope === "all") return tasks;
+  if (scope === "mine") {
+    if (!currentUserId) return tasks;
+    return tasks.filter((t) => taskAssigneeIds(t).includes(currentUserId));
+  }
+  if (scope === "awaiting_review") {
+    return tasks.filter((t) => t.status === "waiting_approval");
+  }
+  return tasks.filter((t) => isTaskOverdue(t, now) || isTaskDueSoon(t, now, 24));
+}
 
 export const GOAL_TYPE_LABELS: Record<GoalType, string> = {
   completion: "完成型",

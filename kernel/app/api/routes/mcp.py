@@ -18,6 +18,7 @@ from app.api.routes.wiki import get_wiki_page_detail
 from app.biz_registry.loader import all_biz_mcp_tools, get_biz_mcp_tool, is_module_enabled_for_tenant
 from app.db.session import get_db
 from app.models.asset import AssetNode, AssetVersion, Collection, OriginRecord
+from app.models.collab import CollabGoal, CollabTask, CollabTaskEdge, utcnow as collab_utcnow
 from app.models.drawer import AccessRequest, Drawer
 from app.models.tenant import Tenant
 from app.schemas import AccessRequestCreate, AccessRequestDecision, AssetMoveRequest, CollectionCreate, DrawerCreate, DrawerGrantUpsert
@@ -25,7 +26,14 @@ from app.schemas.steward import DrawerRecentDigestIn, PendingApprovalsIn, Stewar
 from app.services.admin_rbac_service import resolve_user_permissions
 from app.services.assistant_jobs import schedule_tool
 from app.services.audit_service import record_audit
-from app.services.permission_service import AuthPrincipal, delegation_drawers, require_agent_delegation, resolve_collection_access
+from app.services.collab_service import (
+    enforce_collab_privacy_gate,
+    get_task_assignee_map,
+    normalize_deliverable_link,
+    resolve_task_assignee_ids,
+)
+from app.services.event_service import publish_event
+from app.services.permission_service import AuthPrincipal, delegation_drawers, require_agent_delegation, resolve_collection_access, resolve_drawer_access
 from app.services.pipeline_service import process_asset_ingest
 from app.services.quota_service import consume_quota
 from app.services.search_service import federated_hybrid_search
@@ -58,6 +66,10 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {'name': 'schedule_list', 'description': '列出本会话提醒。', 'inputSchema': {'type': 'object', 'properties': {}}},
     {'name': 'schedule_delete', 'description': '取消本会话提醒。', 'inputSchema': {'type': 'object', 'properties': {'schedule_id': {'type': 'string'}}, 'required': ['schedule_id']}},
     {'name': 'harness_task_run', 'description': '在指定抽屉中进行一次只读问答，返回答案与出处。', 'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['drawer_id', 'prompt'], 'properties': {'drawer_id': {'type': 'string', 'format': 'uuid'}, 'prompt': {'type': 'string', 'minLength': 1, 'maxLength': 2000}}}},
+    {'name': 'collab_list_my_tasks', 'description': '列出当前授权协作空间中我负责或待我确认的协作任务（需 collab:task:read，个人私密盘永不返回）。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string', 'format': 'uuid'}, 'filter': {'type': 'string', 'enum': ['assigned', 'waiting_approval', 'all'], 'default': 'all'}, 'limit': {'type': 'integer', 'default': 30}}}},
+    {'name': 'collab_get_task', 'description': '读取单条协作任务详情、所属目标、验收标准、依赖与交付物（需 collab:task:read，严守隐私闸门）。', 'inputSchema': {'type': 'object', 'required': ['task_id'], 'properties': {'task_id': {'type': 'string', 'format': 'uuid'}}}},
+    {'name': 'collab_submit_deliverable', 'description': '向协作任务提交成品交付物（说明 + 文本/Base64 文件或链接），存回空间保 origin_id 并转待确认（需 collab:task:deliver）。', 'inputSchema': {'type': 'object', 'required': ['task_id', 'note'], 'properties': {'task_id': {'type': 'string', 'format': 'uuid'}, 'note': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'filename': {'type': 'string'}, 'text_content': {'type': 'string'}, 'base64_content': {'type': 'string'}, 'mime_type': {'type': 'string'}, 'link': {'type': 'string'}}}},
+    {'name': 'collab_report_task_progress', 'description': '向协作任务写入一句当前进展摘要（需 collab:task:deliver）。', 'inputSchema': {'type': 'object', 'required': ['task_id', 'progress_note'], 'properties': {'task_id': {'type': 'string', 'format': 'uuid'}, 'progress_note': {'type': 'string', 'minLength': 1, 'maxLength': 500}}}},
 ]
 
 
@@ -110,9 +122,130 @@ async def external_question(db, principal, args):
     return {k: result[k] for k in ('content', 'citations', 'status')}
 
 
+async def _collab_mcp_load_task(db: AsyncSession, principal: AuthPrincipal, task_id: uuid.UUID, *, scope_key: str, required_cap: str, action: str):
+    if not principal.agent_token:
+        raise HTTPException(403, '协作任务连接器工具需要已授权的 Agent Token')
+    task = await db.scalar(select(CollabTask).where(CollabTask.tenant_id == principal.tenant_id, CollabTask.id == task_id))
+    if task is None:
+        raise HTTPException(404, '协作任务不存在')
+    drawer = await db.scalar(select(Drawer).where(Drawer.tenant_id == principal.tenant_id, Drawer.id == task.drawer_id, Drawer.status == 'active'))
+    if drawer is None or drawer.drawer_type != 'collab':
+        raise HTTPException(403, '仅允许访问活跃的协作空间任务（个人空间禁止访问）')
+    access = await resolve_drawer_access(db, principal.user, drawer)
+    if not access.allows(required_cap):
+        raise HTTPException(403, '当前账号无权操作此协作空间任务')
+    grant = await require_agent_delegation(db, principal, scope_key=scope_key, action=action, target_type='collab_task', drawer_id=drawer.id, target_id=task.id)
+    await enforce_collab_privacy_gate(db, principal=principal, drawer=drawer, action=action, target_type='collab_task', target_id=task.id, delegation_grant_id=grant.id if grant else None)
+    goal = await db.scalar(select(CollabGoal).where(CollabGoal.tenant_id == principal.tenant_id, CollabGoal.id == task.goal_id))
+    return task, goal, drawer, grant
+
+
 async def _dispatch_mcp_tool(name: str, args: dict[str, Any], principal: AuthPrincipal, db: AsyncSession) -> Any:
     if name == 'harness_task_run':
         return await external_question(db, principal, args)
+    if name == 'collab_list_my_tasks':
+        if not principal.agent_token:
+            raise HTTPException(403, '协作任务连接器工具需要已授权的 Agent Token')
+        drawer_filter = uuid.UUID(args['drawer_id']) if args.get('drawer_id') else None
+        grant = await require_agent_delegation(db, principal, scope_key='collab:task:read', action='mcp.collab.list_my_tasks', target_type='drawer', drawer_id=drawer_filter)
+        whitelisted = delegation_drawers(grant)
+        drawer_stmt = select(Drawer).where(Drawer.tenant_id == principal.tenant_id, Drawer.drawer_type == 'collab', Drawer.status == 'active')
+        if drawer_filter is not None:
+            drawer_stmt = drawer_stmt.where(Drawer.id == drawer_filter)
+        if whitelisted is not None:
+            drawer_stmt = drawer_stmt.where(Drawer.id.in_(whitelisted or {uuid.UUID(int=0)}))
+        drawers = (await db.execute(drawer_stmt)).scalars().all()
+        allowed_drawers: dict[uuid.UUID, Drawer] = {}
+        for d in drawers:
+            if d.ai_privacy_mode == 'disabled':
+                continue
+            acc = await resolve_drawer_access(db, principal.user, d)
+            if acc.allows('view_meta'):
+                allowed_drawers[d.id] = d
+        if not allowed_drawers:
+            return {'tasks': [], 'total': 0}
+        goals = (await db.execute(select(CollabGoal).where(CollabGoal.tenant_id == principal.tenant_id, CollabGoal.drawer_id.in_(allowed_drawers.keys()), CollabGoal.status != 'archived'))).scalars().all()
+        goal_map = {g.id: g for g in goals}
+        if not goal_map:
+            return {'tasks': [], 'total': 0}
+        tasks = (await db.execute(select(CollabTask).where(CollabTask.tenant_id == principal.tenant_id, CollabTask.goal_id.in_(goal_map.keys())).order_by(CollabTask.updated_at.desc()).limit(max(1, min(100, int(args.get('limit') or 30)))))).scalars().all()
+        assignee_map = await get_task_assignee_map(db, tenant_id=principal.tenant_id, task_ids=[t.id for t in tasks])
+        flt = str(args.get('filter') or 'all')
+        items = []
+        for t in tasks:
+            assignees = assignee_map.get(t.id) or ([t.assignee_user_id] if t.assignee_user_id else [])
+            is_mine = principal.user.id in assignees or (goal_map[t.goal_id].owner_user_id == principal.user.id)
+            if flt == 'assigned' and not is_mine:
+                continue
+            if flt == 'waiting_approval' and t.status != 'waiting_approval':
+                continue
+            if flt == 'all' and not (is_mine or t.status == 'waiting_approval'):
+                continue
+            items.append({'task_id': str(t.id), 'drawer_id': str(t.drawer_id), 'drawer_name': allowed_drawers[t.drawer_id].name, 'goal_id': str(t.goal_id), 'goal_title': goal_map[t.goal_id].title, 'step_code': t.step_code, 'title': t.title, 'status': t.status, 'priority': t.priority, 'executor_kind': getattr(t, 'executor_kind', 'human'), 'output_format': getattr(t, 'output_format', 'html'), 'due_at': t.due_at.isoformat() if t.due_at else None, 'progress_note': getattr(t, 'progress_note', '')})
+        await record_audit(db, action='mcp.collab.list_my_tasks', target_type='drawer', target_id=drawer_filter, drawer_id=drawer_filter, actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id, delegation_grant_id=grant.id if grant else None, detail_json={'count': len(items), 'filter': flt}, ip_address=principal.ip_address)
+        await db.commit()
+        return {'tasks': items, 'total': len(items)}
+    if name == 'collab_get_task':
+        task, goal, drawer, grant = await _collab_mcp_load_task(db, principal, uuid.UUID(args['task_id']), scope_key='collab:task:read', required_cap='view_meta', action='mcp.collab.get_task')
+        edges = (await db.execute(select(CollabTaskEdge).where(CollabTaskEdge.tenant_id == principal.tenant_id, CollabTaskEdge.goal_id == task.goal_id))).scalars().all()
+        up_ids = [str(e.from_task_id) for e in edges if e.to_task_id == task.id]
+        down_ids = [str(e.to_task_id) for e in edges if e.from_task_id == task.id]
+        await record_audit(db, action='mcp.collab.get_task', target_type='collab_task', target_id=task.id, drawer_id=drawer.id, actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id, delegation_grant_id=grant.id if grant else None, detail_json={'goal_id': str(task.goal_id)}, ip_address=principal.ip_address)
+        await db.commit()
+        return {'task_id': str(task.id), 'drawer_id': str(drawer.id), 'drawer_name': drawer.name, 'goal_id': str(task.goal_id), 'goal_title': goal.title if goal else '', 'acceptance_criteria': list(goal.acceptance_criteria or []) if goal else [], 'step_code': task.step_code, 'title': task.title, 'description': task.description, 'status': task.status, 'priority': task.priority, 'executor_kind': getattr(task, 'executor_kind', 'human'), 'output_format': getattr(task, 'output_format', 'html'), 'deliverable_note': getattr(task, 'deliverable_note', ''), 'deliverable_asset_id': str(task.deliverable_asset_id) if getattr(task, 'deliverable_asset_id', None) else None, 'deliverable_link': getattr(task, 'deliverable_link', None), 'review_note': getattr(task, 'review_note', ''), 'progress_note': getattr(task, 'progress_note', ''), 'upstream_task_ids': up_ids, 'downstream_task_ids': down_ids}
+    if name == 'collab_report_task_progress':
+        task, goal, drawer, grant = await _collab_mcp_load_task(db, principal, uuid.UUID(args['task_id']), scope_key='collab:task:deliver', required_cap='edit_own', action='mcp.collab.report_progress')
+        note = str(args.get('progress_note') or '').strip()[:500]
+        if not note:
+            raise HTTPException(422, 'progress_note 不能为空')
+        task.progress_note = note
+        task.version += 1
+        task.updated_at = collab_utcnow()
+        await record_audit(db, action='mcp.collab.report_progress', target_type='collab_task', target_id=task.id, drawer_id=drawer.id, actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id, delegation_grant_id=grant.id if grant else None, detail_json={'progress_note': note}, ip_address=principal.ip_address)
+        await db.commit()
+        return {'task_id': str(task.id), 'progress_note': note, 'version': task.version}
+    if name == 'collab_submit_deliverable':
+        task, goal, drawer, grant = await _collab_mcp_load_task(db, principal, uuid.UUID(args['task_id']), scope_key='collab:task:deliver', required_cap='edit_own', action='mcp.collab.submit_deliverable')
+        if goal is not None and goal.status == 'archived':
+            raise HTTPException(409, '目标已归档，无法提交交付物')
+        note = str(args.get('note') or '').strip()[:4000]
+        link = normalize_deliverable_link(args.get('link'))
+        if not note and not link and not args.get('text_content') and not args.get('base64_content'):
+            raise HTTPException(422, '请提供交付说明、成品文件内容或交付链接')
+        asset_id: uuid.UUID | None = None
+        origin_id: uuid.UUID | None = task.origin_id
+        if args.get('text_content') or args.get('base64_content'):
+            filename = str(args.get('filename') or f'task-{str(task.id)[:8]}.md').strip()[:180]
+            raw_bytes = base64.b64decode(args['base64_content'], validate=True) if args.get('base64_content') else str(args.get('text_content') or '').encode('utf-8')
+            mime_type = args.get('mime_type') or mimetypes.guess_type(filename)[0] or 'text/plain'
+            await consume_quota(db, quota_pool_id=drawer.quota_pool_id, size_bytes=len(raw_bytes))
+            sha256, obj_key, thumb_key = await store_asset_blob(raw_bytes, mime_type)
+            origin = OriginRecord(origin_uploader_id=principal.user.id, origin_drawer_id=drawer.id, origin_filename=filename, origin_sha256=sha256, origin_channel=principal.auth_mode, origin_agent_id=principal.agent_token.id)
+            db.add(origin)
+            await db.flush()
+            pub_status = 'pending_stage1' if drawer.publish_policy == 'pre_audit' else 'published'
+            node = AssetNode(drawer_id=drawer.id, collection_id=None, origin_id=origin.id, derivation_type='original', title=filename, mime_type=mime_type, current_version_num=1, tags_json=['collab-deliverable', 'mcp-connector'], publish_status=pub_status, created_by=principal.user.id)
+            db.add(node)
+            await db.flush()
+            ver = AssetVersion(asset_id=node.id, version_num=1, blob_sha256=sha256, minio_object_key=obj_key, thumbnail_object_key=thumb_key, size_bytes=len(raw_bytes), editor_user_id=principal.user.id, via_agent_id=principal.agent_token.id, commit_message=f'外部连接器交付：{task.title}'[:200], diff_summary='MCP 协作任务交付上传')
+            db.add(ver)
+            await db.flush()
+            node.current_version_id = ver.id
+            asset_id, origin_id = node.id, origin.id
+            task.deliverable_asset_id = node.id
+        if note:
+            task.deliverable_note = note
+        if link is not None:
+            task.deliverable_link = link
+        task.status = 'waiting_approval'
+        task.version += 1
+        task.updated_at = collab_utcnow()
+        recipients = list(dict.fromkeys(([goal.owner_user_id] if goal else []) + await resolve_task_assignee_ids(db, tenant_id=principal.tenant_id, task=task)))
+        if recipients:
+            await publish_event(db, event_type='collab.task.deliverable_submitted', summary=f'外部连接器已提交任务「{task.title}」交付物，待负责人验收', recipient_user_ids=recipients, drawer_id=drawer.id, context={'task_id': str(task.id), 'goal_id': str(task.goal_id), 'drawer_id': str(drawer.id), 'deliverable_asset_id': str(asset_id) if asset_id else None}, urgency='normal', notify_mode='members')
+        await record_audit(db, action='mcp.collab.submit_deliverable', target_type='collab_task', target_id=task.id, drawer_id=drawer.id, origin_id=origin_id, actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id, delegation_grant_id=grant.id if grant else None, detail_json={'deliverable_asset_id': str(asset_id) if asset_id else None, 'has_link': bool(link), 'status': task.status}, ip_address=principal.ip_address)
+        await db.commit()
+        return {'task_id': str(task.id), 'status': task.status, 'deliverable_asset_id': str(asset_id) if asset_id else None, 'origin_id': str(origin_id) if origin_id else None, 'version': task.version}
     if name == 'drawer_list_accessible':
         if principal.mount_id:
             rows = await db.execute(select(Drawer.id, Drawer.name, Drawer.drawer_type).where(Drawer.tenant_id == principal.tenant_id, Drawer.id.in_(principal.tool_drawer_ids or set()), Drawer.status == 'active').order_by(Drawer.created_at))

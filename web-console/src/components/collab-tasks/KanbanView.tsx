@@ -1,11 +1,12 @@
 "use client";
 import React, { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Clock, LockOpen, Wrench } from "lucide-react";
-import { Badge, MenuSelect, cn } from "@/components/ui";
+import { ChevronDown, ChevronUp, Clock, FileCheck2, LockOpen, Wrench } from "lucide-react";
+import { AiMark, Badge, MenuSelect, cn } from "@/components/ui";
 import type { CollabTask, CollabUserOption, TaskStatus } from "@/lib/collab-tasks-api";
 import {
   TASK_STATUS_ORDER,
   computeKanbanDropIndex,
+  executorKindLabel,
   formatAssigneeNames,
   formatMonthDay,
   groupTasksByStatus,
@@ -155,6 +156,19 @@ export function KanbanView({
                     </button>
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       <Badge tone={taskPriorityBadgeTone(task.priority)}>{taskPriorityLabel(task.priority)}优先</Badge>
+                      {task.executor_kind && task.executor_kind !== "human" && (
+                        <Badge tone="blue">
+                          <AiMark className="h-3.5 w-3.5" />
+                          {executorKindLabel(task.executor_kind, true)}
+                        </Badge>
+                      )}
+                      {(task.deliverable_asset_id || task.deliverable_note || task.deliverable_link) && (
+                        <span className="inline-flex items-center gap-0.5 text-[11px] text-[var(--success)]" title="已有交付物">
+                          <FileCheck2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          已交活
+                        </span>
+                      )}
+                      {overdue && <Badge tone="red">逾期</Badge>}
                       {task.skill_name && (
                         <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--brand)]/10 px-1.5 py-0.5 text-[11px] font-medium text-[var(--brand)]">
                           <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />

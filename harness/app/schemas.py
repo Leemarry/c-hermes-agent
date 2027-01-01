@@ -38,7 +38,10 @@ class RunCreateRequest(BaseModel):
     drawer_id: str = Field(min_length=1, max_length=64)
     goal_id: str = Field(min_length=1, max_length=64)
     room_id: str | None = Field(default=None, max_length=64)
-    mode: Literal['breakdown', 'progress_report', 'action_gate'] = 'breakdown'
+    mode: Literal['breakdown', 'progress_report', 'action_gate', 'task_execute'] = 'breakdown'
+    task_id: str | None = Field(default=None, max_length=64)
+    executor_kind: Literal['cloud_ai', 'ai_assist', 'human'] | None = None
+    output_format: Literal['txt', 'md', 'html', 'svg', 'png'] | None = None
     permission_tier: Literal['read_only', 'ask_before_write', 'auto_write'] = 'ask_before_write'
     skill_ids: list[str] = Field(default_factory=list, max_length=20)
     prompt: str = Field(

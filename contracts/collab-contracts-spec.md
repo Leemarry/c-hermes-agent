@@ -12,6 +12,8 @@
 - `CollabTask.status`: `"todo" | "in_progress" | "waiting_approval" | "done" | "blocked"`
 - `CollabTask.priority`: `"low" | "medium" | "high" | "urgent"`
 - `CollabTask.source_kind`: `"manual" | "ai_breakdown"`
+- `CollabTask.executor_kind`: `"cloud_ai" | "ai_assist" | "human"`
+- `CollabTask.output_format`: `"txt" | "md" | "html" | "svg" | "png"`
 
 ### 1.2 核心表（含 `tenant_id`、`drawer_id`，仅挂 `drawer_type='collab'`）
 - `collab_goals`:

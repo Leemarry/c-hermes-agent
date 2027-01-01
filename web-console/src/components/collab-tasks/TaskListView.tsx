@@ -1,11 +1,12 @@
 "use client";
 import React, { useMemo, useState } from "react";
-import { CalendarDays, ListFilter, LockOpen, User as UserIcon, Wrench } from "lucide-react";
-import { Badge, Button, EmptyState, MenuSelect, cn } from "@/components/ui";
+import { CalendarDays, FileCheck2, ListFilter, LockOpen, User as UserIcon, Wrench } from "lucide-react";
+import { AiMark, Badge, Button, EmptyState, MenuSelect, cn } from "@/components/ui";
 import type { CollabTask, CollabUserOption } from "@/lib/collab-tasks-api";
 import {
   DEFAULT_TASK_FILTERS,
   TASK_STATUS_ORDER,
+  executorKindLabel,
   filterTasks,
   formatAssigneeNames,
   formatDateTime,
@@ -150,6 +151,18 @@ export function TaskListView({
                         <span>{task.title}</span>
                       </button>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        {task.executor_kind && task.executor_kind !== "human" && (
+                          <Badge tone="blue">
+                            <AiMark className="h-3.5 w-3.5" />
+                            {executorKindLabel(task.executor_kind, true)}
+                          </Badge>
+                        )}
+                        {(task.deliverable_asset_id || task.deliverable_note || task.deliverable_link) && (
+                          <span className="inline-flex items-center gap-0.5 text-[11px] text-[var(--success)]">
+                            <FileCheck2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            有交付物
+                          </span>
+                        )}
                         {task.skill_name && (
                           <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--brand)]/10 px-1.5 py-0.5 text-[11px] font-medium text-[var(--brand)]">
                             <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />

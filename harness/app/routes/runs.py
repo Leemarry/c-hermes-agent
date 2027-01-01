@@ -95,6 +95,9 @@ async def create_run(body: RunCreateRequest, request: Request, caller: Caller = 
             permission_tier=body.permission_tier,
             skill_ids=body.skill_ids,
             action_request=body.action_request.model_dump() if body.action_request else None,
+            task_id=body.task_id,
+            executor_kind=body.executor_kind,
+            output_format=body.output_format,
         )
     except Exception as exc:
         raise _translate_error(exc) from exc
@@ -124,6 +127,15 @@ async def get_run(run_id: str, request: Request, caller: Caller = Depends(get_ca
     manager = _manager(request)
     try:
         return await manager.get_run(run_id=run_id, user_id=caller.user_id, token=caller.token)
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+
+
+@router.post('/runs/{run_id}/cancel')
+async def cancel_run(run_id: str, request: Request, caller: Caller = Depends(get_caller)):
+    manager = _manager(request)
+    try:
+        return await manager.cancel_run(run_id=run_id, token=caller.token, user_id=caller.user_id)
     except Exception as exc:
         raise _translate_error(exc) from exc
 

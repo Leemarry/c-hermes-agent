@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import uuid
 from collections import deque
 from collections.abc import Iterable
@@ -11,12 +12,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import httpx
 from fastapi import HTTPException, status
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth_modes import AuthMode
+from app.core.config import get_settings
 from app.core.security import service_token_matches
 from app.models.asset import AssetNode
 from app.models.audit import EventDelivery
@@ -28,6 +31,8 @@ from app.models.collab import (
     PlanChangeProposal,
     SpaceChatMessage,
     SpaceChatRoom,
+    TASK_EXECUTOR_KINDS,
+    TASK_OUTPUT_FORMATS,
     TASK_PRIORITIES,
     TASK_SOURCE_KINDS,
     TASK_STATUSES,
@@ -63,6 +68,131 @@ from app.services.permission_service import (
 
 PRIVACY_RANK = {'cloud_allowed': 0, 'local_only': 1, 'disabled': 2}
 EXTERNAL_AGENT_TYPES = frozenset({'external', 'byo', 'cloud'})
+logger = logging.getLogger(__name__)
+
+
+def normalize_deliverable_link(link: str | None) -> str | None:
+    if link is None:
+        return None
+    cleaned = link.strip()
+    if not cleaned:
+        return None
+    lower = cleaned.lower()
+    if not (lower.startswith('http://') or lower.startswith('https://')):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail='交付物链接仅支持 http:// 或 https:// 地址',
+        )
+    return cleaned[:500]
+
+
+async def validate_drawer_asset_id(
+    db: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    drawer_id: uuid.UUID,
+    asset_id: uuid.UUID | None,
+) -> AssetNode | None:
+    if asset_id is None:
+        return None
+    asset = await db.scalar(
+        select(AssetNode).where(
+            AssetNode.tenant_id == tenant_id,
+            AssetNode.drawer_id == drawer_id,
+            AssetNode.id == asset_id,
+            AssetNode.is_deleted.is_(False),
+        )
+    )
+    if asset is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail='交付物文件不存在、已删除或不属于当前协作空间',
+        )
+    return asset
+
+
+async def get_asset_title_map(
+    db: AsyncSession, *, tenant_id: uuid.UUID, asset_ids: Iterable[uuid.UUID | None]
+) -> dict[uuid.UUID, str]:
+    ids = list(dict.fromkeys(aid for aid in asset_ids if aid is not None))
+    if not ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(AssetNode.id, AssetNode.title).where(
+                AssetNode.tenant_id == tenant_id,
+                AssetNode.id.in_(ids),
+                AssetNode.is_deleted.is_(False),
+            )
+        )
+    ).all()
+    return {aid: str(title) for aid, title in rows}
+
+
+async def trigger_harness_task_run(
+    *,
+    bearer_token: str,
+    drawer_id: uuid.UUID,
+    goal_id: uuid.UUID,
+    task: CollabTask,
+    prompt: str = '',
+    output_format: str | None = None,
+) -> dict[str, Any]:
+    """Trigger Harness ``mode='task_execute'`` over HTTP (strict three-layer isolation)."""
+    settings = get_settings()
+    base = (settings.harness_base_url or '').strip().rstrip('/')
+    if not base:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail='未配置 Harness 服务地址（HARNESS_BASE_URL）',
+        )
+    headers = {
+        'Authorization': f'Bearer {bearer_token}',
+        'X-Service-Token': settings.internal_service_token or '',
+    }
+    payload = {
+        'drawer_id': str(drawer_id),
+        'goal_id': str(goal_id),
+        'mode': 'task_execute',
+        'task_id': str(task.id),
+        'executor_kind': getattr(task, 'executor_kind', 'cloud_ai') or 'cloud_ai',
+        'output_format': output_format or getattr(task, 'output_format', 'html') or 'html',
+        'skill_ids': [str(task.skill_package_id)] if getattr(task, 'skill_package_id', None) else [],
+        'prompt': (prompt or f'执行任务：{task.title}').strip()[:4000],
+    }
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(f'{base}/api/harness/runs', headers=headers, json=payload)
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f'无法连接 Harness 执行服务：{type(exc).__name__}',
+        ) from exc
+    if resp.status_code == 409:
+        detail = '该任务已有进行中的 AI 执行，请先等待或停止'
+        try:
+            body = resp.json()
+            if isinstance(body, dict) and body.get('detail'):
+                detail = str(body['detail'])
+        except ValueError:
+            pass
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+    if resp.status_code in (401, 403, 422):
+        detail = resp.text[:300]
+        try:
+            body = resp.json()
+            if isinstance(body, dict) and body.get('detail'):
+                detail = str(body['detail'])
+        except ValueError:
+            pass
+        raise HTTPException(status_code=resp.status_code, detail=detail)
+    if resp.status_code >= 400:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f'Harness 执行服务返回异常（HTTP {resp.status_code}）',
+        )
+    data = resp.json()
+    return data if isinstance(data, dict) else {}
 DEFAULT_PROPOSAL_TTL = timedelta(hours=24)
 
 
@@ -436,12 +566,25 @@ def build_task_out(
     assignee_ids: Iterable[uuid.UUID] | None,
     *,
     skill_name: str | None = None,
+    asset_title: str | None = None,
 ) -> CollabTaskOut:
     ids = list(assignee_ids or [])
     primary = getattr(task, 'assignee_user_id', None)
     ordered = ([primary] + [u for u in ids if u != primary]) if primary is not None else ids
     return CollabTaskOut.model_validate(task).model_copy(
-        update={'assignee_user_ids': ordered, 'skill_name': skill_name}
+        update={
+            'assignee_user_ids': ordered,
+            'skill_name': skill_name,
+            'executor_kind': getattr(task, 'executor_kind', 'human') or 'human',
+            'output_format': getattr(task, 'output_format', 'html') or 'html',
+            'deliverable_note': getattr(task, 'deliverable_note', '') or '',
+            'deliverable_asset_id': getattr(task, 'deliverable_asset_id', None),
+            'deliverable_asset_title': asset_title,
+            'deliverable_link': getattr(task, 'deliverable_link', None),
+            'review_note': getattr(task, 'review_note', '') or '',
+            'execution_run_id': getattr(task, 'execution_run_id', None),
+            'progress_note': getattr(task, 'progress_note', '') or '',
+        }
     )
 
 
@@ -993,6 +1136,8 @@ def _validate_task_fields(op: str, after: dict[str, Any], *, require_title: bool
         ('status', TASK_STATUSES, '任务状态'),
         ('priority', TASK_PRIORITIES, '任务优先级'),
         ('source_kind', TASK_SOURCE_KINDS, '任务来源'),
+        ('executor_kind', TASK_EXECUTOR_KINDS, '执行方式'),
+        ('output_format', TASK_OUTPUT_FORMATS, '产物格式'),
     ):
         if (
             after.get(field) is not None
@@ -1356,6 +1501,12 @@ async def _apply_proposal_changes(
                 kanban_order=_parse_kanban_order(after.get('kanban_order')),
                 step_code=raw_step_code,
                 skill_package_id=skill_package_id,
+                executor_kind=_enum(
+                    after.get('executor_kind') or 'human', TASK_EXECUTOR_KINDS, '执行方式'
+                ),
+                output_format=_enum(
+                    after.get('output_format') or 'html', TASK_OUTPUT_FORMATS, '产物格式'
+                ),
                 source_kind=_enum(
                     after.get('source_kind')
                     or ('ai_breakdown' if proposal.created_by_agent_token_id else 'manual'),
@@ -1419,6 +1570,14 @@ async def _apply_proposal_changes(
                 if next_skill_id is not None:
                     await validate_published_skill_id(db, drawer.tenant_id, next_skill_id)
                 task.skill_package_id = next_skill_id
+            if after.get('executor_kind') is not None:
+                task.executor_kind = _enum(
+                    after['executor_kind'], TASK_EXECUTOR_KINDS, '执行方式'
+                )
+            if after.get('output_format') is not None:
+                task.output_format = _enum(
+                    after['output_format'], TASK_OUTPUT_FORMATS, '产物格式'
+                )
             task.version += 1
             task.updated_at = now
             await db.flush()
@@ -2048,8 +2207,15 @@ async def build_team_progress(
             priority=task.priority,  # type: ignore[arg-type]
             due_at=task.due_at,
             overdue=overdue,
-            skill_package_id=task.skill_package_id,
-            skill_name=skill_map.get(task.skill_package_id) if task.skill_package_id else None,
+            skill_package_id=getattr(task, 'skill_package_id', None),
+            skill_name=skill_map.get(getattr(task, 'skill_package_id', None))
+            if getattr(task, 'skill_package_id', None)
+            else None,
+            executor_kind=getattr(task, 'executor_kind', 'human') or 'human',  # type: ignore[arg-type]
+            output_format=getattr(task, 'output_format', 'html') or 'html',  # type: ignore[arg-type]
+            execution_run_id=getattr(task, 'execution_run_id', None),
+            deliverable_asset_id=getattr(task, 'deliverable_asset_id', None),
+            progress_note=getattr(task, 'progress_note', '') or '',
             blocked_by_titles=blockers_by_task.get(task.id, [])[:5],
         )
 

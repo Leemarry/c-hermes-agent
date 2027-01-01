@@ -23,7 +23,9 @@ class HarnessSettings(BaseSettings):
     llm_base_url: str = ''
     llm_api_key: str = ''
     llm_model_id: str = ''
-    llm_timeout_seconds: float = 90.0
+    llm_timeout_seconds: float = 180.0
+    # Concurrency limit for parallel W1 task_execute runs (protects local / small servers).
+    max_concurrent_task_runs: int = 3
 
     # Collaboration run orchestration (LangGraph + AsyncPostgresSaver).
     # The checkpointer may only connect to the Harness-owned database above, never Kernel DB.

@@ -9,6 +9,7 @@ from collab_card_sync import (
     build_feishu_collab_card,
     build_weixin_collab_text,
     forward_signed_callback,
+    forward_to_external_callback_endpoint,
     sign_callback_token,
     verify_callback_token,
 )
@@ -85,3 +86,31 @@ def test_forward_signed_callback_routes_proposal_and_blocks_rejected_action_gate
     )
     assert blocked['forwarded'] is False
     assert len(captured) == 1  # Zero HTTP write executed on reject!
+
+
+def test_forward_to_external_callback_endpoint_verifies_and_posts_to_unified_route():
+    secret = 'ext-cb-secret'
+    captured = []
+
+    def fake_post(url, body, headers):
+        captured.append((url, body, headers))
+        return {'kind': 'proposal_card', 'applied': True}
+
+    tok = sign_callback_token(
+        secret=secret, drawer_id='drw-9', target_id='prop-9', kind='proposal_card', action='approve',
+    )
+    res = forward_to_external_callback_endpoint(
+        hub_url='http://kernel:8000', user_token='jwt-u', service_token='svc-t',
+        callback_token=tok, secret=secret, channel='feishu', post_json=fake_post,
+    )
+    assert res['applied'] is True
+    assert captured[0][0] == 'http://kernel:8000/api/v1/drawers/drw-9/collab/external-callback'
+    assert captured[0][1]['callback_token'] == tok
+    assert captured[0][1]['channel'] == 'feishu'
+    assert captured[0][2]['X-Service-Token'] == 'svc-t'
+
+    with pytest.raises(ValueError, match='校验失败'):
+        forward_to_external_callback_endpoint(
+            hub_url='http://kernel:8000', user_token='jwt-u', service_token='svc-t',
+            callback_token=tok[:-1] + ('a' if tok[-1] != 'a' else 'b'), secret=secret, post_json=fake_post,
+        )

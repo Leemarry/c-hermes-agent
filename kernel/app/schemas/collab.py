@@ -22,6 +22,10 @@ GoalType = Literal['completion', 'milestone', 'ongoing']
 CollabTaskStatus = Literal['todo', 'in_progress', 'waiting_approval', 'done', 'blocked']
 CollabTaskPriority = Literal['low', 'medium', 'high', 'urgent']
 CollabTaskSourceKind = Literal['manual', 'ai_breakdown']
+CollabTaskExecutorKind = Literal['cloud_ai', 'ai_assist', 'human']
+CollabTaskOutputFormat = Literal['txt', 'md', 'html', 'svg', 'png']
+TaskReviewAction = Literal['approve', 'reject']
+FlowTemplateOrigin = Literal['builtin', 'saved', 'manual']
 ProposalStatus = Literal['pending', 'approved', 'counter_proposed', 'rejected', 'expired']
 ProposalOp = Literal['create_task', 'update_task', 'delete_task', 'add_edge', 'remove_edge']
 ProposalDecisionAction = Literal['approve', 'counter_propose', 'reject']
@@ -60,6 +64,7 @@ class CollabGoalCreate(BaseModel):
     description: str = Field(default='', max_length=10000)
     goal_type: GoalType = 'completion'
     acceptance_criteria: list[AcceptanceCriterion] = Field(default_factory=list, max_length=30)
+    auto_relay_enabled: bool = False
     owner_user_id: uuid.UUID | None = None
     due_at: datetime | None = None
     status: GoalStatus = 'active'
@@ -76,6 +81,7 @@ class CollabGoalUpdate(BaseModel):
     description: str | None = Field(default=None, max_length=10000)
     goal_type: GoalType | None = None
     acceptance_criteria: list[AcceptanceCriterion] | None = Field(default=None, max_length=30)
+    auto_relay_enabled: bool | None = None
     owner_user_id: uuid.UUID | None = None
     due_at: datetime | None = None
     status: GoalStatus | None = None
@@ -95,12 +101,18 @@ class CollabGoalOut(BaseModel):
     description: str
     goal_type: GoalType = 'completion'
     acceptance_criteria: list[dict[str, Any]] = Field(default_factory=list)
+    auto_relay_enabled: bool = False
     owner_user_id: uuid.UUID
     due_at: datetime | None
     status: GoalStatus
     origin_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator('auto_relay_enabled', mode='before')
+    @classmethod
+    def _default_auto_relay(cls, v: Any) -> bool:
+        return bool(v) if v is not None else False
 
 
 class CollabMemberOut(BaseModel):
@@ -122,6 +134,8 @@ class CollabTaskCreate(BaseModel):
     kanban_order: int = Field(default=0, ge=KANBAN_ORDER_MIN, le=KANBAN_ORDER_MAX)
     step_code: str | None = Field(default=None, max_length=24)
     skill_package_id: uuid.UUID | None = None
+    executor_kind: CollabTaskExecutorKind = 'human'
+    output_format: CollabTaskOutputFormat = 'html'
     source_kind: CollabTaskSourceKind = 'manual'
     origin_id: uuid.UUID | None = None
     parent_asset_id: uuid.UUID | None = None
@@ -148,6 +162,13 @@ class CollabTaskUpdate(BaseModel):
     kanban_order: int | None = Field(default=None, ge=KANBAN_ORDER_MIN, le=KANBAN_ORDER_MAX)
     step_code: str | None = Field(default=None, max_length=24)
     skill_package_id: uuid.UUID | None = None
+    executor_kind: CollabTaskExecutorKind | None = None
+    output_format: CollabTaskOutputFormat | None = None
+    deliverable_note: str | None = Field(default=None, max_length=10000)
+    deliverable_asset_id: uuid.UUID | None = None
+    deliverable_link: str | None = Field(default=None, max_length=500)
+    execution_run_id: str | None = Field(default=None, max_length=64)
+    progress_note: str | None = Field(default=None, max_length=500)
     canvas_x: float | None = Field(default=None, ge=-100000, le=100000)
     canvas_y: float | None = Field(default=None, ge=-100000, le=100000)
     expected_version: int | None = Field(default=None, ge=1)
@@ -180,6 +201,15 @@ class CollabTaskOut(BaseModel):
     step_code: str | None = None
     skill_package_id: uuid.UUID | None = None
     skill_name: str | None = None
+    executor_kind: CollabTaskExecutorKind = 'human'
+    output_format: CollabTaskOutputFormat = 'html'
+    deliverable_note: str = ''
+    deliverable_asset_id: uuid.UUID | None = None
+    deliverable_asset_title: str | None = None
+    deliverable_link: str | None = None
+    review_note: str = ''
+    execution_run_id: str | None = None
+    progress_note: str = ''
     canvas_x: float | None = None
     canvas_y: float | None = None
     source_kind: CollabTaskSourceKind
@@ -190,6 +220,21 @@ class CollabTaskOut(BaseModel):
     created_by_agent_token_id: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator('deliverable_note', 'review_note', 'progress_note', mode='before')
+    @classmethod
+    def _default_empty_note(cls, v: Any) -> str:
+        return '' if v is None else str(v)
+
+    @field_validator('executor_kind', mode='before')
+    @classmethod
+    def _default_executor_kind(cls, v: Any) -> Any:
+        return 'human' if v is None else v
+
+    @field_validator('output_format', mode='before')
+    @classmethod
+    def _default_output_format(cls, v: Any) -> Any:
+        return 'html' if v is None else v
 
 
 class CollabTaskEdgeCreate(BaseModel):
@@ -340,6 +385,11 @@ class TeamProgressTaskOut(BaseModel):
     overdue: bool = False
     skill_package_id: uuid.UUID | None = None
     skill_name: str | None = None
+    executor_kind: CollabTaskExecutorKind = 'human'
+    output_format: CollabTaskOutputFormat = 'html'
+    execution_run_id: str | None = None
+    deliverable_asset_id: uuid.UUID | None = None
+    progress_note: str = ''
     blocked_by_titles: list[str] = Field(default_factory=list)
 
 
@@ -381,3 +431,116 @@ class ActionGateExecuteOut(BaseModel):
     detail: str
     message_id: uuid.UUID | None = None
     notified_count: int = 0
+
+
+class TaskDeliverableSubmitIn(BaseModel):
+    deliverable_note: str = Field(default='', max_length=10000)
+    deliverable_asset_id: uuid.UUID | None = None
+    deliverable_link: str | None = Field(default=None, max_length=500)
+    keep_status: bool = False
+
+
+class TaskReviewIn(BaseModel):
+    action: TaskReviewAction
+    note: str = Field(default='', max_length=4000)
+
+
+class TaskReviewOut(BaseModel):
+    task: CollabTaskOut
+    unblocked_task_ids: list[uuid.UUID] = Field(default_factory=list)
+    auto_triggered_run_ids: list[str] = Field(default_factory=list)
+
+
+class TaskAiRunIn(BaseModel):
+    prompt: str = Field(default='', max_length=4000)
+    output_format: CollabTaskOutputFormat | None = None
+
+
+class TaskAiRunOut(BaseModel):
+    task: CollabTaskOut
+    run_id: str
+    status: str
+
+
+class GoalBatchRunOut(BaseModel):
+    goal_id: uuid.UUID
+    started: list[dict[str, Any]] = Field(default_factory=list)
+    skipped: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class FlowTemplateStepIn(BaseModel):
+    step_code: str | None = Field(default=None, max_length=24)
+    title: str = Field(..., min_length=1, max_length=240)
+    description: str = Field(default='', max_length=4000)
+    executor_kind: CollabTaskExecutorKind = 'cloud_ai'
+    output_format: CollabTaskOutputFormat = 'html'
+    depends_on_steps: list[str] = Field(default_factory=list, max_length=20)
+
+
+class FlowTemplateCreateIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    note: str = Field(default='', max_length=2000)
+    deliverable_shape: str = Field(default='', max_length=160)
+    task_steps: list[FlowTemplateStepIn] = Field(default_factory=list, max_length=30)
+    kickoff_prompt: str = Field(default='', max_length=4000)
+    acceptance_checklist: list[str] = Field(default_factory=list, max_length=30)
+    source_goal_id: uuid.UUID | None = None
+
+    @field_validator('name')
+    @classmethod
+    def _clean_name(cls, v: str) -> str:
+        return _require_non_blank(v, '模板名称') or ''
+
+
+class FlowTemplateUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    note: str | None = Field(default=None, max_length=2000)
+    deliverable_shape: str | None = Field(default=None, max_length=160)
+    task_steps: list[FlowTemplateStepIn] | None = Field(default=None, max_length=30)
+    kickoff_prompt: str | None = Field(default=None, max_length=4000)
+    acceptance_checklist: list[str] | None = Field(default=None, max_length=30)
+
+    @field_validator('name')
+    @classmethod
+    def _clean_name(cls, v: str | None) -> str | None:
+        return _require_non_blank(v, '模板名称')
+
+
+class FlowTemplateOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    drawer_id: uuid.UUID
+    name: str
+    note: str
+    deliverable_shape: str
+    task_steps: list[dict[str, Any]] = Field(default_factory=list)
+    kickoff_prompt: str
+    acceptance_checklist: list[str] = Field(default_factory=list)
+    origin: FlowTemplateOrigin
+    usage_count: int
+    created_by_user_id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class FlowTemplateApplyIn(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=10000)
+    auto_relay_enabled: bool = False
+    acceptance_checklist: list[str] | None = Field(default=None, max_length=30)
+    task_steps: list[FlowTemplateStepIn] | None = Field(default=None, max_length=30)
+
+
+class ExternalCallbackIn(BaseModel):
+    callback_token: str = Field(..., min_length=16, max_length=2048)
+    counter_note: str = Field(default='', max_length=2000)
+    channel: str = Field(default='external', max_length=32)
+
+
+class ExternalCallbackOut(BaseModel):
+    kind: str
+    target_id: str
+    action: str
+    applied: bool
+    detail: str

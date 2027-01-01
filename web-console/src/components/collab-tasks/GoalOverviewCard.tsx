@@ -1,7 +1,7 @@
 "use client";
-import React from "react";
-import { CalendarDays, CheckCircle2, Circle, Target } from "lucide-react";
-import { Badge, cn } from "@/components/ui";
+import React, { useState } from "react";
+import { CalendarDays, CheckCircle2, Circle, Play, Repeat, Target } from "lucide-react";
+import { Badge, Button, Modal, cn } from "@/components/ui";
 import type { AcceptanceCriterion, CollabGoal } from "@/lib/collab-tasks-api";
 import { acceptanceProgress, formatMonthDay, goalStatusLabel, goalTypeLabel } from "./collabTasksLogic";
 
@@ -9,26 +9,36 @@ export interface GoalOverviewCardProps {
   goal: CollabGoal;
   taskTotal: number;
   taskDone: number;
+  readyAiCount?: number;
+  batchBusy?: boolean;
   canEdit?: boolean;
   onToggleCriterion?: (criterionId: string, done: boolean) => Promise<void> | void;
+  onToggleAutoRelay?: (enabled: boolean) => Promise<void> | void;
+  onBatchRunReady?: () => Promise<void> | void;
 }
 
 /**
- * 目标概览卡：展示目标状态、起止时间、目标类型、任务完成度与结构化验收标准清单。
+ * 目标概览卡：展示目标状态、起止时间、目标类型、自动接力开关、整目标一键启动与验收标准清单。
  * 单蓝线性风，只复用共享 Token 与 Badge，不堆多余装饰。
  */
 export function GoalOverviewCard({
   goal,
   taskTotal,
   taskDone,
+  readyAiCount = 0,
+  batchBusy = false,
   canEdit = false,
   onToggleCriterion,
+  onToggleAutoRelay,
+  onBatchRunReady,
 }: GoalOverviewCardProps) {
+  const [confirmBatch, setConfirmBatch] = useState(false);
   const criteria: AcceptanceCriterion[] = Array.isArray(goal.acceptance_criteria) ? goal.acceptance_criteria : [];
   const criteriaStats = acceptanceProgress(criteria);
   const startLabel = formatMonthDay(goal.created_at);
   const dueLabel = formatMonthDay(goal.due_at);
   const taskPct = taskTotal > 0 ? Math.round((taskDone / taskTotal) * 100) : 0;
+  const autoRelay = Boolean(goal.auto_relay_enabled);
 
   return (
     <section
@@ -46,6 +56,25 @@ export function GoalOverviewCard({
             {goalStatusLabel(goal.status)}
           </Badge>
           <span className="ui-chip text-[11px]">类型：{goalTypeLabel(goal.goal_type)}</span>
+          {canEdit && onToggleAutoRelay ? (
+            <button
+              type="button"
+              aria-pressed={autoRelay}
+              onClick={() => void onToggleAutoRelay(!autoRelay)}
+              className={cn(
+                "ui-press inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                autoRelay
+                  ? "border-[var(--brand)] bg-[var(--brand)]/10 text-[var(--brand)]"
+                  : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:bg-[var(--fill-subtle)]",
+              )}
+              title="开启后，负责人点通过验收时会自动唤醒下游已就绪的 AI 任务"
+            >
+              <Repeat className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              {autoRelay ? "自动接力：开" : "自动接力：关"}
+            </button>
+          ) : autoRelay ? (
+            <Badge tone="blue">自动接力</Badge>
+          ) : null}
           {(startLabel || dueLabel) && (
             <span className="inline-flex items-center gap-1 text-[11px] tabular-nums text-[var(--ink-tertiary)]">
               <CalendarDays className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -117,7 +146,41 @@ export function GoalOverviewCard({
         <span className="text-[11px] tabular-nums text-[var(--ink-tertiary)]">
           已完成 {taskDone}/{taskTotal}
         </span>
+        {canEdit && onBatchRunReady && readyAiCount > 0 && (
+          <Button
+            variant="primary"
+            size="xs"
+            loading={batchBusy}
+            icon={<Play className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            onClick={() => setConfirmBatch(true)}
+          >
+            一键启动 AI（{readyAiCount}）
+          </Button>
+        )}
       </div>
+
+      {confirmBatch && (
+        <Modal label="确认批量启动 AI 任务" className="max-w-md p-5" onClose={() => { if (!batchBusy) setConfirmBatch(false); }}>
+          <h4 className="text-base font-semibold text-[var(--ink-primary)]">并行启动 {readyAiCount} 条就绪 AI 任务？</h4>
+          <p className="mt-2 text-xs leading-5 text-[var(--ink-secondary)]">
+            这些任务将进入云电脑并发池执行（超出并发上限会自动排队），生成的成品会存回本空间并停在「待确认」，均需负责人点「通过」才算完成。
+          </p>
+          <div className="mt-4 flex items-center justify-end gap-2">
+            <Button variant="ghost" size="sm" disabled={batchBusy} onClick={() => setConfirmBatch(false)}>取消</Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={batchBusy}
+              onClick={async () => {
+                setConfirmBatch(false);
+                await onBatchRunReady?.();
+              }}
+            >
+              确认启动
+            </Button>
+          </div>
+        </Modal>
+      )}
     </section>
   );
 }

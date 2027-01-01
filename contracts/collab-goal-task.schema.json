@@ -51,6 +51,14 @@
       "type": "string",
       "enum": ["manual", "ai_breakdown"]
     },
+    "CollabTaskExecutorKind": {
+      "type": "string",
+      "enum": ["cloud_ai", "ai_assist", "human"]
+    },
+    "CollabTaskOutputFormat": {
+      "type": "string",
+      "enum": ["txt", "md", "html", "svg", "png"]
+    },
     "CollabGoal": {
       "type": "object",
       "required": [
@@ -77,6 +85,7 @@
           "maxItems": 30,
           "items": { "$ref": "#/$defs/AcceptanceCriterion" }
         },
+        "auto_relay_enabled": { "type": "boolean" },
         "owner_user_id": { "type": "string", "format": "uuid" },
         "due_at": { "type": ["string", "null"], "format": "date-time" },
         "status": { "$ref": "#/$defs/GoalStatus" },
@@ -124,6 +133,15 @@
         "step_code": { "type": ["string", "null"], "maxLength": 24 },
         "skill_package_id": { "type": ["string", "null"], "format": "uuid" },
         "skill_name": { "type": ["string", "null"] },
+        "executor_kind": { "$ref": "#/$defs/CollabTaskExecutorKind" },
+        "output_format": { "$ref": "#/$defs/CollabTaskOutputFormat" },
+        "deliverable_note": { "type": "string" },
+        "deliverable_asset_id": { "type": ["string", "null"], "format": "uuid" },
+        "deliverable_asset_title": { "type": ["string", "null"] },
+        "deliverable_link": { "type": ["string", "null"], "maxLength": 500 },
+        "review_note": { "type": "string" },
+        "execution_run_id": { "type": ["string", "null"], "maxLength": 64 },
+        "progress_note": { "type": "string", "maxLength": 500 },
         "canvas_x": { "type": ["number", "null"] },
         "canvas_y": { "type": ["number", "null"] },
         "source_kind": { "$ref": "#/$defs/CollabTaskSourceKind" },
