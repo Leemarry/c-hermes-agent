@@ -597,18 +597,19 @@ export function ChatPanel({
                 onDeleteActive={activeSession ? () => void handleDeleteSession(activeSession.id) : undefined}
               />
             )}
-            <div className={cn("ui-composer flex flex-col rounded-[28px] border border-black/[0.12] bg-white px-2.5 pb-2 pt-2 shadow-[0_1px_2px_rgba(17,17,18,0.04),0_20px_48px_-28px_rgba(17,17,18,0.28)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand)] focus-within:[box-shadow:0_0_0_3px_rgba(0,113,227,0.12),0_18px_44px_-30px_rgba(17,17,18,0.25)]", historyOpen && "border-[var(--brand)] [box-shadow:0_0_0_3px_rgba(0,113,227,0.12),0_18px_44px_-30px_rgba(17,17,18,0.25)]")}>
-              <div className="flex flex-wrap items-center gap-0.5 px-0.5">{pageControls}</div>
+            <div className={cn("ui-composer flex flex-col rounded-[28px] border border-black/[0.12] bg-white px-2.5 pb-2 pt-1 shadow-[0_1px_2px_rgba(17,17,18,0.04),0_20px_48px_-28px_rgba(17,17,18,0.28)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand)] focus-within:[box-shadow:0_0_0_3px_rgba(0,113,227,0.12),0_18px_44px_-30px_rgba(17,17,18,0.25)]", historyOpen && "border-[var(--brand)] [box-shadow:0_0_0_3px_rgba(0,113,227,0.12),0_18px_44px_-30px_rgba(17,17,18,0.25)]")}>
               <textarea ref={composerRef} rows={1} value={draft} disabled={!hasScope || !token || sending}
                 onChange={(e) => { setDraft(e.target.value); if (composerNotice) setComposerNotice(null); }}
                 onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void handleSend(); } }}
                 placeholder={hasScope ? `给「${selectedAssistant.name}」发消息…` : "暂无可访问的知识库"} aria-label="输入问题" title={hasScope ? "Enter 发送，Shift + Enter 换行" : undefined}
-                className="ui-composer-input max-h-40 min-h-[42px] w-full flex-1 resize-none px-2 py-2 text-[15px] leading-6 text-[var(--ink-primary)] placeholder:text-[var(--ink-quaternary)] disabled:cursor-not-allowed" />
-              <div className="flex items-center gap-1 px-0.5">
-                <button type="button" onClick={startNewChat} className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium text-[#515154] transition hover:bg-black/[0.055] hover:text-[#111112]">
-                  <Plus className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />新对话
+                className="ui-composer-input max-h-40 min-h-[50px] w-full flex-1 resize-none px-3 pb-1 pt-3 text-[15px] leading-6 text-[var(--ink-primary)] placeholder:text-[var(--ink-quaternary)] disabled:cursor-not-allowed" />
+              <div className="flex flex-wrap items-center gap-0.5 px-0.5 pt-0.5">
+                <button type="button" onClick={startNewChat} aria-label="新对话" title="新对话" className="ui-icon-btn h-8 w-8 shrink-0 text-[#515154] disabled:opacity-40">
+                  <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                 </button>
-                <div className="ml-auto flex items-center gap-1">{voiceBtn}{sendOrStopBtn}</div>
+                <span className="mx-0.5 h-4 w-px shrink-0 bg-black/[0.08]" aria-hidden="true" />
+                {pageControls}
+                <div className="ml-auto flex shrink-0 items-center gap-1">{voiceBtn}{sendOrStopBtn}</div>
               </div>
             </div>
           </div>
