@@ -397,6 +397,7 @@ async def federated_hybrid_search(
     published_only: bool = False,
     agent: bool = False,
     max_privacy_mode: str | None = None,
+    _precomputed_terms: list[str] | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Fail-closed federated semantic & fuzzy search across Wiki, pgvector/trgm chunks, and visual/OCR assets."""
     q_clean = query.strip()
@@ -420,7 +421,7 @@ async def federated_hybrid_search(
         if 'local_only' in modes
         else 'cloud_allowed'
     )
-    terms = await _expand_query_terms_with_llm(db, query=q_clean, ai_privacy_mode=query_ai_mode)
+    terms = _precomputed_terms if _precomputed_terms is not None else _tokenize_query(q_clean)
     results: list[dict] = []
     seen_keys: set[str] = set()
     now = datetime.now(timezone.utc)
@@ -851,6 +852,21 @@ async def federated_hybrid_search(
                         else None,
                     }
                 )
+    if not results and _precomputed_terms is None and query_ai_mode != 'disabled':
+        expanded = await _expand_query_terms_with_llm(db, query=q_clean, ai_privacy_mode=query_ai_mode)
+        if len(expanded) > len(terms):
+            return await federated_hybrid_search(
+                db,
+                user=user,
+                query=q_clean,
+                drawer_id=drawer_id,
+                limit=limit,
+                allowed_drawer_ids=allowed_drawer_ids,
+                published_only=published_only,
+                agent=agent,
+                max_privacy_mode=max_privacy_mode,
+                _precomputed_terms=expanded,
+            )
     results.sort(key=lambda x: x['score'], reverse=True)
     # Prevent a single multi-chunk document from hogging every search slot across drawers
     diversified: list[dict] = []

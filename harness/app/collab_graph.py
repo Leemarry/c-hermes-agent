@@ -621,7 +621,7 @@ async def step_progress_report(state: CollabRunState, runtime: Any) -> dict[str,
                 f'依赖 {stats["edge_count"]} 条；未指派 {stats["unassigned"]} 项；逾期 {len(stats["overdue"])} 项。\n'
                 f'任务明细：\n{chr(10).join(task_lines) or "（暂无任务）"}\n{steer_line}用户提问：{(state.get("instruction") or "生成当前进度汇报").strip()}'
             ),
-            max_tokens=2048, temperature=0.2,
+            max_tokens=4096, temperature=0.2,
         )
         tokens_in = int(state.get('tokens_in') or 0) + int(usage.get('tokens_in') or 0)
         tokens_out = int(state.get('tokens_out') or 0) + int(usage.get('tokens_out') or 0)
@@ -1172,7 +1172,7 @@ async def step_task_execute(state: CollabRunState, runtime: Any) -> dict[str, An
             user_parts.append(f'【本次附加说明】{state["instruction"]}')
 
         text, err, usage = await _run_llm_completion(
-            config, system_prompt=sys_prompt, user_prompt='\n\n'.join(user_parts), max_tokens=2200, temperature=0.25,
+            config, system_prompt=sys_prompt, user_prompt='\n\n'.join(user_parts), max_tokens=6000, temperature=0.25,
         )
         if err or not (text or '').strip():
             raise CollabRunError(err or '模型未返回有效任务成品内容')

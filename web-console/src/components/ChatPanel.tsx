@@ -304,11 +304,40 @@ export function ChatPanel({
     recognition.onend = () => setListening(false);
     speechRef.current = recognition; recognition.start(); setListening(true); setComposerNotice(null);
   };
+  const renderAnswerContent = (content: string, citations?: ChatCitation[]) => {
+    const list = citations || [];
+    if (!content || list.length === 0 || !/\[\d{1,2}\]/.test(content)) return content;
+    const parts = content.split(/(\[\d{1,2}\])/g);
+    return parts.map((part, idx) => {
+      const m = /^\[(\d{1,2})\]$/.exec(part);
+      if (!m) return <React.Fragment key={idx}>{part}</React.Fragment>;
+      const num = Number(m[1]);
+      const ref = num >= 1 && num <= list.length ? list[num - 1] : null;
+      if (!ref) return <React.Fragment key={idx}>{part}</React.Fragment>;
+      const clickable = Boolean(onOpenDrawer && ref.drawer_id);
+      return (
+        <button
+          key={idx}
+          type="button"
+          onClick={() => ref.drawer_id && onOpenDrawer?.(ref.drawer_id)}
+          title={`来源 ${num}：${ref.title}${ref.drawer_name ? ` · ${ref.drawer_name}` : ""}`}
+          aria-label={`出处 ${num}：${ref.title}`}
+          className={cn(
+            "mx-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-100 px-1 align-super text-[10px] font-semibold leading-none tabular-nums text-blue-700 transition",
+            clickable ? "cursor-pointer hover:bg-blue-200" : "cursor-default",
+          )}
+        >
+          {num}
+        </button>
+      );
+    });
+  };
   const renderCitations = (citations: ChatCitation[]) => !citations?.length ? null : (
     <div className="mt-2.5 flex flex-wrap gap-1.5">
       {citations.map((c, i) => (
         <button key={`${c.hit_type}-${c.wiki_page_id || c.asset_id || i}`} type="button" onClick={() => c.drawer_id && onOpenDrawer?.(c.drawer_id)} title={c.excerpt || c.title}
           className={cn("inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-700 transition", onOpenDrawer && c.drawer_id ? "cursor-pointer hover:bg-blue-100" : "cursor-default")}>
+          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded bg-blue-600/15 px-1 text-[10px] font-semibold tabular-nums text-blue-700">{i + 1}</span>
           {c.hit_type === "wiki" ? <BookOpen className="h-3 w-3" /> : <FileText className="h-3 w-3" />}
           <span className="max-w-[180px] truncate">{c.title}</span>{c.drawer_name && <span className="text-blue-500">· {c.drawer_name}</span>}
         </button>
@@ -420,7 +449,7 @@ export function ChatPanel({
             {messages.map((m) => (
               <div key={m.id} className={cn("ui-msg-in flex items-end gap-2", m.role === "user" ? "justify-end" : "justify-start")}>
                 <div className={cn("max-w-[85%] text-sm", m.role === "user" ? "ui-bubble-user" : "ui-bubble-ai")}>
-                  <p className="whitespace-pre-wrap break-words">{m.content}</p>
+                  <p className="whitespace-pre-wrap break-words">{m.role === "assistant" ? renderAnswerContent(m.content, m.citations) : m.content}</p>
                   {m.role === "assistant" && m.status && STATUS_HINTS[m.status] && <p className={cn("mt-2 rounded-xl px-2.5 py-1.5 text-[11px]", STATUS_TONE_CLS[STATUS_HINTS[m.status].tone])}>{STATUS_HINTS[m.status].label}</p>}
                   {m.role === "assistant" && (m.status === "denied_consent" || m.content.includes("「我的助手」")) && onOpenAssistants && <Button size="xs" variant="primary-soft" className="mt-2" onClick={onOpenAssistants}>去我的助手确认权限</Button>}
                   {m.role === "assistant" && m.status === "fallback_search" && !selectedAssistant.model_label && onOpenModelsAdmin && <Button size="xs" variant="outline" className="mt-2" onClick={onOpenModelsAdmin}>去配置公司模型池</Button>}

@@ -275,18 +275,30 @@ async def complete_text_with_usage(
         'temperature': temperature,
     }
     timeout = get_harness_settings().llm_timeout_seconds
-    resp, req_error = await _post_llm_with_retry(url, headers=headers, body=body, timeout=timeout)
-    if req_error or resp is None:
-        return None, req_error or '模型服务连接失败或超时', empty_usage
-    if resp.status_code >= 400:
-        logger.warning('LLM endpoint returned HTTP %s', resp.status_code)
-        return None, f'模型服务返回 HTTP {resp.status_code}', empty_usage
-    try:
-        data = resp.json()
-    except ValueError:
-        return None, '模型服务返回了非 JSON 响应', empty_usage
-    text, error = _completion_text_or_error(data, max_tokens=max_tokens)
-    return text, error, extract_usage(data)
+    current_max = max_tokens
+    for budget_attempt in range(2):
+        body['max_tokens'] = current_max
+        resp, req_error = await _post_llm_with_retry(url, headers=headers, body=body, timeout=timeout)
+        if req_error or resp is None:
+            return None, req_error or '模型服务连接失败或超时', empty_usage
+        if resp.status_code >= 400:
+            logger.warning('LLM endpoint returned HTTP %s', resp.status_code)
+            return None, f'模型服务返回 HTTP {resp.status_code}', empty_usage
+        try:
+            data = resp.json()
+        except ValueError:
+            return None, '模型服务返回了非 JSON 响应', empty_usage
+        text, error = _completion_text_or_error(data, max_tokens=current_max)
+        if text or budget_attempt > 0 or current_max >= 8192:
+            return text, error, extract_usage(data)
+        choice0 = (data.get('choices') or [{}])[0] if isinstance(data, dict) else {}
+        msg0 = choice0.get('message') if isinstance(choice0, dict) else {}
+        if str(choice0.get('finish_reason') or '') == 'length' and isinstance(msg0, dict) and msg0.get('reasoning_content'):
+            current_max = min(8192, max(current_max * 2, 4096))
+            logger.warning('Reasoning model exhausted max_tokens=%s; retrying with max_tokens=%s', max_tokens, current_max)
+            continue
+        return text, error, extract_usage(data)
+    return None, '模型没有返回正文', empty_usage
 
 
 async def complete_text(

@@ -374,3 +374,88 @@ async def test_kanban_drag_done_triggers_auto_relay(client, monkeypatch):
     t2_state = next(t for t in graph_resp.json()['tasks'] if t['id'] == t2_id)
     assert t2_state['status'] == 'in_progress'
     assert t2_state['execution_run_id']
+
+
+async def test_ask_ai_sends_full_excerpt_past_200_chars_and_skips_redundant_llm_expand(
+    client, db_session_factory, monkeypatch
+):
+    from app.services import ask_ai_service
+    from app.services.steward_runtime_service import RuntimeModelConfig
+
+    admin_headers = await _login(client, 'admin', 'Admin@123456')
+    suffix = uuid.uuid4().hex[:6]
+
+    d_resp = await client.post(
+        '/api/v1/drawers',
+        headers=admin_headers,
+        json={'name': f'快问完整正文空间-{suffix}', 'drawer_type': 'collab', 'carve_quota_mb': 64},
+    )
+    assert d_resp.status_code in (200, 201), d_resp.text
+    drawer_id = uuid.UUID(d_resp.json()['id'])
+
+    with tenant_scope(DEFAULT_TENANT_ID):
+        async with db_session_factory() as db:
+            admin = await db.scalar(select(User).where(User.username == 'admin'))
+            assert admin is not None
+            admin_id = admin.id
+
+    q1_brief = (
+        '2026 年第一季度（Q1）经营数据简报\n'
+        + ('一、核心经营指标：总营收 428.6 万元，复购率稳步提升。\n' * 8)
+        + '三、重点异常波动：华东区 3 月下旬高峰时段客服响应超时，流失率上升 5.8%。\n'
+    )
+    await _insert_published_doc(
+        db_session_factory,
+        drawer_id=drawer_id,
+        user_id=admin_id,
+        title='01-2026Q1经营数据简报.txt',
+        chunks=[q1_brief],
+    )
+
+    expand_calls = {'n': 0}
+
+    async def spy_expand(*args, **kwargs):
+        expand_calls['n'] += 1
+        return None
+
+    async def no_embed(*args, **kwargs):
+        return None
+
+    captured: dict = {}
+
+    async def fake_summary(model, *, prompt, excerpts, system_prompt=None):
+        captured['excerpts'] = excerpts
+        return '华东区 3 月高峰客服响应超时，导致意向客户流失率上升 5.8%。[1]'
+
+    async def fake_resolve_model(db, tenant_id, *args, **kwargs):
+        return RuntimeModelConfig(
+            model_id='mock-reasoner',
+            base_url='https://mock.local/v1',
+            api_protocol='openai_chat',
+            api_key='sk-test',
+            source='tenant_default',
+            is_local_private=False,
+            display_name='mock-reasoner',
+        )
+
+    monkeypatch.setattr(search_service, 'call_text_llm', spy_expand)
+    monkeypatch.setattr(search_service, 'call_embedding', no_embed)
+    monkeypatch.setattr(ask_ai_service, '_call_summary_model', fake_summary)
+    monkeypatch.setattr(ask_ai_service, 'resolve_tenant_model', fake_resolve_model)
+
+    with tenant_scope(DEFAULT_TENANT_ID):
+        async with db_session_factory() as db:
+            admin = await db.scalar(select(User).where(User.username == 'admin'))
+            turn = await ask_ai_service.run_ask_turn(
+                db,
+                user=admin,
+                drawer_ids=[str(drawer_id)],
+                prompt='根据 Q1 经营数据简报，华东区 3 月出了什么异常？',
+            )
+
+    assert turn['status'] == 'ok'
+    assert expand_calls['n'] == 0, 'Direct keyword hit should skip redundant synchronous LLM query expansion'
+    assert captured.get('excerpts')
+    assert '华东区 3 月下旬高峰时段客服响应超时' in captured['excerpts'][0]['excerpt']
+    assert len(captured['excerpts'][0]['excerpt']) > 260
+

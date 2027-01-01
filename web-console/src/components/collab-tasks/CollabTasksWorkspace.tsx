@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import {
   AlertCircle, Archive, ArrowLeft, BookmarkPlus, CheckCircle2, Clock, FileStack, ListTodo, MessageSquare,
-  MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Sparkles, Target, X,
+  MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Sparkles, Target,
 } from "lucide-react";
 import { AiMark, Badge, Button, CloseButton, EmptyState, InfoTip, MenuSelect, Modal, Skeleton, Tabs, btnClass, cn, useToast } from "@/components/ui";
 import "./collab-tasks.css";
@@ -490,6 +490,7 @@ export function CollabTasksWorkspace({
     } catch (err) { toast.error((err as Error).message || failMsg); return false; }
   }, [client, goal, toast]);
 
+  const handleDismissRun = useCallback(() => { setActiveRunId(null); lastRunSigRef.current = ""; }, []);
   const handleActionGateDecide = useCallback(async (gateId: string, action: "approve" | "reject") => {
     if (!token || !activeRunId || actionGateBusy) return;
     setActionGateBusy(true);
@@ -854,16 +855,8 @@ export function CollabTasksWorkspace({
               )}
               {activeRunId && (
                 <div className="space-y-2" data-testid="ai-run-progress">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-[var(--ink-secondary)]">AI 执行进度</span>
-                    {stream.state.status !== "running" && (
-                      <button type="button" className="ui-icon-btn h-7 w-7" aria-label="隐藏 AI 执行进度" title="隐藏进度" onClick={() => { setActiveRunId(null); lastRunSigRef.current = ""; }}>
-                        <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
                   {stream.error && <p role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--danger)]"><span>{stream.error}</span><button type="button" className="underline" onClick={stream.reconnect}>重连</button></p>}
-                  <RunProgressCard state={stream.state} title="AI 拆解进度" actionGateBusy={actionGateBusy} onActionGateDecide={handleActionGateDecide} />
+                  <RunProgressCard state={stream.state} title="AI 拆解进度" compact onDismiss={handleDismissRun} actionGateBusy={actionGateBusy} onActionGateDecide={handleActionGateDecide} />
                 </div>
               )}
               {goal && (

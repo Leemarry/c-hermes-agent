@@ -345,3 +345,63 @@ async def test_complete_text_with_usage_retries_transient_ssl_error(monkeypatch)
     assert text == '重试后生成成功'
     assert usage['total_tokens'] == 20
     assert attempts['n'] == 2
+
+
+@pytest.mark.asyncio
+async def test_complete_text_with_usage_retries_reasoning_max_tokens_truncation(monkeypatch):
+    import app.llm as llm_mod
+
+    seen_budgets: list[int] = []
+
+    class ReasoningClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, *, headers=None, json=None):
+            budget = int((json or {}).get('max_tokens') or 0)
+            seen_budgets.append(budget)
+            if len(seen_budgets) == 1:
+                return httpx.Response(
+                    200,
+                    json={
+                        'choices': [
+                            {
+                                'finish_reason': 'length',
+                                'message': {'content': '', 'reasoning_content': '很长的思维链...'},
+                            }
+                        ],
+                        'usage': {'prompt_tokens': 50, 'completion_tokens': 2200, 'total_tokens': 2250},
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    'choices': [
+                        {
+                            'finish_reason': 'stop',
+                            'message': {'content': '扩充预算后产出的完整报告正文'},
+                        }
+                    ],
+                    'usage': {'prompt_tokens': 50, 'completion_tokens': 900, 'total_tokens': 950},
+                },
+            )
+
+    monkeypatch.setattr(llm_mod, '_http_client', lambda _timeout: ReasoningClient())
+
+    cfg = llm_mod.ModelConfig(
+        base_url='https://mock.local/v1',
+        api_key='sk-test',
+        model_id='deepseek-reasoner',
+        source='kernel-provider',
+        is_local_private=False,
+    )
+    text, err, usage = await llm_mod.complete_text_with_usage(
+        cfg, system_prompt='sys', user_prompt='report', max_tokens=2200,
+    )
+    assert err is None
+    assert text == '扩充预算后产出的完整报告正文'
+    assert seen_budgets == [2200, 4400]
+    assert usage['total_tokens'] == 950

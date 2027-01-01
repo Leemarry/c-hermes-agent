@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, Circle, Clock, Cloud, FileText, ListChecks, Wrench, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, Circle, Clock, Cloud, FileText, ListChecks, Loader2, Wrench, X, XCircle } from "lucide-react";
 import { AiMark, Badge, Button } from "@/components/ui";
 import { ActionGateCard } from "./ActionGateCard";
 import { EvidenceTag } from "./EvidenceTag";
@@ -26,6 +26,9 @@ export interface RunProgressCardProps {
   /** 托管标识：本轮默认云电脑（来自 Harness 托管运行）。 */
   runtimeLabel?: string;
   defaultLogsOpen?: boolean;
+  /** 紧凑折叠条模式：工作台顶部默认收成 1 行，点击展开极简步骤列表，避免把看板挤出屏幕。 */
+  compact?: boolean;
+  onDismiss?: () => void;
   onOpenReport?: (assetId: string) => void;
   onActionGateDecide?: (gateId: string, action: "approve" | "reject") => Promise<void> | void;
   actionGateBusy?: boolean;
@@ -53,12 +56,15 @@ export function RunProgressCard({
   title = "AI 执行进度",
   runtimeLabel = "云电脑",
   defaultLogsOpen = false,
+  compact = false,
+  onDismiss,
   onOpenReport,
   onActionGateDecide,
   actionGateBusy = false,
 }: RunProgressCardProps) {
   const state: RunProgressState = stateProp ?? reduceRunEvents(events ?? []);
   const [liveNow, setLiveNow] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const active = state.status === "running" || state.status === "waiting";
   useEffect(() => {
     if (nowMs !== undefined && nowMs !== null) return;
@@ -77,6 +83,161 @@ export function RunProgressCard({
   const statusMeta = runStatusMeta(state.status);
   const summary = summarizeRun(state);
   const deliveryPassed = state.deliveryChecks.filter((item) => item.passed === true).length;
+
+  if (compact) {
+    const runningStep = state.steps.find((s) => s.status === "running" || s.status === "waiting");
+    const headline =
+      state.status === "running"
+        ? (runningStep ? `AI 执行中 · ${runningStep.label}` : "AI 执行中")
+        : state.status === "waiting"
+          ? "AI 等待你的确认"
+          : state.status === "failed"
+            ? "AI 执行失败"
+            : state.status === "idle"
+              ? "AI 准备中"
+              : "AI 已完成";
+    const statusIcon =
+      state.status === "running" ? (
+        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--brand)]" aria-hidden="true" />
+      ) : state.status === "waiting" ? (
+        <Clock className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+      ) : state.status === "failed" ? (
+        <XCircle className="h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+      ) : (
+        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+      );
+
+    return (
+      <section
+        className="ui-card px-3.5 py-2.5"
+        aria-label={title}
+        data-compact="true"
+        data-run-id={state.runId || undefined}
+        data-run-status={state.status}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs transition-colors hover:opacity-80"
+          >
+            {statusIcon}
+            <span className="truncate font-medium text-[var(--ink-primary)]">{headline}</span>
+            <span className="shrink-0 tabular-nums text-[var(--ink-secondary)]">
+              {summary.done}/{summary.total} 步 · {formatDuration(layout.totalMs)}
+            </span>
+            {state.usage && state.usage.totalTokens > 0 && (
+              <span className="hidden shrink-0 tabular-nums text-[11px] text-[var(--ink-tertiary)] sm:inline">
+                · {state.usage.totalTokens} tokens
+              </span>
+            )}
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-[var(--ink-tertiary)]">
+              {expanded ? <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
+              {expanded ? "收起" : "步骤"}
+            </span>
+          </button>
+          {state.report?.assetId && onOpenReport && (
+            <Button variant="soft" size="xs" onClick={() => onOpenReport(state.report?.assetId as string)}>
+              查看成品
+            </Button>
+          )}
+          {onDismiss && !active && (
+            <button
+              type="button"
+              className="ui-icon-btn h-6 w-6 shrink-0"
+              aria-label="隐藏 AI 执行进度"
+              title="隐藏进度"
+              onClick={onDismiss}
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        {state.pendingActionGate && (
+          <div className="mt-2.5">
+            <ActionGateCard gate={state.pendingActionGate} busy={actionGateBusy} onDecide={onActionGateDecide} />
+          </div>
+        )}
+
+        {state.pendingApproval && state.status === "waiting" && (
+          <div role="status" className="mt-2 flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.07] px-3 py-2 text-xs text-amber-900">
+            <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words">等待确认：{state.pendingApproval.summary}</span>
+          </div>
+        )}
+
+        {state.status === "failed" && state.errorMessage && (
+          <div role="alert" className="mt-2 rounded-xl border border-red-500/20 bg-red-500/[0.06] px-3 py-1.5 text-xs text-red-700">
+            执行失败：{state.errorMessage}
+          </div>
+        )}
+
+        {expanded && (
+          <div className="mt-2.5 space-y-2 border-t border-[var(--line-soft)] pt-2.5">
+            {layout.bars.length > 0 && (
+              <ul className="space-y-1">
+                {layout.bars.map((bar) => (
+                  <li key={bar.stepId} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs hover:bg-[var(--fill-subtle)]/60">
+                    <span className="flex min-w-0 items-center gap-2">
+                      {bar.status === "done" ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
+                      ) : bar.status === "failed" ? (
+                        <XCircle className="h-3.5 w-3.5 shrink-0 text-red-600" aria-hidden="true" />
+                      ) : bar.status === "running" ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--brand)]" aria-hidden="true" />
+                      ) : (
+                        <Circle className="h-3.5 w-3.5 shrink-0 text-[var(--ink-quaternary)]" aria-hidden="true" />
+                      )}
+                      <span className="truncate text-[var(--ink-primary)]">{bar.label}</span>
+                    </span>
+                    <span className="shrink-0 tabular-nums text-[11px] text-[var(--ink-tertiary)]">{formatDuration(bar.durationMs)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <details className="rounded-xl border border-[var(--line-soft)] bg-[var(--fill-subtle)]/40 px-3 py-1.5 text-xs">
+              <summary className="cursor-pointer select-none text-[11px] text-[var(--ink-secondary)]">
+                技术细节（工具 {state.toolsReady?.toolCount ?? 0} · 自检 {deliveryPassed}/{state.deliveryChecks.length} · 日志 {state.logs.length}）
+              </summary>
+              <div className="mt-2 space-y-2">
+                {state.toolsReady && state.toolsReady.tools.length > 0 && (
+                  <ul className="flex flex-wrap gap-1">
+                    {state.toolsReady.tools.map((tool) => (
+                      <li key={tool.name} className="ui-chip text-[11px]">{tool.label}</li>
+                    ))}
+                  </ul>
+                )}
+                {state.deliveryChecks.length > 0 && (
+                  <ul className="space-y-1">
+                    {state.deliveryChecks.map((check) => (
+                      <li key={check.id} className="flex items-center gap-1.5 text-[11px] text-[var(--ink-secondary)]">
+                        {check.passed ? <CheckCircle2 className="h-3 w-3 text-emerald-600" /> : <XCircle className="h-3 w-3 text-red-600" />}
+                        <span>{check.label}</span>
+                        {check.detail && <span className="text-[var(--ink-tertiary)]">· {check.detail}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {state.logs.length > 0 && (
+                  <ol className="space-y-1">
+                    {state.logs.map((log) => (
+                      <li key={log.id} className="flex gap-2 text-[11px] text-[var(--ink-secondary)]">
+                        <span className="w-11 shrink-0 tabular-nums text-[var(--ink-tertiary)]">{offsetLabel(log.tsMs, state.startedAtMs)}</span>
+                        <span className="min-w-0 break-words">{log.title}{log.detail ? `：${log.detail}` : ""}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </details>
+          </div>
+        )}
+      </section>
+    );
+  }
 
   return (
     <section className="ui-card p-4" aria-label={title} data-run-id={state.runId || undefined} data-run-status={state.status}>

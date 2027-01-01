@@ -123,4 +123,7 @@ test("统一对话：切换单空间范围时严格隔离多空间会话，绝�
   assert.match(chatSource, /const matchesScope = useCallback/);
   assert.match(chatSource, /ids\.length === 1 && ids\[0\] === scopeId/);
   assert.match(chatSource, /matchesScope\(currentSession, scopeId\)/);
+  assert.match(chatSource, /const renderAnswerContent = /);
+  assert.match(chatSource, /来源 \$\{num\}：\$\{ref\.title\}/);
+  assert.doesNotMatch(chatSource, /dangerouslySetInnerHTML/);
 });

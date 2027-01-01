@@ -51,7 +51,7 @@ async def visible_history(db, user, drawer_ids, messages):
             or all(valid(ref) for ref in m.citations_json)]
 
 
-def _format_citations(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _dedupe_hits(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for h in hits[:8]:
@@ -59,11 +59,41 @@ def _format_citations(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if key in seen:
             continue
         seen.add(key)
-        out.append({'title': redact_text(str(h.get('title') or '未命名资料')[:120]), 'drawer_id': str(h.get('drawer_id') or ''), 'drawer_name': str(h.get('drawer_name') or ''), 'hit_type': str(h.get('hit_type') or 'asset'), 'asset_id': h.get('asset_id'), 'wiki_page_id': h.get('wiki_page_id'), 'excerpt': redact_text(str(h.get('excerpt') or '')[:200])})
+        out.append(h)
     return out
 
 
-DEFAULT_ASK_SYSTEM_PROMPT = '你是企业知识中枢的快问助手。只能依据给出的权限内资料回答，无法从资料确认时明确说不知道。回答简短，并在句末使用 [1] 这样的出处编号。禁止执行任何写操作、定时、技能、记忆、飞书或文件修改。'
+def _format_citations(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            'title': redact_text(str(h.get('title') or '未命名资料')[:120]),
+            'drawer_id': str(h.get('drawer_id') or ''),
+            'drawer_name': str(h.get('drawer_name') or ''),
+            'hit_type': str(h.get('hit_type') or 'asset'),
+            'asset_id': h.get('asset_id'),
+            'wiki_page_id': h.get('wiki_page_id'),
+            'excerpt': redact_text(str(h.get('excerpt') or '')[:260]),
+        }
+        for h in _dedupe_hits(hits)
+    ]
+
+
+def _format_model_excerpts(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            'title': redact_text(str(h.get('title') or '未命名资料')[:120]),
+            'excerpt': redact_text(str(h.get('excerpt') or '')[:1000]),
+        }
+        for h in _dedupe_hits(hits)
+    ]
+
+
+DEFAULT_ASK_SYSTEM_PROMPT = (
+    '你是企业知识中枢的快问助手。只能依据给出的权限内资料回答，无法从资料确认时明确说不知道。'
+    '回答清晰简洁、直接给结论；如需标注出处，仅在句子末尾用 [1]、[2] 标出对应资料编号，'
+    '严禁把 [1] 当作名词写进句子中间（不要写“在 [1] 中”）。'
+    '禁止执行任何写操作、定时、技能、记忆、飞书或文件修改。'
+)
 
 
 def _compose_system_prompt(custom_prompt: str | None) -> str:
@@ -83,7 +113,7 @@ async def _call_summary_model(model: RuntimeModelConfig, *, prompt: str, excerpt
     ]
     messages.append({'role': 'user', 'content': f'问题：{prompt}\n\n权限内资料：\n{source_block or "（没有命中资料）"}'})
     if model.api_protocol == 'openai_responses':
-        data = await _post_upstream(model, {'model': model.model_id, 'instructions': messages[0]['content'], 'input': [{'role': m['role'], 'content': m['content']} for m in messages[1:]], 'max_output_tokens': model.max_tokens or 800})
+        data = await _post_upstream(model, {'model': model.model_id, 'instructions': messages[0]['content'], 'input': [{'role': m['role'], 'content': m['content']} for m in messages[1:]], 'max_output_tokens': model.max_tokens or 2048})
         text = data.get('output_text')
         if isinstance(text, str) and text.strip():
             return text.strip()
@@ -91,11 +121,9 @@ async def _call_summary_model(model: RuntimeModelConfig, *, prompt: str, excerpt
         if isinstance(output, list):
             return ''.join(_extract_content(item.get('content')) for item in output if isinstance(item, dict)).strip()
         return ''
-    payload: dict[str, Any] = {'model': model.model_id, 'messages': messages}
+    payload: dict[str, Any] = {'model': model.model_id, 'messages': messages, 'max_tokens': model.max_tokens or 2048}
     if model.temperature is not None:
         payload['temperature'] = model.temperature
-    if model.max_tokens is not None:
-        payload['max_tokens'] = model.max_tokens
     if model.top_p is not None:
         payload['top_p'] = model.top_p
     data = await _post_upstream(model, payload)
@@ -127,6 +155,7 @@ async def answer_once(db, *, user, acl, prompt, mount=None, system_prompt: str |
     if not hits:
         return dict(result, status='no_hits', content='在当前授权的知识库中没有找到相关资料。')
     refs = result['citations'] = _format_citations(hits)
+    model_excerpts = _format_model_excerpts(hits)
     modes = {f.drawer.ai_privacy_mode for f in acl.values()}
     try:
         model = None
@@ -139,7 +168,7 @@ async def answer_once(db, *, user, acl, prompt, mount=None, system_prompt: str |
         return dict(result, status='fallback_search', content='仅展示权限内命中结果。\n' + '\n'.join(lines))
     result['model_label'] = model.display_name or model.model_id
     try:
-        answer = await _call_summary_model(model, prompt=prompt, excerpts=refs, system_prompt=system_prompt)
+        answer = await _call_summary_model(model, prompt=prompt, excerpts=model_excerpts, system_prompt=system_prompt)
     except RuntimeUpstreamTimeout:
         return dict(result, status='timeout', content='已找到资料，模型响应超时。')
     except RuntimeUpstreamError:

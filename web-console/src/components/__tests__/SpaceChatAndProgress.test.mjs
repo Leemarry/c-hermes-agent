@@ -478,6 +478,19 @@ test("SSR RunProgressCard：失败态显示错误条与失败步骤", () => {
   assert.ok(html.includes("尚无工具调用或等待确认记录") === false);
 });
 
+test("SSR RunProgressCard：compact 折叠模式默认收成 1 行摘要条，不渲染巨型瀑布条与最慢标签", () => {
+  const events = [
+    ...sampleEvents(),
+    makeEvent(6, "run_completed", 3200, { step_id: "step_draft_proposal", step_label: "起草计划变更提案", status: "done" }),
+  ];
+  const html = render(RunProgressCard, { events, nowMs: T0 + 3500, compact: true });
+  assert.ok(html.includes('data-compact="true"'));
+  assert.ok(html.includes('aria-expanded="false"'));
+  assert.ok(html.includes("AI 已完成"));
+  assert.ok(html.includes("步骤"));
+  assert.ok(!html.includes(">最慢<"), "compact 折叠模式默认不应渲染最慢瀑布徽标");
+});
+
 /* ------------------------------------------------------------------------- *
  * 3. SSR：单页 HTML 报告预览卡（受限沙箱）
  * ------------------------------------------------------------------------- */
