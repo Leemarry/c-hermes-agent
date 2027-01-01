@@ -15,6 +15,7 @@ from app.api.routes import (
     identity,
     drawers,
     governance,
+    harness_registry,
     insights,
     internal_biz,
     internal_harness,
@@ -95,6 +96,7 @@ app.include_router(insights.router, prefix=api_prefix)
 app.include_router(relays.router, prefix=api_prefix)
 app.include_router(workstation.router, prefix=api_prefix)
 app.include_router(biz_registry.router, prefix=api_prefix)
+app.include_router(harness_registry.router, prefix=api_prefix)
 app.include_router(collab.router, prefix=api_prefix)
 app.include_router(space_chat.router, prefix=api_prefix)
 app.include_router(internal_harness.router, prefix=api_prefix)

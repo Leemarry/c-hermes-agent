@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     biz_default_enabled_for_tenants: bool = False
     internal_service_token: str = 'dev-internal-service-token-change-me'
     harness_base_url: str = 'http://harness:8200'
+    kernel_delegate_llm_to_harness: bool = False
     collab_external_callback_secret: str = ''
     cors_origins: list[str] = [
         'http://localhost:3100',

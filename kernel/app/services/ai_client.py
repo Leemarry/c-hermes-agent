@@ -8,6 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import decrypt_secret
 from app.core.tenant import get_current_tenant_id
 from app.models.wiki_and_ai import AiModelProvider
+from app.services.harness_bridge import (
+    delegate_embedding,
+    delegate_text_completion,
+    should_delegate_to_harness,
+)
 
 
 async def resolve_model_provider(
@@ -86,6 +91,21 @@ async def call_text_llm(
     )
     if provider is None:
         return None
+    messages = [
+        {'role': 'system', 'content': system_prompt},
+        {'role': 'user', 'content': user_prompt},
+    ]
+    if should_delegate_to_harness():
+        plain_key = decrypt_secret(provider.api_key_encrypted) if provider.api_key_encrypted else ''
+        return await delegate_text_completion(
+            base_url=provider.base_url,
+            api_key=plain_key,
+            model_id=provider.model_id,
+            messages=messages,
+            max_tokens=max_tokens,
+            temperature=0.2,
+            timeout_seconds=45.0,
+        )
     base = provider.base_url.rstrip('/')
     try:
         async with httpx.AsyncClient(timeout=45.0) as client:
@@ -94,10 +114,7 @@ async def call_text_llm(
                 headers=_build_headers(provider),
                 json={
                     'model': provider.model_id,
-                    'messages': [
-                        {'role': 'system', 'content': system_prompt},
-                        {'role': 'user', 'content': user_prompt},
-                    ],
+                    'messages': messages,
                     'max_tokens': max_tokens,
                     'temperature': 0.2,
                 },
@@ -235,6 +252,15 @@ async def call_embedding(
     )
     if provider is None:
         return None
+    if should_delegate_to_harness():
+        plain_key = decrypt_secret(provider.api_key_encrypted) if provider.api_key_encrypted else ''
+        return await delegate_embedding(
+            base_url=provider.base_url,
+            api_key=plain_key,
+            model_id=provider.model_id,
+            texts=texts,
+            timeout_seconds=30.0,
+        )
     base = provider.base_url.rstrip('/')
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:

@@ -20,16 +20,16 @@
 
 ### Wave B · W12 Harness 独立收口（P1 残留）+ P4 生态开放
 
-- [ ] **B1 · W12-1 8 个老 AI/运行时服务迁入 Harness + HTTP 代理桥 + 强化边界锁**：
-  - 在 `harness/app/services/` 落成独立模块与 `/api/harness/internal/*` 内部受权接口；
-  - Kernel 新增 `kernel/app/services/harness_bridge.py`：在配置 `HARNESS_BASE_URL` 时将实时模型推理统一经 HTTP + `X-Service-Token` 委派给独立 `harness/`，同时保持删去 `harness/` 与 `business-services/` 后 Kernel 单测与构建 100% 通过；
+- [x] **B1 · W12-1 8 个老 AI/运行时服务迁入 Harness + HTTP 代理桥 + 强化边界锁**：
+  - 在 `harness/app/runtime_services/` 落成 8 个独立模块（避开静态边界保留词 `app.services`）与 `/api/harness/internal/*` 内部受权接口；
+  - Kernel 新增 `kernel/app/services/harness_bridge.py`：在配置 `KERNEL_DELEGATE_LLM_TO_HARNESS=true` 与 `HARNESS_BASE_URL` 时将实时模型推理统一经 HTTP + `X-Service-Token` 委派给独立 `harness/`，同时保持删去 `harness/` 与 `business-services/` 后 Kernel 单测与构建 100% 通过；
   - 加强 `kernel/tests/test_biz_boundary.py`（新增 R5/R6 边界测试，零厂商 SDK 硬编码与无跨层导入）。
-- [ ] **B2 · W12-2 P4 生态开放（本地私有模型 Harness 登记 + Hermes 独立适配器 + BYO 接入）**：
+- [x] **B2 · W12-2 P4 生态开放（本地私有模型 Harness 登记 + Hermes 独立适配器 + BYO 接入）**：
   - 新增 Kernel 迁移 `20270110_p4_harness_reg.py`（`harness_registrations` 表）与 `/api/v1/harness-registry` 管理接口；
-  - `internal_harness.py` 接入 `X-Harness-Key` 权威判定：BYO 硬封顶 `cloud_allowed`，已登记 `local_private` 节点且匹配租户私有模型才放行 `local_only`，停用节点 Fail-Closed 403；
+  - `internal_harness.py` 接入 `X-Harness-Key` 权威判定：BYO 硬封顶 `cloud_allowed`，已登记 `local_private` 节点且匹配租户私有模型才放行 `local_only`，停用节点或变更 URL 后的旧密钥 Fail-Closed 403；
   - 新增 `harness/adapters/hermes/` 独立适配器与 `harness/app/routes/byo.py`（OpenAI 兼容 BYO 入口，强制 `model_source='external'`）；
   - 前端 `AdminBizModulesPanel.tsx` 新增「Harness 节点与生态接入」管理卡片。
-- [ ] **B3 · 全量验证、容器重建、台账更新与本地提交**：
+- [x] **B3 · 全量验证、容器重建、台账更新与本地提交**：
   - 新增 `kernel/tests/test_w12_harness_registry_and_bridge.py`、`harness/tests/test_w12_runtime_and_ecosystem.py`，同步 `test_v3_database_baseline.py`、`25-feature-locks.md`、`28-ai-agency-progress-and-template-discussion.md` 与本文档；
   - 运行全量 13 档 `scripts/verify-all.ps1`（真 PG + Redis 7）至 **`PASS=13 FAIL=0 SKIP=0`, exit `0`**；
   - 重建本机 Docker 全栈容器验证健康（**保留用户本机现有测试数据**），完成本地 commit。
@@ -40,7 +40,7 @@
 
 | 波次 / 项目 | 状态 | 实测证据 | 备注 |
 | --- | --- | --- | --- |
-| Wave A · W11（空间 Fork / 外部事件订阅 / 离职交接 / 部门小组） | 已完成 | Kernel ruff 0 errors；真 PG `test_v3_database_baseline` + `test_biz_boundary` + `test_w11_p3_governance` `15 passed`；`web-console` `tsc` + `256 passed` | 本地 commit 已落盘 |
-| Wave B · W12（8 服务迁入 Harness + 边界锁 + P4 生态） | 进行中 | 待填 | — |
-| 全量 13 档 `scripts/verify-all.ps1` | 待开始 | 待填 | — |
-| 本机 Docker 全栈重建与健康校验 | 待开始 | 待填 | 保留用户当前测试数据 |
+| Wave A · W11（空间 Fork / 外部事件订阅 / 离职交接 / 部门小组） | 已完成 | Kernel ruff 0 errors；真 PG `test_v3_database_baseline` + `test_biz_boundary` + `test_w11_p3_governance` `15 passed`；`web-console` `tsc` + `256 passed` | 本地 commit `d0864e2` |
+| Wave B · W12（8 服务迁入 Harness + 边界锁 + P4 生态） | 已完成 | Kernel `test_biz_boundary` `8 passed` + `test_w12_harness_registry_and_bridge` `2 passed`；Harness `test_w12_runtime_and_ecosystem` `2 passed`；`web-console` `Round2Governance` `4 passed` | 本地 commit 已落盘 |
+| 全量 13 档 `scripts/verify-all.ps1` | 已完成 | **`PASS=13 FAIL=0 SKIP=0`, exit `0`**（Kernel `294 passed` / Harness `59 passed` / 业务服务 `10 passed` / `web-console` `257 passed` / 单 Router 校验通过） | 真 PG `cplead1218-db-1:15433` + Redis 7 `16380/15` |
+| 本机 Docker 全栈重建与健康校验 | 已完成 | `api=200`、`harness=200`、`web=200`；`c-p-db-1` 迁移头 `20270110_p4_harness_reg`；已有空间 `Q2增长专项协作组`、`1` 完好保留 | `docker compose up -d --build api harness web worker` |

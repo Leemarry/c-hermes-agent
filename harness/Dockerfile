@@ -6,6 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_INDEX_UR
 
 COPY harness/pyproject.toml ./
 COPY harness/app ./app
+COPY harness/adapters ./adapters
 RUN pip install --upgrade pip && pip install .
 
 COPY harness/alembic.ini ./

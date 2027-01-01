@@ -15,7 +15,9 @@ from fastapi.responses import FileResponse
 from app.checkpointer import PostgresCheckpointerLifecycle
 from app.config import HarnessSettings, get_harness_settings
 from app.kernel_client import KernelClient
+from app.routes.byo import router as byo_router
 from app.routes.chat import router as chat_router
+from app.routes.internal_runtime import router as internal_runtime_router
 from app.routes.runs import router as runs_router
 from app.run_store import RunStore, SqlRunStore
 from app.store import ChatStore, SqlChatStore
@@ -150,6 +152,8 @@ def create_app(
         return FileResponse(WEB_CHAT_FILE, media_type='text/html; charset=utf-8')
 
     app.include_router(chat_router, prefix=settings.api_v1_prefix)
+    app.include_router(byo_router, prefix=settings.api_v1_prefix)
+    app.include_router(internal_runtime_router)
     app.include_router(runs_router)
     return app
 

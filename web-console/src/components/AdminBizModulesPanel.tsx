@@ -1,9 +1,9 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { Blocks, RefreshCw, Send, Trash2, Webhook } from "lucide-react";
+import { Blocks, Cpu, KeyRound, RefreshCw, Send, Trash2, Webhook } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Field, InfoTip, Input, PageHeader, Select, Skeleton, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
-import type { BizModuleAdminItem, ExternalEventDeliveryItem, ExternalEventSubscriptionItem } from "@/lib/types";
+import type { BizModuleAdminItem, ExternalEventDeliveryItem, ExternalEventSubscriptionItem, HarnessRegistrationItem } from "@/lib/types";
 interface AdminBizModulesPanelProps { token: string; onChanged?: () => void; }
 const SOURCE_LABELS: Record<BizModuleAdminItem["source"], string> = { db: "服务自动注册", disk: "本地清单", "db+disk": "服务注册 + 本地清单", test: "测试注册", };
 export function AdminBizModulesPanel({ token, onChanged }: AdminBizModulesPanelProps) {
@@ -23,23 +23,98 @@ export function AdminBizModulesPanel({ token, onChanged }: AdminBizModulesPanelP
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
   const [deliveriesSubId, setDeliveriesSubId] = useState<string | null>(null);
   const [deliveries, setDeliveries] = useState<ExternalEventDeliveryItem[]>([]);
+  const [harnessRegs, setHarnessRegs] = useState<HarnessRegistrationItem[]>([]);
+  const [regName, setRegName] = useState("");
+  const [regType, setRegType] = useState<HarnessRegistrationItem["harness_type"]>("local_private");
+  const [regUrl, setRegUrl] = useState("");
+  const [regPrivacy, setRegPrivacy] = useState<"cloud_allowed" | "local_only">("local_only");
+  const [regBusy, setRegBusy] = useState<string | null>(null);
+  const [issuedHarnessKey, setIssuedHarnessKey] = useState<string | null>(null);
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const [data, subData] = await Promise.all([
+      const [data, subData, regData] = await Promise.all([
         api.listAdminBizModules(token),
         api.listExternalEventSubscriptions(token).catch(() => ({ subscriptions: [] })),
+        api.listHarnessRegistrations(token).catch(() => ({ registrations: [] })),
       ]);
       setServices(data.services || []);
       setTenantName(data.tenant_name || "");
       setSubs(subData.subscriptions || []);
+      setHarnessRegs(regData.registrations || []);
     } catch (err) {
       setError((err as Error).message || "加载业务模块列表失败");
     } finally {
       setLoading(false);
     }
   }, [token]);
+  const handleCreateHarnessReg = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!regName.trim() || regBusy) return;
+    setRegBusy("create");
+    try {
+      const isLocal = regType === "local_private";
+      const maxPrivacy = regType === "byo" ? "cloud_allowed" : regPrivacy;
+      const created = await api.createHarnessRegistration(token, {
+        name: regName.trim(),
+        harness_type: regType,
+        endpoint_url: regUrl.trim(),
+        is_local_private: isLocal,
+        max_privacy_mode: maxPrivacy,
+      });
+      setIssuedHarnessKey(created.harness_key || null);
+      setRegName("");
+      setRegUrl("");
+      toast.success(`已登记 Harness 节点「${created.name}」`);
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message || "登记 Harness 节点失败");
+    } finally {
+      setRegBusy(null);
+    }
+  };
+  const handleToggleHarnessReg = async (reg: HarnessRegistrationItem) => {
+    if (regBusy) return;
+    setRegBusy(`toggle-${reg.id}`);
+    try {
+      const next = reg.status === "active" ? "disabled" : "active";
+      await api.updateHarnessRegistration(token, reg.id, { status: next });
+      toast.success(next === "active" ? `已启用节点「${reg.name}」` : `已停用节点「${reg.name}」`);
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message || "更新节点状态失败");
+    } finally {
+      setRegBusy(null);
+    }
+  };
+  const handleRotateHarnessKey = async (reg: HarnessRegistrationItem) => {
+    if (regBusy) return;
+    setRegBusy(`rot-${reg.id}`);
+    try {
+      const updated = await api.updateHarnessRegistration(token, reg.id, { rotate_key: true });
+      setIssuedHarnessKey(updated.harness_key || null);
+      toast.success(`已轮换「${reg.name}」的 X-Harness-Key 凭证`);
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message || "轮换节点凭证失败");
+    } finally {
+      setRegBusy(null);
+    }
+  };
+  const handleDeleteHarnessReg = async (reg: HarnessRegistrationItem) => {
+    if (regBusy) return;
+    setRegBusy(`del-${reg.id}`);
+    try {
+      await api.deleteHarnessRegistration(token, reg.id);
+      toast.success(`已移除节点「${reg.name}」`);
+      await load();
+    } catch (err) {
+      toast.error((err as Error).message || "移除节点失败");
+    } finally {
+      setRegBusy(null);
+    }
+  };
   const handleCreateSub = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!subName.trim() || subBusy) return;
@@ -239,6 +314,70 @@ export function AdminBizModulesPanel({ token, onChanged }: AdminBizModulesPanelP
                     )}
                   </div>
                 )}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <Card className="space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cpu className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} />
+            <h3 className="text-sm font-semibold text-[#111112]">Harness 节点与生态接入（本地私有 / Hermes / BYO）</h3>
+          </div>
+          <span className="text-xs text-[#8e8e93]">BYO 硬封顶 cloud_allowed · 变更地址自动轮换密钥</span>
+        </div>
+        {issuedHarnessKey && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+            <div className="font-semibold">X-Harness-Key 仅展示一次，请妥善配置到对应 Harness 节点：</div>
+            <code className="mt-1 block break-all font-mono">{issuedHarnessKey}</code>
+          </div>
+        )}
+        <form onSubmit={handleCreateHarnessReg} className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5 lg:items-end">
+          <Field label="节点名称"><Input value={regName} onChange={(e) => setRegName(e.target.value)} placeholder="如：机房私有 Harness" required className="py-1.5 text-xs" /></Field>
+          <Field label="节点类型">
+            <Select value={regType} onChange={(e) => {
+              const v = e.target.value as HarnessRegistrationItem["harness_type"];
+              setRegType(v);
+              setRegPrivacy(v === "local_private" ? "local_only" : "cloud_allowed");
+            }} className="ui-input-sm py-1.5 text-xs">
+              <option value="local_private">本地私有模型节点</option>
+              <option value="hermes">Hermes 通道适配器</option>
+              <option value="byo">BYO 外部客户端</option>
+              <option value="platform">平台标准 Harness</option>
+            </Select>
+          </Field>
+          <Field label="节点地址（可选）"><Input value={regUrl} onChange={(e) => setRegUrl(e.target.value)} placeholder="http://10.0.0.8:8200" className="py-1.5 text-xs" /></Field>
+          <Field label="最高隐私档位">
+            <Select value={regType === "byo" ? "cloud_allowed" : regPrivacy} disabled={regType === "byo"} onChange={(e) => setRegPrivacy(e.target.value as "cloud_allowed" | "local_only")} className="ui-input-sm py-1.5 text-xs">
+              <option value="cloud_allowed">cloud_allowed（云端可读空间）</option>
+              {regType === "local_private" && <option value="local_only">local_only（含内网私有空间）</option>}
+            </Select>
+          </Field>
+          <Button type="submit" size="sm" variant="dark" loading={regBusy === "create"}>登记节点</Button>
+        </form>
+        {harnessRegs.length === 0 ? (
+          <p className="py-2 text-xs text-[#8e8e93]">暂无已登记的外部或本地私有 Harness 节点。</p>
+        ) : (
+          <div className="divide-y divide-black/[0.05]">
+            {harnessRegs.map((reg) => (
+              <div key={reg.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-sm font-medium text-[#111112]">{reg.name}</span>
+                    <Badge tone={reg.harness_type === "local_private" ? "green" : reg.harness_type === "byo" ? "amber" : "blue"}>{reg.harness_type}</Badge>
+                    <Badge tone={reg.max_privacy_mode === "local_only" ? "indigo" : "gray"}>{reg.max_privacy_mode}</Badge>
+                    <Badge tone={reg.status === "active" ? "green" : "red"}>{reg.status === "active" ? "运行中" : "已停用"}</Badge>
+                  </div>
+                  <p className="truncate font-mono text-[11px] text-[#8e8e93]">
+                    {reg.endpoint_url || "未填固定地址"} · 最近活跃：{reg.last_seen_at || "尚未使用"}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button size="xs" variant="outline" loading={regBusy === `rot-${reg.id}`} icon={<KeyRound className="h-3 w-3" strokeWidth={1.75} />} onClick={() => void handleRotateHarnessKey(reg)}>轮换密钥</Button>
+                  <Button size="xs" variant="outline" loading={regBusy === `toggle-${reg.id}`} onClick={() => void handleToggleHarnessReg(reg)}>{reg.status === "active" ? "停用" : "启用"}</Button>
+                  <Button size="xs" variant="danger-outline" loading={regBusy === `del-${reg.id}`} icon={<Trash2 className="h-3 w-3" strokeWidth={1.75} />} onClick={() => void handleDeleteHarnessReg(reg)}>移除</Button>
+                </div>
               </div>
             ))}
           </div>

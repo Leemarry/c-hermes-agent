@@ -79,6 +79,19 @@ export interface UserOffboardResult {
   personal_drawer_action: string;
   handed_over_assets: number;
 }
+export interface HarnessRegistrationItem {
+  id: string;
+  name: string;
+  harness_type: "platform" | "local_private" | "hermes" | "byo";
+  endpoint_url: string;
+  is_local_private: boolean;
+  max_privacy_mode: "cloud_allowed" | "local_only";
+  status: "active" | "disabled";
+  last_seen_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  harness_key?: string;
+}
 export interface DrawerUpdate {
   name?: string; description?: string; visibility_mode?: Drawer["visibility_mode"]; join_policy?: Drawer["join_policy"];
   governance_mode?: Drawer["governance_mode"]; publish_policy?: Drawer["publish_policy"];

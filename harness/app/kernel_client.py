@@ -60,13 +60,22 @@ class KernelClient:
         drawer_id: str | None = None,
         model_source: str = 'kernel_default',
         fallback_recent: bool = False,
+        harness_key: str | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {'query': query, 'limit': limit, 'model_source': model_source}
         if drawer_id:
             body['drawer_id'] = drawer_id
         if fallback_recent:
             body['fallback_recent'] = True
-        return await self._request('POST', '/api/v1/internal/harness/search', token=token, json=body, internal=True)
+        extra_headers = {'X-Harness-Key': harness_key} if harness_key else None
+        return await self._request(
+            'POST',
+            '/api/v1/internal/harness/search',
+            token=token,
+            json=body,
+            internal=True,
+            headers=extra_headers,
+        )
 
     async def model_config(self, token: str) -> dict[str, Any]:
         return await self._request('GET', '/api/v1/internal/harness/model-config', token=token, internal=True)

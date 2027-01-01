@@ -43,3 +43,14 @@ test("W11-2 AdminBizModulesPanel exposes External Event Subscriptions Webhook/SS
     assert.ok(!src.includes(banned), `Banned vertical term leaked: ${banned}`);
   }
 });
+
+test("W12-2 AdminBizModulesPanel exposes Harness Registry (local_private / Hermes / BYO) UI and API", () => {
+  const src = readSrc("components/AdminBizModulesPanel.tsx");
+  const apiSrc = readSrc("lib/api.ts");
+  assert.match(src, /Harness 节点与生态接入/);
+  assert.match(src, /X-Harness-Key/);
+  assert.match(src, /api\.createHarnessRegistration/);
+  assert.match(src, /api\.updateHarnessRegistration/);
+  assert.match(src, /api\.deleteHarnessRegistration/);
+  assert.match(apiSrc, /\/harness-registry/);
+});

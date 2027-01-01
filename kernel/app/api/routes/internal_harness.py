@@ -6,10 +6,12 @@ before any snippet leaves the database; Harness self-reports are never trusted.
 """
 from __future__ import annotations
 
+import hashlib
 import uuid
+from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +20,7 @@ from app.api.deps import get_current_principal, require_internal_service
 from app.core.security import decrypt_secret
 from app.db.session import get_db
 from app.models.drawer import Drawer
+from app.models.registry import HarnessRegistration
 from app.models.wiki_and_ai import AiModelProvider
 from app.services.audit_service import record_audit
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
@@ -84,6 +87,7 @@ async def get_harness_model_config(
 @router.post('/search')
 async def harness_privacy_gated_search(
     body: HarnessSearchRequest,
+    harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
     principal: AuthPrincipal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
 ):
@@ -91,11 +95,35 @@ async def harness_privacy_gated_search(
 
     - Always blocks drawers with ai_privacy_mode == 'disabled'.
     - Blocks drawers with ai_privacy_mode == 'local_only' unless Kernel's active text_llm
-      provider has is_local_private=True and model_source == 'kernel_default'.
+      provider has is_local_private=True and model_source == 'kernel_default' (and, when
+      X-Harness-Key is supplied, the registered Harness node is active and authorized for local_only).
     - Always enforces SQL-layer ACL, published_only=True, and agent=True (no audit tickets).
     """
     chosen = await _choose_default_text_provider(db, principal.tenant_id)
     max_privacy_mode, is_local_private = _effective_max_privacy_mode(chosen, body.model_source)
+
+    harness_reg: HarnessRegistration | None = None
+    if isinstance(harness_key, str) and harness_key.strip():
+        key_hash = hashlib.sha256(harness_key.strip().encode('utf-8')).hexdigest()
+        harness_reg = await db.scalar(
+            select(HarnessRegistration).where(
+                HarnessRegistration.tenant_id == principal.tenant_id,
+                HarnessRegistration.api_key_hash == key_hash,
+            )
+        )
+        if harness_reg is None or harness_reg.status != 'active':
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail='Harness 节点凭证无效或已停用',
+            )
+        harness_reg.last_seen_at = datetime.now(timezone.utc)
+        if (
+            harness_reg.harness_type == 'byo'
+            or not harness_reg.is_local_private
+            or harness_reg.max_privacy_mode != 'local_only'
+        ):
+            max_privacy_mode = 'cloud_allowed'
+            is_local_private = False
 
     privacy_blocked = False
     blocked_reason: str | None = None
@@ -159,6 +187,8 @@ async def harness_privacy_gated_search(
             'is_local_private': is_local_private,
             'privacy_blocked': privacy_blocked,
             'hit_count': len(hits),
+            'harness_registration_id': str(harness_reg.id) if harness_reg else None,
+            'harness_type': harness_reg.harness_type if harness_reg else None,
         },
         ip_address=principal.ip_address,
     )

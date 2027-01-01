@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -263,3 +264,45 @@ async def test_mcp_biz_tool_dispatch_enforces_tenant_rbac_delegation_and_never_c
         assert audits[0]['delegation_grant_id'] == grant_id
     finally:
         reset_registry_for_testing()
+
+
+def test_r5_kernel_has_no_vendor_llm_sdk_and_uses_http_harness_bridge():
+    """R5: kernel/app/** never imports vendor LLM/agent SDKs; Harness delegation is HTTP-only."""
+    banned_sdks = {'openai', 'anthropic', 'langgraph', 'langchain', 'langchain_core', 'google', 'litellm'}
+    violations: list[str] = []
+    for py_file in sorted(APP_ROOT.rglob('*.py')):
+        source = py_file.read_text(encoding='utf-8')
+        tree = ast.parse(source, filename=str(py_file))
+        rel = py_file.relative_to(KERNEL_ROOT).as_posix()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.split('.')[0] in banned_sdks:
+                        violations.append(f'{rel}:{node.lineno} import {alias.name}')
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ''
+                if mod.split('.')[0] in banned_sdks:
+                    violations.append(f'{rel}:{node.lineno} from {mod} import ...')
+    assert violations == [], f'R5 violated: {violations}'
+
+    bridge_path = APP_ROOT / 'services' / 'harness_bridge.py'
+    assert bridge_path.exists(), 'harness_bridge.py must exist for HTTP-only delegation'
+    bridge_src = bridge_path.read_text(encoding='utf-8')
+    assert '/api/harness/internal/llm/complete' in bridge_src
+    assert 'X-Service-Token' in bridge_src
+
+
+def test_r6_kernel_boots_independently_without_harness_or_business_modules():
+    """R6: Kernel FastAPI app mounts cleanly with zero harness or business_services modules loaded."""
+    from app.main import app as kernel_app
+
+    openapi_paths = set(kernel_app.openapi().get('paths', {}).keys())
+    assert '/healthz' in openapi_paths
+    assert '/api/v1/drawers' in openapi_paths
+    assert '/api/v1/internal/harness/search' in openapi_paths
+    assert '/api/v1/harness-registry' in openapi_paths
+    leaked = [
+        name for name in sys.modules
+        if name == 'harness' or name.startswith('harness.') or name.startswith('business_services')
+    ]
+    assert leaked == [], f'R6 violated — cross-layer modules imported: {leaked}'

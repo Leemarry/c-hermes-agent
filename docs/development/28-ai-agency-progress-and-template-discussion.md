@@ -220,21 +220,22 @@ flowchart TD
 
 ---
 
-## 4. 第二轮与第三阶段清单（本轮明确不做，留待后续启动）
+## 4. 第二轮（已完成）与第三阶段清单
 
-### 第二轮 · 企业治理与底层架构收尾（待第一轮本地验收满意后另开计划）
+### 第二轮 · 企业治理与底层架构收尾（2027-01-02 已全部完成，详见 [`30-round2-execution-plan.md`](./30-round2-execution-plan.md) 与 [`25-feature-locks.md`](./25-feature-locks.md)）
 
 #### W11 · 领域补齐（白皮书 P3 四项）
-- **空间级 Fork**：`POST /drawers/{id}/fork` 派生新空间（保留 `origin_id` / `parent_asset_id` 血缘，独立 ACL / 配额 / 隐私模式，写审计）。
-- **外部业务服务事件订阅**：订阅表 + HMAC-SHA256 签名投递 worker + 重试与日志（SSE / Webhook）。
-- **离职 / 转岗交接全流程**：原子封号 + 毫秒级吊销会话/Token/委托 + 移出部门小组 + 协同空间 owner 移交/回收 + 个人盘移交/归档（保 `origin_id`）+ 全程只增审计。
-- **部门 / 小组群体入口显式化**：管理界面查看与配置部门/小组成员及空间授权（`DrawerGrant.subject_type ∈ {department, group}`）。
+- [x] **空间级 Fork**：`POST /api/v1/drawers/{id}/fork` + `drawer_fork_service.py` 派生新空间（保留不可变 `origin_id` / `parent_asset_id` 血缘、独立配额与 ACL、禁非总监管放宽隐私模式、写 `drawer.fork` 审计）+ 前端 `DrawerWorkspace.tsx` 派生入口。
+- [x] **外部业务服务事件订阅**：`external_event_subscriptions` / `external_event_deliveries` 表（`20270109_p3_fork_events`）+ HMAC-SHA256 签名投递、指数退避重试 worker 与 SSE 流（个人盘硬禁发、`disabled` 空间自动脱敏）+ 前端 `AdminBizModulesPanel.tsx` 订阅管理。
+- [x] **离职 / 转岗交接全流程**：`POST /api/v1/org/users/{id}/offboard` + `PATCH /api/v1/org/users/{id}/department`（原子封号 + 立即吊销会话/Token/委托/挂载/通道绑定/穿透票据 + 协同空间 owner 移交或解散回收 + 个人盘归档禁 AI 或交接保 `origin_id` + 全程只增审计）+ 前端 `TenantOrgPanel.tsx` 调部门与离职交接弹窗。
+- [x] **部门 / 小组群体入口显式化**：`DELETE /api/v1/org/groups/{id}`（同步清理关联 `DrawerGrant`/`CollectionGrant` 与审计）+ 前端 `TenantOrgPanel.tsx` 小组新建/成员编辑/删除 + `DrawerWorkspace.tsx` 个人/部门/小组显式授权。
 
 #### W12 · Harness 独立化残留（P1）+ 生态开放（P4）
-- **P1 残留（高危大搬家）**：将 `kernel/` 内仍在服务飞书/微信/旧聊天/Wiki/通知 Worker 的 8 个旧服务（`ask_ai_service`、`steward_runtime_service`、`assistant_jobs`、`runtime_layers`、`prompt_registry_service`、`ai_client`、`push_throttle_service`、`digest_service`）整迁至 `harness/`，实现 Kernel 零模型推理。
-- **P4 生态**：Hermes 独立适配器（`harness/adapters/hermes/`）、BYO 客户端接入、本地私有模型 Harness 登记（`is_local_private` / `local_only` 接入）。
+- [x] **P1 残留收口**：8 个 AI/运行时模块落入独立 `harness/app/runtime_services/` 并暴露受 `X-Service-Token` 保护的 `/api/harness/internal/*`；Kernel 新增 HTTP-only `harness_bridge.py`（`compose.yaml` 开启 `KERNEL_DELEGATE_LLM_TO_HARNESS=true` 委派推理，同时保留无 `harness/` 独立构建测试通过能力）；`test_biz_boundary.py` 补齐 R5/R6 边界锁。
+- [x] **P4 生态开放**：`harness_registrations` 表（`20270110_p4_harness_reg`）+ `/api/v1/harness-registry` 管理接口（BYO 强封顶 `cloud_allowed`、改 `endpoint_url` 自动轮换密钥）+ `internal_harness.py` `X-Harness-Key` 权威隐私出口闸门 + 独立 `harness/adapters/hermes/` 适配器 + `POST /api/v1/byo/chat/completions`（强制 `model_source='external'`）+ 前端 `AdminBizModulesPanel.tsx` Harness 节点管理卡片。
+- [x] **全量 13 档验证全绿**：`scripts/verify-all.ps1` 实跑 **`PASS=13 FAIL=0 SKIP=0`，exit `0`**（Kernel `294 passed`、Harness `59 passed`、业务服务 `10 passed`、`web-console` `257 passed`）。
 
-### 第三阶段 · 后期大件（前两轮不做）
+### 第三阶段 · 后期大件（前两轮不做，待整体复盘确认后启动）
 
 #### W9 · 桌面端 + 本机 Harness
 - 桌面端「运行位置」下拉切换云电脑 / 本机电脑；首次引导启停本机 Harness、显式选授权目录（禁全盘）、选允许软件；断线显示「等本机上线」（不自动改派云电脑）；首批能力覆盖授权目录读写 + 受控命令 + 上传回空间（剪映 / PS 走本机技能）；依然严守底座隐私出口闸门。

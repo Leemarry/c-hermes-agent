@@ -83,6 +83,7 @@ services:
       BIZ_DEFAULT_ENABLED_FOR_TENANTS: "${BIZ_DEFAULT_ENABLED_FOR_TENANTS:-false}"
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
       HARNESS_BASE_URL: http://harness:8200
+      KERNEL_DELEGATE_LLM_TO_HARNESS: "${KERNEL_DELEGATE_LLM_TO_HARNESS:-true}"
       ENABLE_CHANNEL_RUNTIME: "${ENABLE_CHANNEL_RUNTIME:-false}"
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-Admin@123456}
       CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:3100","http://127.0.0.1:3100","http://localhost:4300"]}'
@@ -138,6 +139,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-drawer_hub}:${POSTGRES_PASSWORD:-drawer_hub_secret}@db:5432/drawer_hub_massage
       KERNEL_BASE_URL: http://api:8000
       HARNESS_BASE_URL: http://harness:8200
+      KERNEL_DELEGATE_LLM_TO_HARNESS: "${KERNEL_DELEGATE_LLM_TO_HARNESS:-true}"
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
     ports:
       - "${MASSAGE_STORE_BIND:-127.0.0.1}:${MASSAGE_STORE_PORT:-8300}:8300"
@@ -179,6 +181,7 @@ services:
       ENABLED_BIZ: "${ENABLED_BIZ:-}"
       BIZ_DEFAULT_ENABLED_FOR_TENANTS: "${BIZ_DEFAULT_ENABLED_FOR_TENANTS:-false}"
       HARNESS_BASE_URL: http://harness:8200
+      KERNEL_DELEGATE_LLM_TO_HARNESS: "${KERNEL_DELEGATE_LLM_TO_HARNESS:-true}"
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
 
   web:
