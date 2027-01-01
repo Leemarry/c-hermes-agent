@@ -26,7 +26,7 @@ from app.run_manager import (
     RunUpstreamError,
     RunValidationError,
 )
-from app.schemas import InboxCreateRequest, RunCreateRequest, RunResumeRequest
+from app.schemas import ActionGateResumeRequest, InboxCreateRequest, InboxModeUpdateRequest, RunCreateRequest, RunResumeRequest
 
 router = APIRouter(prefix='/api/harness', tags=['collab-runs'])
 
@@ -55,6 +55,30 @@ def _translate_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail='运行服务内部错误')
 
 
+@router.get('/runs')
+async def list_runs(
+    request: Request,
+    drawer_id: str,
+    goal_id: str | None = None,
+    active_only: bool = False,
+    limit: int = 50,
+    caller: Caller = Depends(get_caller),
+):
+    manager = _manager(request)
+    try:
+        runs = await manager.list_runs(
+            token=caller.token,
+            user_id=caller.user_id,
+            drawer_id=drawer_id,
+            goal_id=goal_id,
+            active_only=active_only,
+            limit=limit,
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+    return {'drawer_id': drawer_id, 'runs': runs}
+
+
 @router.post('/runs', status_code=status.HTTP_201_CREATED)
 async def create_run(body: RunCreateRequest, request: Request, caller: Caller = Depends(get_caller)):
     manager = _manager(request)
@@ -68,6 +92,27 @@ async def create_run(body: RunCreateRequest, request: Request, caller: Caller = 
             room_id=body.room_id,
             prompt=body.prompt,
             mode=body.mode,
+            permission_tier=body.permission_tier,
+            skill_ids=body.skill_ids,
+            action_request=body.action_request.model_dump() if body.action_request else None,
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+    return run
+
+
+@router.post('/runs/{run_id}/action-gate', status_code=status.HTTP_202_ACCEPTED)
+async def resume_action_gate(run_id: str, body: ActionGateResumeRequest, request: Request,
+                             caller: Caller = Depends(get_caller)):
+    manager = _manager(request)
+    try:
+        run = await manager.resume_action_gate(
+            run_id=run_id,
+            token=caller.token,
+            user_id=caller.user_id,
+            gate_id=body.gate_id,
+            action=body.action,
+            note=body.note,
         )
     except Exception as exc:
         raise _translate_error(exc) from exc
@@ -167,6 +212,19 @@ async def queue_inbox_item(run_id: str, body: InboxCreateRequest, request: Reque
             content=body.content,
             mode=body.mode,
             token=caller.token,
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+    return item
+
+
+@router.patch('/runs/{run_id}/inbox/{item_id}')
+async def update_inbox_mode(run_id: str, item_id: str, body: InboxModeUpdateRequest, request: Request,
+                            caller: Caller = Depends(get_caller)):
+    manager = _manager(request)
+    try:
+        item = await manager.update_inbox_mode(
+            run_id=run_id, user_id=caller.user_id, item_id=item_id, mode=body.mode, token=caller.token,
         )
     except Exception as exc:
         raise _translate_error(exc) from exc

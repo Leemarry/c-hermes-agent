@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Activity, Bell, BellRing, Building2, Check, ClipboardCheck, ExternalLink, Eye, EyeOff, FolderLock,
-  FolderOpen, GitBranch, HardDrive, House, Library, Lightbulb, ListTodo, Lock, LogOut, MessageSquare, MessagesSquare,
+  FolderOpen, GitBranch, HardDrive, House, Library, Lightbulb, Lock, LogOut, MessageSquare, MessagesSquare,
   Plug, Plus, RefreshCw, Search, Settings, Shield, User as UserIcon, UserRound, Users,
 } from "lucide-react";
 import { AgentHubPanel } from "@/components/AgentHubPanel";
@@ -22,7 +22,7 @@ import { ModelsAdminPanel } from "@/components/ModelsAdminPanel";
 import { PromptTemplatesCard } from "@/components/PromptTemplatesCard";
 import { RbacPermissionsCard } from "@/components/RbacPermissionsCard";
 import { canViewAdminPanel, resolveAdminTab, visibleAdminTabGroups, visibleAdminTabs, type AdminTabKey as AdminTab } from "@/components/rbacLogic";
-import { SearchPanel } from "@/components/SearchPanel";
+import { GlobalSearchModal } from "@/components/GlobalSearchModal";
 import { SkillLibraryPanel } from "@/components/SkillLibraryPanel";
 import { AdminShell } from "@/components/shell/AdminShell";
 import { FeedPanel } from "@/components/shell/FeedPanel";
@@ -38,25 +38,35 @@ import { TenantOrgPanel } from "@/components/TenantOrgPanel";
 import {
   AiMark, Badge, Button, CloseButton, Field, InfoTip, Input, Modal, PageHeader, Select, Skeleton, Spinner, Tabs, Textarea, cn, useToast, type IconType,
 } from "@/components/ui";
-import { api, formatBytes } from "@/lib/api";
+import { api, clearStoredToken, formatBytes, getStoredToken, setStoredToken } from "@/lib/api";
 import { parseDrawerLink } from "@/components/drawerLink";
 import { eventTypeLabel, notificationSummaryText, roleLabel } from "@/lib/displayLabels";
 import type { Department, Drawer, FeishuChat, NotificationInboxItem, NotificationSummary, SystemCapabilities, User, UserGroup } from "@/lib/types";
 type NavSection = "workbench" | "collab" | "chat" | "approvals" | "assistants" | "skills" | "documents" | "git" | "ecosystem" | "biz" | "admin" | "ideas" | "feed";
 type NavItem = { key: NavSection; label: string; icon: IconType; sub?: boolean };
 type NavGroup = { label: string; items: NavItem[]; modules?: NonNullable<SystemCapabilities["biz_modules"]> };
-type WorkbenchTab = "overview" | "drawer" | "search";
+type WorkbenchTab = "overview" | "drawer";
 const AUTH_FAILURE_RE = /凭证|令牌|401|账号已被禁用|账号不存在|已停用|登录已过期|登录已失效|未登录/;
 const NAV_ON = "bg-black/[0.055] font-semibold text-[#1d1d1f]", NAV_OFF = "text-[#6e6e73] hover:bg-black/[0.04] hover:text-[#1d1d1f]";
-function buildBizEmbedUrl(entryUrl: string, token: string): string | null {
+function buildBizEntryUrl(entryUrl: string, token: string, embed: boolean): string | null {
   try {
     const base = typeof window !== "undefined" ? window.location.origin : "http://localhost";
+    const baseParsed = new URL(base);
     const parsed = new URL(entryUrl, base);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    parsed.searchParams.set("embed", "1");
-    if (typeof window !== "undefined" && token && parsed.origin !== window.location.origin) parsed.hash = `token=${encodeURIComponent(token)}`;
+    if (embed) parsed.searchParams.set("embed", "1");
+    // Only forward the Kernel JWT hash to same-origin or same-host/protocol business services (e.g. localhost:3100 -> localhost:4300).
+    const trustedOrigin = parsed.origin === baseParsed.origin
+      || (parsed.protocol === baseParsed.protocol && parsed.hostname === baseParsed.hostname);
+    if (token && trustedOrigin) parsed.hash = `token=${encodeURIComponent(token)}`;
     return parsed.toString();
   } catch { return null; }
+}
+function buildBizEmbedUrl(entryUrl: string, token: string): string | null {
+  return buildBizEntryUrl(entryUrl, token, true);
+}
+function buildBizOpenUrl(entryUrl: string, token: string): string | null {
+  return buildBizEntryUrl(entryUrl, token, false);
 }
 const BootScreen = ({ label }: { label: string }) => (
   <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#fafafa]">
@@ -123,9 +133,17 @@ export default function HomePage() {
   const [sseStatus, setSseStatus] = useState<"idle" | "connected" | "reconnecting">("idle"), [eventTick, setEventTick] = useState(0);
   const [inboxOpen, setInboxOpen] = useState(false), [permReqOpen, setPermReqOpen] = useState(false), [mobileL2Open, setMobileL2Open] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false), [isNarrowSurface, setIsNarrowSurface] = useState(false), [settingsSection, setSettingsSection] = useState<SettingsSection>("account");
-  const [searchFocusNonce, setSearchFocusNonce] = useState(0), [askOpen, setAskOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false), [askOpen, setAskOpen] = useState(false);
+  const [chatJumpTarget, setChatJumpTarget] = useState<{ sessionId: string; nonce: number } | null>(null);
   const [notifSummary, setNotifSummary] = useState<NotificationSummary>({ unread_count: 0, pending_approvals_count: 0, items: [] });
   useEffect(() => { if (section !== "workbench" || workbenchTab !== "overview") setAskOpen(false); }, [section, workbenchTab]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setSearchOpen((v) => !v); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1024px)"), sync = () => { if (mq.matches) setMobileL2Open(false); };
     mq.addEventListener("change", sync); return () => mq.removeEventListener("change", sync);
@@ -134,8 +152,8 @@ export default function HomePage() {
     const mq = window.matchMedia("(max-width: 1023.98px)"), sync = () => setIsNarrowSurface(mq.matches);
     sync(); mq.addEventListener("change", sync); return () => mq.removeEventListener("change", sync);
   }, []);
-  useEffect(() => { const saved = window.localStorage.getItem("dh_jwt"); if (saved) setToken(saved); else setBooting(false); }, []);
-  const clearSession = () => { window.localStorage.removeItem("dh_jwt"); setToken(null); setUser(null); setBootError(null); toast.error("登录已失效，请重新登录"); };
+  useEffect(() => { const saved = getStoredToken(); if (saved) setToken(saved); else setBooting(false); }, []);
+  const clearSession = () => { clearStoredToken(); setToken(null); setUser(null); setBootError(null); toast.error("登录已失效，请重新登录"); };
   const loadNotifSummary = async (activeToken?: string) => {
     const t = activeToken || token;
     if (t) try { setNotifSummary(await api.getNotificationSummary(t, 30)); } catch { /* ignore transient error */ }
@@ -214,12 +232,12 @@ export default function HomePage() {
     setUsername(u); setPassword(p); setLoginError(null); setBootError(null); setLoggingIn(key);
     try {
       const res = await api.login(u.trim(), p);
-      window.localStorage.setItem("dh_jwt", res.access_token);
+      setStoredToken(res.access_token);
       setBooting(false); setToken(res.access_token); setUser(res.user); setPassword(""); setShowPassword(false);
     } catch (err) { setLoginError((err as Error).message || "登录失败，请稍后重试"); } finally { setLoggingIn(null); }
   };
   const handleLogout = () => {
-    window.localStorage.removeItem("dh_jwt"); setToken(null); setUser(null);
+    clearStoredToken(); setToken(null); setUser(null);
     setUsername(""); setPassword(""); setShowPassword(false);
     setLoginError(null); setBootError(null); setSection("workbench"); setWorkbenchTab("overview"); setAdminTab("overview");
     setInboxOpen(false); setSettingsOpen(false); setMobileL2Open(false); setAskOpen(false);
@@ -327,6 +345,7 @@ export default function HomePage() {
   const bizModules = systemCaps?.biz_modules ?? [];
   const activeBizModule = bizModules.find((m) => m.id === activeBizModuleId) ?? (section === "biz" ? (bizModules[0] ?? null) : null);
   const activeBizEmbedUrl = activeBizModule?.web_entry_url ? buildBizEmbedUrl(activeBizModule.web_entry_url, token) : null;
+  const activeBizOpenUrl = activeBizModule?.web_entry_url ? buildBizOpenUrl(activeBizModule.web_entry_url, token) : null;
   const navGroups: NavGroup[] = [
     { label: "日常办公", items: [{ key: "workbench", label: "首页", icon: House }, { key: "chat", label: "对话", icon: MessageSquare }, { key: "approvals", label: "待办", icon: ClipboardCheck }, { key: "ideas", label: "灵感", icon: Lightbulb }, { key: "feed", label: "动态", icon: Activity }] },
     { label: "AI 助手", items: [{ key: "assistants", label: "我的助手", icon: AiMark }, ...(skillLibraryEnabled ? [{ key: "skills" as NavSection, label: "技能与配方库", icon: Library, sub: true }] : []), { key: "git", label: "本地同步", icon: GitBranch, sub: true }, { key: "ecosystem", label: "生态连接", icon: Plug, sub: true }] },
@@ -355,10 +374,10 @@ export default function HomePage() {
   const assistantNavItems = allNavItems.filter((i) => ["assistants", "skills", "git", "ecosystem"].includes(i.key));
   const openL2IfNarrow = () => { if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023.98px)").matches) setMobileL2Open(true); };
   const enterAdmin = () => { if (user.global_role === "super_admin") setAdminTab("overview"); setInboxOpen(false); setMobileL2Open(false); setSection("admin"); };
-  const openSearch = () => { setSection("workbench"); setWorkbenchTab("search"); setSearchFocusNonce((n) => n + 1); setMobileL2Open(false); };
+  const openSearch = () => { setSearchOpen(true); setMobileL2Open(false); };
   const openSettings = (next: SettingsSection = "account") => { setSettingsSection(next); setSettingsOpen(true); };
   const goPrimary = (key: "chat" | "collab" | "files" | "approvals" | "assistants" | "ideas" | "feed") => {
-    if (key === "files") { setSection("workbench"); if (workbenchTab === "search") setWorkbenchTab("overview"); openL2IfNarrow(); return; }
+    if (key === "files") { setSection("workbench"); openL2IfNarrow(); return; }
     if (key === "collab") { const first = accessibleDrawers.find((d) => d.drawer_type === "collab"); if (!selectedCollabId && first) setSelectedCollabId(first.id); setSection("collab"); openL2IfNarrow(); return; }
     if (["ideas", "feed", "chat", "assistants"].includes(key)) { setMobileL2Open(false); setSection(key); return; }
     setSection(key); openL2IfNarrow();
@@ -366,8 +385,8 @@ export default function HomePage() {
   const railItems: RailItem[] = [
     { key: "chat", label: navLabel("chat") || "对话", icon: MessageSquare, active: section === "chat", dot: unread > 0, onClick: () => goPrimary("chat") },
     { key: "collab", label: "协作办公", icon: MessagesSquare, active: section === "collab", onClick: () => goPrimary("collab") },
-    { key: "search", label: "搜索", icon: Search, active: section === "workbench" && workbenchTab === "search", onClick: openSearch },
-    { key: "files", label: "文件", icon: FolderOpen, active: section === "workbench" && workbenchTab !== "search", onClick: () => goPrimary("files") },
+    { key: "search", label: "搜索", icon: Search, active: searchOpen, onClick: openSearch },
+    { key: "files", label: "文件", icon: FolderOpen, active: section === "workbench", onClick: () => goPrimary("files") },
     { key: "ideas", label: navLabel("ideas") || "灵感", icon: Lightbulb, active: section === "ideas", onClick: () => goPrimary("ideas") },
     { key: "feed", label: navLabel("feed") || "动态", icon: Activity, active: section === "feed", onClick: () => goPrimary("feed") },
     { key: "approvals", label: navLabel("approvals") || "待办", icon: ClipboardCheck, active: section === "approvals", badge: pendingCount, onClick: () => goPrimary("approvals") },
@@ -501,14 +520,6 @@ export default function HomePage() {
                   <button key={d.id} type="button" onClick={() => { setSelectedCollabId(d.id); setSection("collab"); setMobileL2Open(false); }} className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition", activeCollabDrawer?.id === d.id ? NAV_ON : NAV_OFF)}><Users className="h-3.5 w-3.5 shrink-0 text-[#6e6e73]" /><span className="truncate">{d.name}</span></button>
                 ))}
               </div>
-              {activeCollabDrawer && (
-                <div className="space-y-0.5 border-t border-black/[0.06] pt-2">
-                  <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">当前空间视图</p>
-                  <NavBtn active={collabTab === "tasks"} onClick={() => { setCollabTab("tasks"); setMobileL2Open(false); }} icon={ListTodo}>协作任务</NavBtn>
-                  <NavBtn active={collabTab === "chat"} onClick={() => { setCollabTab("chat"); setMobileL2Open(false); }} icon={MessageSquare}>空间轻群聊</NavBtn>
-                  <NavBtn active={false} onClick={() => { openDrawer(activeCollabDrawer.id); setMobileL2Open(false); }} icon={FolderOpen}>空间文件</NavBtn>
-                </div>
-              )}
             </div>
           )}
           {section === "approvals" && <div className="pt-0.5"><Tabs<"todo" | "relay"> label="待办视图" value={approvalsTab} onChange={setApprovalsTab} items={[{ key: "todo", label: "待办审批" }, { key: "relay", label: "跨部门接力" }]} /></div>}
@@ -517,6 +528,14 @@ export default function HomePage() {
       ) : undefined}
     >
       {permReqOpen && <PermissionRequestModal token={token} onClose={() => setPermReqOpen(false)} />}
+      {searchOpen && (
+        <GlobalSearchModal
+          token={token}
+          onClose={() => setSearchOpen(false)}
+          onOpenSession={(sessionId) => { setSearchOpen(false); setChatJumpTarget({ sessionId, nonce: Date.now() }); setSection("chat"); }}
+          onOpenDrawer={(drawerId) => { setSearchOpen(false); openDrawer(drawerId); }}
+        />
+      )}
       {inboxOpen && (
         <div className="ui-slide-up fixed bottom-16 left-3 right-3 z-50 w-auto rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl lg:bottom-16 lg:left-[74px] lg:right-auto lg:w-[min(360px,calc(100vw-5.5rem))]">
           <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
@@ -550,7 +569,6 @@ export default function HomePage() {
                   left={<SplitChatPane token={token} accessibleDrawers={accessibleDrawers} discoverableDrawers={discoverableDrawers} onApplyDrawer={setApplyTarget} onOpenAssistants={() => { setAskOpen(false); setSection("assistants"); }} onOpenModelsAdmin={openModelsAdmin} onCreateDrawer={() => setShowCreateCollab(true)} onOpenDrawer={(id) => { setAskOpen(false); setSelectedDrawerId(id); setWorkbenchTab("drawer"); }} context={null} onClearContext={() => undefined} onCollapse={() => setAskOpen(false)} title="问助手" collapseLabel="收起问助手" />}
                   right={<DrawerOverview drawers={accessibleDrawers} discoverable={discoverableDrawers} updates={notifSummary.items} quota={quota} onOpen={(id) => { setSelectedDrawerId(id); setWorkbenchTab("drawer"); }} onApply={setApplyTarget} onSearch={openSearch} onAsk={() => setAskOpen(true)} onApprovals={() => setSection("approvals")} onUpdate={(item) => void handleOpenNotificationItem(item)} />} />
               )}
-              <Pane active={workbenchTab === "search"} mounted={alive("workbench:search")}><SearchPanel token={token} focusNonce={searchFocusNonce} accessibleDrawers={accessibleDrawers} onOpenDrawer={openDrawer} /></Pane>
               <Pane active={workbenchTab === "drawer"} mounted={alive("workbench:drawer")}>
                 {activeDrawer ? (
                   <DrawerWorkspace key={`${activeDrawer.id}:${wikiJumpTarget?.drawerId === activeDrawer.id ? wikiJumpTarget.nonce : 0}:${documentJumpCount}`}
@@ -578,15 +596,23 @@ export default function HomePage() {
                   <div className="flex min-w-0 items-center gap-2"><Building2 className="h-4 w-4 shrink-0 text-blue-600" /><h2 className="truncate text-sm font-semibold text-slate-900">{activeBizModule.name}</h2><span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-500">v{activeBizModule.version}</span></div>
                   <div className="flex items-center gap-2">
                     <Button size="sm" variant="outline" onClick={() => setBizReloadNonce((n) => n + 1)}><RefreshCw className="h-3.5 w-3.5" />刷新</Button>
-                    {activeBizEmbedUrl && <a href={activeBizModule.web_entry_url} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"><ExternalLink className="h-3.5 w-3.5" />新窗口打开</a>}
+                    {activeBizEmbedUrl && <a href={activeBizOpenUrl ?? activeBizModule.web_entry_url} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"><ExternalLink className="h-3.5 w-3.5" />新窗口打开</a>}
                   </div>
                 </div>
                 {activeBizEmbedUrl ? <iframe key={`${activeBizModule.id}:${bizReloadNonce}`} title={activeBizModule.name} src={activeBizEmbedUrl} className="h-[calc(100vh-128px)] min-h-[560px] w-full rounded-2xl border border-slate-200 bg-white" /> : <div className="ui-card p-6 text-sm text-slate-600">该业务模块暂时无法打开，请联系管理员检查配置。</div>}
               </div>
             ) : <div className="ui-card p-6 text-sm text-slate-600">当前企业暂未开通该业务模块，或你没有访问权限。</div>}
           </Pane>
-          <Pane active={section === "collab"} mounted={alive("collab")}><CollabSpaceHub token={token} currentUserId={user.id} drawer={activeCollabDrawer} tab={collabTab} onTabChange={setCollabTab} onOpenFiles={openDrawer} onCreateCollab={() => setShowCreateCollab(true)} /></Pane>
-          <Pane active={section === "chat"} mounted={alive("chat")}><ChatPanel token={token} accessibleDrawers={accessibleDrawers} discoverableDrawers={discoverableDrawers} onApplyDrawer={setApplyTarget} onOpenAssistants={() => setSection("assistants")} onOpenModelsAdmin={openModelsAdmin} onCreateDrawer={() => setShowCreateCollab(true)} /></Pane>
+          <Pane active={section === "collab"} mounted={alive("collab")}>
+            <CollabSpaceHub
+              token={token} currentUser={user} drawer={activeCollabDrawer} tab={collabTab} onTabChange={setCollabTab}
+              onCreateCollab={() => setShowCreateCollab(true)}
+              allAccessibleDrawers={accessibleDrawers} users={users} departments={departments} groups={groups} eventTick={eventTick}
+              onRefreshAll={() => refreshAll()}
+              onJumpToWiki={(drawerId, pageId) => { setWikiJumpTarget({ drawerId, pageId, nonce: Date.now() }); openDrawer(drawerId); }}
+            />
+          </Pane>
+          <Pane active={section === "chat"} mounted={alive("chat")}><ChatPanel token={token} accessibleDrawers={accessibleDrawers} discoverableDrawers={discoverableDrawers} onApplyDrawer={setApplyTarget} onOpenAssistants={() => setSection("assistants")} onOpenModelsAdmin={openModelsAdmin} onCreateDrawer={() => setShowCreateCollab(true)} openSessionTarget={chatJumpTarget} /></Pane>
           <Pane active={section === "ideas"} mounted={alive("ideas")}><IdeasPanel {...commonFeedProps} /></Pane>
           <Pane active={section === "feed"} mounted={alive("feed")}><FeedPanel {...commonFeedProps} notifItems={notifSummary.items} onOpenNotificationItem={(item) => void handleOpenNotificationItem(item)} /></Pane>
           <Pane active={section === "approvals"} mounted={alive("approvals")}>
@@ -613,7 +639,7 @@ export default function HomePage() {
       </main>
       <nav className="ui-mobile-nav" aria-label="移动端主导航">
         {([
-          { key: "home", label: "首页", icon: House, active: section === "workbench" && workbenchTab !== "search", onClick: () => { setSection("workbench"); setWorkbenchTab("overview"); setMobileL2Open(false); } },
+          { key: "home", label: "首页", icon: House, active: section === "workbench", onClick: () => { setSection("workbench"); setWorkbenchTab("overview"); setMobileL2Open(false); } },
           { key: "chat", label: "对话", icon: MessageSquare, active: section === "chat", onClick: () => goPrimary("chat") },
           { key: "assistants", label: "助手", icon: AiMark, active: isAssistantsGroup, onClick: () => goPrimary("assistants") },
           { key: "feed", label: "动态", icon: Activity, active: section === "feed", onClick: () => goPrimary("feed") },

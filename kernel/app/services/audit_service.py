@@ -1,6 +1,7 @@
 import uuid
 from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.auth_modes import AuthMode
 from app.core.redaction import redact_secrets
 from app.core.tenant import get_current_tenant_id
 from app.models.audit import AuditLog
@@ -13,7 +14,7 @@ async def record_audit(
     target_type: str,
     actor_user_id: uuid.UUID | None = None,
     tenant_id: uuid.UUID | None = None,
-    auth_mode: str = 'web_session',
+    auth_mode: str = AuthMode.WEB_SESSION.value,
     agent_token_id: uuid.UUID | None = None,
     delegation_grant_id: uuid.UUID | None = None,
     target_id: uuid.UUID | None = None,
@@ -24,7 +25,7 @@ async def record_audit(
     ip_address: str = '',
 ) -> AuditLog:
     """Append an immutable audit log entry inside the active transaction."""
-    if auth_mode in ('agent_api', 'agent_mcp') and result == 'success':
+    if auth_mode in (AuthMode.AGENT_API.value, AuthMode.AGENT_MCP.value) and result == 'success':
         if actor_user_id is None or agent_token_id is None or delegation_grant_id is None:
             raise ValueError(
                 'Successful Agent audit records require actor_user_id, agent_token_id, and delegation_grant_id'

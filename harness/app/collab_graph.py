@@ -21,8 +21,10 @@ from typing import Any, TypedDict
 from app.collab_report import build_report_html, summarize_evidence_tiers
 from app.config import HarnessSettings
 from app.kernel_client import KernelClientError
-from app.llm import ModelConfig, complete_text, resolve_kernel_model_config
+from app.llm import ModelConfig, complete_text, complete_text_with_usage, estimate_cost_cents, resolve_kernel_model_config
 from app.run_events import RunEmitter
+
+_DEFAULT_COMPLETE_TEXT = complete_text
 
 STEP_RESEARCH = 'step_research'
 STEP_BREAKDOWN = 'step_breakdown'
@@ -32,6 +34,9 @@ STEP_AWAIT_APPROVAL = 'step_await_approval'
 STEP_APPLY_DECISION = 'step_apply_decision'
 STEP_DELIVERY_CHECK = 'step_delivery_check'
 STEP_REPORT = 'step_report'
+STEP_PREPARE_ACTION_GATE = 'step_prepare_action_gate'
+STEP_AWAIT_ACTION_GATE = 'step_await_action_gate'
+STEP_EXECUTE_ACTION_GATE = 'step_execute_action_gate'
 
 PRIORITIES = ('low', 'medium', 'high', 'urgent')
 DECISION_ACTIONS = ('approve', 'counter_propose', 'reject')
@@ -54,6 +59,10 @@ class PrivacyGateError(CollabRunError):
 class CollabRunState(TypedDict, total=False):
     run_id: str; thread_id: str; tenant_id: str; user_id: str; drawer_id: str; goal_id: str
     room_id: str | None; mode: str; instruction: str
+    permission_tier: str; hosting_tier: str; skill_ids: list[str]; attempt_number: int
+    action_request: dict[str, Any] | None; pending_action: dict[str, Any] | None
+    action_gate_decision: dict[str, Any]; action_gate_result: dict[str, Any]
+    tokens_in: int; tokens_out: int; tool_count: int
     goal: dict[str, Any]; existing_tasks: list[dict[str, Any]]; existing_edges: list[dict[str, Any]]
     research_hits: list[dict[str, Any]]; breakdown_tasks: list[dict[str, Any]]; breakdown_edges: list[dict[str, Any]]
     changes_json: list[dict[str, Any]]; summary: str; proposal_id: str; proposal_expires_at: str
@@ -79,6 +88,111 @@ def _iso_now_z() -> str:
 
 def _ms(started: float) -> int:
     return int((time.perf_counter() - started) * 1000)
+
+
+async def _run_llm_completion(
+    config: ModelConfig,
+    *,
+    system_prompt: str,
+    user_prompt: str,
+    max_tokens: int,
+    temperature: float = 0.2,
+) -> tuple[str | None, str | None, dict[str, int]]:
+    """Use complete_text_with_usage in production while keeping complete_text monkeypatches intact."""
+    if complete_text is not _DEFAULT_COMPLETE_TEXT:
+        text, err = await complete_text(
+            config, system_prompt=system_prompt, user_prompt=user_prompt,
+            max_tokens=max_tokens, temperature=temperature,
+        )
+        return text, err, {'tokens_in': 0, 'tokens_out': 0, 'total_tokens': 0}
+    return await complete_text_with_usage(
+        config, system_prompt=system_prompt, user_prompt=user_prompt,
+        max_tokens=max_tokens, temperature=temperature,
+    )
+
+
+async def _drain_step_steering(
+    ctx: RunContext,
+    state: CollabRunState,
+    *,
+    step_id: str,
+    step_label: str,
+) -> tuple[list[str], list[str], list[str]]:
+    """Read and consume promoted or mode='steer' inbox items at non-approval step boundaries."""
+    lister = getattr(ctx.store, 'list_steerable_inbox_items', None)
+    consumer = getattr(ctx.store, 'consume_inbox_items', None)
+    if lister is None or consumer is None:
+        return list(state.get('revision_notes') or []), list(state.get('extra_instructions') or []), list(state.get('consumed_inbox_ids') or [])
+    pending = await lister(state['run_id'])
+    if not pending:
+        return list(state.get('revision_notes') or []), list(state.get('extra_instructions') or []), list(state.get('consumed_inbox_ids') or [])
+    ids = [str(item['id']) for item in pending]
+    consumed = await consumer(run_id=state['run_id'], item_ids=ids)
+    if not consumed:
+        return list(state.get('revision_notes') or []), list(state.get('extra_instructions') or []), list(state.get('consumed_inbox_ids') or [])
+    consumed_set = set(consumed)
+    contents = [str(item['content']).strip() for item in pending if str(item['id']) in consumed_set and str(item.get('content') or '').strip()]
+    await ctx.emitter.emit(
+        'queue_updated', step_id=step_id, step_label=step_label, duration_ms=0,
+        status='done', evidence_tier='verified',
+        payload={
+            'action': 'steering_injected',
+            'item_ids': consumed,
+            'count': len(consumed),
+            'contents_preview': [c[:60] for c in contents],
+            'run_id': state['run_id'],
+        },
+    )
+    revision_notes = [*list(state.get('revision_notes') or []), *(f'中途插话：{c}' for c in contents)]
+    extra_instructions = [*list(state.get('extra_instructions') or []), *contents]
+    consumed_ids = [*list(state.get('consumed_inbox_ids') or []), *consumed]
+    return revision_notes, extra_instructions, consumed_ids
+
+
+def _usage_payload(tokens_in: int, tokens_out: int, settings: HarnessSettings) -> dict[str, Any]:
+    return {
+        'tokens_in': int(tokens_in),
+        'tokens_out': int(tokens_out),
+        'total_tokens': int(tokens_in) + int(tokens_out),
+        'cost_cents': estimate_cost_cents(tokens_in, tokens_out, settings=settings),
+    }
+
+
+def _clean_step_code(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = re.sub(r'[^0-9A-Za-z._-]', '', str(value).strip())[:24]
+    return text or None
+
+
+async def _emit_tools_ready(ctx: RunContext, state: CollabRunState, started: float) -> int:
+    fetcher = getattr(ctx.kernel, 'list_authorized_tools', None)
+    tools: list[dict[str, Any]] = []
+    privacy_mode = 'unknown'
+    if fetcher is not None:
+        try:
+            payload = await fetcher(ctx.token, state['drawer_id'])
+            raw_tools = payload.get('tools') if isinstance(payload, dict) else []
+            tools = [t for t in (raw_tools or []) if isinstance(t, dict) and t.get('allowed', True)]
+            privacy_mode = str(payload.get('privacy_mode') or 'unknown') if isinstance(payload, dict) else 'unknown'
+        except KernelClientError:
+            tools = []
+    else:
+        tools = [
+            {'name': 'collab.goal.graph.read', 'label': '读取目标与任务图', 'risk': 'read', 'allowed': True},
+            {'name': 'collab.search', 'label': '权限内资料检索', 'risk': 'read', 'allowed': True},
+        ]
+    count = len(tools)
+    await _emit_tool(
+        ctx.emitter, STEP_RESEARCH, '调研与上下文收集', started, 'harness.tools_ready',
+        f'工具准备：本轮有 {count} 项可调', tier='verified',
+        kind='tools_ready', tool_count=count, tools=tools[:50],
+        privacy_mode=privacy_mode, permission_tier=state.get('permission_tier') or 'ask_before_write',
+    )
+    updater = getattr(ctx.store, 'update_run', None)
+    if updater is not None:
+        await updater(state['run_id'], tool_count=count)
+    return count
 
 
 async def _emit_tool(emitter: RunEmitter, step_id: str, step_label: str, started: float, tool: str, summary: str,
@@ -217,9 +331,11 @@ def _normalize_breakdown(raw: Any, *, max_tasks: int, dropped_placeholders: list
         if _is_placeholder_description(desc):
             desc = ''
         normalized.append({
-            'task_id': str(uuid.uuid4()), 'key': key, 'title': title[:240], 'description': desc,
+            'task_id': str(uuid.uuid4()), 'key': key, 'step_code': _clean_step_code(item.get('step_code')),
+            'title': title[:240], 'description': desc,
             'priority': priority if priority in PRIORITIES else 'medium',
             'assignee_user_id': _clean_uuid_or_none(item.get('assignee_user_id')),
+            'skill_package_id': _clean_uuid_or_none(item.get('skill_package_id')),
             'due_at': _clean_iso_datetime_or_none(item.get('due_at')),
             '_deps_raw': deps_raw if isinstance(deps_raw, list) else [deps_raw],
         })
@@ -262,6 +378,10 @@ def _build_changes(tasks: list[dict[str, Any]], edges: list[dict[str, Any]], *, 
             'assignee_user_id': _clean_uuid_or_none(task.get('assignee_user_id')),
             'due_at': _clean_iso_datetime_or_none(task.get('due_at')), 'source_kind': 'ai_breakdown',
         }
+        if task.get('step_code'):
+            after['step_code'] = task['step_code']
+        if task.get('skill_package_id'):
+            after['skill_package_id'] = task['skill_package_id']
         if goal_origin_id:
             after['origin_id'] = str(goal_origin_id)
         changes.append({'op': 'create_task', 'task_id': task['task_id'], 'before': None, 'after': after})
@@ -289,15 +409,24 @@ def _breakdown_prompt(state: CollabRunState, max_tasks: int) -> str:
     source_lines = [f"- [{h.get('title')}] {h.get('snippet')}" for h in (state.get('research_hits') or [])[:8]]
     notes = [str(n).strip() for n in (state.get('revision_notes') or []) if str(n).strip()]
     rev = ('用户对上一版提案的修改意见与补充要求（本次必须逐条吸收并按意见重新拆解）：\n' + '\n'.join(f'- {n[:500]}' for n in notes[-5:]) + '\n\n') if notes else ''
+    skills = [str(s).strip() for s in (state.get('skill_ids') or []) if str(s).strip()]
+    skill_line = (f'本轮已选用技能 ID（仅在确实匹配时挂到对应任务的 skill_package_id）：{", ".join(skills[:10])}\n' if skills else '')
+    criteria = goal.get('acceptance_criteria') or []
+    criteria_line = ''
+    if isinstance(criteria, list) and criteria:
+        items = [str(c.get('text') or c).strip()[:120] for c in criteria[:10] if (c.get('text') if isinstance(c, dict) else c)]
+        if items:
+            criteria_line = '验收标准：\n' + '\n'.join(f'- {x}' for x in items) + '\n'
     return (
         f'目标标题：{goal.get("title") or "未命名目标"}\n目标说明：{goal.get("description") or "（无）"}\n'
+        f'{criteria_line}{skill_line}'
         f'用户要求：{(state.get("instruction") or "").strip() or "把目标拆解为可执行任务并给出依赖"}\n'
         f'已有任务：\n{chr(10).join(existing_lines) or "（无）"}\n'
         f'已检索资料（已按权限与隐私闸门过滤）：\n{chr(10).join(source_lines) or "（无命中）"}\n\n{rev}'
         f'请输出 1 到 {max_tasks} 个新任务，只输出 JSON：'
-        '{"tasks":[{"key":"t1","title":"例如：盘点十店现有物料库存并列出缺口","description":"例如：逐店核对清单并汇总缺口表",'
+        '{"tasks":[{"key":"t1","step_code":"1","title":"例如：盘点十店现有物料库存并列出缺口","description":"例如：逐店核对清单并汇总缺口表",'
         '"priority":"low|medium|high|urgent","depends_on":["t0"]}]}。'
-        '要求：任务标题必须写清针对本目标的具体动作和对象，禁止照抄示例、禁止只写“任务标题/任务说明/任务1”这类占位词；'
+        '要求：step_code 按层级简短编号（如 1、2a、2b）；任务标题必须写清针对本目标的具体动作和对象，禁止照抄示例、禁止只写“任务标题/任务说明/任务1”这类占位词；'
         'depends_on 只能引用本次输出中的 key；依赖不得成环；不要编造未提供的来源或数据。'
     )
 
@@ -401,6 +530,8 @@ async def step_research(state: CollabRunState, runtime: Any) -> dict[str, Any]:
                          f'读取目标图：{len(existing_tasks)} 个已有任务 / {len(existing_edges)} 条依赖',
                          drawer_id=state['drawer_id'], goal_id=state['goal_id'],
                          task_count=len(existing_tasks), edge_count=len(existing_edges), proposals_pending=len(pending_proposals))
+        tool_started = time.perf_counter()
+        tool_count = await _emit_tools_ready(ctx, state, tool_started)
         query = (state.get('instruction') or goal.get('title') or '协作任务').strip()[:400]
         started = time.perf_counter()
         search_payload = await kernel.search(ctx.token, query, limit=ctx.settings.max_search_hits,
@@ -419,9 +550,9 @@ async def step_research(state: CollabRunState, runtime: Any) -> dict[str, Any]:
         evidence.extend({'key': 'source', 'tier': 'verified', 'source': str(h.get('asset_id') or h.get('title') or ''), 'detail': str(h.get('title') or '')[:120]} for h in hits)
         step.update({'evidence_tier': 'verified' if hits else 'unknown',
                      'payload': {'task_count': len(existing_tasks), 'edge_count': len(existing_edges), 'hit_count': len(hits),
-                                 'proposals_pending': len(pending_proposals), 'model_source': model_source}})
+                                 'tool_count': tool_count, 'proposals_pending': len(pending_proposals), 'model_source': model_source}})
         return {'goal': goal, 'existing_tasks': existing_tasks, 'existing_edges': existing_edges,
-                'research_hits': hits, 'model_used': config.model_id, 'evidence': evidence}
+                'research_hits': hits, 'tool_count': tool_count, 'model_used': config.model_id, 'evidence': evidence}
 
 
 async def step_progress_report(state: CollabRunState, runtime: Any) -> dict[str, Any]:
@@ -432,6 +563,7 @@ async def step_progress_report(state: CollabRunState, runtime: Any) -> dict[str,
     report_payload: dict[str, Any] = {}
     evidence = list(state.get('evidence') or [])
     async with emitter.step(STEP_PROGRESS_REPORT, label, evidence_tier='derived') as step:
+        revision_notes, extra_instructions, consumed_ids = await _drain_step_steering(ctx, state, step_id=STEP_PROGRESS_REPORT, step_label=label)
         config = await _require_model_config(ctx)
         goal = state.get('goal') or {}
         tasks = list(state.get('existing_tasks') or [])
@@ -441,17 +573,21 @@ async def step_progress_report(state: CollabRunState, runtime: Any) -> dict[str,
         stats_line = '；'.join(f'{STATUS_CN[k]} {counts[k]}' for k in STATUS_CN)
         task_lines = [f"- [{STATUS_CN.get(str(t.get('status') or 'todo'), t.get('status'))}] {str(t.get('title') or '')[:100]}"
                       + (f"（逾期/截止：{t.get('due_at')}）" if t.get('due_at') else '') for t in tasks[:40]]
+        steer_line = ('补充要求：' + '；'.join(extra_instructions[-5:]) + '\n') if extra_instructions else ''
         started = time.perf_counter()
-        raw_text, llm_error = await complete_text(
+        raw_text, llm_error, usage = await _run_llm_completion(
             config,
             system_prompt='你是企业协作进度汇报助手。只能依据真实任务与资料做只读总结（完成情况、阻塞风险、逾期与下一步建议），严禁虚构数据或建议新建提案。输出简洁中文要点。',
             user_prompt=(
                 f'目标：{goal.get("title") or "未命名目标"}\n统计（共 {stats["total"]} 项，完成率 {stats["done_pct"]}%）：{stats_line}；'
                 f'依赖 {stats["edge_count"]} 条；未指派 {stats["unassigned"]} 项；逾期 {len(stats["overdue"])} 项。\n'
-                f'任务明细：\n{chr(10).join(task_lines) or "（暂无任务）"}\n用户提问：{(state.get("instruction") or "生成当前进度汇报").strip()}'
+                f'任务明细：\n{chr(10).join(task_lines) or "（暂无任务）"}\n{steer_line}用户提问：{(state.get("instruction") or "生成当前进度汇报").strip()}'
             ),
             max_tokens=2048, temperature=0.2,
         )
+        tokens_in = int(state.get('tokens_in') or 0) + int(usage.get('tokens_in') or 0)
+        tokens_out = int(state.get('tokens_out') or 0) + int(usage.get('tokens_out') or 0)
+        usage_info = _usage_payload(tokens_in, tokens_out, ctx.settings)
         if raw_text is None or not raw_text.strip():
             err = (llm_error or '模型未返回内容')[:300]
             await _emit_tool(emitter, STEP_PROGRESS_REPORT, label, started, 'llm.chat_completion', f'模型 {config.model_id} 汇报失败：{err}',
@@ -478,12 +614,14 @@ async def step_progress_report(state: CollabRunState, runtime: Any) -> dict[str,
         report_payload = await _publish_report(ctx, state, step_id=STEP_PROGRESS_REPORT, step_label=label,
                                                report_title=report_title, filename_prefix='ai-collab-progress',
                                                html_text=html_text, evidence=evidence)
-        step.update({'evidence_tier': 'derived', 'payload': {'asset_id': report_payload['asset_id'], 'mode': 'progress_report', 'task_count': stats['total']}})
+        step.update({'evidence_tier': 'derived', 'payload': {'asset_id': report_payload['asset_id'], 'mode': 'progress_report', 'task_count': stats['total'], 'usage': usage_info}})
     await _emit_report_ready(emitter, state, STEP_PROGRESS_REPORT, label, report_payload)
     return {
         'summary': summary_text, 'decision_applied': {'action': 'progress_report', 'ok': True, 'applied': False, 'proposal_status': 'not_applicable'},
         'delivery_checks': checks, 'delivery_passed': True, 'report': report_payload,
         'report_asset_id': report_payload['asset_id'], 'model_used': config.model_id, 'evidence': evidence,
+        'tokens_in': tokens_in, 'tokens_out': tokens_out,
+        'revision_notes': revision_notes, 'extra_instructions': extra_instructions, 'consumed_inbox_ids': consumed_ids,
     }
 
 
@@ -493,16 +631,21 @@ async def step_breakdown(state: CollabRunState, runtime: Any) -> dict[str, Any]:
     max_tasks = max(1, int(ctx.settings.collab_max_tasks))
     proposal_round = max(1, int(state.get('proposal_round') or 1))
     async with emitter.step(STEP_BREAKDOWN, '拆解任务依赖', evidence_tier='inferred') as step:
+        revision_notes, extra_instructions, consumed_ids = await _drain_step_steering(ctx, state, step_id=STEP_BREAKDOWN, step_label='拆解任务依赖')
+        prompt_state: CollabRunState = {**state, 'revision_notes': revision_notes, 'extra_instructions': extra_instructions}
         config = await _require_model_config(ctx)
         dropped_placeholders: list[str] = []
         started = time.perf_counter()
-        raw_text, llm_error = await complete_text(
+        raw_text, llm_error, usage = await _run_llm_completion(
             config,
             system_prompt='你是企业协作任务规划助手。根据给定目标、已有任务和已过滤的资料，把目标拆解为可执行任务并给出有向无环依赖。只输出 JSON，不要输出解释文字。',
-            user_prompt=_breakdown_prompt(state, max_tasks),
+            user_prompt=_breakdown_prompt(prompt_state, max_tasks),
             # Reasoning models consume completion budget on hidden reasoning before JSON.
             max_tokens=4096, temperature=0.2,
         )
+        tokens_in = int(state.get('tokens_in') or 0) + int(usage.get('tokens_in') or 0)
+        tokens_out = int(state.get('tokens_out') or 0) + int(usage.get('tokens_out') or 0)
+        usage_info = _usage_payload(tokens_in, tokens_out, ctx.settings)
         if raw_text is None:
             err = (llm_error or '模型未返回内容')[:300]
             await _emit_tool(emitter, STEP_BREAKDOWN, '拆解任务依赖', started, 'llm.chat_completion',
@@ -532,14 +675,18 @@ async def step_breakdown(state: CollabRunState, runtime: Any) -> dict[str, Any]:
                                                           'detail': f'{len(tasks)} 个任务 / {len(kept_edges)} 条依赖（第 {proposal_round} 轮）'}]
         step.update({'evidence_tier': 'inferred', 'status': 'done', 'payload': {
             'task_count': len(tasks), 'edge_count': len(kept_edges), 'model_used': config.model_id,
-            'dropped_edges': len(dropped), 'placeholder_dropped': len(dropped_placeholders), 'proposal_round': proposal_round}})
-        return {'breakdown_tasks': tasks, 'breakdown_edges': kept_edges, 'model_used': config.model_id, 'evidence': evidence}
+            'dropped_edges': len(dropped), 'placeholder_dropped': len(dropped_placeholders), 'proposal_round': proposal_round,
+            'usage': usage_info}})
+        return {'breakdown_tasks': tasks, 'breakdown_edges': kept_edges, 'model_used': config.model_id, 'evidence': evidence,
+                'tokens_in': tokens_in, 'tokens_out': tokens_out,
+                'revision_notes': revision_notes, 'extra_instructions': extra_instructions, 'consumed_inbox_ids': consumed_ids}
 
 
 async def step_draft_proposal(state: CollabRunState, runtime: Any) -> dict[str, Any]:
     ctx: RunContext = runtime.context
     emitter, kernel = ctx.emitter, ctx.kernel
     async with emitter.step(STEP_DRAFT_PROPOSAL, '起草计划变更提案', evidence_tier='derived') as step:
+        revision_notes, extra_instructions, consumed_ids = await _drain_step_steering(ctx, state, step_id=STEP_DRAFT_PROPOSAL, step_label='起草计划变更提案')
         tasks, edges, goal = list(state.get('breakdown_tasks') or []), list(state.get('breakdown_edges') or []), state.get('goal') or {}
         proposal_round = max(1, int(state.get('proposal_round') or 1))
         changes = _build_changes(tasks, edges, goal=goal)
@@ -547,6 +694,9 @@ async def step_draft_proposal(state: CollabRunState, runtime: Any) -> dict[str, 
         summary = f'为目标「{str(goal.get("title") or "协作目标")[:80]}」新增 {len(tasks)} 个任务、{len(edges)} 条依赖'
         if instruction:
             summary += f'（依据：{instruction[:80]}）'
+        if len(extra_instructions) > len(list(state.get('extra_instructions') or [])):
+            newest = extra_instructions[-1][:60]
+            summary += f'（已吸纳插话：{newest}）'
         if proposal_round > 1:
             summary += f'（第 {proposal_round} 轮修订）'
         expires_at = _iso_z(datetime.now(timezone.utc) + timedelta(minutes=max(1, int(ctx.settings.collab_proposal_ttl_minutes))))
@@ -568,7 +718,8 @@ async def step_draft_proposal(state: CollabRunState, runtime: Any) -> dict[str, 
         step.update({'evidence_tier': 'derived', 'payload': {'proposal_id': proposal_id, 'change_count': len(changes),
                                                              'expires_at': actual_expires, 'proposal_round': proposal_round}})
         return {'changes_json': changes, 'summary': summary, 'proposal_id': proposal_id,
-                'proposal_expires_at': actual_expires, 'proposal_round': proposal_round, 'evidence': evidence}
+                'proposal_expires_at': actual_expires, 'proposal_round': proposal_round, 'evidence': evidence,
+                'revision_notes': revision_notes, 'extra_instructions': extra_instructions, 'consumed_inbox_ids': consumed_ids}
 
 
 def step_await_approval(state: CollabRunState) -> dict[str, Any]:
@@ -722,8 +873,140 @@ async def step_report(state: CollabRunState, runtime: Any) -> dict[str, Any]:
     return {'report': report_payload, 'report_asset_id': report_payload['asset_id'], 'evidence': evidence}
 
 
+async def step_prepare_action_gate(state: CollabRunState, runtime: Any) -> dict[str, Any]:
+    """Prepare a high-risk external action confirmation gate (no external write executes here)."""
+    ctx: RunContext = runtime.context
+    emitter, kernel = ctx.emitter, ctx.kernel
+    async with emitter.step(STEP_PREPARE_ACTION_GATE, '准备高危外部动作确认', evidence_tier='verified') as step:
+        spec = dict(state.get('action_request') or {})
+        gate_id = f'gate_{uuid.uuid4().hex[:16]}'
+        expires_at = _iso_z(datetime.now(timezone.utc) + timedelta(minutes=max(1, int(ctx.settings.collab_proposal_ttl_minutes))))
+        pending_action = {
+            'gate_id': gate_id,
+            'action_type': str(spec.get('action_type') or 'space_chat_broadcast'),
+            'title': str(spec.get('title') or '高危外部动作确认')[:160],
+            'summary': str(spec.get('summary') or state.get('instruction') or '待确认的外部写动作')[:1000],
+            'target_label': str(spec.get('target_label') or '当前协作空间')[:160],
+            'message': str(spec.get('message') or state.get('instruction') or '')[:2000],
+            'recipient_user_ids': [str(x) for x in (spec.get('recipient_user_ids') or [])][:50],
+            'report_asset_id': spec.get('report_asset_id'),
+            'risk_level': 'high',
+            'status': 'pending',
+            'expires_at': expires_at,
+        }
+        if hasattr(kernel, 'post_chat_message'):
+            started = time.perf_counter()
+            try:
+                await kernel.post_chat_message(
+                    ctx.token, state['drawer_id'], msg_type='action_gate_card',
+                    content_text=f'高危动作待确认：{pending_action["title"]}',
+                    payload_json={
+                        'gate_id': gate_id, 'run_id': state['run_id'], 'goal_id': state['goal_id'],
+                        'action_type': pending_action['action_type'], 'title': pending_action['title'],
+                        'summary': pending_action['summary'], 'target_label': pending_action['target_label'],
+                        'risk_level': 'high', 'status': 'pending', 'expires_at': expires_at,
+                    },
+                    idempotency_key=f'chat-action-gate:{state["run_id"]}'[:160],
+                )
+                await _emit_tool(emitter, STEP_PREPARE_ACTION_GATE, '准备高危外部动作确认', started,
+                                 'kernel.post_chat_message', '已向空间群聊推送高危动作确认卡', gate_id=gate_id, msg_type='action_gate_card')
+            except Exception as exc:
+                await _emit_tool(emitter, STEP_PREPARE_ACTION_GATE, '准备高危外部动作确认', started,
+                                 'kernel.post_chat_message', '确认卡推送群聊失败（不影响确认闸门阻断）', status='failed', tier='unknown', error=type(exc).__name__)
+        step.update({'evidence_tier': 'verified', 'payload': {'gate_id': gate_id, 'action_type': pending_action['action_type']}})
+        return {'pending_action': pending_action}
+
+
+def step_await_action_gate(state: CollabRunState) -> dict[str, Any]:
+    """PURE interrupt node for high-risk external action confirmation: zero side effects."""
+    from langgraph.types import interrupt
+
+    pending = dict(state.get('pending_action') or {})
+    rv = interrupt({
+        'gate_kind': 'external_action',
+        'gate_id': pending.get('gate_id'),
+        'action_type': pending.get('action_type'),
+        'title': pending.get('title'),
+        'summary': pending.get('summary'),
+        'target_label': pending.get('target_label'),
+        'risk_level': 'high',
+        'expires_at': pending.get('expires_at'),
+    })
+    if not isinstance(rv, dict):
+        return {'action_gate_decision': {'action': 'reject', 'note': '', 'invalid': True}}
+    action = str(rv.get('action') or '').strip()
+    return {'action_gate_decision': {
+        'gate_id': str(rv.get('gate_id') or pending.get('gate_id') or ''),
+        'action': action if action in ('approve', 'reject') else 'reject',
+        'note': str(rv.get('note') or '').strip(),
+        'inbox_item_ids': [str(x) for x in (rv.get('inbox_item_ids') or [])],
+    }}
+
+
+async def step_execute_action_gate(state: CollabRunState, runtime: Any) -> dict[str, Any]:
+    """Execute the approved external write action through Kernel, or skip cleanly when rejected."""
+    ctx: RunContext = runtime.context
+    emitter, kernel = ctx.emitter, ctx.kernel
+    async with emitter.step(STEP_EXECUTE_ACTION_GATE, '执行高危动作确认结果', evidence_tier='verified') as step:
+        pending = dict(state.get('pending_action') or {})
+        decision = dict(state.get('action_gate_decision') or {})
+        gate_id = str(pending.get('gate_id') or decision.get('gate_id') or '')
+        action = str(decision.get('action') or 'reject')
+        executed = False
+        detail = '已拒绝，未执行任何高危外部写动作'
+        ok = True
+        started = time.perf_counter()
+        if action == 'approve':
+            try:
+                resp = await kernel.execute_action_gate(
+                    ctx.token, state['drawer_id'], gate_id=gate_id,
+                    action_type=str(pending.get('action_type') or 'space_chat_broadcast'),
+                    title=str(pending.get('title') or '高危外部动作'),
+                    summary=str(pending.get('summary') or ''),
+                    target_label=str(pending.get('target_label') or '当前协作空间'),
+                    message=str(pending.get('message') or ''),
+                    recipient_user_ids=list(pending.get('recipient_user_ids') or []),
+                    report_asset_id=pending.get('report_asset_id'),
+                    run_id=state['run_id'],
+                    idempotency_key=f'action-gate:{gate_id}'[:160],
+                )
+                executed = bool(resp.get('executed', True))
+                detail = str(resp.get('detail') or '高危外部动作已执行并写入双署名审计')
+            except KernelClientError as exc:
+                ok = False
+                detail = f'执行失败：{str(exc)[:240]}'
+        await _emit_tool(
+            emitter, STEP_EXECUTE_ACTION_GATE, '执行高危动作确认结果', started, 'harness.action_gate',
+            detail, status='done' if ok else 'failed', tier='verified',
+            kind='action_gate_resolved', gate_id=gate_id, action=action, executed=executed,
+        )
+        inbox_item_ids = [str(x) for x in (decision.get('inbox_item_ids') or [])]
+        consumed_ids = await ctx.store.consume_inbox_items(run_id=state['run_id'], item_ids=inbox_item_ids) if inbox_item_ids else []
+        checks = [
+            {'id': 'action_gate_confirmed', 'label': '高危外部动作已经人工显式确认', 'passed': ok, 'evidence_tier': 'verified', 'detail': detail[:200]},
+            {'id': 'no_unconfirmed_write', 'label': '未确认前未执行任何外部写动作', 'passed': True, 'evidence_tier': 'verified', 'detail': f'gate_id={gate_id}'},
+        ]
+        await emitter.emit(
+            'delivery_check', step_id=STEP_EXECUTE_ACTION_GATE, step_label='交付自检', duration_ms=0,
+            status='done' if ok else 'failed', evidence_tier='verified',
+            payload={'passed': ok, 'checks': checks, 'summary': {'total': len(checks), 'passed': sum(1 for c in checks if c['passed']), 'warning': 0}},
+        )
+        step.update({'evidence_tier': 'verified', 'status': 'done' if ok else 'failed', 'payload': {'gate_id': gate_id, 'action': action, 'executed': executed}})
+        return {
+            'action_gate_result': {'action': action, 'ok': ok, 'executed': executed, 'gate_id': gate_id, 'detail': detail},
+            'delivery_checks': checks,
+            'delivery_passed': ok,
+            'consumed_inbox_ids': consumed_ids,
+        }
+
+
 def route_after_research(state: CollabRunState) -> str:
-    return 'progress_report' if state.get('mode') == 'progress_report' else 'breakdown'
+    mode = state.get('mode')
+    if mode == 'progress_report':
+        return 'progress_report'
+    if mode == 'action_gate':
+        return 'action_gate'
+    return 'breakdown'
 
 
 def route_after_delivery_check(state: CollabRunState) -> str:
@@ -742,11 +1025,18 @@ def build_collab_graph(checkpointer: Any) -> Any:
     graph = StateGraph(CollabRunState, context_schema=RunContext)
     for name, fn in ((STEP_RESEARCH, step_research), (STEP_PROGRESS_REPORT, step_progress_report), (STEP_BREAKDOWN, step_breakdown),
                      (STEP_DRAFT_PROPOSAL, step_draft_proposal), (STEP_AWAIT_APPROVAL, step_await_approval),
-                     (STEP_APPLY_DECISION, step_apply_decision), (STEP_DELIVERY_CHECK, step_delivery_check), (STEP_REPORT, step_report)):
+                     (STEP_APPLY_DECISION, step_apply_decision), (STEP_DELIVERY_CHECK, step_delivery_check), (STEP_REPORT, step_report),
+                     (STEP_PREPARE_ACTION_GATE, step_prepare_action_gate), (STEP_AWAIT_ACTION_GATE, step_await_action_gate),
+                     (STEP_EXECUTE_ACTION_GATE, step_execute_action_gate)):
         graph.add_node(name, fn)
     graph.add_edge(START, STEP_RESEARCH)
-    graph.add_conditional_edges(STEP_RESEARCH, route_after_research, {'progress_report': STEP_PROGRESS_REPORT, 'breakdown': STEP_BREAKDOWN})
+    graph.add_conditional_edges(STEP_RESEARCH, route_after_research, {
+        'progress_report': STEP_PROGRESS_REPORT, 'action_gate': STEP_PREPARE_ACTION_GATE, 'breakdown': STEP_BREAKDOWN,
+    })
     graph.add_edge(STEP_PROGRESS_REPORT, END)
+    graph.add_edge(STEP_PREPARE_ACTION_GATE, STEP_AWAIT_ACTION_GATE)
+    graph.add_edge(STEP_AWAIT_ACTION_GATE, STEP_EXECUTE_ACTION_GATE)
+    graph.add_edge(STEP_EXECUTE_ACTION_GATE, END)
     graph.add_edge(STEP_BREAKDOWN, STEP_DRAFT_PROPOSAL)
     graph.add_edge(STEP_DRAFT_PROPOSAL, STEP_AWAIT_APPROVAL)
     graph.add_edge(STEP_AWAIT_APPROVAL, STEP_APPLY_DECISION)

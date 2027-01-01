@@ -117,6 +117,7 @@ async def _seed_chat_fixture(
             user_id=admin.id,
             name='ChatTok',
             agent_type='custom',
+            token_kind='mount_runtime',
             token_hash=hash_agent_token(raw_tok),
             is_active=True,
         )
@@ -383,6 +384,7 @@ async def test_mcp_group_mode_excludes_personal_drawers(client, db_session_facto
             user_id=admin.id,
             name='OrgTok',
             agent_type='custom',
+            token_kind='mount_runtime',
             token_hash=tok_hash,
             is_active=True,
         )
@@ -583,6 +585,7 @@ async def _seed_unified_chat_fixture(
             user_id=owner.id,
             name='UniTok',
             agent_type='custom',
+            token_kind='mount_runtime',
             token_hash=hash_agent_token(raw_tok),
             is_active=True,
         )
@@ -748,6 +751,7 @@ async def test_unified_chat_assistants_all_accessible_and_privacy_downgrade(
             user_id=admin.id,
             name='OrgTok',
             agent_type='custom',
+            token_kind='mount_runtime',
             token_hash=hash_agent_token(raw_tok),
             is_active=True,
         )
@@ -780,7 +784,7 @@ async def test_unified_chat_assistants_all_accessible_and_privacy_downgrade(
 
 
 @pytest.mark.asyncio
-async def test_unified_mount_chat_fail_closed_without_confirmation_revocation_or_assignment(
+async def test_unified_mount_chat_web_session_without_grant_and_real_guards(
     client, db_session_factory, monkeypatch
 ):
     admin_tok, _ = await login_user(client, 'admin', 'Admin@123456')
@@ -788,7 +792,7 @@ async def test_unified_mount_chat_fail_closed_without_confirmation_revocation_or
 
     async def fake_post_chat(model, payload):
         called.append(payload)
-        return {'choices': [{'message': {'role': 'assistant', 'content': 'should not run'}}]}
+        return {'choices': [{'message': {'role': 'assistant', 'content': 'mounted ok'}}]}
 
     monkeypatch.setattr('app.services.ask_ai_service._post_upstream', fake_post_chat)
     headers = auth_headers(admin_tok)
@@ -800,29 +804,33 @@ async def test_unified_mount_chat_fail_closed_without_confirmation_revocation_or
         json={'drawer_ids': unconfirmed['drawer_ids'], 'mount_id': str(unconfirmed['mount_id'])},
     )
     assert created.status_code == 201, created.text
-    denied = await client.post(
+    allowed = await client.post(
         f"/api/v1/chat/sessions/{created.json()['id']}/messages",
         headers=headers,
         json={'content': 'hello'},
     )
-    assert denied.status_code == 403 and not called
+    assert allowed.status_code == 200 and allowed.json()['status'] == 'ok', allowed.text
+    assert len(called) == 1
     async with db_session_factory() as db:
         audits = (
             (
                 await db.execute(
                     select(AuditLog).where(
-                        AuditLog.action == 'web_chat.turn', AuditLog.result == 'denied_delegation'
+                        AuditLog.action == 'web_chat.turn',
+                        AuditLog.target_id == created.json()['id'],
+                        AuditLog.result == 'success',
                     )
                 )
             )
             .scalars()
             .all()
         )
-        assert audits and audits[-1].detail_json.get('mount_id') == str(unconfirmed['mount_id'])
-        assert (
-            audits[-1].actor_user_id == unconfirmed['owner_id']
-            and audits[-1].agent_token_id == unconfirmed['token_id']
-        )
+        assert audits
+        audit = audits[-1]
+        assert audit.actor_user_id == unconfirmed['owner_id']
+        assert audit.auth_mode == 'web_session'
+        assert audit.agent_token_id is None and audit.delegation_grant_id is None
+        assert audit.detail_json.get('mount_id') == str(unconfirmed['mount_id'])
 
     revoked = await _seed_unified_chat_fixture(db_session_factory, grant_revoked=True)
     created_r = await client.post(
@@ -831,12 +839,13 @@ async def test_unified_mount_chat_fail_closed_without_confirmation_revocation_or
         json={'drawer_ids': revoked['drawer_ids'], 'mount_id': str(revoked['mount_id'])},
     )
     assert created_r.status_code == 201, created_r.text
-    denied_r = await client.post(
+    allowed_r = await client.post(
         f"/api/v1/chat/sessions/{created_r.json()['id']}/messages",
         headers=headers,
         json={'content': 'hello'},
     )
-    assert denied_r.status_code == 403 and not called
+    assert allowed_r.status_code == 200 and allowed_r.json()['status'] == 'ok', allowed_r.text
+    assert len(called) == 2
 
     disabled = await _seed_unified_chat_fixture(db_session_factory, mount_status='disabled')
     assert (
@@ -855,6 +864,64 @@ async def test_unified_mount_chat_fail_closed_without_confirmation_revocation_or
         )
     ).status_code == 403
 
+    no_scope = await _seed_unified_chat_fixture(db_session_factory, mount_scopes=('kb:search',))
+    created_ns = await client.post(
+        '/api/v1/chat/sessions',
+        headers=headers,
+        json={'drawer_ids': no_scope['drawer_ids'], 'mount_id': str(no_scope['mount_id'])},
+    )
+    assert created_ns.status_code == 201, created_ns.text
+    denied_ns = await client.post(
+        f"/api/v1/chat/sessions/{created_ns.json()['id']}/messages",
+        headers=headers,
+        json={'content': 'hello'},
+    )
+    assert denied_ns.status_code == 403 and 'file:read' in denied_ns.json().get('detail', '')
+    assert len(called) == 2
+
+    lost_acl = await _seed_unified_chat_fixture(db_session_factory)
+    created_la = await client.post(
+        '/api/v1/chat/sessions',
+        headers=headers,
+        json={'drawer_ids': lost_acl['drawer_ids'], 'mount_id': str(lost_acl['mount_id'])},
+    )
+    assert created_la.status_code == 201, created_la.text
+    async with db_session_factory() as db:
+        other_owner = await db.scalar(
+            select(User).where(User.tenant_id == DEFAULT_TENANT_ID, User.username == 'zhangsan')
+        )
+        assert other_owner is not None
+        for drawer_id in lost_acl['drawer_ids']:
+            (await db.get(Drawer, drawer_id)).owner_user_id = other_owner.id
+        await db.commit()
+    denied_la = await client.post(
+        f"/api/v1/chat/sessions/{created_la.json()['id']}/messages",
+        headers=headers,
+        json={'content': 'hello'},
+    )
+    assert denied_la.status_code == 403 and '不可访问' in denied_la.json().get('detail', '')
+    assert len(called) == 2
+    async with db_session_factory() as db:
+        denied_audits = (
+            (
+                await db.execute(
+                    select(AuditLog).where(
+                        AuditLog.action == 'web_chat.turn',
+                        AuditLog.target_id == created_la.json()['id'],
+                        AuditLog.result == 'denied_scope',
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert denied_audits
+        assert (
+            denied_audits[-1].actor_user_id == lost_acl['owner_id']
+            and denied_audits[-1].agent_token_id is None
+            and denied_audits[-1].delegation_grant_id is None
+        )
+
     username = f'uni_other_{uuid4().hex[:6]}'
     resp = await client.post(
         '/api/v1/org/users',
@@ -868,7 +935,7 @@ async def test_unified_mount_chat_fail_closed_without_confirmation_revocation_or
         },
     )
     assert resp.status_code in (200, 201), resp.text
-    other_tok, other_user = await login_user(client, username, 'Password123!')
+    other_tok, _ = await login_user(client, username, 'Password123!')
     admin_fx = await _seed_unified_chat_fixture(db_session_factory)
     async with db_session_factory() as db:
         other = await db.scalar(
@@ -949,7 +1016,7 @@ async def test_unified_mount_chat_revokes_drawer_and_hides_citations(
         audit = await db.scalar(
             select(AuditLog).where(
                 AuditLog.action == 'web_chat.turn',
-                AuditLog.result == 'denied_delegation',
+                AuditLog.result == 'denied_scope',
                 AuditLog.target_id == created.json()['id'],
             )
         )

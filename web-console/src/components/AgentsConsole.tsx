@@ -39,7 +39,7 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
   const [scopes, setScopes] = useState<AgentScope[]>([]), [tokens, setTokens] = useState<AgentTokenInfo[]>([]);
   const [activity, setActivity] = useState<AuditEntry[]>([]), [endpoints, setEndpoints] = useState<NotificationEndpoint[]>([]), [deliveries, setDeliveries] = useState<EventDeliveryItem[]>([]);
   const [loading, setLoading] = useState(true), [loadError, setLoadError] = useState<string | null>(null);
-  const [newName, setNewName] = useState("我的个人 AI 助手"), [newType, setNewType] = useState<"hermes" | "muse" | "custom">("hermes");
+  const [newName, setNewName] = useState("我的个人 AI 助手"), [newType, setNewType] = useState<"hermes" | "muse" | "custom">("hermes"), [newTokenKind, setNewTokenKind] = useState<"user_agent" | "mount_runtime">("user_agent"), [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [mintedToken, setMintedToken] = useState<string | null>(null), [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [draftScopes, setDraftScopes] = useState<Record<string, boolean>>({}), [drawers, setDrawers] = useState<Drawer[]>([]);
   const [limits, setLimits] = useState<DrawerLimits>({}), [maxCarveMb, setMaxCarveMb] = useState("1024");
@@ -58,7 +58,7 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
     const reqId = ++generation.current;
     const needTokens = mode !== "notify", needMatrix = mode === "all" || mode === "scopes_only";
     const needActivity = mode === "all" && !hidePersonal, needNotify = (mode === "all" || mode === "notify") && !hidePersonal;
-    const [sc, tks, act, eps, dels, folders, caps] = await Promise.all([
+    const [sc, tks, act, eps, dels, folders, caps, me] = await Promise.all([
       needMatrix ? api.listAgentScopes(token) : Promise.resolve({ scopes: [] }),
       needTokens ? api.listAgentTokens(token) : Promise.resolve([]),
       needActivity ? api.listAgentActivity(token) : Promise.resolve([]),
@@ -66,9 +66,11 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
       needNotify ? api.listDeliveries(token) : Promise.resolve([]),
       needMatrix ? api.listDrawers(token) : Promise.resolve({ accessible: [] }),
       needMatrix ? api.systemCapabilities(token) : null,
+      needTokens ? api.me(token) : Promise.resolve(null),
     ]);
     if (reqId !== generation.current) return;
     setDrawers(folders.accessible); setLoadError(null);
+    if (needTokens) setIsSuperAdmin(me?.global_role === "super_admin");
     if (needMatrix) setScopes(sc.scopes.filter((s) => scopeAvailable(s.scope_key, caps?.assistant_features)));
     if (needTokens) setTokens(tks); if (needActivity) setActivity(act); if (needNotify) { setEndpoints(eps); setDeliveries(dels); }
     if (!needTokens) return;
@@ -96,7 +98,7 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
     e.preventDefault();
     if (!newName.trim()) return toast.info("请先填写连接密钥名称");
     void runBusy("mint", async () => {
-      const res = await api.createAgentToken(token, newName.trim(), newType);
+      const res = await api.createAgentToken(token, newName.trim(), newType, isSuperAdmin ? newTokenKind : "user_agent");
       setMintedToken(res.raw_token);
       toast.success(`已生成连接密钥【${res.name}】，请在下方勾选并确认开放给助手的权限`); await loadAll(res.id);
     });
@@ -179,6 +181,16 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
                 <Select value={newType} onChange={(e) => setNewType(e.target.value as typeof newType)} disabled={busy === "mint"}>
                   <option value="hermes">平台托管助手</option><option value="muse">外部助手</option><option value="custom">其他兼容外部工具</option>
                 </Select>
+                {isSuperAdmin && (
+                  <div className="space-y-1">
+                    <label htmlFor="agent-token-kind" className="text-xs font-medium text-[#6e6e73]">凭证类型：普通外部 Agent / 组织群挂载专用</label>
+                    <Select id="agent-token-kind" aria-label="凭证类型" value={newTokenKind} onChange={(e) => setNewTokenKind(e.target.value as typeof newTokenKind)} disabled={busy === "mint"}>
+                      <option value="user_agent">普通外部 Agent（默认）</option>
+                      <option value="mount_runtime">组织群挂载专用</option>
+                    </Select>
+                    <p className="text-[11px] text-[#8e8e93]">创建后类型不可更改；组织群挂载专用凭证只能用于已分配的群助手运行时。</p>
+                  </div>
+                )}
                 <Button type="submit" variant="dark" size="md" className="w-full" loading={busy === "mint"}>{busy === "mint" ? "生成中…" : "生成连接密钥"}</Button>
               </form>
             </Card>

@@ -9,8 +9,8 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup); self.home = Path(temp.name); self.mount_a = str(uuid.uuid4())
-        self.headers = {'Authorization': 'Bearer ' + KEY, 'X-Mount-ID': self.mount_a, 'X-Token-Hash': token_hash('fixture')}
-        env = patch.dict(os.environ, HERMES_FEISHU_KEY=KEY, HERMES_HOME=str(self.home), DRAWER_AGENT_TOKEN='fixture', DRAWER_HUB_URL='http://hub.invalid')
+        self.headers = {'X-Service-Token': KEY, 'X-Mount-ID': self.mount_a, 'X-Token-Hash': token_hash('fixture')}
+        env = patch.dict(os.environ, INTERNAL_SERVICE_TOKEN=KEY, HERMES_HOME=str(self.home), DRAWER_AGENT_TOKEN='fixture', DRAWER_HUB_URL='http://hub.invalid')
         env.start(); self.addCleanup(env.stop)
         resolve = patch.object(fs, 'resolve_runtime_token', side_effect=lambda mount_id, h: ('fixture', str(uuid.uuid4()))); resolve.start()
         self.addCleanup(resolve.stop); self.client = self.make_client()
@@ -55,13 +55,13 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_service_auth_and_token_match(self):
         bad_format = dict(self.headers, **{'X-Token-Hash': 'x'}); await self.post('status', 403, headers=bad_format)
-        bad_auth = dict(self.headers, Authorization='Bearer bad'); await self.post('status', 401, headers=bad_auth)
+        bad_auth = {**self.headers, 'X-Service-Token': 'bad'}; await self.post('status', 401, headers=bad_auth)
         ready = await self.post('verify', app_id='cli_1', app_secret='hidden'); await self.post('confirm', session_id=ready['session_id'])
         other_hash = dict(self.headers, **{'X-Token-Hash': token_hash('another-token')}); await self.post('status', 403, headers=other_hash)
 
     async def test_two_mounts_are_independent_and_reload(self):
         mount_b = str(uuid.uuid4())
-        headers_b = {'Authorization': 'Bearer ' + KEY, 'X-Mount-ID': mount_b, 'X-Token-Hash': token_hash('fixture-b')}
+        headers_b = {'X-Service-Token': KEY, 'X-Mount-ID': mount_b, 'X-Token-Hash': token_hash('fixture-b')}
         ready_a = await self.post('verify', app_id='cli_a', app_secret='hidden')
         ready_b = await self.post('verify', 200, headers=headers_b, app_id='cli_b', app_secret='hidden')
         linked_a = await self.post('confirm', session_id=ready_a['session_id'])
@@ -174,14 +174,14 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
         ready = await self.post('verify', app_id='cli_1', app_secret='hidden')
         await self.post('confirm', session_id=ready['session_id'])
         other_mount = str(uuid.uuid4())
-        bad_auth = await self.client.post('/internal/push', headers={'Authorization': 'Bearer bad'}, json={'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': 'hi'})
+        bad_auth = await self.client.post('/internal/push', headers={'X-Service-Token': 'bad'}, json={'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': 'hi'})
         self.assertEqual(bad_auth.status_code, 401)
-        wrong_mount = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={'mount_id': other_mount, 'chat_id': 'oc_dm_1', 'text': 'hi'})
+        wrong_mount = await self.client.post('/internal/push', headers={'X-Service-Token': KEY}, json={'mount_id': other_mount, 'chat_id': 'oc_dm_1', 'text': 'hi'})
         self.assertEqual(wrong_mount.status_code, 404)
-        bad_chat = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={'mount_id': self.mount_a, 'chat_id': 'bad chat', 'text': 'hi'})
+        bad_chat = await self.client.post('/internal/push', headers={'X-Service-Token': KEY}, json={'mount_id': self.mount_a, 'chat_id': 'bad chat', 'text': 'hi'})
         self.assertEqual(bad_chat.status_code, 400)
         with patch.object(fs.GroupBot, 'send', new=AsyncMock()) as send_mock:
-            ok = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': '提醒 <tag> @all'})
+            ok = await self.client.post('/internal/push', headers={'X-Service-Token': KEY}, json={'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': '提醒 <tag> @all'})
         self.assertEqual(ok.status_code, 200)
         send_mock.assert_awaited_once_with('oc_dm_1', '提醒 ＜tag＞ ＠all')
 
@@ -257,7 +257,7 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
         ready = await self.post('verify', app_id='cli_1', app_secret='hidden')
         await self.post('confirm', session_id=ready['session_id'])
         with patch.object(fs, 'send_interactive_card', new=AsyncMock(return_value=True)) as card_mock:
-            ok = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={
+            ok = await self.client.post('/internal/push', headers={'X-Service-Token': KEY}, json={
                 'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': 'fallback',
                 'approval_card': {'short_code': 'fe4fd2', 'title': 'demo.png'},
             })
@@ -270,14 +270,14 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
         await self.post('confirm', session_id=ready['session_id'])
         delivery_id = str(uuid.uuid4())
         with patch.object(fs, 'send_idempotent_text', new=AsyncMock(return_value=True)) as send:
-            response = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={
+            response = await self.client.post('/internal/push', headers={'X-Service-Token': KEY}, json={
                 'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': '提醒',
                 'idempotency_key': delivery_id,
             })
         self.assertEqual(response.status_code, 200)
         send.assert_awaited_once()
         self.assertEqual(send.await_args.args[1:], ('oc_dm_1', '提醒', delivery_id))
-        invalid = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={
+        invalid = await self.client.post('/internal/push', headers={'X-Service-Token': KEY}, json={
             'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': '提醒', 'idempotency_key': 'invalid',
         })
         self.assertEqual(invalid.status_code, 400)
@@ -314,7 +314,7 @@ class FeishuTests(unittest.IsolatedAsyncioTestCase):
         ready = await self.post('verify', app_id='cli_1', app_secret='hidden')
         await self.post('confirm', session_id=ready['session_id'])
         with patch.object(fs, 'send_interactive_card', new=AsyncMock(return_value=True)) as card_mock:
-            ok = await self.client.post('/internal/push', headers={'Authorization': 'Bearer ' + KEY}, json={
+            ok = await self.client.post('/internal/push', headers={'X-Service-Token': KEY}, json={
                 'mount_id': self.mount_a, 'chat_id': 'oc_dm_1', 'text': 'fallback',
                 'relay_card': {'card_type': 'relay', 'short_code': 'r3a9f1', 'title': '报价单.pdf', 'risk_level': 'medium'},
             })

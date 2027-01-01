@@ -29,7 +29,9 @@ from app.models import (
 from test_phase1_invariants import auth_headers, login_user
 
 
-async def call(client, token, name, args, context=None, *, denied=False, path='/api/v1/mcp'):
+async def call(
+    client, token, name, args, context=None, *, denied=False, http_403=False, path='/api/v1/mcp'
+):
     params = {'name': name, 'arguments': args}
     if context is not None:
         params['_meta'] = {'steward': context}
@@ -38,6 +40,9 @@ async def call(client, token, name, args, context=None, *, denied=False, path='/
         headers=auth_headers(token),
         json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': params},
     )
+    if http_403:
+        assert response.status_code == 403, response.text
+        return
     assert response.status_code == 200, response.text
     result = response.json()['result']
     content = result['content'][0]['text']
@@ -113,7 +118,7 @@ async def test_mounted_persona_authorized_read_and_immediate_fail_closed(
         json=_persona_update_body(s.persona, status='disabled'),
     )
     assert disabled.status_code == 200, disabled.text
-    await call(client, s.token, 'steward_resolve_context', s.ctx, denied=True)
+    await call(client, s.token, 'steward_resolve_context', s.ctx, denied=True, http_403=True)
     assert (
         await client.get('/api/v1/stewards/personas/authorized', headers=agent)
     ).status_code == 403
@@ -132,7 +137,7 @@ async def test_mounted_persona_authorized_read_and_immediate_fail_closed(
     ] == str(s.persona.id)
     deleted = await client.delete(f'/api/v1/stewards/personas/{s.persona.id}', headers=admin_web)
     assert deleted.status_code == 204
-    await call(client, s.token, 'steward_resolve_context', s.ctx, denied=True)
+    await call(client, s.token, 'steward_resolve_context', s.ctx, denied=True, http_403=True)
     assert (
         await client.get('/api/v1/stewards/personas/authorized', headers=agent)
     ).status_code == 403
@@ -159,7 +164,9 @@ async def test_mounted_persona_authorized_read_and_immediate_fail_closed(
         json=_persona_update_body(personal.persona, status='disabled'),
     )
     assert disabled_personal.status_code == 200, disabled_personal.text
-    await call(client, personal.token, 'steward_resolve_context', personal.ctx, denied=True)
+    await call(
+        client, personal.token, 'steward_resolve_context', personal.ctx, denied=True, http_403=True
+    )
     assert (
         await client.get('/api/v1/stewards/personas/authorized', headers=personal_agent)
     ).status_code == 403
@@ -203,6 +210,7 @@ async def setup_mount(client, db_session_factory):
             'file:submit_public',
         ]
         async with db_session_factory() as db:
+            (await db.get(AgentToken, token_id)).token_kind = 'mount_runtime'
             drawers = (await db.scalars(select(Drawer))).all()
             own = next(
                 (d.id for d in drawers if d.owner_user_id == uid and d.drawer_type == 'personal')
@@ -492,8 +500,8 @@ async def test_no_context_bypass_or_role_and_chat_switch(client, setup_mount, db
         (await db.get(StewardMount, b.mount.id)).status = 'disabled'
         await db.commit()
     await call(client, a.token, 'drawer_list_accessible', {}, a.ctx, denied=True)
-    await call(client, b.token, 'drawer_list_accessible', {}, b.ctx, denied=True)
-    await call(client, b.token, 'drawer_list_accessible', {}, denied=True)
+    await call(client, b.token, 'drawer_list_accessible', {}, b.ctx, denied=True, http_403=True)
+    await call(client, b.token, 'drawer_list_accessible', {}, denied=True, http_403=True)
 
 
 @pytest.mark.parametrize(

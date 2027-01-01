@@ -8,38 +8,34 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from app.api.routes import agents_hub
+from app.api import deps
+from app.core import security as security_module
 from app.core.config import Settings
 from app.schemas.steward import StewardResolveContextIn
 from app.services import assistant_jobs
 
 
 def test_settings_effective_hermes_runtime_defaults_and_split():
-    s1 = Settings(hermes_agent_url='http://hermes-agent:8080', hermes_agent_key='a' * 40)
+    s1 = Settings(internal_service_token='a' * 40)
     assert s1.effective_hermes_url == 'http://hermes-agent:8080'
-    assert s1.effective_hermes_key == 'a' * 40
     assert s1.effective_hermes_runtime_url == 'http://hermes-agent:8080'
-    assert s1.effective_hermes_runtime_key == 'a' * 40
 
     s2 = Settings(
         hermes_agent_url='http://hermes-agent:8080',
-        hermes_agent_key='a' * 40,
         hermes_runtime_url='http://hermes-private:8080/',
-        hermes_runtime_key='r' * 40,
+        internal_service_token='r' * 40,
     )
     assert s2.effective_hermes_url == 'http://hermes-agent:8080'
     assert s2.effective_hermes_runtime_url == 'http://hermes-private:8080'
-    assert s2.effective_hermes_runtime_key == 'r' * 40
 
 
-def test_require_feishu_service_accepts_both_channel_and_runtime_keys(monkeypatch):
-    cfg = Settings(hermes_agent_key='c' * 40, hermes_runtime_key='r' * 40)
-    monkeypatch.setattr(agents_hub, 'get_settings', lambda: cfg)
+def test_require_internal_service_accepts_only_shared_token(monkeypatch):
+    cfg = Settings(internal_service_token='s' * 40)
+    monkeypatch.setattr(security_module, 'get_settings', lambda: cfg)
 
-    agents_hub._require_feishu_service(SimpleNamespace(headers={'x-feishu-service-key': 'c' * 40}))
-    agents_hub._require_feishu_service(SimpleNamespace(headers={'x-feishu-service-key': 'r' * 40}))
+    deps.require_internal_service('s' * 40)
     with pytest.raises(HTTPException) as exc:
-        agents_hub._require_feishu_service(SimpleNamespace(headers={'x-feishu-service-key': 'x' * 40}))
+        deps.require_internal_service('x' * 40)
     assert exc.value.status_code == 401
 
 

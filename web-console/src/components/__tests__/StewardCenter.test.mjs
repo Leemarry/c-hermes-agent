@@ -104,6 +104,7 @@ const token = (overrides = {}) => ({
   id: "t-hermes",
   name: "群管家专用 Token",
   agent_type: "hermes",
+  token_kind: "mount_runtime",
   is_active: true,
   last_used_at: null,
   expires_at: null,
@@ -334,6 +335,7 @@ test("无权访问：403 拦截、只展示可绑定资源与过滤边界", asyn
       .selectUsableTokens(
         [
           token(),
+          token({ id: "t-user-agent", token_kind: "user_agent" }),
           token({ id: "t-inactive", is_active: false }),
           token({ id: "t-expired", expires_at: "2020-01-01T00:00:00Z" }),
         ],

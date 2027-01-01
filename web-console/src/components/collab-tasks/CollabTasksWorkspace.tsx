@@ -9,8 +9,8 @@ import { AiMark, Badge, Button, CloseButton, EmptyState, InfoTip, MenuSelect, Mo
 import "./collab-tasks.css";
 import { RunProgressCard } from "@/components/run-progress/RunProgressCard";
 import { useRunEventStream } from "@/components/run-progress/useRunEventStream";
-import { api as kernelApi } from "@/lib/api";
-import { decideProposalAndResume, startHarnessRun } from "@/lib/space-chat-api";
+import { api as kernelApi, getStoredToken } from "@/lib/api";
+import { decideProposalAndResume, resumeActionGate, startHarnessRun } from "@/lib/space-chat-api";
 import {
   createCollabTasksApi, type CollabGoal, type CollabTask, type CollabUserOption,
   type GoalCreatePayload, type GoalGraph, type GoalStatus, type GoalUpdatePayload,
@@ -18,16 +18,18 @@ import {
   type TaskStatus, type TaskUpdatePayload,
 } from "@/lib/collab-tasks-api";
 import { AiBreakdownModal } from "./AiBreakdownModal";
+import { GoalOverviewCard } from "./GoalOverviewCard";
 import { KanbanView } from "./KanbanView";
 import { PlanChangeProposalCard } from "./PlanChangeProposalCard";
-import { CreateGoalModal, CreateTaskModal, EditGoalModal } from "./TaskCreateModals";
+import { CreateGoalModal, CreateTaskModal, EditGoalModal, type SkillOption } from "./TaskCreateModals";
 import { TaskDetailModal } from "./TaskDetailModal";
 import { TaskGraphView } from "./TaskGraphView";
 import { TaskListView } from "./TaskListView";
+import { TeamProgressView } from "./TeamProgressView";
 import { applyServerTaskUpdates, computeUnlockedTaskIds, goalStatusLabel, planTaskMove, type CollabTaskView } from "./collabTasksLogic";
 
 const VIEW_ITEMS: ReadonlyArray<{ key: CollabTaskView; label: string }> = [
-  { key: "kanban", label: "看板" }, { key: "graph", label: "连线图" }, { key: "list", label: "列表" },
+  { key: "kanban", label: "看板" }, { key: "graph", label: "连线图" }, { key: "list", label: "列表" }, { key: "team", label: "团队进度" },
 ];
 type WorkspaceModal = "none" | "goal" | "task" | "editGoal" | "archive" | "breakdown";
 type HeaderMenuAction = { key: string; label: string; icon: React.ReactNode; onSelect: () => void; className?: string };
@@ -86,8 +88,7 @@ export function CollabTasksWorkspace({
 
   useEffect(() => {
     if (tokenProp) { setToken(tokenProp); setReady(true); return; }
-    let saved: string | null = null;
-    try { saved = window.localStorage.getItem("dh_jwt"); } catch { /* storage blocked */ }
+    const saved = getStoredToken();
     setToken(saved); setReady(true);
   }, [tokenProp]);
 
@@ -96,6 +97,9 @@ export function CollabTasksWorkspace({
   const [goalId, setGoalId] = useState("");
   const [graph, setGraph] = useState<GoalGraph | null>(null);
   const [users, setUsers] = useState<CollabUserOption[]>([]);
+  const [skills, setSkills] = useState<SkillOption[]>([]);
+  const [actionGateBusy, setActionGateBusy] = useState(false);
+  const [teamRefreshNonce, setTeamRefreshNonce] = useState(0);
   const [loadingGoals, setLoadingGoals] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [graphError, setGraphError] = useState<string | null>(null);
@@ -139,6 +143,15 @@ export function CollabTasksWorkspace({
           const roster = await client.listMembers();
           if (!cancelled) setUsers(roster.map((u) => ({ id: u.id, display_name: u.display_name, username: u.username })));
         } catch { /* 成员映射不可用时不回退租户全员列表 */ }
+        try {
+          const resp = await fetch("/api/v1/skill-library/packages?status=published", { headers: { Authorization: `Bearer ${token}` } });
+          if (resp.ok) {
+            const rows = (await resp.json()) as Array<{ id?: string; name?: string; summary?: string }>;
+            if (!cancelled && Array.isArray(rows)) {
+              setSkills(rows.filter((r) => r.id && r.name).map((r) => ({ id: String(r.id), name: String(r.name), hint: r.summary || undefined })));
+            }
+          }
+        } catch { /* 无技能库权限时仍可正常使用协作任务 */ }
       } catch (err) {
         if (!cancelled) setLoadError((err as Error).message || "加载协作目标失败");
       } finally { if (!cancelled) setLoadingGoals(false); }
@@ -398,6 +411,25 @@ export function CollabTasksWorkspace({
     } catch (err) { toast.error((err as Error).message || failMsg); return false; }
   }, [client, goal, toast]);
 
+  const handleActionGateDecide = useCallback(async (gateId: string, action: "approve" | "reject") => {
+    if (!token || !activeRunId || actionGateBusy) return;
+    setActionGateBusy(true);
+    try {
+      await resumeActionGate(token, activeRunId, { gate_id: gateId, action });
+      toast.success(action === "approve" ? "已同意执行高危外部动作" : "已拒绝，未执行外部动作");
+      setTeamRefreshNonce((v) => v + 1);
+    } finally {
+      setActionGateBusy(false);
+    }
+  }, [token, activeRunId, actionGateBusy, toast]);
+
+  const handleToggleCriterion = useCallback(async (criterionId: string, done: boolean) => {
+    if (!goal || goalLocked || !effectiveCanEdit) return;
+    const current = Array.isArray(goal.acceptance_criteria) ? goal.acceptance_criteria : [];
+    const next = current.map((item) => (item.id === criterionId ? { ...item, done } : item));
+    await applyGoalPatch({ acceptance_criteria: next }, done ? "验收标准已达成" : "已取消达成标记", "更新验收标准失败");
+  }, [goal, goalLocked, effectiveCanEdit, applyGoalPatch]);
+
   const handleGoalStatus = useCallback(async (next: GoalStatus) => {
     if (!goal) return;
     try {
@@ -528,8 +560,17 @@ export function CollabTasksWorkspace({
                     )}
                   </div>
                   {stream.error && <p role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--danger)]"><span>{stream.error}</span><button type="button" className="underline" onClick={stream.reconnect}>重连</button></p>}
-                  <RunProgressCard state={stream.state} title="AI 拆解进度" />
+                  <RunProgressCard state={stream.state} title="AI 拆解进度" actionGateBusy={actionGateBusy} onActionGateDecide={handleActionGateDecide} />
                 </div>
+              )}
+              {goal && (
+                <GoalOverviewCard
+                  goal={goal}
+                  taskTotal={tasks.length}
+                  taskDone={tasks.filter((t) => t.status === "done").length}
+                  canEdit={effectiveCanEdit}
+                  onToggleCriterion={handleToggleCriterion}
+                />
               )}
               {allTasksDone && hasEditCapability && (
                 <div className="ui-card flex flex-wrap items-center justify-between gap-3 border-[color-mix(in_srgb,var(--success)_35%,var(--line))] bg-[color-mix(in_srgb,var(--success)_6%,var(--surface))] px-4 py-3 text-xs">
@@ -564,7 +605,15 @@ export function CollabTasksWorkspace({
                     {graph && <span className="collab-graph-stats tabular-nums">{tasks.length} 个任务<span className="collab-meta-dot" aria-hidden="true" />{edges.length} 条依赖</span>}
                   </div>
                 </div>
-                {!graph ? (
+                {view === "team" && token ? (
+                  <TeamProgressView
+                    drawerId={drawerId}
+                    token={token}
+                    client={client}
+                    onOpenTask={setDetailTaskId}
+                    refreshNonce={teamRefreshNonce}
+                  />
+                ) : !graph ? (
                   graphError ? (
                     <div className="ui-card flex flex-wrap items-center justify-between gap-3 p-5 text-sm text-[var(--ink-secondary)]">
                       <span className="inline-flex items-center gap-2"><AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" strokeWidth={1.75} aria-hidden="true" />{graphError}</span>
@@ -596,9 +645,9 @@ export function CollabTasksWorkspace({
               </div>
             </>
           )}
-          {detailTask && <TaskDetailModal key={detailTask.id} task={detailTask} tasks={tasks} edges={edges} users={users} unlocked={unlockedIds.includes(detailTask.id)} canEdit={effectiveCanEdit} onClose={() => setDetailTaskId(null)} onUpdate={handleUpdateTask} onDelete={handleDeleteTask} onAddEdge={handleAddEdge} onDeleteEdge={handleDeleteEdge} />}
+          {detailTask && <TaskDetailModal key={detailTask.id} task={detailTask} tasks={tasks} edges={edges} users={users} skills={skills} unlocked={unlockedIds.includes(detailTask.id)} canEdit={effectiveCanEdit} onClose={() => setDetailTaskId(null)} onUpdate={handleUpdateTask} onDelete={handleDeleteTask} onAddEdge={handleAddEdge} onDeleteEdge={handleDeleteEdge} />}
           {modal === "goal" && hasEditCapability && <CreateGoalModal onClose={() => setModal("none")} onCreate={handleCreateGoal} />}
-          {modal === "task" && goal && effectiveCanEdit && <CreateTaskModal users={users} onClose={() => setModal("none")} onCreate={handleCreateTask} />}
+          {modal === "task" && goal && effectiveCanEdit && <CreateTaskModal users={users} skills={skills} onClose={() => setModal("none")} onCreate={handleCreateTask} />}
           {modal === "editGoal" && goal && effectiveCanEdit && <EditGoalModal key={goal.id} goal={goal} users={users} onClose={() => setModal("none")} onSave={(p) => applyGoalPatch(p, "目标已更新", "更新目标失败")} />}
           {modal === "breakdown" && goal && effectiveCanEdit && <AiBreakdownModal goalTitle={goal.title} onClose={() => setModal("none")} onStart={handleStartBreakdown} />}
           {modal === "archive" && goal && hasEditCapability && (

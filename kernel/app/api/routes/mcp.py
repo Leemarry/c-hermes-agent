@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_principal
+from app.api.deps import get_mcp_principal
 from app.api.routes.assets import append_version, move_asset, readable_asset, trace_asset_lineage, version_target
 from app.api.routes.audit import list_audit_logs
 from app.api.routes.drawers import create_access_request, create_collection, create_drawer, decide_access_request, kick_drawer_member, list_drawers, upsert_drawer_grant
@@ -309,7 +309,7 @@ async def _mounted_call(db: AsyncSession, principal: AuthPrincipal, name: str, a
 
 
 @router.post('/mcp')
-async def mcp_streamable_http_endpoint(request: Request, principal: AuthPrincipal = Depends(get_current_principal), db: AsyncSession = Depends(get_db)):
+async def mcp_streamable_http_endpoint(request: Request, principal: AuthPrincipal = Depends(get_mcp_principal), db: AsyncSession = Depends(get_db)):
     """MCP JSON-RPC 2.0 Streamable HTTP endpoint authenticated via Employee Agent Token."""
     try:
         payload = await request.json()

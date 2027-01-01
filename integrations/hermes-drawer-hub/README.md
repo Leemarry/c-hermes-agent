@@ -5,7 +5,7 @@
 ## 运行边界
 
 - `hermes-agent` 由 Compose 的 `hermes-agent` profile 单独启动，默认不运行，也不发布宿主机端口。
-- 在启用 `kernel.apparmor_restrict_unprivileged_userns=1` 的 Ubuntu 主机上，可通过 `HERMES_RUNTIME_URL` / `HERMES_RUNTIME_KEY` 将沙盒执行交给宿主机具名 AppArmor 的 `drawer-hermes-v3` 服务，与 `hermes-agent` 通道服务解耦。
+- 在启用 `kernel.apparmor_restrict_unprivileged_userns=1` 的 Ubuntu 主机上，可通过 `HERMES_RUNTIME_URL` 将沙盒执行交给宿主机具名 AppArmor 的 `drawer-hermes-v3` 服务，与 `hermes-agent` 通道服务解耦；服务间认证统一使用共享的 `INTERNAL_SERVICE_TOKEN`。
 - 每个助手在 `<HERMES_HOME>/<tenant_id>/<assistant_id>` 下拥有独立状态目录。只有 Web 授权的记忆和 Skill 目录会写回该助手的持久状态。
 - 飞书事件先由可信适配器生成平台、会话、发送人和助手挂载四字段。中枢在入队和执行前校验挂载、绑定、用户本人权限和 Web 委托。模型不能选择或伪造这些字段。
 - 每轮 Hermes 对话在 `BwrapSandboxRunner` 中执行。网络请求通过受信任的 Unix socket 代理回到中枢，模型进程不持有 Agent Token、服务密钥或中枢数据库凭据。
@@ -29,7 +29,7 @@
    git submodule update --init --depth 1 vendor/hermes-agent
    ```
 
-2. 通过部署环境的秘密管理器为 API 和 `hermes-agent` 设置相同的随机 `HERMES_AGENT_KEY`，至少 32 个字符（兼容旧名 `HERMES_FEISHU_KEY`）。它只用于两个服务之间的内部认证，不是员工的 Agent Token。
+2. 通过部署环境的秘密管理器为 API、Worker 与 `hermes-agent` 设置相同的随机 `INTERNAL_SERVICE_TOKEN`，至少 32 个字符。它只用于服务之间的内部认证（`X-Service-Token` 请求头），不是员工的 Agent Token。
 3. 按 Web 中的飞书或个人微信扫码关联流程绑定通道。凭据由服务加密保存。
 4. 构建并启动可选服务。
 

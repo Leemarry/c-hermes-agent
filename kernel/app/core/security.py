@@ -80,3 +80,11 @@ def mask_secret(plaintext: str) -> str:
     if len(plaintext) <= 8:
         return '*' * len(plaintext)
     return f'{plaintext[:4]}****{plaintext[-4:]}'
+
+
+def service_token_matches(provided: str | None) -> bool:
+    """Constant-time check for the single internal service credential."""
+    expected = get_settings().internal_service_token or ''
+    if not expected or not provided:
+        return False
+    return secrets.compare_digest(provided.encode('utf-8'), expected.encode('utf-8'))

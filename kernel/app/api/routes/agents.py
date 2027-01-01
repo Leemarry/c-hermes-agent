@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_principal, require_web_session
+from app.core.auth_modes import AuthMode
 from app.core.security import encrypt_secret, generate_agent_token
 from app.db.session import get_db
 from app.models.audit import AuditLog
@@ -64,6 +65,7 @@ async def list_my_tokens(
                 'id': tok.id,
                 'name': tok.name,
                 'agent_type': tok.agent_type,
+                'token_kind': tok.token_kind,
                 'is_active': tok.is_active,
                 'last_used_at': tok.last_used_at,
                 'expires_at': tok.expires_at,
@@ -89,6 +91,11 @@ async def create_agent_token_endpoint(
     principal: AuthPrincipal = Depends(require_web_session),
     db: AsyncSession = Depends(get_db),
 ):
+    if body.token_kind == 'mount_runtime' and principal.user.global_role != 'super_admin':
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail='仅总监管（SuperAdmin）可签发组织群挂载专用凭证',
+        )
     raw_token, token_hash = generate_agent_token()
     expires_at = (
         datetime.now(timezone.utc) + timedelta(days=body.expires_days)
@@ -99,6 +106,7 @@ async def create_agent_token_endpoint(
         user_id=principal.user.id,
         name=body.name,
         agent_type=body.agent_type,
+        token_kind=body.token_kind,
         token_hash=token_hash,
         token_secret_encrypted=encrypt_secret(raw_token),
         is_active=True,
@@ -112,7 +120,7 @@ async def create_agent_token_endpoint(
         target_type='agent_token',
         actor_user_id=principal.user.id,
         target_id=tok.id,
-        detail_json={'name': tok.name, 'agent_type': tok.agent_type},
+        detail_json={'name': tok.name, 'agent_type': tok.agent_type, 'token_kind': tok.token_kind},
         ip_address=principal.ip_address,
     )
     await db.commit()
@@ -120,6 +128,7 @@ async def create_agent_token_endpoint(
         id=tok.id,
         name=tok.name,
         agent_type=tok.agent_type,
+        token_kind=tok.token_kind,
         raw_token=raw_token,
         created_at=tok.created_at,
     )
@@ -295,7 +304,7 @@ async def list_agent_activity(
                 .where(
                     AuditLog.tenant_id == principal.tenant_id,
                     AuditLog.actor_user_id == principal.user.id,
-                    AuditLog.auth_mode != 'web_session',
+                    AuditLog.auth_mode != AuthMode.WEB_SESSION.value,
                 )
                 .order_by(AuditLog.occurred_at.desc())
                 .limit(100)

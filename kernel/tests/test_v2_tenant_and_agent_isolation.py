@@ -230,7 +230,7 @@ async def _create_group_mount(client, db_session_factory, a_headers, *, model_ov
     token_resp = await client.post(
         '/api/v1/agents/tokens',
         headers=a_headers,
-        json={'name': f'stage1-token-{uuid4().hex[:6]}', 'agent_type': 'hermes'},
+        json={'name': f'stage1-token-{uuid4().hex[:6]}', 'agent_type': 'hermes', 'token_kind': 'mount_runtime'},
     )
     assert token_resp.status_code == 201, token_resp.text
     token_data = token_resp.json()

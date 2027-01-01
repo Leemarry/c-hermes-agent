@@ -132,6 +132,7 @@ export function mountPersonaWarning(personas: AgentPersona[], personaId: string)
 }
 export const selectUsableTokens = (tokens: AgentTokenInfo[], now = Date.now()) =>
   tokens.filter((t) => {
+    if (t.token_kind !== "mount_runtime") return false;
     if (!t.is_active) return false;
     if (!t.expires_at) return true;
     const expiry = new Date(t.expires_at).getTime();

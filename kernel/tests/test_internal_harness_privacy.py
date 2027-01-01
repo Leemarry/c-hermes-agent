@@ -6,9 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi import HTTPException
 
 from app.api.routes import internal_harness as ih
+from app.core import security as core_security
 
 
 def _make_principal():
@@ -24,14 +24,11 @@ def _make_principal():
 
 
 def test_require_service_token_rejects_missing_or_wrong(monkeypatch):
-    monkeypatch.setattr(ih, 'get_settings', lambda: SimpleNamespace(internal_service_token='secret-token-32-chars-minimum-000'))
-    ih._require_service_token('secret-token-32-chars-minimum-000')
-    with pytest.raises(HTTPException) as exc1:
-        ih._require_service_token('')
-    assert exc1.value.status_code == 401
-    with pytest.raises(HTTPException) as exc2:
-        ih._require_service_token('wrong-token')
-    assert exc2.value.status_code == 401
+    monkeypatch.setattr(core_security, 'get_settings', lambda: SimpleNamespace(internal_service_token='secret-token-32-chars-minimum-000'))
+    assert core_security.service_token_matches('secret-token-32-chars-minimum-000') is True
+    assert core_security.service_token_matches('') is False
+    assert core_security.service_token_matches(None) is False
+    assert core_security.service_token_matches('wrong-token') is False
 
 
 def test_effective_max_privacy_mode_never_trusts_external_for_local_only():
@@ -45,7 +42,6 @@ def test_effective_max_privacy_mode_never_trusts_external_for_local_only():
 
 @pytest.mark.asyncio
 async def test_harness_search_blocks_disabled_and_local_only_on_cloud_model(monkeypatch):
-    monkeypatch.setattr(ih, 'get_settings', lambda: SimpleNamespace(internal_service_token='svc-tok'))
     principal = _make_principal()
     drawer_id = uuid.uuid4()
 
@@ -62,7 +58,7 @@ async def test_harness_search_blocks_disabled_and_local_only_on_cloud_model(monk
     ):
         out = await ih.harness_privacy_gated_search(
             ih.HarnessSearchRequest(query='机密', drawer_id=drawer_id, model_source='kernel_default'),
-            principal=principal, db=db, x_service_token='svc-tok',
+            principal=principal, db=db,
         )
         assert out['privacy_blocked'] is True
         assert out['hits'] == []
@@ -80,7 +76,7 @@ async def test_harness_search_blocks_disabled_and_local_only_on_cloud_model(monk
     ):
         out = await ih.harness_privacy_gated_search(
             ih.HarnessSearchRequest(query='合同', drawer_id=drawer_id, model_source='kernel_default'),
-            principal=principal, db=db, x_service_token='svc-tok',
+            principal=principal, db=db,
         )
         assert out['privacy_blocked'] is True
         assert out['hits'] == []
@@ -96,7 +92,7 @@ async def test_harness_search_blocks_disabled_and_local_only_on_cloud_model(monk
     ):
         out = await ih.harness_privacy_gated_search(
             ih.HarnessSearchRequest(query='合同', drawer_id=drawer_id, model_source='kernel_default'),
-            principal=principal, db=db, x_service_token='svc-tok',
+            principal=principal, db=db,
         )
         assert out['privacy_blocked'] is False
         assert out['max_privacy_mode'] == 'local_only'
@@ -114,7 +110,7 @@ async def test_harness_search_blocks_disabled_and_local_only_on_cloud_model(monk
     ):
         out = await ih.harness_privacy_gated_search(
             ih.HarnessSearchRequest(query='汇总', drawer_id=None, model_source='external'),
-            principal=principal, db=db, x_service_token='svc-tok',
+            principal=principal, db=db,
         )
         assert out['max_privacy_mode'] == 'cloud_allowed'
         assert out['is_local_private'] is False

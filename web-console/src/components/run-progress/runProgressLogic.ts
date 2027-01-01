@@ -103,10 +103,46 @@ export interface RunReportRef {
   runId: string;
 }
 
+export interface RunToolItem {
+  name: string;
+  label: string;
+  risk: string;
+  allowed: boolean;
+  reason?: string;
+}
+
+export interface RunToolsReadyState {
+  toolCount: number;
+  tools: RunToolItem[];
+  privacyMode: string;
+  permissionTier: string;
+}
+
+export interface RunUsageState {
+  tokensIn: number;
+  tokensOut: number;
+  totalTokens: number;
+  costCents: number | null;
+}
+
+export interface RunActionGateState {
+  gateId: string;
+  actionType: string;
+  title: string;
+  summary: string;
+  targetLabel: string;
+  riskLevel: string;
+  expiresAt: string | null;
+  status: string;
+  executed?: boolean;
+}
+
 export interface RunProgressState {
   runId: string;
   threadId: string;
   status: RunStatus;
+  attemptNumber: number;
+  hostingTier: string;
   startedAtMs: number | null;
   endedAtMs: number | null;
   lastEventTsMs: number | null;
@@ -116,6 +152,10 @@ export interface RunProgressState {
   logs: RunLogEntry[];
   deliveryChecks: DeliveryCheckItem[];
   pendingApproval: { proposalId: string | null; summary: string } | null;
+  pendingActionGate: RunActionGateState | null;
+  toolsReady: RunToolsReadyState | null;
+  usage: RunUsageState | null;
+  steeringCount: number;
   report: RunReportRef | null;
   queuedCount: number | null;
   errorMessage: string | null;
@@ -126,6 +166,8 @@ export function emptyRunProgress(runId = "", threadId = ""): RunProgressState {
     runId,
     threadId,
     status: "idle",
+    attemptNumber: 1,
+    hostingTier: "cloud_confirm",
     startedAtMs: null,
     endedAtMs: null,
     lastEventTsMs: null,
@@ -135,9 +177,30 @@ export function emptyRunProgress(runId = "", threadId = ""): RunProgressState {
     logs: [],
     deliveryChecks: [],
     pendingApproval: null,
+    pendingActionGate: null,
+    toolsReady: null,
+    usage: null,
+    steeringCount: 0,
     report: null,
     queuedCount: null,
     errorMessage: null,
+  };
+}
+
+function parseUsagePayload(raw: unknown): RunUsageState | null {
+  const obj = asRecord(raw);
+  const tokensIn = asNumber(obj.tokens_in);
+  const tokensOut = asNumber(obj.tokens_out);
+  const total = asNumber(obj.total_tokens);
+  if (tokensIn === null && tokensOut === null && total === null) return null;
+  const tin = Math.max(0, Math.round(tokensIn ?? 0));
+  const tout = Math.max(0, Math.round(tokensOut ?? 0));
+  const cost = asNumber(obj.cost_cents);
+  return {
+    tokensIn: tin,
+    tokensOut: tout,
+    totalTokens: Math.max(0, Math.round(total ?? tin + tout)),
+    costCents: cost !== null ? cost : null,
   };
 }
 
@@ -245,8 +308,17 @@ export function applyRunEvent(state: RunProgressState, event: RunEvent): RunProg
   const addLog = (entry: RunLogEntry): RunLogEntry[] => [...base.logs, entry];
 
   switch (event.type) {
-    case "run_started":
-      return { ...base, status: "running", startedAtMs: state.startedAtMs ?? tsMs };
+    case "run_started": {
+      const attempt = asNumber(payload.attempt_number);
+      const hosting = asString(payload.hosting_tier);
+      return {
+        ...base,
+        status: "running",
+        startedAtMs: state.startedAtMs ?? tsMs,
+        attemptNumber: attempt && attempt >= 1 ? Math.round(attempt) : state.attemptNumber,
+        hostingTier: hosting || state.hostingTier,
+      };
+    }
     case "step_started": {
       const stepId = event.step_id || `step_${seq || base.steps.length + 1}`;
       // 审批恢复后继续执行：把上一轮处于「等待中」的步骤收口为已完成，避免瀑布条永久停留在等待态。
@@ -295,11 +367,41 @@ export function applyRunEvent(state: RunProgressState, event: RunEvent): RunProg
           evidenceTier: tier ?? step.evidenceTier,
         };
       });
-      return { ...base, steps, status: waiting ? "waiting" : base.status };
+      const nextUsage = parseUsagePayload(payload.usage) ?? base.usage;
+      return { ...base, steps, status: waiting ? "waiting" : base.status, usage: nextUsage };
     }
     case "tool_call": {
       const stepId = event.step_id || null;
       const step = stepId ? base.steps.find((item) => item.stepId === stepId) : [...base.steps].reverse().find((item) => item.status === "running") || base.steps[base.steps.length - 1];
+      const kind = asString(payload.kind);
+      let nextToolsReady = base.toolsReady;
+      let nextActionGate = base.pendingActionGate;
+      if (kind === "tools_ready") {
+        const rawTools = Array.isArray(payload.tools) ? payload.tools : [];
+        const tools: RunToolItem[] = rawTools.map((raw) => {
+          const item = asRecord(raw);
+          return {
+            name: asString(item.name),
+            label: asString(item.label) || asString(item.name),
+            risk: asString(item.risk) || "read",
+            allowed: item.allowed !== false,
+            reason: asString(item.reason) || undefined,
+          };
+        }).filter((item) => Boolean(item.name));
+        nextToolsReady = {
+          toolCount: Math.max(0, Math.round(asNumber(payload.tool_count) ?? tools.length)),
+          tools,
+          privacyMode: asString(payload.privacy_mode) || "unknown",
+          permissionTier: asString(payload.permission_tier) || "ask_before_write",
+        };
+      } else if (kind === "action_gate_resolved" && base.pendingActionGate) {
+        const act = asString(payload.action);
+        nextActionGate = {
+          ...base.pendingActionGate,
+          status: act === "approve" ? "approved" : "rejected",
+          executed: Boolean(payload.executed),
+        };
+      }
       const toolName = asString(payload.tool_name) || asString(payload.name) || asString(payload.tool) || "工具调用";
       const rawDetail = asString(payload.summary) || asString(payload.detail) || asString(payload.message) || (payload.args !== undefined ? JSON.stringify(payload.args) : "");
       const detail = excerpt(rawDetail);
@@ -315,24 +417,41 @@ export function applyRunEvent(state: RunProgressState, event: RunEvent): RunProg
         status: event.status ?? null,
       };
       const steps = step ? patchStep(base.steps, step.stepId, step.label, (item) => ({ ...item, toolCount: item.toolCount + 1 })) : base.steps;
-      return { ...base, steps, logs: addLog(log) };
+      return { ...base, steps, logs: addLog(log), toolsReady: nextToolsReady, pendingActionGate: nextActionGate };
     }
     case "awaiting_approval": {
       const summary = asString(payload.summary) || event.step_label || "计划变更待确认";
+      const gateKind = asString(payload.gate_kind);
+      const isActionGate = gateKind === "external_action" && Boolean(asString(payload.gate_id));
       const proposalId = asString(payload.proposal_id) || asString(payload.proposalId) || null;
-      const stepId = event.step_id || "step_awaiting_approval";
+      const stepId = event.step_id || (isActionGate ? "step_await_action_gate" : "step_awaiting_approval");
       const steps = patchStep(base.steps, stepId, event.step_label || "等待确认", (step) => ({
         ...step,
         label: event.step_label || step.label || "等待确认",
         status: "waiting",
         startedAtMs: step.startedAtMs ?? tsMs,
       }));
+      const nextUsage = parseUsagePayload(payload.usage) ?? base.usage;
+      const nextActionGate: RunActionGateState | null = isActionGate
+        ? {
+            gateId: asString(payload.gate_id),
+            actionType: asString(payload.action_type) || "space_chat_broadcast",
+            title: asString(payload.title) || "高危外部动作确认",
+            summary,
+            targetLabel: asString(payload.target_label) || "当前协作空间",
+            riskLevel: asString(payload.risk_level) || "high",
+            expiresAt: asString(payload.expires_at) || null,
+            status: "pending",
+          }
+        : base.pendingActionGate;
       return {
         ...base,
         status: "waiting",
         steps,
-        pendingApproval: { proposalId, summary },
-        logs: addLog({ id: eventId, kind: "awaiting_approval", tsMs, stepId, stepLabel: event.step_label || "等待确认", title: "等待确认", detail: excerpt(summary), evidenceTier: tier, status: "waiting" }),
+        usage: nextUsage,
+        pendingApproval: isActionGate ? null : { proposalId, summary },
+        pendingActionGate: nextActionGate,
+        logs: addLog({ id: eventId, kind: "awaiting_approval", tsMs, stepId, stepLabel: event.step_label || "等待确认", title: isActionGate ? "等待高危动作确认" : "等待确认", detail: excerpt(summary), evidenceTier: tier, status: "waiting" }),
       };
     }
     case "delivery_check": {
@@ -365,7 +484,8 @@ export function applyRunEvent(state: RunProgressState, event: RunEvent): RunProg
     }
     case "queue_updated": {
       const count = asNumber(payload.queued_count) ?? asNumber(payload.count) ?? asNumber(payload.queued);
-      return { ...base, queuedCount: count ?? base.queuedCount };
+      const steered = asString(payload.action) === "steering_injected" ? Math.max(1, Math.round(asNumber(payload.count) ?? 1)) : 0;
+      return { ...base, queuedCount: count ?? base.queuedCount, steeringCount: base.steeringCount + steered };
     }
     case "report_ready": {
       const assetId = asString(payload.report_asset_id) || asString(payload.asset_id) || null;
@@ -382,9 +502,10 @@ export function applyRunEvent(state: RunProgressState, event: RunEvent): RunProg
           ? { ...step, status: "done" as StepStatus, endedAtMs: step.endedAtMs ?? tsMs, durationMs: step.durationMs ?? (step.startedAtMs !== null ? Math.max(0, tsMs - step.startedAtMs) : null) }
           : step,
       );
+      const nextUsage = parseUsagePayload(payload.usage) ?? base.usage;
       // 失败是终态：迟到的 run_finished 不能把「执行失败」洗成「已完成」。
-      if (base.status === "failed") return { ...base, steps };
-      return { ...base, status: "done", endedAtMs: tsMs, pendingApproval: null, steps };
+      if (base.status === "failed") return { ...base, steps, usage: nextUsage };
+      return { ...base, status: "done", endedAtMs: tsMs, pendingApproval: null, steps, usage: nextUsage };
     }
     case "run_failed": {
       const message = asString(payload.error) || asString(payload.message) || event.step_label || "执行失败";
@@ -393,12 +514,14 @@ export function applyRunEvent(state: RunProgressState, event: RunEvent): RunProg
           ? { ...step, status: "failed" as StepStatus, endedAtMs: step.endedAtMs ?? tsMs, durationMs: step.durationMs ?? (step.startedAtMs !== null ? Math.max(0, tsMs - step.startedAtMs) : null) }
           : step,
       );
+      const nextUsage = parseUsagePayload(payload.usage) ?? base.usage;
       return {
         ...base,
         status: "failed",
         endedAtMs: tsMs,
         pendingApproval: null,
         steps,
+        usage: nextUsage,
         errorMessage: excerpt(message, 240),
         logs: addLog({ id: eventId, kind: "run_failed", tsMs, stepId: event.step_id ?? null, stepLabel: event.step_label ?? null, title: "执行失败", detail: excerpt(message, 240), evidenceTier: tier, status: "failed" }),
       };

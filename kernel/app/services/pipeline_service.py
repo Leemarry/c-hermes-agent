@@ -9,6 +9,7 @@ from PIL import Image
 from pypdf import PdfReader
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.auth_modes import AuthMode
 from app.core.tenant import get_current_tenant_id
 from app.models.asset import AssetNode, AssetVersion, Collection
 from app.models.drawer import Drawer
@@ -211,7 +212,7 @@ async def _auto_classify_and_tag_asset(db: AsyncSession, *, drawer: Drawer, uplo
     if chosen_col is not None and asset.collection_id != chosen_col.id:
         asset.collection_id = chosen_col.id
     if cls_mode in ('ai_created', 'rule_created') and chosen_col is not None:
-        await record_audit(db, action='collection.auto_create', target_type='collection', actor_user_id=asset.created_by, auth_mode='system_worker', target_id=chosen_col.id, drawer_id=drawer.id, origin_id=asset.origin_id, detail_json={'name': chosen_col.name, 'kind': chosen_col.collection_kind, 'reason': cls_reason})
+        await record_audit(db, action='collection.auto_create', target_type='collection', actor_user_id=asset.created_by, auth_mode=AuthMode.SYSTEM_WORKER.value, target_id=chosen_col.id, drawer_id=drawer.id, origin_id=asset.origin_id, detail_json={'name': chosen_col.name, 'kind': chosen_col.collection_kind, 'reason': cls_reason})
     cand_tags = [str(t).strip() for t in ai_obj['tags'] if str(t).strip()][:8] if ai_obj and isinstance(ai_obj.get('tags'), list) else []
     if not cand_tags and not asset.tags_json:
         cand_tags = _extract_fallback_tags(asset.title, asset.mime_type, extracted_text, chosen_col.name if chosen_col else None)

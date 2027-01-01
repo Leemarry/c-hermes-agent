@@ -22,7 +22,7 @@ function readInitialToken(): string {
       return hashToken;
     }
   }
-  return (localStorage.getItem("dh_jwt") || localStorage.getItem("massage_store_token") || "").trim();
+  return (localStorage.getItem("massage_store_token") || "").trim();
 }
 
 function detectEmbedded(): boolean {
@@ -44,7 +44,7 @@ function App() {
 
   useEffect(() => {
     const syncToken = () => {
-      const next = (localStorage.getItem("dh_jwt") || localStorage.getItem("massage_store_token") || "").trim();
+      const next = (localStorage.getItem("massage_store_token") || "").trim();
       setToken(next);
       setAuthExpired(false);
     };

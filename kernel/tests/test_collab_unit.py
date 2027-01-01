@@ -132,11 +132,14 @@ def test_alembic_head_and_ddl_match_models():
     cfg.set_main_option('script_location', str(KERNEL_ROOT / 'alembic'))
     scripts = ScriptDirectory.from_config(cfg)
     heads = scripts.get_heads()
-    assert heads == ['20270103_collab_task_canvas_pos']
+    assert heads == ['20270106_collab_step_skill']
     assert len(heads[0]) <= 32
 
     revs = [r.revision for r in scripts.walk_revisions()]
-    assert revs[:4] == [
+    assert revs[:7] == [
+        '20270106_collab_step_skill',
+        '20270105_agent_token_kind',
+        '20270104_drop_oauth_sessions',
         '20270103_collab_task_canvas_pos',
         '20270102_collab_task_assignees',
         '20270101_collab_tasks_chat',
@@ -144,6 +147,8 @@ def test_alembic_head_and_ddl_match_models():
     ]
 
     migration_src = (KERNEL_ROOT / 'alembic' / 'versions' / '20270101_collab_tasks_chat.py').read_text(encoding='utf-8')
+    step_skill_migration_src = (KERNEL_ROOT / 'alembic' / 'versions' / '20270106_collab_step_skill.py').read_text(encoding='utf-8')
+    all_collab_migration_src = migration_src + '\n' + step_skill_migration_src
     expected_tables = (
         'collab_goals',
         'collab_tasks',
@@ -159,7 +164,8 @@ def test_alembic_head_and_ddl_match_models():
         assert 'drawer_id' in table.columns
         assert f'CREATE TABLE IF NOT EXISTS {tbl_name}' in migration_src
         for idx in table.indexes:
-            assert idx.name in migration_src, f'Index {idx.name} missing from migration DDL'
+            assert idx.name in all_collab_migration_src, f'Index {idx.name} missing from migration DDL'
+    assert 'ix_collab_tasks_skill_package_id' in step_skill_migration_src
 
     assignee_migration_src = (KERNEL_ROOT / 'alembic' / 'versions' / '20270102_collab_task_assignees.py').read_text(encoding='utf-8')
     assignee_table = Base.metadata.tables['collab_task_assignees']

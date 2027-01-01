@@ -14,7 +14,7 @@ from pydantic import AfterValidator, BaseModel, Field, SecretStr, StringConstrai
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import require_web_session
+from app.api.deps import require_internal_service, require_super_admin_web, require_web_session
 from app.api.routes.models_admin import _probe_openai_endpoint
 from app.core.config import get_settings
 from app.core.net_guard import validate_host_resolution
@@ -36,6 +36,7 @@ router = APIRouter(prefix='/agents/hub', tags=['Agents Hub'])
 logger = logging.getLogger(__name__)
 DB = Annotated[AsyncSession, Depends(get_db)]
 Web = Annotated[AuthPrincipal, Depends(require_web_session)]
+Svc = Annotated[None, Depends(require_internal_service)]
 OVERRIDE_KEYS = {'model_id', 'base_url', 'api_protocol', 'temperature', 'max_tokens', 'top_p', 'profile_id', 'profile_name'}
 RESPONSE_ONLY_OVERRIDE_KEYS = {'has_api_key', 'api_key_masked', 'api_key_encrypted'}
 ACTIVE_CHANNEL_STATUSES = ('pending', 'connected', 'error')
@@ -141,11 +142,6 @@ class UserModelProfileTest(Contract):
 class AssignmentWrite(Contract):
     user_id: uuid.UUID
     role: Literal['member', 'owner', 'admin'] = 'member'
-
-
-def _require_super_admin(principal: AuthPrincipal) -> None:
-    if principal.user.global_role != 'super_admin':
-        raise _err(403, '仅租户超管可分配或收回 Agent 使用权')
 
 
 def _mask_encrypted(encrypted: str | None) -> tuple[bool, str | None]:
@@ -590,14 +586,6 @@ async def test_my_model(body: UserModelProfileTest, response: Response, db: DB, 
     return await _probe_and_respond(response, base_url=base_url, api_key=effective_key, model_id=model_id, api_protocol=api_protocol)
 
 
-def _require_feishu_service(request: Request) -> None:
-    cfg = get_settings()
-    provided = request.headers.get('x-feishu-service-key', '')
-    valid_keys = [k for k in (cfg.effective_hermes_key, cfg.effective_hermes_runtime_key) if k and len(k) >= 32]
-    if not valid_keys or not provided or not any(secrets.compare_digest(provided, k) for k in valid_keys):
-        raise _err(401, '内部服务鉴权失败')
-
-
 async def _upsert_dm_pairing(
     db: AsyncSession, *, tenant_id: uuid.UUID, user: User, mount: StewardMount, platform: str,
     ext_user_id: str, ext_chat_id: str, display_suffix: str, platform_label: str, conflict_msg: str,
@@ -639,9 +627,8 @@ async def _upsert_dm_pairing(
 
 
 @router.get('/internal/runtime-token/{mount_id}')
-async def internal_runtime_token(mount_id: uuid.UUID, request: Request, response: Response, db: DB) -> dict:
+async def internal_runtime_token(mount_id: uuid.UUID, response: Response, db: DB, _svc: Svc) -> dict:
     """Internal-only: resolve the mount's service token for the multi-mount Feishu bridge."""
-    _require_feishu_service(request)
     mount = await db.scalar(select(StewardMount).where(StewardMount.id == mount_id, StewardMount.deleted_at.is_(None)))
     if mount is None:
         raise _err(404, 'Agent 不存在')
@@ -686,10 +673,9 @@ async def create_feishu_pair_code(mount_id: uuid.UUID, request: Request, respons
 
 
 @router.post('/internal/feishu-pair')
-async def internal_feishu_pair(request: Request, db: DB) -> dict:
+async def internal_feishu_pair(request: Request, db: DB, _svc: Svc) -> dict:
     """Internal-only: consume a 6-digit pairing code and bind the sender's Feishu DM to the owner."""
     from app.services.event_service import get_redis_client
-    _require_feishu_service(request)
     raw_body = await request.body()
     if len(raw_body) > 4096:
         raise _err(422, '请求参数不合法')
@@ -748,12 +734,12 @@ async def delete_agent(mount_id: uuid.UUID, request: Request, db: DB, principal:
     accounts = (await db.scalars(select(AgentChannelAccount).where(AgentChannelAccount.tenant_id == principal.tenant_id, AgentChannelAccount.mount_id == mount.id))).all()
     config = get_settings()
     feishu_cleanup_ok: bool | None = None
-    if len(config.effective_hermes_key) >= 32 and token is not None:
+    if len(config.internal_service_token) >= 32 and token is not None:
         for ch_plat, ch_path in (('feishu', '/manage'), ('weixin', '/manage/weixin')):
             if any(row.platform == ch_plat for row in accounts):
                 try:
                     async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
-                        resp = await client.post(config.effective_hermes_url + ch_path, headers={'Authorization': f'Bearer {config.effective_hermes_key}', 'X-Mount-ID': mount_key, 'X-Token-Hash': token.token_hash}, json={'action': 'unlink'})
+                        resp = await client.post(config.effective_hermes_url + ch_path, headers={'X-Service-Token': config.internal_service_token, 'X-Mount-ID': mount_key, 'X-Token-Hash': token.token_hash}, json={'action': 'unlink'})
                     if ch_plat == 'feishu':
                         feishu_cleanup_ok = resp.status_code == 200
                 except httpx.HTTPError:
@@ -834,7 +820,7 @@ async def create_agent_wizard(request: Request, db: DB, principal: Web) -> dict:
     await _ensure_provider_exists(db, principal.tenant_id, selected_provider_id)
     raw_token, token_hash = generate_agent_token()
     expires_at = _now() + timedelta(days=body.token_expires_days) if body.token_expires_days is not None else None
-    token = AgentToken(tenant_id=principal.tenant_id, user_id=principal.user.id, name=body.token_name or f'{body.name} 专用令牌'[:120], agent_type=body.token_agent_type or {'hermes': 'hermes', 'muse': 'muse'}.get(runtime_type, 'custom'), token_hash=token_hash, token_secret_encrypted=encrypt_secret(raw_token), is_active=True, expires_at=expires_at)
+    token = AgentToken(tenant_id=principal.tenant_id, user_id=principal.user.id, name=body.token_name or f'{body.name} 专用令牌'[:120], agent_type=body.token_agent_type or {'hermes': 'hermes', 'muse': 'muse'}.get(runtime_type, 'custom'), token_kind='mount_runtime', token_hash=token_hash, token_secret_encrypted=encrypt_secret(raw_token), is_active=True, expires_at=expires_at)
     db.add(token)
     await db.flush()
     mount = StewardMount(tenant_id=principal.tenant_id, name=body.name, mount_scope=mount_scope, runtime_type=runtime_type, persona_id=persona.id, service_agent_token_id=token.id, owner_user_id=None if mount_scope == 'org_group' else principal.user.id, model_provider_id=selected_provider_id, model_override_json=prepared_override, entry_modes_json=list(body.entry_modes_json), allowed_scopes_json=allowed_scopes, allowed_extension_slots_json=list(body.allowed_extension_slots_json) if body.allowed_extension_slots_json else list(persona.allowed_extension_slots_json or []), status=body.status)
@@ -943,7 +929,7 @@ async def _get_target_user(db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid
 
 @router.post('/{mount_id}/assignments', status_code=status.HTTP_201_CREATED)
 async def add_assignment(mount_id: uuid.UUID, body: AssignmentWrite, db: DB, principal: Web) -> dict:
-    _require_super_admin(principal)
+    require_super_admin_web(principal)
     mount = await _get_mount(db, principal, mount_id, manage=True, lock=True)
     await _get_target_user(db, principal.tenant_id, body.user_id)
     if await _assignment_for(db, principal.tenant_id, mount.id, body.user_id) is not None:
@@ -961,7 +947,7 @@ async def add_assignment(mount_id: uuid.UUID, body: AssignmentWrite, db: DB, pri
 
 
 async def _remove_assignment_impl(db: AsyncSession, principal: AuthPrincipal, mount_id: uuid.UUID, user_id: uuid.UUID) -> None:
-    _require_super_admin(principal)
+    require_super_admin_web(principal)
     mount = await _get_mount(db, principal, mount_id, manage=True, lock=True)
     assignment = await db.scalar(select(AgentAssignment).where(AgentAssignment.tenant_id == principal.tenant_id, AgentAssignment.mount_id == mount.id, AgentAssignment.user_id == user_id).with_for_update())
     if assignment is None:
@@ -1104,13 +1090,13 @@ async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, res
     if command.action in RESERVING_CHANNEL_ACTIONS and not token.token_secret_encrypted:
         raise _err(400, '该助手的运行时令牌不可用，请删除后重新创建助手再绑定飞书')
     config = get_settings()
-    if len(config.effective_hermes_key) < 32:
-        raise _err(503, '请配置 HERMES_AGENT_KEY 并启动 hermes-agent 服务')
+    if len(config.internal_service_token) < 32:
+        raise _err(503, '请配置 INTERNAL_SERVICE_TOKEN 并启动 hermes-agent 服务')
     payload = command.model_dump(mode='json', exclude_none=True)
     if command.app_secret:
         payload['app_secret'] = command.app_secret.get_secret_value()
     tenant_id, mount_uuid, token_uuid, actor_id, actor_ip = principal.tenant_id, mount.id, token.id, principal.user.id, principal.ip_address
-    headers = {'Authorization': f'Bearer {config.effective_hermes_key}', 'X-Mount-ID': str(mount_uuid), 'X-Token-Hash': token.token_hash}
+    headers = {'X-Service-Token': config.internal_service_token, 'X-Mount-ID': str(mount_uuid), 'X-Token-Hash': token.token_hash}
     reservation = await _reserve_channel_slot(db, tenant_id=tenant_id, mount_id=mount_uuid, platform=normalized_platform) if command.action in RESERVING_CHANNEL_ACTIONS else None
     if reservation is None:
         await db.commit()
@@ -1120,7 +1106,7 @@ async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, res
             async with httpx.AsyncClient(timeout=35, trust_env=False) as client:
                 result = await client.post(config.effective_hermes_url + target_path, headers=headers, json=payload)
             if result.status_code != 200:
-                messages = {401: '请核对两个服务的 HERMES_AGENT_KEY', 403: '此 Hermes 服务的专用 Token 与当前挂载不匹配', 409: '关联状态已变化，请重新打开设置', 410: '二维码或确认会话已失效，请重新开始', 422: '平台未能验证机器人，请检查应用凭据、机器人能力和发布状态', 424: '无法读取群列表，请检查群信息权限和应用发布状态后刷新'}
+                messages = {401: '请核对两个服务的 INTERNAL_SERVICE_TOKEN', 403: '此 Hermes 服务的专用 Token 与当前挂载不匹配', 409: '关联状态已变化，请重新打开设置', 410: '二维码或确认会话已失效，请重新开始', 422: '平台未能验证机器人，请检查应用凭据、机器人能力和发布状态', 424: '无法读取群列表，请检查群信息权限和应用发布状态后刷新'}
                 raise _err(502, messages.get(result.status_code, '通道服务暂不可用，请稍后重试'))
             output = (WeixinResult if normalized_platform == 'weixin' else FeishuResult).model_validate(result.json())
         except (httpx.HTTPError, ValueError) as exc:

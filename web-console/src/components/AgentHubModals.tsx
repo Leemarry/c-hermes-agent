@@ -19,7 +19,7 @@ function ModalHead({ icon: Icon, title, hint, onClose }: { icon?: IconType; titl
   );
 }
 const FEISHU_SETUP_CMD = `# 在服务器部署目录 .env 中添加（至少 32 位随机字符）
-HERMES_AGENT_KEY=<你的32位以上随机密钥>
+INTERNAL_SERVICE_TOKEN=<你的32位以上随机密钥>
 ENABLE_CHANNEL_RUNTIME=true
 # 启动统一的 hermes-agent 服务（含官方通道插件）
 docker compose --profile hermes-agent up -d`;

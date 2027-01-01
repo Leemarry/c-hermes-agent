@@ -1,6 +1,6 @@
 "use client";
 import React, { useMemo, useState } from "react";
-import { CalendarDays, ListFilter, LockOpen, User as UserIcon } from "lucide-react";
+import { CalendarDays, ListFilter, LockOpen, User as UserIcon, Wrench } from "lucide-react";
 import { Badge, Button, EmptyState, MenuSelect, cn } from "@/components/ui";
 import type { CollabTask, CollabUserOption } from "@/lib/collab-tasks-api";
 import {
@@ -140,11 +140,22 @@ export function TaskListView({
                       <button
                         type="button"
                         onClick={() => onOpenTask(task.id)}
-                        className="text-left text-[13px] font-medium text-[var(--ink-primary)] transition-colors hover:text-[var(--brand)]"
+                        className="inline-flex items-center gap-1.5 text-left text-[13px] font-medium text-[var(--ink-primary)] transition-colors hover:text-[var(--brand)]"
                       >
-                        {task.title}
+                        {task.step_code && (
+                          <span className="inline-flex h-[18px] shrink-0 items-center rounded-full bg-[var(--brand)] px-1.5 text-[11px] font-semibold tabular-nums text-white">
+                            {task.step_code}
+                          </span>
+                        )}
+                        <span>{task.title}</span>
                       </button>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        {task.skill_name && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--brand)]/10 px-1.5 py-0.5 text-[11px] font-medium text-[var(--brand)]">
+                            <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            {task.skill_name}
+                          </span>
+                        )}
                         {isUnlocked && (
                           <Badge tone="blue">
                             <LockOpen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />

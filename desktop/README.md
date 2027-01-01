@@ -18,7 +18,7 @@ Set-Item Env:DRAWER_HUB_URL https://hub.example
 
 可按需同步，也可在窗口打开时每 30 秒检查一次，出现权限变化、待审批、冲突或错误时停止。偏好文件只保存工作台地址、抽屉名称与编号、本地目录和分支。
 
-Tauri 只通过原生菜单启动固定的本机同步窗口，按参数直接启动进程。远程 WebView 没有注册本机命令、文件、凭证或进程接口。本机窗口复用已有同步器的 ACL、指针、版本和冲突检查，既不会自动扫描系统目录也不会自动同步。为每个抽屉输入在 Web 授权台单独签发的同步凭证，凭证只用于当前窗口会话，切换绑定时清空。
+Tauri 通过原生菜单启动固定的本机同步窗口，并额外为输入框「本地电脑」模式提供受严格限制的单目录只读桥（`pick_local_workspace` / `list_local_workspace_files` / `read_local_workspace_file`）：必须由用户通过系统目录对话框显式选择一个文件夹，默认屏蔽 `.env` / `*.local.md` / `*.pem` / `*.key` / `.git` / `node_modules`，禁止路径穿越与符号链接越界，单文件只读上限 512 KiB，绝不扫描全盘、不暴露凭证或 shell 命令。
 
 将 `DRAWER_SYNC_PYTHON` 配置为含 Tk 和 httpx 的可信 Python 3.12+ 绝对路径，并安装 Git。开发仓库直接启动时使用仓库中的同步窗口，打包桌面应用时由 Tauri 携带对应资源。
 

@@ -240,7 +240,7 @@ async def clone_package(package_id: uuid.UUID, body: CloneRequest, principal: Au
     db.add(persona)
     await db.flush()
     raw_token, token_hash = generate_agent_token()
-    token = AgentToken(tenant_id=principal.tenant_id, user_id=principal.user.id, name=f'{name} 专用令牌'[:120], agent_type='custom', token_hash=token_hash, token_secret_encrypted=encrypt_secret(raw_token), is_active=True, expires_at=None)
+    token = AgentToken(tenant_id=principal.tenant_id, user_id=principal.user.id, name=f'{name} 专用令牌'[:120], agent_type='custom', token_kind='mount_runtime', token_hash=token_hash, token_secret_encrypted=encrypt_secret(raw_token), is_active=True, expires_at=None)
     db.add(token)
     await db.flush()
     mount = StewardMount(tenant_id=principal.tenant_id, name=name, mount_scope='user_personal_hosted', runtime_type='self_runtime', persona_id=persona.id, service_agent_token_id=token.id, owner_user_id=principal.user.id, model_provider_id=provider_id, model_override_json={}, entry_modes_json=['dm', 'group'], allowed_scopes_json=[], allowed_extension_slots_json=[], status='active')

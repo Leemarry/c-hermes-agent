@@ -23,7 +23,7 @@ def make_app(runtime, features, key, hub):
     slots = asyncio.Semaphore(3)
 
     async def handle(request):
-        if not secrets.compare_digest(request.headers.get('authorization', '').encode(), b'Bearer ' + key.encode()):
+        if not secrets.compare_digest(request.headers.get('x-service-token', '').encode(), key.encode()):
             return JSONResponse({}, 401)
         if request.method == 'GET' and request.url.path == '/internal/capabilities':
             return JSONResponse({'features': features})
@@ -37,7 +37,7 @@ def make_app(runtime, features, key, hub):
                     return JSONResponse({}, 403)
                 async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
                     response = await client.get(f'{hub}/api/v1/agents/hub/internal/runtime-token/{mount}',
-                                                headers={'X-FEISHU-SERVICE-KEY': key})
+                                                headers={'X-Service-Token': key})
                 if response.status_code != 200:
                     return JSONResponse({}, 403)
                 data = response.json()
@@ -72,7 +72,7 @@ def make_app(runtime, features, key, hub):
                     return JSONResponse({}, 403)
                 async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
                     response = await client.get(f'{hub}/api/v1/agents/hub/internal/runtime-token/{mount}',
-                                                headers={'X-FEISHU-SERVICE-KEY': key})
+                                                headers={'X-Service-Token': key})
                 if response.status_code != 200:
                     return JSONResponse({}, 403)
                 data = response.json()
@@ -124,7 +124,7 @@ async def wait_ready():
             while True:
                 try:
                     res = await client.get('http://localhost/internal/capabilities',
-                                           headers={'Authorization': 'Bearer ' + key})
+                                           headers={'X-Service-Token': key})
                     if res.status_code == 200 and res.json()['features']['mcp'] is True:
                         return
                 except httpx.TransportError:

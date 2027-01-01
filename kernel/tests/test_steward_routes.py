@@ -43,16 +43,16 @@ async def test_feishu_web_owner_only_and_no_secret_echo(client, db_session_facto
     assert (await post(action='verify', app_secret='secret-value')).status_code == 422
     assert (await post(action='poll')).status_code == 422
     settings = get_settings()
-    monkeypatch.setattr(settings, 'hermes_feishu_key', '')
+    monkeypatch.setattr(settings, 'internal_service_token', '')
     assert (await post()).status_code == 503
-    monkeypatch.setattr(settings, 'hermes_feishu_key', 'k' * 48)
+    monkeypatch.setattr(settings, 'internal_service_token', 'k' * 48)
 
     async def send(self, request, **kwargs):
         if request.url.path != '/manage':
             return await original(self, request, **kwargs)
         assert request.headers['X-Mount-ID'] == mount['id']
         assert request.headers['X-Token-Hash'] == hash_agent_token(token['raw_token'])
-        assert request.headers['Authorization'] == 'Bearer ' + 'k' * 48
+        assert request.headers['X-Service-Token'] == 'k' * 48
         if json.loads(request.content)['action'] == 'scan':
             return httpx.Response(502, text='secret-value')
         return httpx.Response(200, json={'state': 'idle', 'app_secret': 'secret-value'})
@@ -85,11 +85,16 @@ ALL_SCOPES = [
 ]
 
 
-async def _token(client, web, name='steward-token', agent_type='hermes', expires_days=30):
+async def _token(client, web, name='steward-token', agent_type='hermes', expires_days=30, token_kind='mount_runtime'):
     resp = await client.post(
         '/api/v1/agents/tokens',
         headers=auth_headers(web),
-        json={'name': name, 'agent_type': agent_type, 'expires_days': expires_days},
+        json={
+            'name': name,
+            'agent_type': agent_type,
+            'token_kind': token_kind,
+            'expires_days': expires_days,
+        },
     )
     assert resp.status_code == 201, resp.text
     return resp.json()
@@ -384,7 +389,7 @@ async def test_binding_crud_validation_and_disable_preserves_row(client, db_sess
     )
     assert group_with_identity.status_code == 422
     sub_web, _ = await login_user(client, 'subadmin', 'SubAdmin@123')
-    sub_token = await _token(client, sub_web, name='sub-token')
+    sub_token = await _token(client, sub_web, name='sub-token', token_kind='user_agent')
     async with db_session_factory() as db:
         foreign_mount = StewardMount(
             name='他人挂载',
@@ -599,8 +604,8 @@ async def test_export_requires_hermes_or_muse_and_never_contains_secrets(
 async def test_rejects_non_web_non_admin_and_cross_user_tokens(client):
     admin_web, _ = await login_user(client, 'admin', 'Admin@123456')
     sub_web, _ = await login_user(client, 'subadmin', 'SubAdmin@123')
-    admin_token = await _token(client, admin_web, name='agent')
-    sub_token = await _token(client, sub_web, name='sub-agent')
+    admin_token = await _token(client, admin_web, name='agent', token_kind='user_agent')
+    sub_token = await _token(client, sub_web, name='sub-agent', token_kind='user_agent')
     persona = await _persona(client, admin_web)
     for method, path, body in [
         ('GET', f'{PREFIX}/personas', None),
@@ -785,3 +790,43 @@ async def test_persona_mount_fk_expiry_and_personal_scope_rules(client, db_sessi
         json=_binding_body([zhang_collab.json()['id']], fresh_mount['id']),
     )
     assert denied.status_code == 403
+
+
+async def test_only_super_admin_can_issue_mount_runtime_token(client):
+    sub_web, _ = await login_user(client, 'subadmin', 'SubAdmin@123')
+    denied = await client.post(
+        '/api/v1/agents/tokens',
+        headers=auth_headers(sub_web),
+        json={'name': 'forbidden-mount-kind', 'agent_type': 'hermes', 'token_kind': 'mount_runtime'},
+    )
+    assert denied.status_code == 403, denied.text
+    normal = await _token(client, sub_web, name='ordinary-agent', token_kind='user_agent')
+    assert normal['token_kind'] == 'user_agent'
+
+
+async def test_mount_rejects_user_agent_token_without_mutating_kind(client, db_session_factory):
+    admin_web, _ = await login_user(client, 'admin', 'Admin@123456')
+    persona = await _persona(client, admin_web)
+    plain = await _token(client, admin_web, name='plain-kind', token_kind='user_agent')
+    assert plain['token_kind'] == 'user_agent'
+    rejected = await client.post(
+        f'{PREFIX}/mounts',
+        headers=auth_headers(admin_web),
+        json=_mount_body(persona['id'], plain['id']),
+    )
+    assert rejected.status_code in (400, 403), rejected.text
+    async with db_session_factory() as db:
+        row = await db.get(AgentToken, UUID(plain['id']))
+        assert row.token_kind == 'user_agent'
+    mount_kind = await _token(client, admin_web, name='bound-kind', token_kind='mount_runtime')
+    mount = await _mount(client, admin_web, persona['id'], mount_kind['id'])
+    occupied = await client.post(
+        f'{PREFIX}/mounts',
+        headers=auth_headers(admin_web),
+        json=_mount_body(persona['id'], mount_kind['id'], name='重复占用'),
+    )
+    assert occupied.status_code == 409, occupied.text
+    async with db_session_factory() as db:
+        assert (await db.get(StewardMount, UUID(mount['id']))).service_agent_token_id == UUID(
+            mount_kind['id']
+        )

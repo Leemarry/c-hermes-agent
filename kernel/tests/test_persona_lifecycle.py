@@ -22,11 +22,11 @@ PERSONA_KEYS = {
 }
 
 
-async def _token(client, web, name='persona-agent'):
+async def _token(client, web, name='persona-agent', token_kind='mount_runtime'):
     response = await client.post(
         '/api/v1/agents/tokens',
         headers=auth_headers(web),
-        json={'name': name, 'agent_type': 'hermes'},
+        json={'name': name, 'agent_type': 'hermes', 'token_kind': token_kind},
     )
     assert response.status_code == 201, response.text
     return response.json()
@@ -426,7 +426,7 @@ async def test_personal_persona_isolation_authorized_read_and_agent_write_denied
             await client.get(f'{PREFIX}/personas/authorized', headers=auth_headers(zhang_web))
         ).json()
     }
-    agent = await _token(client, zhang_web, 'zhang-agent')
+    agent = await _token(client, zhang_web, 'zhang-agent', token_kind='user_agent')
     agent_authorized = await client.get(
         f'{PREFIX}/personas/authorized', headers=auth_headers(agent['raw_token'])
     )

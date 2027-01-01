@@ -65,6 +65,7 @@ const token = (overrides = {}) => ({
   id: "t-hermes",
   name: "群管家专用 Token",
   agent_type: "hermes",
+  token_kind: "mount_runtime",
   is_active: true,
   last_used_at: null,
   expires_at: null,

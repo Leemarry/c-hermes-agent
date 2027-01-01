@@ -1,44 +1,61 @@
 "use client";
 import React, { useState } from "react";
-import { FolderOpen, MessageSquare, MessagesSquare, Plus } from "lucide-react";
-import { Button, EmptyState, Tabs } from "@/components/ui";
+import { MessagesSquare, Plus } from "lucide-react";
+import { Button, EmptyState } from "@/components/ui";
+import { DrawerWorkspace } from "@/components/DrawerWorkspace";
 import { SpaceChatWorkspace } from "@/components/space-chat/SpaceChatWorkspace";
-import type { Drawer } from "@/lib/types";
+import type { Department, Drawer, User, UserGroup } from "@/lib/types";
 import { CollabTasksWorkspace } from "./CollabTasksWorkspace";
 
-export type CollabHubTab = "tasks" | "chat";
+export type CollabHubTab = "tasks" | "chat" | "files";
 
 const HUB_TABS: ReadonlyArray<{ key: CollabHubTab; label: string }> = [
   { key: "tasks", label: "协作任务" },
   { key: "chat", label: "轻群聊" },
+  { key: "files", label: "空间文件" },
 ];
 
 /**
  * 工作台内嵌的「协作办公」中心（不跳离主壳体）：
- * 左侧二级导航按空间结构列出所有协同空间，右侧主区一键切换「协作任务（看板 / 依赖连线图 / 列表）」与「轻群聊」。
+ * 唯一一处导航 = 一行细页头（空间名 + 常规下划线页签），
+ * 下面原地切换「协作任务 / 轻群聊 / 空间文件」，三个视图都懒挂载并保持状态，不跳页、不丢进度。
  */
 export function CollabSpaceHub({
   token,
-  currentUserId,
+  currentUser,
   drawer,
   tab,
   onTabChange,
-  onOpenFiles,
   onCreateCollab,
+  allAccessibleDrawers,
+  users,
+  departments,
+  groups,
+  eventTick,
+  onRefreshAll,
+  onJumpToWiki,
 }: {
   token: string;
-  currentUserId: string;
+  currentUser: User;
   drawer: Drawer | null;
   tab: CollabHubTab;
   onTabChange: (tab: CollabHubTab) => void;
-  onOpenFiles: (drawerId: string) => void;
   onCreateCollab: () => void;
+  allAccessibleDrawers: Drawer[];
+  users: User[];
+  departments: Department[];
+  groups: UserGroup[];
+  eventTick: number;
+  onRefreshAll: () => Promise<void>;
+  onJumpToWiki?: (drawerId: string, wikiPageId: string) => void;
 }) {
   const [visitedChat, setVisitedChat] = useState(tab === "chat");
   const [visitedTasks, setVisitedTasks] = useState(tab === "tasks");
+  const [visitedFiles, setVisitedFiles] = useState(tab === "files");
 
   if (tab === "chat" && !visitedChat) setVisitedChat(true);
   if (tab === "tasks" && !visitedTasks) setVisitedTasks(true);
+  if (tab === "files" && !visitedFiles) setVisitedFiles(true);
 
   if (!drawer) {
     return (
@@ -57,23 +74,27 @@ export function CollabSpaceHub({
   }
 
   return (
-    <div className="space-y-4">
-      <header className="collab-hub-head">
-        <div className="flex min-w-0 items-center gap-2">
-          <h2 className="truncate text-[17px] font-semibold tracking-tight text-[var(--ink-primary)]">{drawer.name}</h2>
-          <span className="ui-chip shrink-0">协作空间</span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Tabs<CollabHubTab> label="协作办公视图" value={tab} onChange={onTabChange} items={HUB_TABS} />
-          <Button variant="outline" size="sm" icon={<FolderOpen className="h-4 w-4" strokeWidth={1.75} />} onClick={() => onOpenFiles(drawer.id)}>
-            空间文件
-          </Button>
+    <div className="collab-hub space-y-3.5">
+      <header className="collab-hub-bar">
+        <h2 className="collab-hub-name" title={drawer.name}>{drawer.name}</h2>
+        <div className="collab-hub-tabs" role="tablist" aria-label="协作办公视图">
+          {HUB_TABS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.key}
+              onClick={() => onTabChange(item.key)}
+              className={tab === item.key ? "collab-hub-tab collab-hub-tab-active" : "collab-hub-tab"}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
       </header>
 
       {(visitedTasks || tab === "tasks") && (
-        <div className={tab === "tasks" ? "block" : "hidden"}>
+        <div role="tabpanel" aria-hidden={tab !== "tasks"} className={tab === "tasks" ? "block" : "hidden"}>
           <CollabTasksWorkspace
             key={`tasks:${drawer.id}`}
             drawerId={drawer.id}
@@ -88,7 +109,7 @@ export function CollabSpaceHub({
       )}
 
       {(visitedChat || tab === "chat") && (
-        <div className={tab === "chat" ? "block" : "hidden"}>
+        <div role="tabpanel" aria-hidden={tab !== "chat"} className={tab === "chat" ? "block" : "hidden"}>
           <SpaceChatWorkspace
             key={`chat:${drawer.id}`}
             drawerId={drawer.id}
@@ -96,8 +117,28 @@ export function CollabSpaceHub({
             tokenProp={token}
             drawerNameProp={drawer.name}
             drawerTypeProp={drawer.drawer_type}
-            currentUserIdProp={currentUserId}
+            currentUserIdProp={currentUser.id}
             onOpenTaskGraph={() => onTabChange("tasks")}
+          />
+        </div>
+      )}
+
+      {(visitedFiles || tab === "files") && (
+        <div role="tabpanel" aria-hidden={tab !== "files"} className={tab === "files" ? "block" : "hidden"}>
+          <DrawerWorkspace
+            key={`files:${drawer.id}`}
+            embedded
+            token={token}
+            currentUser={currentUser}
+            drawer={drawer}
+            allAccessibleDrawers={allAccessibleDrawers}
+            users={users}
+            departments={departments}
+            groups={groups}
+            eventTick={eventTick}
+            initialTab="files"
+            onJumpToWiki={onJumpToWiki}
+            onRefreshAll={onRefreshAll}
           />
         </div>
       )}

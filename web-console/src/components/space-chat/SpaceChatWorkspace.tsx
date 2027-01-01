@@ -12,10 +12,10 @@ import {
   closePreviewTab, detectPreviewKind, isTextPreviewKind, openPreviewTab,
   safeDownloadFileName, triggerBlobDownload, updatePreviewTab, type PreviewTab,
 } from "@/components/preview/previewLogic";
-import { api } from "@/lib/api";
+import { api, getStoredToken } from "@/lib/api";
 import { createCollabTasksApi } from "@/lib/collab-tasks-api";
 import {
-  assetContentPath, fetchReportHtml, saveReportToSpace, sendChatMessage, startHarnessRun,
+  assetContentPath, fetchReportHtml, resumeActionGate, saveReportToSpace, sendChatMessage, startHarnessRun,
   type ChatMessageCreateBody, type SpaceChatMessage,
 } from "@/lib/space-chat-api";
 
@@ -60,6 +60,7 @@ export function SpaceChatWorkspace({
   const [activeGoalId, setActiveGoalId] = useState<string | null>(initialGoalId);
   const [activeRunId, setActiveRunId] = useState<string | null>(initialRunId);
   const [assistantNotice, setAssistantNotice] = useState<string | null>(null);
+  const [actionGateBusyId, setActionGateBusyId] = useState<string | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [previewTabs, setPreviewTabs] = useState<PreviewTab[]>([]);
   const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
@@ -87,8 +88,7 @@ export function SpaceChatWorkspace({
 
   useEffect(() => {
     if (tokenProp) { setToken(tokenProp); setReady(true); return; }
-    let saved: string | null = null;
-    try { saved = window.localStorage.getItem("dh_jwt"); } catch { /* storage blocked */ }
+    const saved = getStoredToken();
     setToken(saved); setReady(true);
   }, [tokenProp]);
 
@@ -315,6 +315,25 @@ export function SpaceChatWorkspace({
     window.location.href = `/spaces/${encodeURIComponent(drawerId)}/tasks`;
   }, [onOpenTaskGraph, drawerId]);
 
+  const handleActionGateDecide = useCallback(async (gateId: string, action: "approve" | "reject", targetRunId?: string | null) => {
+    const runIdToResume = targetRunId || activeRunId;
+    if (!token || !runIdToResume || actionGateBusyId) return;
+    setActionGateBusyId(gateId);
+    try {
+      await resumeActionGate(token, runIdToResume, { gate_id: gateId, action });
+      setAssistantNotice(action === "approve" ? "已同意执行高危外部动作，正在处理…" : "已拒绝，未执行外部写动作。");
+      setActiveRunId(runIdToResume);
+      setRefreshNonce((v) => v + 1);
+    } catch (err) {
+      setAssistantNotice((err as Error)?.message || "提交高危动作确认失败");
+    } finally {
+      setActionGateBusyId(null);
+    }
+  }, [token, activeRunId, actionGateBusyId]);
+
+  const runActive = stream.state.status === "running" || stream.state.status === "waiting";
+  const adaptivePollMs = runActive ? 3000 : 8000;
+
   const showSkeleton = !ready || (Boolean(token) && !drawerMetaLoaded);
   const showingPreview = previewOpen && previewTabs.length > 0;
   const effectiveSkills = skills ?? (loadedSkills.length > 0 ? loadedSkills : undefined);
@@ -343,14 +362,20 @@ export function SpaceChatWorkspace({
       {activeRunId && (
         <div className="space-y-2">
           {stream.error && <p className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--danger)]" role="alert">{stream.error}</p>}
-          <RunProgressCard state={stream.state} title="AI 执行进度" />
+          <RunProgressCard
+            state={stream.state}
+            title="AI 执行进度"
+            actionGateBusy={Boolean(actionGateBusyId)}
+            onActionGateDecide={(gateId, act) => handleActionGateDecide(gateId, act, activeRunId)}
+          />
         </div>
       )}
       <div className={showingPreview ? "flex min-h-[560px] flex-col gap-3 lg:h-[calc(100vh-148px)] lg:flex-row lg:items-stretch" : "min-h-0"}>
         <SpaceChatPanel
-          token={token || undefined} drawerId={drawerId} drawerName={drawerName} drawerType={drawerType}
+          token={token || undefined} drawerId={drawerId} drawerName={drawerName} hideDrawerName={embedded} drawerType={drawerType}
           currentUserId={currentUserId} displayNameById={displayNameById} spaceAssets={spaceAssets} skills={effectiveSkills}
-          pollIntervalMs={8000} refreshNonce={refreshNonce} previewTabCount={previewTabs.length} previewOpen={showingPreview}
+          pollIntervalMs={adaptivePollMs} refreshNonce={refreshNonce} previewTabCount={previewTabs.length} previewOpen={showingPreview}
+          actionGateBusyId={actionGateBusyId} onActionGateDecide={handleActionGateDecide}
           onTogglePreview={() => setPreviewOpen((open) => !open)} onSend={handlePanelSend} onOpenAsset={handleOpenAsset}
           onOpenReportTab={handleOpenReportTab} onOpenTaskGraph={handleOpenTaskGraph}
           className={showingPreview ? "min-h-[480px] min-w-0 flex-1 lg:h-full lg:min-w-[360px]" : embedded ? "min-h-[560px] lg:h-[calc(100vh-148px)]" : "min-h-[520px]"}

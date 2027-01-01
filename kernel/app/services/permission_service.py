@@ -1,9 +1,11 @@
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import Any
 from fastapi import HTTPException, status
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.auth_modes import AuthMode
 from app.core.tenant import get_current_tenant_id
 from app.models.asset import AssetNode, AssetShare
 from app.models.drawer import CollectionGrant, Drawer, DrawerGrant
@@ -182,14 +184,24 @@ def get_agent_capability_scopes(tenant=None) -> list[dict]:
 
 
 @dataclass
+class MountContext:
+    """Mount persona and assignment already validated while resolving the principal."""
+
+    mount: Any
+    persona: Any
+    assignment_id: uuid.UUID
+
+
+@dataclass
 class AuthPrincipal:
     user: User
-    auth_mode: str = 'web_session'
+    auth_mode: str = AuthMode.WEB_SESSION.value
     agent_token: AgentToken | None = None
     ip_address: str = ''
     mount_id: uuid.UUID | None = None
     tool_drawer_ids: set[uuid.UUID] | None = None
     tenant_id: uuid.UUID | None = None
+    mount_context: MountContext | None = None
 
     def __post_init__(self) -> None:
         if self.tenant_id is None:
@@ -501,7 +513,7 @@ async def require_agent_delegation(
     carve_bytes: int | None = None,
 ) -> AgentDelegationGrant | None:
     """Enforce Web-confirmed AI Delegation Scope whenever request originates from an Agent Token."""
-    if principal.auth_mode == 'web_session' and principal.agent_token is None:
+    if principal.auth_mode == AuthMode.WEB_SESSION.value and principal.agent_token is None:
         return None
     grant = (
         await db.execute(

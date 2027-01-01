@@ -1,10 +1,13 @@
 "use client";
 import React, { useState } from "react";
+import { Plus, X } from "lucide-react";
 import { Button, CloseButton, Field, Input, MenuSelect, Modal, Textarea } from "@/components/ui";
 import type {
+  AcceptanceCriterion,
   CollabGoal,
   CollabUserOption,
   GoalCreatePayload,
+  GoalType,
   GoalUpdatePayload,
   TaskCreatePayload,
   TaskPriority,
@@ -14,12 +17,79 @@ import { AssigneePicker } from "./AssigneePicker";
 import {
   TASK_STATUS_ORDER,
   fromDateTimeLocalValue,
+  goalTypeLabel,
   taskPriorityLabel,
   taskStatusLabel,
   toDateTimeLocalValue,
 } from "./collabTasksLogic";
 
 const PRIORITY_VALUES: TaskPriority[] = ["low", "medium", "high", "urgent"];
+const GOAL_TYPE_VALUES: GoalType[] = ["completion", "milestone", "ongoing"];
+
+export interface SkillOption {
+  id: string;
+  name: string;
+  hint?: string;
+}
+
+function CriteriaEditor({
+  items,
+  onChange,
+  disabled,
+}: {
+  items: AcceptanceCriterion[];
+  onChange: (next: AcceptanceCriterion[]) => void;
+  disabled?: boolean;
+}) {
+  const [draft, setDraft] = useState("");
+  const add = () => {
+    const clean = draft.trim();
+    if (!clean) return;
+    const id = `ac_${Date.now().toString(36)}_${items.length}`;
+    onChange([...items, { id, text: clean.slice(0, 400), done: false }]);
+    setDraft("");
+  };
+  return (
+    <div className="space-y-1.5">
+      {items.length > 0 && (
+        <ul className="space-y-1">
+          {items.map((item) => (
+            <li key={item.id} className="flex items-center gap-2 rounded-lg bg-[var(--fill-subtle)] px-2.5 py-1 text-xs">
+              <span className="min-w-0 flex-1 truncate text-[var(--ink-primary)]">{item.text}</span>
+              <button
+                type="button"
+                disabled={disabled}
+                aria-label={`移除验收标准：${item.text}`}
+                onClick={() => onChange(items.filter((it) => it.id !== item.id))}
+                className="ui-icon-btn h-6 w-6"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex items-center gap-1.5">
+        <Input
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              add();
+            }
+          }}
+          placeholder="输入一条验收标准后点添加（可选）"
+          maxLength={400}
+          disabled={disabled}
+        />
+        <Button type="button" variant="outline" size="xs" icon={<Plus className="h-3.5 w-3.5" />} disabled={disabled || !draft.trim()} onClick={add}>
+          添加
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 /** 新建协作目标：只有标题必填，创建后自动选中进入三视图。 */
 export function CreateGoalModal({
@@ -31,6 +101,8 @@ export function CreateGoalModal({
 }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [goalType, setGoalType] = useState<GoalType>("completion");
+  const [criteria, setCriteria] = useState<AcceptanceCriterion[]>([]);
   const [dueValue, setDueValue] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -40,7 +112,14 @@ export function CreateGoalModal({
     if (!trimmed || submitting) return;
     setSubmitting(true);
     try {
-      const ok = await onCreate({ title: trimmed, description: description.trim(), due_at: fromDateTimeLocalValue(dueValue), status: "active" });
+      const ok = await onCreate({
+        title: trimmed,
+        description: description.trim(),
+        goal_type: goalType,
+        acceptance_criteria: criteria,
+        due_at: fromDateTimeLocalValue(dueValue),
+        status: "active",
+      });
       if (ok) onClose();
     } finally {
       setSubmitting(false);
@@ -60,8 +139,23 @@ export function CreateGoalModal({
         <Field label="目标说明">
           <Textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={2} placeholder="一句话说明要达成什么结果（可选）" disabled={submitting} />
         </Field>
-        <Field label="截止时间（可选）">
-          <Input type="datetime-local" value={dueValue} onChange={(event) => setDueValue(event.target.value)} disabled={submitting} />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="目标类型">
+            <MenuSelect
+              label="选择目标类型"
+              value={goalType}
+              onChange={(value) => setGoalType(value as GoalType)}
+              options={GOAL_TYPE_VALUES.map((value) => ({ value, label: goalTypeLabel(value) }))}
+              className="h-9 w-full justify-between"
+              menuWidth={180}
+            />
+          </Field>
+          <Field label="截止时间（可选）">
+            <Input type="datetime-local" value={dueValue} onChange={(event) => setDueValue(event.target.value)} disabled={submitting} />
+          </Field>
+        </div>
+        <Field label="验收标准（可选）">
+          <CriteriaEditor items={criteria} onChange={setCriteria} disabled={submitting} />
         </Field>
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" size="sm" disabled={submitting} onClick={onClose}>取消</Button>
@@ -87,6 +181,8 @@ export function EditGoalModal({
   const initialDue = toDateTimeLocalValue(goal.due_at);
   const [title, setTitle] = useState(goal.title);
   const [description, setDescription] = useState(goal.description ?? "");
+  const [goalType, setGoalType] = useState<GoalType>(goal.goal_type ?? "completion");
+  const [criteria, setCriteria] = useState<AcceptanceCriterion[]>(() => Array.isArray(goal.acceptance_criteria) ? goal.acceptance_criteria : []);
   const [owner, setOwner] = useState(goal.owner_user_id || "");
   const [dueValue, setDueValue] = useState(initialDue);
   const [submitting, setSubmitting] = useState(false);
@@ -100,7 +196,12 @@ export function EditGoalModal({
     event.preventDefault();
     const trimmed = title.trim();
     if (!trimmed || submitting) return;
-    const payload: GoalUpdatePayload = { title: trimmed, description: description.trim() };
+    const payload: GoalUpdatePayload = {
+      title: trimmed,
+      description: description.trim(),
+      goal_type: goalType,
+      acceptance_criteria: criteria,
+    };
     if (owner && owner !== goal.owner_user_id) payload.owner_user_id = owner;
     if (dueValue !== initialDue) payload.due_at = fromDateTimeLocalValue(dueValue);
     setSubmitting(true);
@@ -125,7 +226,17 @@ export function EditGoalModal({
         <Field label="目标说明">
           <Textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={2} placeholder="一句话说明要达成什么结果（可选）" disabled={submitting} />
         </Field>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Field label="目标类型">
+            <MenuSelect
+              label="选择目标类型"
+              value={goalType}
+              onChange={(value) => setGoalType(value as GoalType)}
+              options={GOAL_TYPE_VALUES.map((value) => ({ value, label: goalTypeLabel(value) }))}
+              className="h-9 w-full justify-between"
+              menuWidth={180}
+            />
+          </Field>
           <Field label="目标负责人">
             <MenuSelect
               label="选择目标负责人"
@@ -140,6 +251,9 @@ export function EditGoalModal({
             <Input type="datetime-local" value={dueValue} onChange={(event) => setDueValue(event.target.value)} disabled={submitting} />
           </Field>
         </div>
+        <Field label="验收标准（可选）">
+          <CriteriaEditor items={criteria} onChange={setCriteria} disabled={submitting} />
+        </Field>
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" size="sm" disabled={submitting} onClick={onClose}>取消</Button>
           <Button type="submit" variant="primary" size="sm" loading={submitting} disabled={!title.trim()}>保存修改</Button>
@@ -152,20 +266,29 @@ export function EditGoalModal({
 /** 新建任务：进入当前目标，负责人可多选，优先级 / 状态 / 截止时间均可稍后再改。 */
 export function CreateTaskModal({
   users,
+  skills = [],
   onClose,
   onCreate,
 }: {
   users: CollabUserOption[];
+  skills?: SkillOption[];
   onClose: () => void;
   onCreate: (payload: TaskCreatePayload) => Promise<boolean>;
 }) {
   const [title, setTitle] = useState("");
+  const [stepCode, setStepCode] = useState("");
+  const [skillId, setSkillId] = useState("");
   const [description, setDescription] = useState("");
   const [assigneeIds, setAssigneeIds] = useState<string[]>([]);
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [status, setStatus] = useState<TaskStatus>("todo");
   const [dueValue, setDueValue] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const skillOptions = [
+    { value: "", label: "不挂载技能" },
+    ...skills.map((skill) => ({ value: skill.id, label: skill.name, hint: skill.hint })),
+  ];
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -179,6 +302,8 @@ export function CreateTaskModal({
         assignee_user_ids: assigneeIds,
         priority,
         status,
+        step_code: stepCode.trim() || null,
+        skill_package_id: skillId || null,
         due_at: fromDateTimeLocalValue(dueValue),
       });
       if (ok) onClose();
@@ -194,13 +319,30 @@ export function CreateTaskModal({
           <h3 className="text-base font-semibold text-[var(--ink-primary)]">新建任务</h3>
           <CloseButton onClick={onClose} disabled={submitting} />
         </div>
-        <Field label="任务名称">
-          <Input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={240} placeholder="例如：完成权限矩阵与安全评审" disabled={submitting} autoFocus required />
-        </Field>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[110px_1fr]">
+          <Field label="步骤编号">
+            <Input value={stepCode} onChange={(event) => setStepCode(event.target.value)} maxLength={24} placeholder="如 2a" disabled={submitting} />
+          </Field>
+          <Field label="任务名称">
+            <Input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={240} placeholder="例如：完成权限矩阵与安全评审" disabled={submitting} autoFocus required />
+          </Field>
+        </div>
         <Field label="任务说明">
           <Textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={2} placeholder="交付标准或注意事项（可选）" disabled={submitting} />
         </Field>
-        <AssigneePicker users={users} value={assigneeIds} onChange={setAssigneeIds} disabled={submitting} />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <AssigneePicker users={users} value={assigneeIds} onChange={setAssigneeIds} disabled={submitting} />
+          <Field label="+ Skill（可选挂载已发布技能）">
+            <MenuSelect
+              label="选择任务挂载技能"
+              value={skillId}
+              onChange={setSkillId}
+              options={skillOptions}
+              className="h-9 w-full justify-between"
+              menuWidth={260}
+            />
+          </Field>
+        </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="优先级">
             <MenuSelect

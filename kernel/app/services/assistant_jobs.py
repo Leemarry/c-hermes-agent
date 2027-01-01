@@ -128,12 +128,12 @@ def available_features(runtime_features, registered_tools):
 
 async def plugin_features(registered_tools):
     cfg = get_settings()
-    if len(cfg.effective_hermes_runtime_key) < 32:
+    if len(cfg.internal_service_token) < 32:
         return {}
     try:
         async with httpx.AsyncClient(timeout=2, trust_env=False, follow_redirects=False) as client:
             response = await client.get(cfg.effective_hermes_runtime_url + '/internal/capabilities',
-                        headers={'Authorization': 'Bearer ' + cfg.effective_hermes_runtime_key})
+                        headers={'X-Service-Token': cfg.internal_service_token})
             features = response.raise_for_status().json()['features']
             return available_features(features, registered_tools)
     except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError):
@@ -142,12 +142,12 @@ async def plugin_features(registered_tools):
 
 async def plugin_workspace(mount, action, value):
     cfg = get_settings()
-    if len(cfg.effective_hermes_runtime_key) < 32:
+    if len(cfg.internal_service_token) < 32:
         raise HTTPException(503, '助手未连接')
     try:
         async with httpx.AsyncClient(timeout=45, trust_env=False, follow_redirects=False) as client:
             response = await client.post(cfg.effective_hermes_runtime_url + '/internal/workspace',
-                        headers={'Authorization': 'Bearer ' + cfg.effective_hermes_runtime_key},
+                        headers={'X-Service-Token': cfg.internal_service_token},
                         json={'tenant_id': str(mount.tenant_id), 'mount_id': str(mount.id), 'action': action, 'value': value})
             if response.status_code == 422:
                 raise HTTPException(422, '助手无法完成操作，请刷新后检查条目')
@@ -160,11 +160,11 @@ async def plugin_workspace(mount, action, value):
 
 async def run_plugin(*, tenant_id, context, token_hash, prompt, key, reminder):
     cfg = get_settings()
-    if len(cfg.effective_hermes_runtime_key) < 32:
+    if len(cfg.internal_service_token) < 32:
         raise RuntimeError('未启用助手插件')
     async with httpx.AsyncClient(timeout=cfg.assistant_timeout_seconds + 10, trust_env=False, follow_redirects=False) as client:
         response = await client.post(cfg.effective_hermes_runtime_url + '/internal/turn',
-            headers={'Authorization': 'Bearer ' + cfg.effective_hermes_runtime_key, 'X-Token-Hash': token_hash},
+            headers={'X-Service-Token': cfg.internal_service_token, 'X-Token-Hash': token_hash},
             json={'tenant_id': str(tenant_id), 'context': context.model_dump(mode='json'), 'prompt': prompt, 'key': key, 'reminder': reminder})
         response.raise_for_status()
         payload = response.json()
@@ -178,7 +178,7 @@ async def run_plugin(*, tenant_id, context, token_hash, prompt, key, reminder):
 async def _stage_runtime_artifacts(tenant_id: UUID, user_id: UUID, mount_id: UUID, token_hash: str, raw_artifacts: list) -> list[dict]:
     """Download validated sandbox artifacts (<=10 MiB) from runtime into MinIO and return signed paths."""
     cfg = get_settings()
-    if not raw_artifacts or len(cfg.effective_hermes_runtime_key) < 32:
+    if not raw_artifacts or len(cfg.internal_service_token) < 32:
         return []
     media: list[dict] = []
     async with httpx.AsyncClient(timeout=30, trust_env=False, follow_redirects=False) as client:
@@ -194,7 +194,7 @@ async def _stage_runtime_artifacts(tenant_id: UUID, user_id: UUID, mount_id: UUI
             try:
                 resp = await client.get(
                     cfg.effective_hermes_runtime_url + '/internal/artifact',
-                    headers={'Authorization': 'Bearer ' + cfg.effective_hermes_runtime_key, 'X-Token-Hash': token_hash},
+                    headers={'X-Service-Token': cfg.internal_service_token, 'X-Token-Hash': token_hash},
                     params={'tenant_id': str(tenant_id), 'mount_id': str(mount_id), 'path': rel_path},
                 )
                 if resp.status_code != 200 or not resp.content or len(resp.content) > MAX_RUNTIME_ARTIFACT_BYTES:

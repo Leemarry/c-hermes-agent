@@ -10,7 +10,7 @@ import {
 import {
   ArrowDown, ArrowRight, Calendar, Check, CheckCircle2, Circle, CircleAlert, CircleDot, CircleHelp,
   Clock, Eye, Flag, Fullscreen, GitBranch, ListFilter, LockOpen, Map as MapIcon, Minus, Move, Plus,
-  Search, SearchX, Trash2, UserRound, Workflow, X,
+  Search, SearchX, Trash2, UserRound, Workflow, Wrench, X,
 } from "lucide-react";
 import { Button, Spinner, cn, useToast } from "@/components/ui";
 import type { CollabTask, CollabUserOption, TaskEdge, TaskStatus } from "@/lib/collab-tasks-api";
@@ -93,6 +93,7 @@ function TaskNode({ data, dragging }: NodeProps<TaskFlowNode>) {
           <span>{taskStatusLabel(task.status)}</span>
         </span>
         <span className="collab-node-marks">
+          {task.step_code && <span className="collab-node-step-code tabular-nums">{task.step_code}</span>}
           {unlocked && <span className="collab-node-unlocked" title="上游已完成，已解锁"><LockOpen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" /><span className="sr-only">已解锁</span></span>}
           {task.priority !== "low" && (
             <span className={cn("collab-node-priority", task.priority === "high" && "collab-node-priority-high", task.priority === "urgent" && "collab-node-priority-urgent")} title={`优先级：${taskPriorityLabel(task.priority)}`}>
@@ -109,6 +110,11 @@ function TaskNode({ data, dragging }: NodeProps<TaskFlowNode>) {
             {!hasAssignee ? <UserRound className="h-3.5 w-3.5" strokeWidth={1.75} /> : initialOf(assigneeName)}
           </span>
           <span className={cn("collab-node-assignee-name", !hasAssignee && "is-empty")}>{assigneeName}</span>
+          {task.skill_name && (
+            <span className="collab-node-skill" title={`挂载技能：${task.skill_name}`}>
+              <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+            </span>
+          )}
         </span>
         {due && (
           <span className={cn("collab-node-due", dueState === "overdue" && "collab-node-due-overdue", dueState === "today" && "collab-node-due-today")} title={dueLabel ? `截止 ${dueLabel}` : undefined}>

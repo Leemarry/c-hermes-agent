@@ -1,3 +1,4 @@
+"""Local principal mirror populated from Kernel /internal/biz/context (no Kernel DB access)."""
 from __future__ import annotations
 
 import uuid
@@ -16,18 +17,13 @@ class LocalUser:
 
 @dataclass
 class AuthPrincipal:
-    """Standalone principal mirror validated by Kernel /auth/me and /internal/biz/authorize."""
+    """Per-request business-service principal; lazy-loaded exactly once from Kernel /context."""
 
-    user: LocalUser
-    tenant_id: uuid.UUID
-    auth_mode: str = 'web_session'
     token: str = ''
-    agent_token: object | None = None
-    mount_id: str | None = None
-    ip_address: str | None = None
+    user: LocalUser | None = None
+    tenant_id: uuid.UUID | None = None
     permissions: set[str] = field(default_factory=set)
-
-    @property
-    def agent_token_id(self) -> uuid.UUID | None:
-        token_id = getattr(self.agent_token, 'id', None)
-        return token_id if isinstance(token_id, uuid.UUID) else None
+    accessible_drawer_ids: set[uuid.UUID] = field(default_factory=set)
+    grant_id: uuid.UUID | None = None
+    context_loaded: bool = False
+    checked_scopes: dict[str, uuid.UUID | None] = field(default_factory=dict)

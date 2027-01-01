@@ -1,15 +1,18 @@
 """Kernel business-service registry API (metadata only, never imports service code)."""
 from __future__ import annotations
 
-import secrets
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_principal, require_web_session
+from app.api.deps import (
+    get_current_principal,
+    require_internal_service,
+    require_super_admin_web,
+)
 from app.biz_registry.loader import (
     list_registry_admin_view,
     manifest_dict_to_definition,
@@ -17,7 +20,6 @@ from app.biz_registry.loader import (
     upsert_db_module_cache,
     visible_biz_modules_for_user,
 )
-from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.registry import RegisteredService
 from app.models.tenant import Tenant
@@ -31,12 +33,6 @@ router = APIRouter(prefix='/biz-registry', tags=['Business Service Registry'])
 class TenantBizModulesUpdate(BaseModel):
     model_config = ConfigDict(extra='forbid')
     enabled_biz: list[str]
-
-
-def _require_super_admin(principal: AuthPrincipal = Depends(require_web_session)) -> AuthPrincipal:
-    if principal.user.global_role != 'super_admin':
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='仅总监管可管理企业业务模块开关')
-    return principal
 
 
 @router.get('/services')
@@ -56,7 +52,7 @@ async def list_visible_services(
 
 @router.get('/admin/services')
 async def list_admin_services(
-    principal: AuthPrincipal = Depends(_require_super_admin),
+    principal: AuthPrincipal = Depends(require_super_admin_web),
     db: AsyncSession = Depends(get_db),
 ):
     await refresh_registry_from_db(db)
@@ -71,7 +67,7 @@ async def list_admin_services(
 @router.put('/admin/enabled')
 async def update_tenant_enabled_services(
     body: TenantBizModulesUpdate,
-    principal: AuthPrincipal = Depends(_require_super_admin),
+    principal: AuthPrincipal = Depends(require_super_admin_web),
     db: AsyncSession = Depends(get_db),
 ):
     await refresh_registry_from_db(db)
@@ -107,12 +103,9 @@ async def update_tenant_enabled_services(
 @router.post('/services', status_code=status.HTTP_201_CREATED)
 async def register_service(
     payload: dict[str, Any],
-    x_service_token: str = Header(default='', alias='X-Service-Token'),
+    _: None = Depends(require_internal_service),
     db: AsyncSession = Depends(get_db),
 ):
-    expected = get_settings().internal_service_token
-    if not expected or not x_service_token or not secrets.compare_digest(x_service_token, expected):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='无效的服务注册凭证')
     service_id = str(payload.get('id') or '').strip()
     if not service_id:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail='缺少服务 id')

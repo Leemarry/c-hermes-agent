@@ -1,7 +1,8 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, Circle, Clock, Cloud, FileText, ListChecks, XCircle } from "lucide-react";
+import { CheckCircle2, Circle, Clock, Cloud, FileText, ListChecks, Wrench, XCircle } from "lucide-react";
 import { AiMark, Badge, Button } from "@/components/ui";
+import { ActionGateCard } from "./ActionGateCard";
 import { EvidenceTag } from "./EvidenceTag";
 import { WaterfallTimeline } from "./WaterfallTimeline";
 import {
@@ -26,6 +27,14 @@ export interface RunProgressCardProps {
   runtimeLabel?: string;
   defaultLogsOpen?: boolean;
   onOpenReport?: (assetId: string) => void;
+  onActionGateDecide?: (gateId: string, action: "approve" | "reject") => Promise<void> | void;
+  actionGateBusy?: boolean;
+}
+
+function hostingTierLabel(tier: string, runtimeLabel: string): string {
+  if (tier === "cloud_readonly") return `${runtimeLabel} · 只读`;
+  if (tier === "cloud_auto") return `${runtimeLabel} · 自动执行`;
+  return `${runtimeLabel} · 需确认`;
 }
 
 function offsetLabel(tsMs: number, startedAtMs: number | null): string {
@@ -45,6 +54,8 @@ export function RunProgressCard({
   runtimeLabel = "云电脑",
   defaultLogsOpen = false,
   onOpenReport,
+  onActionGateDecide,
+  actionGateBusy = false,
 }: RunProgressCardProps) {
   const state: RunProgressState = stateProp ?? reduceRunEvents(events ?? []);
   const [liveNow, setLiveNow] = useState<number | null>(null);
@@ -73,10 +84,11 @@ export function RunProgressCard({
         <AiMark className="h-4 w-4 shrink-0 text-[var(--brand)]" />
         <h3 className="ui-title text-[15px]">{title}</h3>
         <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
+        <span className="ui-chip tabular-nums" title="当前线程执行轮次">第 {state.attemptNumber} 次</span>
         <span className="min-w-0 flex-1" />
         <span className="ui-chip" title={`由 ${runtimeLabel} 执行`}>
           <Cloud className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
-          托管 · {runtimeLabel}
+          托管 · {hostingTierLabel(state.hostingTier, runtimeLabel)}
         </span>
         {state.runId && (
           <span className="text-[11px] tabular-nums text-[var(--ink-tertiary)]" title={`运行编号：${state.runId}`}>
@@ -95,7 +107,42 @@ export function RunProgressCard({
           累计耗时 <span className="tabular-nums">{formatDuration(layout.totalMs)}</span>
         </span>
         {state.queuedCount !== null && state.queuedCount > 0 && <span>待发送 {state.queuedCount} 条</span>}
+        {state.steeringCount > 0 && <span className="text-[var(--brand)]">已插话 {state.steeringCount} 条</span>}
+        {state.usage && state.usage.totalTokens > 0 && (
+          <span className="tabular-nums text-[var(--ink-tertiary)]">
+            已用 {state.usage.totalTokens} tokens
+            {state.usage.costCents !== null ? ` · ¥${(state.usage.costCents / 100).toFixed(2)}` : ""}
+          </span>
+        )}
       </div>
+
+      {state.toolsReady && (
+        <details className="mt-2.5 rounded-xl border border-[var(--line-soft)] bg-[var(--fill-subtle)]/50 px-3 py-1.5 text-xs">
+          <summary className="flex cursor-pointer select-none items-center gap-1.5 text-[var(--ink-secondary)]">
+            <Wrench className="h-3.5 w-3.5 text-[var(--brand)]" strokeWidth={1.75} aria-hidden="true" />
+            <span>工具准备 · 本轮有 <strong className="tabular-nums text-[var(--ink-primary)]">{state.toolsReady.toolCount}</strong> 项可调</span>
+          </summary>
+          {state.toolsReady.tools.length > 0 && (
+            <ul className="mt-1.5 flex flex-wrap gap-1.5 pb-1">
+              {state.toolsReady.tools.map((tool) => (
+                <li key={tool.name} className="ui-chip text-[11px]" title={tool.reason || tool.name}>
+                  {tool.label}
+                </li>
+              ))}
+            </ul>
+          )}
+        </details>
+      )}
+
+      {state.pendingActionGate && (
+        <div className="mt-3">
+          <ActionGateCard
+            gate={state.pendingActionGate}
+            busy={actionGateBusy}
+            onDecide={onActionGateDecide}
+          />
+        </div>
+      )}
 
       {layout.bars.length > 0 && (
         <div className="mt-3">

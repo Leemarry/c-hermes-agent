@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.auth_modes import AuthMode
 from app.core.config import get_settings
 from app.core.tenant import get_current_tenant_id
 from app.models import (
@@ -208,47 +209,65 @@ async def resolve_steward_context(
     broadcast: bool = False,
 ) -> StewardAccess:
     if (
-        principal.auth_mode not in ('agent_api', 'agent_mcp')
+        principal.auth_mode not in (AuthMode.AGENT_API.value, AuthMode.AGENT_MCP.value)
         or not principal.agent_token
         or principal.mount_id != request.target_mount_id
     ):
         raise denied()
     now = datetime.now(timezone.utc)
     tenant_id = principal.tenant_id
-    assignment_id = await db.scalar(
-        select(AgentAssignment.id).where(
-            AgentAssignment.tenant_id == tenant_id,
-            AgentAssignment.mount_id == request.target_mount_id,
-            AgentAssignment.user_id == principal.user.id,
-        )
-    )
-    if assignment_id is None:
-        raise denied()
-    row = (
-        await db.execute(
-            select(StewardMount, AgentPersona, User)
-            .join(AgentPersona, AgentPersona.id == StewardMount.persona_id)
-            .join(AgentToken, AgentToken.id == StewardMount.service_agent_token_id)
-            .join(User, User.id == AgentToken.user_id)
-            .where(
-                StewardMount.tenant_id == tenant_id,
-                AgentPersona.tenant_id == tenant_id,
-                AgentToken.tenant_id == tenant_id,
-                User.tenant_id == tenant_id,
-                StewardMount.id == request.target_mount_id,
-                StewardMount.status == 'active',
-                StewardMount.deleted_at.is_(None),
-                AgentPersona.status == 'active',
-                AgentPersona.deleted_at.is_(None),
-                AgentToken.id == principal.agent_token.id,
-                AgentToken.is_active.is_(True),
-                or_(AgentToken.expires_at.is_(None), AgentToken.expires_at > now),
-                User.id == principal.user.id,
-                User.status == 'active',
+    preloaded = principal.mount_context
+    if (
+        preloaded is not None
+        and preloaded.mount.id == request.target_mount_id
+        and preloaded.mount.tenant_id == tenant_id
+        and preloaded.mount.status == 'active'
+        and preloaded.mount.deleted_at is None
+        and preloaded.persona.status == 'active'
+        and preloaded.persona.deleted_at is None
+        and principal.agent_token.is_active is True
+        and (principal.agent_token.expires_at is None or principal.agent_token.expires_at > now)
+    ):
+        mount_row = preloaded.mount
+        persona_row = preloaded.persona
+    else:
+        assignment_id = await db.scalar(
+            select(AgentAssignment.id).where(
+                AgentAssignment.tenant_id == tenant_id,
+                AgentAssignment.mount_id == request.target_mount_id,
+                AgentAssignment.user_id == principal.user.id,
             )
-            .execution_options(populate_existing=True)
         )
-    ).one_or_none()
+        if assignment_id is None:
+            raise denied()
+        row = (
+            await db.execute(
+                select(StewardMount, AgentPersona, User)
+                .join(AgentPersona, AgentPersona.id == StewardMount.persona_id)
+                .join(AgentToken, AgentToken.id == StewardMount.service_agent_token_id)
+                .join(User, User.id == AgentToken.user_id)
+                .where(
+                    StewardMount.tenant_id == tenant_id,
+                    AgentPersona.tenant_id == tenant_id,
+                    AgentToken.tenant_id == tenant_id,
+                    User.tenant_id == tenant_id,
+                    StewardMount.id == request.target_mount_id,
+                    StewardMount.status == 'active',
+                    StewardMount.deleted_at.is_(None),
+                    AgentPersona.status == 'active',
+                    AgentPersona.deleted_at.is_(None),
+                    AgentToken.id == principal.agent_token.id,
+                    AgentToken.is_active.is_(True),
+                    or_(AgentToken.expires_at.is_(None), AgentToken.expires_at > now),
+                    User.id == principal.user.id,
+                    User.status == 'active',
+                )
+                .execution_options(populate_existing=True)
+            )
+        ).one_or_none()
+        if row is None:
+            raise denied()
+        mount_row, persona_row = row[0], row[1]
     channel = await db.scalar(
         select(ChannelBinding)
         .where(
@@ -259,15 +278,15 @@ async def resolve_steward_context(
         )
         .execution_options(populate_existing=True)
     )
-    if row is None or channel is None:
+    if channel is None:
         raise denied()
     try:
-        mount = StewardMountOut.model_validate(row[0])
-        persona = AgentPersonaOut.model_validate(row[1])
+        mount = StewardMountOut.model_validate(mount_row)
+        persona = AgentPersonaOut.model_validate(persona_row)
         binding = ChannelBindingOut.model_validate(channel)
     except ValidationError as exc:
         raise denied() from exc
-    user = row[2]
+    user = principal.user
     primary = binding.primary_broadcaster_mount_id == mount.id
     responder = mount.id in binding.responder_mount_ids_json
     if broadcast:
@@ -497,7 +516,7 @@ async def authority(db, tenant, context, *, broadcast=False):
         user=user,
         agent_token=token,
         tenant_id=tenant,
-        auth_mode='agent_mcp',
+        auth_mode=AuthMode.AGENT_MCP.value,
         mount_id=context.target_mount_id,
     )
     return principal, await resolve_steward_context(db, principal, context, broadcast=broadcast)

@@ -2,10 +2,10 @@ import type {
   AccessRequest, AgentHubAssignment, AgentHubAssignmentWrite, AgentHubItem, AgentHubModelUpdate,
   AgentHubWizardRequest, AgentPersona, AgentPersonaCreate, AgentPersonaUpdate, AgentScope, AgentTokenInfo,
   AiModelProvider, Asset, AssetRelayInfo, AuditEntry, BizModulesAdminResponse, ChannelBinding,
-  ChannelBindingWrite, ChannelDeliveryLog, ChannelRuntimeStatus, ChatAssistant, ChatMessage, ChatSession,
+  ChannelBindingWrite, ChannelDeliveryLog, ChannelRuntimeStatus, ChatAssistant, ChatMessage, ChatSession, RecentChatSession,
   Collection, CollectionGrant, DelegatablePermission, DeliveryQuery, Department, DistillPreviewResult,
   Drawer, DrawerGrant, DrawerUpdate, EventDeliveryItem, ExternalIdentityLink, FeishuCommand,
-  FeishuOAuthComplete, FeishuOAuthStart, FeishuResult, GovernanceHistoryItem, InsightRule, InsightRun,
+  FeishuResult, GovernanceHistoryItem, InsightRule, InsightRun,
   InsightRunList, LineageInfo, ModelPreset, NotificationEndpoint, NotificationPreferences,
   NotificationSubscriptionCreate, NotificationSubscriptionItem, NotificationSummary, PendingGovernanceData,
   PermissionRequestItem, PromoteCheckResult, PromptTemplateItem, RbacConfig, SearchHit, SkillCloneResult,
@@ -15,6 +15,17 @@ import type {
 } from "./types";
 import { openSseStream } from "./sse";
 const API_BASE = "/api/v1";
+const TOKEN_STORAGE_KEY = "dh_jwt";
+/** Single owner of browser token persistence; UI code must use these helpers instead of touching localStorage. */
+export function getStoredToken(): string | null {
+  try { return window.localStorage.getItem(TOKEN_STORAGE_KEY); } catch { return null; }
+}
+export function setStoredToken(token: string): void {
+  try { window.localStorage.setItem(TOKEN_STORAGE_KEY, token); } catch { /* storage blocked */ }
+}
+export function clearStoredToken(): void {
+  try { window.localStorage.removeItem(TOKEN_STORAGE_KEY); } catch { /* storage blocked */ }
+}
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -170,7 +181,7 @@ export const api = {
   removeAgentAssignment: (t: string, mountId: string, userId: string) => del<void>(t, `/agents/hub/${enc(mountId)}/assignments/${enc(userId)}`),
   bindAgentChannel: (t: string, mountId: string, platform: string, body: FeishuCommand) => post<FeishuResult>(t, `/agents/hub/${enc(mountId)}/channels/${enc(platform)}/bind`, body),
   listAgentTokens: (t: string) => get<AgentTokenInfo[]>(t, "/agents/tokens"),
-  createAgentToken: (t: string, name: string, agentType: string) => post<{ id: string; name: string; agent_type: string; raw_token: string }>(t, "/agents/tokens", { name, agent_type: agentType }),
+  createAgentToken: (t: string, name: string, agentType: string, tokenKind: "user_agent" | "mount_runtime" = "user_agent") => post<{ id: string; name: string; agent_type: string; token_kind: "user_agent" | "mount_runtime"; raw_token: string }>(t, "/agents/tokens", { name, agent_type: agentType, token_kind: tokenKind }),
   updateTokenDelegations: (t: string, tokenId: string, grants: Array<Record<string, unknown>>) => put<unknown>(t, `/agents/tokens/${tokenId}/delegations`, { confirmed_in_web: true, grants }),
   revokeAgentToken: (t: string, tokenId: string) => del<void>(t, `/agents/tokens/${tokenId}`),
   listAgentActivity: (t: string) => get<AuditEntry[]>(t, "/agents/activity"),
@@ -194,8 +205,6 @@ export const api = {
   retryChannelDelivery: (t: string, id: string) => post<ChannelDeliveryLog>(t, `/stewards/deliveries/${enc(id)}/retry`, { confirm: true }),
   getChannelRuntimeStatus: (t: string) => get<ChannelRuntimeStatus>(t, "/stewards/channel-runtime"),
   listMyIdentityLinks: (t: string) => get<ExternalIdentityLink[]>(t, "/stewards/identity/links/me"),
-  startFeishuIdentityLink: (t: string) => post<FeishuOAuthStart>(t, "/stewards/identity/feishu/oauth/start"),
-  completeFeishuIdentityLink: (t: string, body: FeishuOAuthComplete) => post<ExternalIdentityLink>(t, "/stewards/identity/feishu/oauth/complete", body),
   unlinkIdentityLink: (t: string, id: string) => del<void>(t, `/stewards/identity/links/${enc(id)}`),
   listModelProviders: (t: string) => get<AiModelProvider[]>(t, "/admin/models"),
   listPromptTemplates: (t: string) => get<PromptTemplateItem[]>(t, "/admin/models/prompts"),
@@ -208,11 +217,14 @@ export const api = {
   listAuditLogs: (t: string, filters: { drawer_id?: string; origin_id?: string; action?: string } = {}, limit = 500) => get<AuditEntry[]>(t, `/audit/logs${qs({ ...filters, limit: String(limit) })}`),
   listChatAssistants: (t: string) => get<{ assistants: ChatAssistant[] }>(t, "/chat/assistants"),
   listChatSessions: (t: string, drawerId?: string, includeArchived = false) => get<ChatSession[]>(t, `/chat/sessions${qs({ drawer_id: drawerId, include_archived: includeArchived ? "true" : undefined })}`),
+  listRecentChatSessions: (t: string, limit = 8) => get<RecentChatSession[]>(t, `/chat/sessions/recent${qs({ limit: String(limit) })}`),
   createChatSession: (t: string, drawerIds: string[], title?: string, options: { allAccessible?: boolean; mountId?: string | null; moduleAgentId?: string | null } = {}) =>
     post<ChatSession>(t, "/chat/sessions", { drawer_ids: drawerIds, title: title || "新问题", all_accessible: options.allAccessible ?? false, mount_id: options.mountId ?? null, module_agent_id: options.moduleAgentId ?? null }),
   listChatMessages: (t: string, sessionId: string) => get<ChatMessage[]>(t, `/chat/sessions/${enc(sessionId)}/messages`),
   sendChatMessage: (t: string, sessionId: string, content: string) =>
     post<{ session_title: string; user_message: ChatMessage; assistant_message: ChatMessage; model_label: string; status: string }>(t, `/chat/sessions/${enc(sessionId)}/messages`, { content }),
+  autoNameChatSession: (t: string, sessionId: string) =>
+    post<{ id: string; title: string; generated: boolean }>(t, `/chat/sessions/${enc(sessionId)}/auto-title`),
   updateChatSession: (t: string, sessionId: string, payload: { title?: string; archived?: boolean }) => patch<ChatSession>(t, `/chat/sessions/${enc(sessionId)}`, payload),
   deleteChatSession: (t: string, sessionId: string) => del<void>(t, `/chat/sessions/${enc(sessionId)}`),
   listSkillPackages: (t: string, params: { status?: string; mine?: boolean; category?: string; q?: string } = {}) =>

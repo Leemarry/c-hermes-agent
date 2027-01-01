@@ -20,25 +20,31 @@ def utcnow() -> datetime:
 
 
 GOAL_STATUSES = ('draft', 'active', 'completed', 'archived')
+GOAL_TYPES = ('completion', 'milestone', 'ongoing')
 TASK_STATUSES = ('todo', 'in_progress', 'waiting_approval', 'done', 'blocked')
 TASK_PRIORITIES = ('low', 'medium', 'high', 'urgent')
 TASK_SOURCE_KINDS = ('manual', 'ai_breakdown')
 PROPOSAL_STATUSES = ('pending', 'approved', 'counter_proposed', 'rejected', 'expired')
 PROPOSAL_OPS = ('create_task', 'update_task', 'delete_task', 'add_edge', 'remove_edge')
 SPACE_CHAT_SENDER_TYPES = ('user', 'agent', 'system')
-SPACE_CHAT_MSG_TYPES = ('text', 'asset_ref', 'ai_command', 'proposal_card', 'report_card', 'system_event')
+SPACE_CHAT_MSG_TYPES = (
+    'text', 'asset_ref', 'ai_command', 'proposal_card', 'report_card', 'system_event', 'action_gate_card'
+)
 
 
 class CollabGoal(TenantScopedMixin, Base):
     __tablename__ = 'collab_goals'
     __table_args__ = (
         CheckConstraint("status IN ('draft','active','completed','archived')", name='ck_collab_goals_status'),
+        CheckConstraint("goal_type IN ('completion','milestone','ongoing')", name='ck_collab_goals_goal_type'),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     drawer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey('drawers.id', ondelete='CASCADE'), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default='')
+    goal_type: Mapped[str] = mapped_column(String(32), nullable=False, default='completion', server_default='completion')
+    acceptance_criteria: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default='[]')
     owner_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey('users.id'), nullable=False, index=True)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default='active')
@@ -65,6 +71,10 @@ class CollabTask(TenantScopedMixin, Base):
     priority: Mapped[str] = mapped_column(String(16), nullable=False, default='medium')
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     kanban_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    step_code: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    skill_package_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey('skill_packages.id', ondelete='SET NULL'), nullable=True, index=True
+    )
     canvas_x: Mapped[float | None] = mapped_column(Float, nullable=True)
     canvas_y: Mapped[float | None] = mapped_column(Float, nullable=True)
     source_kind: Mapped[str] = mapped_column(String(24), nullable=False, default='manual')
@@ -155,7 +165,7 @@ class SpaceChatMessage(TenantScopedMixin, Base):
     __table_args__ = (
         CheckConstraint("sender_type IN ('user','agent','system')", name='ck_space_chat_messages_sender_type'),
         CheckConstraint(
-            "msg_type IN ('text','asset_ref','ai_command','proposal_card','report_card','system_event')",
+            "msg_type IN ('text','asset_ref','ai_command','proposal_card','report_card','system_event','action_gate_card')",
             name='ck_space_chat_messages_msg_type',
         ),
     )

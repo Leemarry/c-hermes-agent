@@ -43,7 +43,6 @@ const apiModule = require("../../lib/api.ts");
 const { ChannelRuntimePanel } = require("../ChannelRuntimePanel.tsx");
 const { IdentityLinkPanel } = require("../IdentityLinkCard.tsx");
 const { StewardCenterView } = require("../StewardCenterView.tsx");
-const callbackPageModule = require("../../app/identity/feishu/callback/page.tsx");
 
 function render(Component, props) {
   return renderToStaticMarkup(React.createElement(Component, props));
@@ -257,26 +256,11 @@ test("联调契约：api 包装路径/方法/查询参数与后端路由一致�
     assert.equal(calls[4].url, "/api/v1/stewards/identity/links/me");
     assert.equal(calls[4].method, "GET");
 
-    nextResponse = okJson({
-      authorize_url: "https://accounts.feishu.cn/open-apis/authen/v1/authorize?state=x",
-      expires_at: "2026-12-18T10:10:00Z",
-    });
-    await api.startFeishuIdentityLink("tk");
-    assert.equal(calls[5].url, "/api/v1/stewards/identity/feishu/oauth/start");
-    assert.equal(calls[5].method, "POST");
-
-    nextResponse = okJson(identityLinkFixture());
-    await api.completeFeishuIdentityLink("tk", { code: "c-1", state: "s-1" });
-    assert.equal(calls[6].url, "/api/v1/stewards/identity/feishu/oauth/complete");
-    assert.equal(calls[6].method, "POST");
-    assert.equal(calls[6].headers.get("Content-Type"), "application/json");
-    assert.deepEqual(JSON.parse(calls[6].body), { code: "c-1", state: "s-1" });
-
     nextResponse = { ok: true, status: 204, json: async () => null };
     const removed = await api.unlinkIdentityLink("tk", "link/1");
     assert.equal(removed, undefined);
-    assert.equal(calls[7].url, "/api/v1/stewards/identity/links/link%2F1");
-    assert.equal(calls[7].method, "DELETE");
+    assert.equal(calls[5].url, "/api/v1/stewards/identity/links/link%2F1");
+    assert.equal(calls[5].method, "DELETE");
 
     nextResponse = {
       ok: false,
@@ -319,19 +303,6 @@ test("联调契约：api 包装路径/方法/查询参数与后端路由一致�
       caught401 = err;
     }
     assert.equal(caught401.status, 401);
-    const completed401 = await identityLogic.completeFeishuCallback(
-      {
-        completeFeishuIdentityLink: async () => {
-          throw caught401;
-        },
-      },
-      "tk",
-      `?code=c&state=${"s".repeat(32)}`
-    );
-    assert.equal(completed401.ok, false);
-    assert.equal(completed401.unauthenticated, true);
-    assert.equal(completed401.forbidden, true);
-    assert.equal(completed401.error, "登录令牌无效或已过期");
 
     nextResponse = {
       ok: false,
@@ -543,41 +514,18 @@ test("StewardCenterView：runtime 分区渲染运行面板插槽", () => {
   assert.match(centerSource, /runtimeOnly=\{initialTab === "runtime"\}/);
 });
 
-test("身份绑定逻辑：外部 ID 脱敏、回调参数校验与授权地址域名白名单", () => {
+test("身份绑定逻辑：外部 ID 脱敏、平台标签与已绑定查找", () => {
   assert.equal(identityLogic.maskExternalId("ou_123"), "ou_123");
   assert.equal(identityLogic.maskExternalId("  "), "");
   assert.equal(identityLogic.maskExternalId("ou_1234567890abcdef"), "ou_123…cdef");
   assert.equal(identityLogic.formatVerifiedAt(null), "未验证（不可用于私聊鉴权）");
   assert.match(identityLogic.formatVerifiedAt("2026-12-18T10:00:00Z"), /^已验证 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
   assert.equal(identityLogic.identityPlatformLabel("feishu_dm"), "飞书私聊");
-  assert.equal(identityLogic.FEISHU_CALLBACK_PATH, "/identity/feishu/callback");
-
-  const validState = "s".repeat(32);
-  assert.deepEqual(identityLogic.parseCallbackParams(`?code=code-1&state=${validState}`), {
-    ok: true,
-    code: "code-1",
-    state: validState,
-  });
-  assert.equal(identityLogic.parseCallbackParams(`code=code-1&state=${validState}`).ok, true);
-  assert.equal(identityLogic.parseCallbackParams("?state=" + validState).ok, false);
-  assert.equal(identityLogic.parseCallbackParams("?code=code-1").ok, false);
-  assert.equal(identityLogic.parseCallbackParams("?code=code-1&code=code-2&state=" + validState).ok, false);
-  assert.equal(identityLogic.parseCallbackParams(`?code=${"c".repeat(513)}&state=${validState}`).ok, false);
-  assert.equal(identityLogic.parseCallbackParams("?code=code-1&state=short").ok, false);
-  assert.match(
-    identityLogic.parseCallbackParams("?error=access_denied").error,
-    /取消或失败/
-  );
-
-  assert.equal(
-    identityLogic.isFeishuAuthorizeUrl("https://accounts.feishu.cn/open-apis/authen/v1/authorize?client_id=x"),
-    true
-  );
-  assert.equal(identityLogic.isFeishuAuthorizeUrl("https://open.feishu.cn/open-apis/authen/v1/authorize"), true);
-  assert.equal(identityLogic.isFeishuAuthorizeUrl("http://accounts.feishu.cn/open-apis/authen/v1/authorize"), false);
-  assert.equal(identityLogic.isFeishuAuthorizeUrl("https://evil.example.com/open-apis/authen/v1/authorize"), false);
-  assert.equal(identityLogic.isFeishuAuthorizeUrl("https://accounts.feishu.cn.evil.com/authorize"), false);
-  assert.equal(identityLogic.isFeishuAuthorizeUrl("not a url"), false);
+  assert.equal(identityLogic.startFeishuConnect, undefined);
+  assert.equal(identityLogic.completeFeishuCallback, undefined);
+  assert.equal(identityLogic.parseCallbackParams, undefined);
+  assert.equal(identityLogic.isFeishuAuthorizeUrl, undefined);
+  assert.equal(fs.existsSync(path.join(srcRoot, "app", "identity")), false);
 
   const verified = identityLinkFixture();
   const unverified = identityLinkFixture({ id: "link-2", verified_at: null });
@@ -586,24 +534,13 @@ test("身份绑定逻辑：外部 ID 脱敏、回调参数校验与授权地址�
   assert.equal(identityLogic.connectedFeishuLink([unverified, weixin]), null);
 });
 
-test("身份绑定流程：加载、发起连接、回调完成、解除与失败分支", async () => {
+test("身份绑定流程：加载、解除与失败分支", async () => {
   const makeApi = (overrides = {}) => {
     const calls = [];
     const apiClient = {
       listMyIdentityLinks: async (...args) => {
         calls.push(["list", ...args]);
         return [identityLinkFixture()];
-      },
-      startFeishuIdentityLink: async (...args) => {
-        calls.push(["start", ...args]);
-        return {
-          authorize_url: "https://accounts.feishu.cn/open-apis/authen/v1/authorize?client_id=cli_x&state=abc",
-          expires_at: "2026-12-18T10:10:00Z",
-        };
-      },
-      completeFeishuIdentityLink: async (...args) => {
-        calls.push(["complete", ...args]);
-        return identityLinkFixture();
       },
       unlinkIdentityLink: async (...args) => {
         calls.push(["unlink", ...args]);
@@ -629,86 +566,6 @@ test("身份绑定流程：加载、发起连接、回调完成、解除与失�
   assert.equal(forbidden.ok, false);
   assert.equal(forbidden.forbidden, true);
   assert.deepEqual(forbidden.links, []);
-
-  const started = await identityLogic.startFeishuConnect(okApi.apiClient, "tk");
-  assert.equal(started.ok, true);
-  assert.match(started.authorizeUrl, /^https:\/\/accounts\.feishu\.cn\//);
-  assert.equal(started.expiresAt, "2026-12-18T10:10:00Z");
-
-  const untrusted = await identityLogic.startFeishuConnect(
-    makeApi({
-      startFeishuIdentityLink: async () => ({
-        authorize_url: "https://evil.example.com/authorize",
-        expires_at: "2026-12-18T10:10:00Z",
-      }),
-    }).apiClient,
-    "tk"
-  );
-  assert.equal(untrusted.ok, false);
-  assert.equal(untrusted.authorizeUrl, null);
-  assert.match(untrusted.error, /受信任域名/);
-
-  const startFailed = await identityLogic.startFeishuConnect(
-    makeApi({
-      startFeishuIdentityLink: async () => {
-        throw new Error("飞书 OAuth 未配置");
-      },
-    }).apiClient,
-    "tk"
-  );
-  assert.equal(startFailed.ok, false);
-  assert.equal(startFailed.error, "飞书 OAuth 未配置");
-
-  const noTokenApi = makeApi();
-  const unauth = await identityLogic.completeFeishuCallback(noTokenApi.apiClient, "", "?code=c&state=" + "s".repeat(32));
-  assert.equal(unauth.ok, false);
-  assert.equal(unauth.unauthenticated, true);
-  assert.equal(noTokenApi.calls.length, 0);
-
-  const badParamsApi = makeApi();
-  const badParams = await identityLogic.completeFeishuCallback(badParamsApi.apiClient, "tk", "?code=c");
-  assert.equal(badParams.ok, false);
-  assert.equal(badParams.unauthenticated, false);
-  assert.equal(badParamsApi.calls.length, 0);
-
-  const completeApi = makeApi();
-  const completed = await identityLogic.completeFeishuCallback(
-    completeApi.apiClient,
-    "tk",
-    "?code=one-time-code&state=" + "s".repeat(32)
-  );
-  assert.equal(completed.ok, true);
-  assert.equal(completed.link.id, "link-1");
-  assert.deepEqual(completeApi.calls[0], [
-    "complete",
-    "tk",
-    { code: "one-time-code", state: "s".repeat(32) },
-  ]);
-
-  const conflict = await identityLogic.completeFeishuCallback(
-    makeApi({
-      completeFeishuIdentityLink: async () => {
-        throw new Error("该飞书身份已绑定其他员工");
-      },
-    }).apiClient,
-    "tk",
-    "?code=c&state=" + "s".repeat(32)
-  );
-  assert.equal(conflict.ok, false);
-  assert.equal(conflict.unauthenticated, false);
-  assert.match(conflict.error, /已绑定其他员工/);
-
-  const expired = await identityLogic.completeFeishuCallback(
-    makeApi({
-      completeFeishuIdentityLink: async () => {
-        throw new Error("请求失败 (403)");
-      },
-    }).apiClient,
-    "tk",
-    "?code=c&state=" + "s".repeat(32)
-  );
-  assert.equal(expired.ok, false);
-  assert.equal(expired.unauthenticated, true);
 
   const unlinkApi = makeApi();
   const unlinked = await identityLogic.unlinkIdentity(unlinkApi.apiClient, "tk", "link-1");
@@ -750,51 +607,23 @@ test("身份绑定流程：加载、发起连接、回调完成、解除与失�
   assert.equal(statusForbidden.ok, false);
   assert.equal(statusForbidden.forbidden, true);
   assert.deepEqual(statusForbidden.links, []);
-
-  const startForbidden = await identityLogic.startFeishuConnect(
-    makeApi({
-      startFeishuIdentityLink: async () => {
-        throw Object.assign(new Error("安全红线：仅允许本人在 Web 页面手动确认操作"), {
-          status: 403,
-        });
-      },
-    }).apiClient,
-    "tk"
-  );
-  assert.equal(startForbidden.ok, false);
-  assert.equal(startForbidden.forbidden, true);
-  assert.equal(startForbidden.authorizeUrl, null);
-
-  const expired401 = await identityLogic.completeFeishuCallback(
-    makeApi({
-      completeFeishuIdentityLink: async () => {
-        throw Object.assign(new Error("登录令牌无效或已过期"), { status: 401 });
-      },
-    }).apiClient,
-    "tk",
-    "?code=c&state=" + "s".repeat(32)
-  );
-  assert.equal(expired401.ok, false);
-  assert.equal(expired401.unauthenticated, true);
-  assert.equal(expired401.error, "登录令牌无效或已过期");
 });
 
-test("身份绑定卡片与回调页：脱敏展示、未登录/错误态与源码红线", () => {
+test("身份绑定卡片：配对码引导、脱敏展示、错误态与源码红线", () => {
   const panelProps = {
-    oauthEnabled: true,
     links: [],
     loading: false,
     error: null,
     busy: null,
-    onStart: () => {},
     onRefresh: () => {},
     onRequestUnlink: () => {},
   };
   const emptyHtml = render(IdentityLinkPanel, panelProps);
   assert.match(emptyHtml, /我的通道身份绑定/);
-  assert.match(emptyHtml, /一键连接我的飞书/);
+  assert.match(emptyHtml, /6 位配对码/);
+  assert.match(emptyHtml, /\/bind/);
   assert.match(emptyHtml, /尚未绑定任何外部身份/);
-  assert.match(emptyHtml, /\/identity\/feishu\/callback/);
+  assert.doesNotMatch(emptyHtml, /一键连接我的飞书|OAuth|回调地址/);
 
   const linksHtml = render(IdentityLinkPanel, {
     ...panelProps,
@@ -810,6 +639,7 @@ test("身份绑定卡片与回调页：脱敏展示、未登录/错误态与源�
   assert.match(linksHtml, /已验证/);
   assert.match(linksHtml, /未验证（不可用于私聊鉴权）/);
   assert.match(linksHtml, /解除绑定/);
+  assert.match(linksHtml, /刷新/);
 
   const errorHtml = render(IdentityLinkPanel, { ...panelProps, error: "请求失败 (403)" });
   assert.match(errorHtml, /role="alert"/);
@@ -827,50 +657,19 @@ test("身份绑定卡片与回调页：脱敏展示、未登录/错误态与源�
   });
   assert.match(forbiddenHtml, /权限不足/);
   assert.match(forbiddenHtml, /助手的连接密钥无权修改/);
-  assert.match(forbiddenHtml, /disabled=""[^>]*title="当前登录会话无权管理身份绑定/);
   assert.doesNotMatch(forbiddenHtml, /尚未绑定任何外部身份/);
-
-  const callbackHtml = render(callbackPageModule.default, {});
-  assert.match(callbackHtml, /正在校验飞书授权并绑定身份/);
-  assert.match(callbackHtml, /不会在此页面展示或保存/);
-
-  const callbackSource = fs.readFileSync(
-    path.join(srcRoot, "app", "identity", "feishu", "callback", "page.tsx"),
-    "utf8"
-  );
-  assert.match(callbackSource, /dh_jwt/);
-  assert.match(callbackSource, /completeFeishuCallback\(api, token, search\)/);
-  assert.equal((callbackSource.match(/completeFeishuCallback\(api, token, search\)/g) || []).length, 1);
-  assert.match(callbackSource, /outcomeRef\.current/);
-  assert.match(callbackSource, /searchRef\.current/);
-  assert.match(callbackSource, /history\.replaceState/);
-  assert.match(callbackSource, /返回工作台/);
-  assert.doesNotMatch(callbackSource, /localStorage\.setItem/);
-  assert.doesNotMatch(callbackSource, /console\.log/);
 
   const cardSource = fs.readFileSync(path.join(srcRoot, "components", "IdentityLinkCard.tsx"), "utf8");
   assert.match(cardSource, /forbidden=\{forbidden\}/);
   assert.match(cardSource, /if \(outcome\.forbidden\) setLinks\(\[\]\)/);
+  assert.doesNotMatch(cardSource, /OAuth|startFeishuConnect|systemCapabilities/);
 
   const agentsSource = fs.readFileSync(path.join(srcRoot, "components", "AgentsConsole.tsx"), "utf8");
   assert.match(agentsSource, /IdentityLinkCard/);
   assert.match(agentsSource, /<IdentityLinkCard token=\{token\} \/>/);
-});
 
-test("未开通飞书私聊时保留解绑和刷新，隐藏授权入口与技术提示", async () => {
-  const offline = render(IdentityLinkPanel, {
-    links: [identityLinkFixture()], loading: false, error: null, busy: null, oauthEnabled: false,
-  });
-  assert.match(offline, /未配 OAuth/);
-  assert.match(offline, /解除绑定/);
-  assert.match(offline, /刷新/);
-  assert.doesNotMatch(offline, /一键连接我的飞书|回调地址|role="alert"/);
-  const result = await identityLogic.startFeishuConnect({
-    async startFeishuIdentityLink() { throw new apiModule.ApiError(503, "unavailable"); }
-  }, "test");
-  assert.equal(result.unavailable, true);
-  assert.equal(result.error, null);
-  assert.equal(result.authorizeUrl, null);
+  const apiSource = fs.readFileSync(path.join(srcRoot, "lib", "api.ts"), "utf8");
+  assert.doesNotMatch(apiSource, /startFeishuIdentityLink|completeFeishuIdentityLink|FeishuOAuth/);
 });
 
 test("能力与预设通过同源接口读取，凭据只在请求头", async () => {
@@ -880,9 +679,9 @@ test("能力与预设通过同源接口读取，凭据只在请求头", async ()
     globalThis.fetch = async (path, init) => {
       paths.push(path);
       assert.equal(init.headers.get("Authorization"), "Bearer test");
-      return Response.json(paths.length === 1 ? { feishu_oauth_enabled: false } : []);
+      return Response.json(paths.length === 1 ? { feishu_bot_qr_enabled: false } : []);
     };
-    assert.equal((await apiModule.api.systemCapabilities("test")).feishu_oauth_enabled, false);
+    assert.equal((await apiModule.api.systemCapabilities("test")).feishu_bot_qr_enabled, false);
     assert.deepEqual(await apiModule.api.modelPresets("test"), []);
     assert.deepEqual(paths, ["/api/v1/system/capabilities", "/api/v1/admin/models/presets"]);
   } finally {

@@ -1,11 +1,12 @@
 import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.security import decode_access_token, hash_agent_token
+from app.core.auth_modes import AuthMode
+from app.core.security import decode_access_token, hash_agent_token, service_token_matches
 from app.core.tenant import DEFAULT_TENANT_ID, tenant_scope
 from app.db.session import get_db
 from app.models.org import User
@@ -13,19 +14,10 @@ from app.models.steward import AgentAssignment, AgentPersona, StewardMount
 from app.models.tenant import Tenant
 from app.models.wiki_and_ai import AgentToken
 from app.services.audit_service import record_audit
-from app.services.permission_service import AuthPrincipal
+from app.services.permission_service import AuthPrincipal, MountContext
 from sqlalchemy.ext.asyncio import AsyncSession as _RbacAsyncSession
 
 bearer_scheme = HTTPBearer(auto_error=False)
-RESTRICTED_MOUNT_ENDPOINTS = {
-    'mcp_streamable_http_endpoint',
-    'stewards_runtime_chat',
-    'enqueue_hermes_turn',
-    'stream_user_events',
-    'claim_delivery',
-    'report_delivery',
-    'list_authorized_personas',
-}
 
 
 def _client_ip(request: Request) -> str:
@@ -46,8 +38,43 @@ async def _active_tenant(db: AsyncSession, tenant_id: uuid.UUID) -> Tenant | Non
     return tenant
 
 
+async def _deny_restricted_route(
+    db: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    token: AgentToken,
+    mount_id: uuid.UUID | None,
+    auth_mode: str,
+    ip: str,
+    request: Request,
+    reason: str,
+) -> None:
+    await record_audit(
+        db,
+        action='steward.restricted_route',
+        target_type='steward_mount',
+        tenant_id=tenant_id,
+        actor_user_id=user_id,
+        agent_token_id=token.id,
+        auth_mode=auth_mode,
+        target_id=mount_id,
+        result='denied_delegation',
+        detail_json={'reason': reason, 'path': request.url.path},
+        ip_address=ip,
+    )
+    await db.commit()
+    raise HTTPException(403, '挂载运行时凭证仅允许用于受限的 MCP、事件流、运行时和通道投递接口')
+
+
 async def _resolve_principal(
-    request: Request, token: str, creds: HTTPAuthorizationCredentials | None, db: AsyncSession
+    request: Request,
+    token: str,
+    creds: HTTPAuthorizationCredentials | None,
+    db: AsyncSession,
+    *,
+    allow_mount_runtime: bool = False,
+    agent_auth_mode: AuthMode = AuthMode.AGENT_API,
 ) -> AuthPrincipal:
     ip = _client_ip(request)
     if token.startswith('dh_ag_'):
@@ -84,30 +111,42 @@ async def _resolve_principal(
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED, detail='关联员工账号不可用'
                 )
-            endpoint = request.scope['endpoint'].__name__
-            if mount_id and (not creds or endpoint not in RESTRICTED_MOUNT_ENDPOINTS):
-                await record_audit(
-                    db,
-                    action='steward.restricted_route',
-                    target_type='steward_mount',
-                    tenant_id=tenant.id,
-                    actor_user_id=user.id,
-                    agent_token_id=ag_token.id,
-                    auth_mode='agent_api',
-                    target_id=mount_id,
-                    result='denied_delegation',
-                    ip_address=ip,
+            is_mount_runtime = ag_token.token_kind == 'mount_runtime'
+            if mount_id is not None and not is_mount_runtime:
+                await _deny_restricted_route(
+                    db, tenant_id=tenant.id, user_id=user.id, token=ag_token,
+                    mount_id=mount_id, auth_mode=agent_auth_mode.value, ip=ip, request=request,
+                    reason='token_kind_mismatch',
                 )
-                await db.commit()
-                raise HTTPException(403, '挂载凭证仅允许使用受限 MCP、事件流和通道投递接口')
+            if is_mount_runtime and not allow_mount_runtime:
+                await _deny_restricted_route(
+                    db, tenant_id=tenant.id, user_id=user.id, token=ag_token,
+                    mount_id=mount_id, auth_mode=agent_auth_mode.value, ip=ip, request=request,
+                    reason='mount_runtime_endpoint_forbidden',
+                )
+            if is_mount_runtime and mount_id is None:
+                await _deny_restricted_route(
+                    db, tenant_id=tenant.id, user_id=user.id, token=ag_token,
+                    mount_id=None, auth_mode=agent_auth_mode.value, ip=ip, request=request,
+                    reason='mount_runtime_unbound',
+                )
+            mount_context: MountContext | None = None
             if mount_id:
-                mount = (
+                mount_row = (
                     await db.execute(
-                        select(StewardMount).where(
-                            StewardMount.tenant_id == tenant.id, StewardMount.id == mount_id
+                        select(StewardMount, AgentPersona)
+                        .join(AgentPersona, AgentPersona.id == StewardMount.persona_id)
+                        .where(
+                            StewardMount.tenant_id == tenant.id,
+                            StewardMount.id == mount_id,
+                            StewardMount.deleted_at.is_(None),
+                            StewardMount.status == 'active',
+                            AgentPersona.tenant_id == tenant.id,
+                            AgentPersona.deleted_at.is_(None),
+                            AgentPersona.status == 'active',
                         )
                     )
-                ).scalar_one_or_none()
+                ).one_or_none()
                 assignment_id = (
                     await db.execute(
                         select(AgentAssignment.id).where(
@@ -117,25 +156,14 @@ async def _resolve_principal(
                         )
                     )
                 ).scalar_one_or_none()
-                mount_valid = mount is not None and mount.tenant_id == tenant.id
-                if mount_valid:
-                    persona = (
-                        await db.execute(
-                            select(AgentPersona.id).where(
-                                AgentPersona.tenant_id == tenant.id,
-                                AgentPersona.id == mount.persona_id,
-                            )
-                        )
-                    ).scalar_one_or_none()
-                    mount_valid = persona is not None
-                if not mount_valid or assignment_id is None:
+                if mount_row is None or assignment_id is None:
                     await record_audit(
                         db,
                         action='steward.assignment_check',
                         target_type='steward_mount',
                         tenant_id=tenant.id,
                         actor_user_id=user.id,
-                        auth_mode='agent_api',
+                        auth_mode=agent_auth_mode.value,
                         agent_token_id=ag_token.id,
                         target_id=mount_id,
                         result='denied_assignment',
@@ -144,16 +172,21 @@ async def _resolve_principal(
                     )
                     await db.commit()
                     raise HTTPException(403, 'Agent 尚未分配给当前员工或挂载已失效')
+                db.expunge(mount_row[0])
+                db.expunge(mount_row[1])
+                mount_context = MountContext(
+                    mount=mount_row[0], persona=mount_row[1], assignment_id=assignment_id
+                )
             ag_token.last_used_at = datetime.now(timezone.utc)
             await db.flush()
-            auth_mode = 'agent_mcp' if endpoint == 'mcp_streamable_http_endpoint' else 'agent_api'
             return AuthPrincipal(
                 user=user,
-                auth_mode=auth_mode,
+                auth_mode=agent_auth_mode.value,
                 agent_token=ag_token,
                 ip_address=ip,
                 mount_id=mount_id,
                 tenant_id=tenant.id,
+                mount_context=mount_context,
             )
     try:
         payload = decode_access_token(token)
@@ -175,7 +208,7 @@ async def _resolve_principal(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail='账号不存在或已停用'
             )
         return AuthPrincipal(
-            user=user, auth_mode='web_session', agent_token=None, ip_address=ip, tenant_id=tenant.id
+            user=user, auth_mode=AuthMode.WEB_SESSION.value, agent_token=None, ip_address=ip, tenant_id=tenant.id
         )
 
 
@@ -184,11 +217,41 @@ async def get_current_principal(
     creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
 ) -> AsyncIterator[AuthPrincipal]:
-    """Authenticate either a Web JWT session OR a user-bound Agent Token (`dh_ag_*`)."""
+    """Authenticate Web sessions and ordinary user Agent Tokens; reject mount runtime tokens."""
     token = creds.credentials if creds else None
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='未提供登录凭证')
     principal = await _resolve_principal(request, token, creds, db)
+    with tenant_scope(principal.tenant_id):
+        yield principal
+
+
+async def get_agent_or_web_principal(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> AsyncIterator[AuthPrincipal]:
+    """Explicit allow-list dependency for endpoints open to mount runtime tokens."""
+    token = creds.credentials if creds else None
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='未提供登录凭证')
+    principal = await _resolve_principal(request, token, creds, db, allow_mount_runtime=True)
+    with tenant_scope(principal.tenant_id):
+        yield principal
+
+
+async def get_mcp_principal(
+    request: Request,
+    creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> AsyncIterator[AuthPrincipal]:
+    """MCP endpoint dependency: Web, ordinary Agent Token or mount runtime token."""
+    token = creds.credentials if creds else None
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='未提供登录凭证')
+    principal = await _resolve_principal(
+        request, token, creds, db, allow_mount_runtime=True, agent_auth_mode=AuthMode.AGENT_MCP
+    )
     with tenant_scope(principal.tenant_id):
         yield principal
 
@@ -209,7 +272,9 @@ async def get_stream_principal(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail='SSE 仅支持通过 Authorization: Bearer 请求头认证',
         )
-    principal = await _resolve_principal(request, creds.credentials, creds, db)
+    principal = await _resolve_principal(
+        request, creds.credentials, creds, db, allow_mount_runtime=True
+    )
     with tenant_scope(principal.tenant_id):
         yield principal
 
@@ -219,7 +284,7 @@ async def get_mount_principal(
     creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
 ) -> AsyncIterator[AuthPrincipal]:
-    """The runtime model proxy accepts only a mounted Agent Token in a Bearer header."""
+    """Runtime endpoints accept only an active, assigned mount_runtime Agent Token."""
     if 'token' in request.query_params:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -229,11 +294,14 @@ async def get_mount_principal(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail='运行时接口仅支持挂载专用 Bearer 凭证'
         )
-    principal = await _resolve_principal(request, creds.credentials, creds, db)
+    principal = await _resolve_principal(
+        request, creds.credentials, creds, db, allow_mount_runtime=True
+    )
     if (
-        principal.auth_mode not in ('agent_api', 'agent_mcp')
-        or principal.agent_token is None
+        principal.agent_token is None
+        or principal.agent_token.token_kind != 'mount_runtime'
         or principal.mount_id is None
+        or principal.mount_context is None
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -243,12 +311,31 @@ async def get_mount_principal(
         yield principal
 
 
+def require_internal_service(
+    x_service_token: str = Header(default='', alias='X-Service-Token'),
+) -> None:
+    """Single service-to-service credential gate (X-Service-Token, constant-time compare)."""
+    if not service_token_matches(x_service_token):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='无效的内部服务凭证')
+
+
 def require_web_session(principal: AuthPrincipal = Depends(get_current_principal)) -> AuthPrincipal:
     """Strictly forbid AI Agents from self-modifying Web consent grants or admin model keys."""
-    if principal.auth_mode != 'web_session':
+    if principal.auth_mode != AuthMode.WEB_SESSION.value:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail='安全红线：AI 授权开关与系统密钥配置仅允许本人在 Web 页面手动确认操作。',
+        )
+    return principal
+
+
+def require_super_admin_web(
+    principal: AuthPrincipal = Depends(require_web_session),
+) -> AuthPrincipal:
+    """Web-session-only SuperAdmin gate (never relax to Agent Tokens)."""
+    if principal.auth_mode != AuthMode.WEB_SESSION.value or principal.user.global_role != 'super_admin':
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail='仅总监管（SuperAdmin）可执行此操作'
         )
     return principal
 

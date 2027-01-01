@@ -25,6 +25,20 @@
       "type": "string",
       "enum": ["draft", "active", "completed", "archived"]
     },
+    "GoalType": {
+      "type": "string",
+      "enum": ["completion", "milestone", "ongoing"]
+    },
+    "AcceptanceCriterion": {
+      "type": "object",
+      "required": ["id", "text", "done"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "done": { "type": "boolean" }
+      }
+    },
     "CollabTaskStatus": {
       "type": "string",
       "enum": ["todo", "in_progress", "waiting_approval", "done", "blocked"]
@@ -57,6 +71,12 @@
         "drawer_id": { "type": "string", "format": "uuid" },
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
         "description": { "type": "string" },
+        "goal_type": { "$ref": "#/$defs/GoalType" },
+        "acceptance_criteria": {
+          "type": "array",
+          "maxItems": 30,
+          "items": { "$ref": "#/$defs/AcceptanceCriterion" }
+        },
         "owner_user_id": { "type": "string", "format": "uuid" },
         "due_at": { "type": ["string", "null"], "format": "date-time" },
         "status": { "$ref": "#/$defs/GoalStatus" },
@@ -101,6 +121,9 @@
         "priority": { "$ref": "#/$defs/CollabTaskPriority" },
         "due_at": { "type": ["string", "null"], "format": "date-time" },
         "kanban_order": { "type": "integer" },
+        "step_code": { "type": ["string", "null"], "maxLength": 24 },
+        "skill_package_id": { "type": ["string", "null"], "format": "uuid" },
+        "skill_name": { "type": ["string", "null"] },
         "canvas_x": { "type": ["number", "null"] },
         "canvas_y": { "type": ["number", "null"] },
         "source_kind": { "$ref": "#/$defs/CollabTaskSourceKind" },

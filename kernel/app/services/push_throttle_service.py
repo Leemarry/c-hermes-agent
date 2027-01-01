@@ -129,7 +129,7 @@ async def decide_and_enqueue_push(redis: Any, *, tenant_id: uuid.UUID, scope: st
 
 async def _post_feishu_push(*, mount_id: uuid.UUID, chat_id: str, text: str, approval_card: dict[str, Any] | None = None, relay_card: dict[str, Any] | None = None, idempotency_key: str | None = None, platform: str | None = None) -> tuple[bool, str]:
     settings = get_settings()
-    if len(settings.effective_hermes_key or '') < 32 or not settings.effective_hermes_url:
+    if len(settings.internal_service_token or '') < 32 or not settings.effective_hermes_url:
         return (False, 'feishu_service_unconfigured')
     body: dict[str, Any] = {'mount_id': str(mount_id), 'chat_id': chat_id, 'text': redact_text(text)[:3200]}
     for k, v in (('platform', platform), ('approval_card', approval_card), ('relay_card', relay_card)):
@@ -142,7 +142,7 @@ async def _post_feishu_push(*, mount_id: uuid.UUID, chat_id: str, text: str, app
             return (False, 'invalid_idempotency_key')
     try:
         async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:
-            resp = await client.post(settings.effective_hermes_url + '/internal/push', headers={'Authorization': f'Bearer {settings.effective_hermes_key}'}, json=body)
+            resp = await client.post(settings.effective_hermes_url + '/internal/push', headers={'X-Service-Token': settings.internal_service_token}, json=body)
         return (True, 'sent') if resp.status_code == 200 else (False, f'HTTP {resp.status_code}')
     except httpx.HTTPError as exc:
         return (False, redact_text(str(exc))[:120])

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import get_business_settings
 from .kernel_client import HarnessClient, KernelClient, KernelClientError
-from .principal import AuthPrincipal
+from .principal import AuthPrincipal, LocalUser
 
 KERNEL_CLIENT = KernelClient()
 HARNESS_CLIENT = HarnessClient()
@@ -69,6 +69,49 @@ def _iso(value: datetime | date | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
+async def _load_context(
+    principal: AuthPrincipal,
+    *,
+    allowed_perms: tuple[str, ...] = (),
+    scope_key: str | None = None,
+    action: str = '',
+    target_type: str = 'biz:massage_store',
+) -> None:
+    """Fetch identity + permissions + drawer ACL + optional delegation grant in one Kernel round-trip."""
+    try:
+        result = await _kc().context(
+            principal.token,
+            allowed_perms=list(allowed_perms),
+            scope_key=scope_key,
+            action=action,
+            target_type=target_type,
+        )
+    except KernelClientError as exc:
+        if exc.status_code in (401, 403):
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail='权限服务暂时不可用') from exc
+    user = result.get('user') or {}
+    principal.user = LocalUser(
+        id=uuid.UUID(str(user['id'])),
+        tenant_id=uuid.UUID(str(user['tenant_id'])),
+        username=str(user.get('username') or ''),
+        display_name=str(user.get('display_name') or ''),
+        global_role=str(user.get('global_role') or 'employee'),
+        status=str(user.get('status') or 'active'),
+    )
+    principal.tenant_id = principal.user.tenant_id
+    principal.permissions = set(result.get('permissions') or [])
+    principal.accessible_drawer_ids = {
+        uuid.UUID(str(item)) for item in (result.get('accessible_drawer_ids') or [])
+    }
+    grant = result.get('grant_id')
+    grant_uuid = uuid.UUID(str(grant)) if grant else None
+    principal.grant_id = grant_uuid
+    if scope_key is not None:
+        principal.checked_scopes[scope_key] = grant_uuid
+    principal.context_loaded = True
+
+
 async def authorize(
     db: AsyncSession,
     principal: AuthPrincipal,
@@ -78,47 +121,38 @@ async def authorize(
     action: str,
 ) -> tuple[set[str], uuid.UUID | None]:
     """Enforce RBAC permission AND Web-confirmed Agent Delegation in Kernel (Fail-Closed)."""
-    try:
-        result = await _kc().authorize(
-            principal.token, allowed_perms=list(allowed_perms), scope_key=scope_key,
+    if not principal.context_loaded or scope_key not in principal.checked_scopes:
+        await _load_context(
+            principal, allowed_perms=allowed_perms, scope_key=scope_key,
             action=action, target_type='biz:massage_store',
         )
-    except KernelClientError as exc:
-        if exc.status_code in (401, 403):
-            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail='权限服务暂时不可用') from exc
-    perms = set(result.get('permissions') or [])
-    principal.permissions = perms
-    grant = result.get('grant_id')
-    return perms, (uuid.UUID(grant) if grant else None)
+    else:
+        perms = set(principal.permissions)
+        if principal.user and principal.user.global_role != 'super_admin' and allowed_perms and not (set(allowed_perms) & perms):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='缺少业务服务所需的功能权限')
+    return set(principal.permissions), principal.checked_scopes.get(scope_key)
 
 
 async def require_any(db: AsyncSession, principal: AuthPrincipal, allowed: tuple[str, ...]) -> set[str]:
-    try:
-        result = await _kc().authorize(
-            principal.token, allowed_perms=list(allowed), scope_key=None,
+    if not principal.context_loaded:
+        await _load_context(
+            principal, allowed_perms=allowed, scope_key=None,
             action='biz.massage_store.permission_check', target_type='biz:massage_store',
         )
-    except KernelClientError as exc:
-        if exc.status_code in (401, 403):
-            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail='权限服务暂时不可用') from exc
-    perms = set(result.get('permissions') or [])
-    principal.permissions = perms
-    return perms
+    else:
+        perms = set(principal.permissions)
+        if principal.user and principal.user.global_role != 'super_admin' and allowed and not (set(allowed) & perms):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='缺少业务服务所需的功能权限')
+    return set(principal.permissions)
 
 
 def _is_admin_scope(principal: AuthPrincipal, perms: set[str]) -> bool:
-    return principal.user.global_role == 'super_admin' or PERM_ADMIN in perms
+    return bool(principal.user and principal.user.global_role == 'super_admin') or PERM_ADMIN in perms
 
 
 async def _accessible_drawer_ids(db: AsyncSession, principal: AuthPrincipal) -> set[uuid.UUID]:
-    try:
-        return await _kc().accessible_drawer_ids(principal.token)
-    except KernelClientError as exc:
-        if exc.status_code in (401, 403):
-            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail='权限服务暂时不可用') from exc
+    """Use the per-request ACL already returned by /internal/biz/context (no second Kernel call)."""
+    return set(principal.accessible_drawer_ids)
 
 
 async def resolve_store_scope(db: AsyncSession, principal: AuthPrincipal, perms: set[str]) -> tuple[bool, set[uuid.UUID]]:
@@ -155,16 +189,6 @@ async def _ensure_tenant_user(db: AsyncSession, principal: AuthPrincipal, user_i
         if exc.status_code == 400:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'{label}不存在或不属于当前企业') from exc
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail='身份服务暂时不可用') from exc
-
-
-def _unused_current_token(db: AsyncSession) -> str:
-    token = getattr(db, '_cp_user_token', None)
-    if not token:
-        # Fallback for direct service calls in tests: client-bound ambient token if configured.
-        token = getattr(_kc(), 'ambient_token', '')
-    if not token:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='缺少用户凭证')
-    return token
 
 
 async def _validate_photo_assets(

@@ -119,11 +119,19 @@
 
 ## v3 快问与通道隔离
 
-站内快问只用本人名下有效 Token 的单一 `kb:search` 已确认委托，取助手范围、角色范围与当前抽屉及子分类 ACL 的交集。历史回答展示前重新验证全部引用，失权后隐藏整条回答。每轮仅将本次命中的资料交给符合抽屉隐私策略的模型。群聊只经通道绑定的 MCP 上下文，不提供通用问答代理。
+站内快问与 Web 对话直接以当前登录员工的实时身份执行（`web_session`）：快问不借用个人密钥；挂载助手校验归属/分配、启用状态、角色匹配、`allowed_scopes` 含 `file:read`，再取当前抽屉及子分类 ACL 的交集，不再借服务令牌查 `AgentDelegationGrant`（外部 Agent Token 调 MCP/API 仍走三重委托校验）。历史回答展示前重新验证全部引用，失权后隐藏整条回答。每轮仅将本次命中的资料交给符合抽屉隐私策略的模型。群聊只经通道绑定的 MCP 上下文，不提供通用问答代理。
 
 ### 组织与通道权限
 
 只有总监管能创建总监管或租户管理员。租户管理员沿用后台角色模板，不能借组织管理权限提升自己的权限。助手的定时委托要求通道、指定助手、有效的 Web 授权和当前用户的可读抽屉相交。群聊不得使用个人抽屉。飞书桥只接受中枢为当前挂载签发且摘要匹配的凭据。
+
+### 服务间认证与机器令牌分类（2027-01-01）
+
+服务间认证只保留一套共享密钥：`INTERNAL_SERVICE_TOKEN` + 请求头 `X-Service-Token`（Kernel、Harness 桥、业务服务、`integrations/hermes-drawer-hub`、`scripts/hermes-service` 统一使用 `secrets.compare_digest` 常数时间比较；`main.py` 的浏览器 CORS 不再放行 `X-Service-Token`）。`HERMES_RUNTIME_URL` 仅作 AppArmor 拆分路由地址保留；`X-Mount-ID` 与 `X-Token-Hash` 是挂载防串台/防旧令牌接管的绑定指纹，不是第二套服务密钥，不要当认证头删改。`collab` / `space_chat` 的 `is_service_call` 语义与 `/internal/harness/model-config` 的“服务凭证 + 用户 Bearer”双校验保持不变。
+
+`AgentToken.token_kind` 自 2027-01-01 起把机器令牌显式分为 `user_agent`（普通外部 Agent / MCP）与 `mount_runtime`（组织群挂载专用），创建后严格不可变（DB `CHECK` 约束；`POST /api/v1/agents/tokens` 仅 `super_admin` 可签发 `mount_runtime` 否则 403；`POST /api/v1/stewards/mounts` 只接受 `mount_runtime` 且未占用的令牌，绝不改写 `token_kind`）。路由默认依赖 `get_current_principal` 自动拒绝 `mount_runtime`（403 + `steward.restricted_route` 审计），仅 MCP、SSE 通知、Steward 运行时/授权人格、通道运行时等显式声明依赖的入口放行；已删除 `RESTRICTED_MOUNT_ENDPOINTS` 函数名白名单。Web 真人聊天不再查 `AgentDelegationGrant`，但外部 Agent Token（`user_agent`）调 API/MCP 仍严格执行三重委托校验。
+
+下游业务服务（`massage_store`）每次业务请求只调用一次 `POST /api/v1/internal/biz/context` 聚合加载用户、权限、可访问抽屉与委托 `grant_id`，请求内复用且零缓存以保证即时撤权；旧的 `/internal/biz/authorize`、`/internal/biz/accessible-drawers` 已删除，`auth_mode` 统一由 Kernel `app/core/auth_modes.py` 的 `AuthMode` 枚举提供。
 
 ### 全能助手的个人授权和资源上限
 

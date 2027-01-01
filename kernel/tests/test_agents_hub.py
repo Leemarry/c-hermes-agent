@@ -648,7 +648,7 @@ async def test_channel_bind_feishu_state_machine_quota_and_redaction(
         token_hash = token_row.token_hash
         token_id = token_row.id
     settings = get_settings()
-    monkeypatch.setattr(settings, 'hermes_feishu_key', 'k' * 48)
+    monkeypatch.setattr(settings, 'internal_service_token', 'k' * 48)
     captured = []
     secret_sentinel = 'feishu-app-secret-sentinel-123'
 
@@ -660,7 +660,7 @@ async def test_channel_bind_feishu_state_machine_quota_and_redaction(
             {
                 'action': body['action'],
                 'mount_id': request.headers.get('X-Mount-ID'),
-                'auth': request.headers.get('Authorization'),
+                'auth': request.headers.get('X-Service-Token'),
                 'token_hash': request.headers.get('X-Token-Hash'),
                 'body': body,
             }
@@ -779,7 +779,7 @@ async def test_channel_bind_feishu_state_machine_quota_and_redaction(
     assert verify.status_code == 200, verify.text
     assert verify.json()['state'] == 'ready'
     assert captured[-1]['body']['app_secret'] == secret_sentinel
-    assert captured[-1]['auth'] == 'Bearer ' + 'k' * 48
+    assert captured[-1]['auth'] == 'k' * 48
     assert captured[-1]['mount_id'] == mount_id
     assert captured[-1]['token_hash'] == token_hash
     async with db_session_factory() as db:
@@ -938,7 +938,7 @@ async def test_channel_bind_quota_precheck_blocks_scan_verify_confirm_before_her
     first_id = first.json()['id']
     second_id = second.json()['id']
     settings = get_settings()
-    monkeypatch.setattr(settings, 'hermes_feishu_key', 'k' * 48)
+    monkeypatch.setattr(settings, 'internal_service_token', 'k' * 48)
     captured = []
     secret_sentinel = 'feishu-prequota-secret-123'
 
@@ -1035,7 +1035,7 @@ async def test_channel_bind_concurrent_last_slot_reserves_single_account(
     first_id = first.json()['id']
     second_id = second.json()['id']
     settings = get_settings()
-    monkeypatch.setattr(settings, 'hermes_feishu_key', 'k' * 48)
+    monkeypatch.setattr(settings, 'internal_service_token', 'k' * 48)
     captured = []
 
     async def send(self, request, **kwargs):
@@ -1095,7 +1095,7 @@ async def test_channel_bind_failure_releases_reserved_slot_and_preserves_existin
     first_id = first.json()['id']
     second_id = second.json()['id']
     settings = get_settings()
-    monkeypatch.setattr(settings, 'hermes_feishu_key', 'k' * 48)
+    monkeypatch.setattr(settings, 'internal_service_token', 'k' * 48)
     captured = []
     failure = {'action': None, 'network': False}
     old_secret = 'feishu-old-secret-123'
@@ -1224,7 +1224,7 @@ async def test_channel_bind_cancel_and_unlink_release_slot(client, db_session_fa
     first_id = first.json()['id']
     second_id = second.json()['id']
     settings = get_settings()
-    monkeypatch.setattr(settings, 'hermes_feishu_key', 'k' * 48)
+    monkeypatch.setattr(settings, 'internal_service_token', 'k' * 48)
     secret_sentinel = 'feishu-cancel-secret-123'
 
     async def send(self, request, **kwargs):
@@ -1410,7 +1410,7 @@ async def test_internal_runtime_token_requires_encrypted_per_mount_secret(
 ):
     zhang_web, _ = await login_user(client, 'zhangsan', 'User@123456')
     settings = get_settings()
-    monkeypatch.setattr(settings, 'hermes_feishu_key', 's' * 40)
+    monkeypatch.setattr(settings, 'internal_service_token', 's' * 40)
     monkeypatch.delenv('DRAWER_AGENT_TOKEN', raising=False)
     created = await _wizard(client, zhang_web, name='运行时令牌助手')
     assert created.status_code == 201, created.text
@@ -1423,9 +1423,9 @@ async def test_internal_runtime_token_requires_encrypted_per_mount_secret(
         token.token_secret_encrypted = None
         await db.commit()
     url = f'{HUB}/internal/runtime-token/{mount_id}'
-    svc = {'X-FEISHU-SERVICE-KEY': 's' * 40}
+    svc = {'X-Service-Token': 's' * 40}
     assert (await client.get(url)).status_code == 401
-    assert (await client.get(url, headers={'X-FEISHU-SERVICE-KEY': 'wrong'})).status_code == 401
+    assert (await client.get(url, headers={'X-Service-Token': 'wrong'})).status_code == 401
     unavailable = await client.get(url, headers=svc)
     assert unavailable.status_code == 409 and raw not in unavailable.text
     async with db_session_factory() as db:

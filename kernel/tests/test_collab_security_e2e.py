@@ -42,7 +42,7 @@ SPEC_ENUMS: dict[str, set[str]] = {
     'task_source_kind': {'manual', 'ai_breakdown'},
     'proposal_status': {'pending', 'approved', 'counter_proposed', 'rejected', 'expired'},
     'proposal_op': {'create_task', 'update_task', 'delete_task', 'add_edge', 'remove_edge'},
-    'msg_type': {'text', 'asset_ref', 'ai_command', 'proposal_card', 'report_card', 'system_event'},
+    'msg_type': {'text', 'asset_ref', 'ai_command', 'proposal_card', 'report_card', 'system_event', 'action_gate_card'},
     'sender_type': {'user', 'agent', 'system'},
     'inbox_status': {'queued', 'promoted', 'cancelled', 'consumed'},
     'sse_event_type': {

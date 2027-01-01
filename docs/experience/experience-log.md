@@ -277,3 +277,18 @@
 - 可复用原则：画布空间问题先改 fit 策略（阈值/可读回退/筛选自动 fit）再改节点设计；悬浮 HUD、视图坞与底部导航都要用实测 rect 断言不重叠；生产截图才能去掉 dev 指示器。
 - 边界 / 反例：**无头 Edge 多标签页时测试页会变 `visibilityState=hidden`**，Chromium 暂停渲染帧导致 React Flow 的 ResizeObserver 不回调、节点保持 `visibility:hidden` 且 `innerText` 为空（并非产品崩溃）；CDP `navigate()` 前必须 `Page.bringToFront`，验收等到 `.collab-task-node` 真实可见且有文本再量指标，不能只等节点 DOM 出现。Windows 上 `next build` 前要确保旧 `next start` 进程已退出，否则 `.next/trace` EPERM 或生成 `page.js.nft.json` ENOENT，需清 `.next` 重来；并行其他 lane 的构建也会加剧该问题。
 
+
+## 2027-01-01 · 认证门禁简化：一道登录大门 + 一套内部服务凭证 + 不可变机器令牌分类
+
+- 来源：开发 / 安全架构重构与全档验证
+- 场景：审计发现登录后仍有飞书 OAuth 双轨（默认 503）、Web 真人聊天反查 Agent 委托、挂载令牌靠 `endpoint.__name__` 白名单防提权、4 套同义内部服务密钥/认证头、业务服务每请求往返鉴权最多 3 次、前端多处裸读 `dh_jwt`。要求禁止打补丁/双轨，按阶段 A–F 一次删干净。
+- 做法：
+  1. **先分清底线与手段**：保留认证 + SQL ACL + 隐私出口闸门 + 外部 Agent Token 三重委托；把同义密钥、重复 helper、双轨 OAuth、函数名白名单、重复鉴权往返当实现手段收口/删除，先写讨论稿并逐条代码实证纠偏（`X-Token-Hash` 是防串台绑定指纹、`HERMES_RUNTIME_URL` 是路由地址，不能当第二套密钥误删）。
+  2. **凭证类型不可变而不是绑定接口静默变性**：`AgentToken.token_kind` 落成 DB CHECK 约束列，`user_agent` / `mount_runtime` 在创建时确定（仅超管可签 `mount_runtime`），挂载绑定只接受 `mount_runtime` 且绝不改写 kind；默认路由依赖拒绝 `mount_runtime`（Fail-Closed），仅显式声明入口放行，删除函数名白名单。
+  3. **单一服务凭证**：全链路统一 `INTERNAL_SERVICE_TOKEN` + `X-Service-Token`，`secrets.compare_digest` 常数时间比较；从 CORS 放开头里移除该内部头；同步改 compose、`.env.example`、Hermes 桥、宿主 service 与全部测试，旧 KEY 名与旧头名全仓清零。
+  4. **聚合上下文接口不缓存**：下游业务服务只调一次 `POST /internal/biz/context`，请求级 `AuthPrincipal` 复用并保持实时撤权；切换完成后同阶段删除 `authorize` / `accessible-drawers` 与死字段 `auth_mode`，不留 deprecated 别名。
+  5. **删旧路连带清理**：删 OAuth 时同步删模型、配置、前端回调路由/入口/类型/测试与加迁移删表；删 `dh_jwt` 散落读取时全仓搜索并收口到唯一 client helper，业务服务前端改为专用 storage key + URL hash 注入。
+  6. **迁移 revision 长度与基线同步**：`alembic_version.version_num` 为 `varchar(32)` 时，迁移文件名可描述化但 revision id 要 ≤32；新增迁移后必须同步更新基线/协作测试里的修订列表与 head 断言，否则全量测试会抓出。
+  7. **验证环境按真实运行栈匹配**：全档 `verify-all.ps1` 要求 Kernel 与 Harness 各自专用 `_test` 库；Hermes 桥依赖 `ThreadingUnixStreamServer` 与 Dockerfile 的 Python 3.14 + 官方插件，需在 Linux 隔离环境按同款依赖跑，不在 Windows 原生 Python 上硬凑。
+- 可复用原则：安全重构先列“不可砍底线 / 可换手段”两栏；能删的旧轨同步删到底，禁止兼容 alias 和白名单特判；安全属性（如凭证类型）一旦创建就不可变，避免绑定/更新接口静默改写；内部聚合接口保持请求内复用、零 TTL 缓存以守即时撤权；每阶段以全仓标识归零 + 真库定向测试收口。
+- 边界 / 反例：不要为了少改前端而把 `mount_runtime` 的放行判断塞回端点函数名集合；不要用 Cookie 化顺带解决所有前端 storage 问题（站外签名链接和跨端口代理会扩大改造面）；`system_worker` 这类后台审计模式也要纳入同一枚举而不是留裸字符串；改完代码后任何最终门禁必须以最后一次全档实跑为准，不能拿改前结果充数。

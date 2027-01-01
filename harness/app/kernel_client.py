@@ -125,6 +125,33 @@ class KernelClient:
         path = f'/api/v1/drawers/{drawer_id}/chat/messages'
         return await self._request('POST', path, token=token, json=body, headers=headers, internal=True)
 
+    async def list_authorized_tools(self, token: str, drawer_id: str) -> dict[str, Any]:
+        """Fetch real ACL/privacy/delegation-filtered tools callable on a collab drawer."""
+        path = f'/api/v1/drawers/{drawer_id}/collab/tools'
+        return await self._request('GET', path, token=token)
+
+    async def execute_action_gate(self, token: str, drawer_id: str, *, gate_id: str, action_type: str,
+                                  title: str, summary: str, target_label: str, message: str = '',
+                                  recipient_user_ids: list[str] | None = None,
+                                  report_asset_id: str | None = None,
+                                  run_id: str | None = None,
+                                  idempotency_key: str | None = None) -> dict[str, Any]:
+        """Execute a human-confirmed high-risk external action through Kernel (audited)."""
+        body: dict[str, Any] = {
+            'gate_id': gate_id,
+            'action_type': action_type,
+            'title': title,
+            'summary': summary,
+            'target_label': target_label,
+            'message': message,
+            'recipient_user_ids': list(recipient_user_ids or []),
+            'report_asset_id': report_asset_id,
+            'run_id': run_id,
+        }
+        headers = {'Idempotency-Key': idempotency_key} if idempotency_key else None
+        path = f'/api/v1/drawers/{drawer_id}/collab/action-gates/execute'
+        return await self._request('POST', path, token=token, json=body, headers=headers, internal=True)
+
     async def upload_asset(self, token: str, drawer_id: str, *, filename: str, content: bytes,
                            mime_type: str = 'application/octet-stream',
                            commit_message: str = '上传文件', tags: list[str] | None = None,

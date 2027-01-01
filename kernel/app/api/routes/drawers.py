@@ -5,6 +5,7 @@ from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_principal
+from app.core.auth_modes import AuthMode
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.asset import Collection
@@ -140,7 +141,7 @@ async def create_drawer(body: DrawerCreate, principal: AuthPrincipal = Depends(g
     if body.drawer_type in ('company_public', 'department'):
         if principal.user.global_role != 'super_admin':
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='仅总监管可创建公司或部门级大抽屉')
-        if principal.auth_mode != 'web_session':
+        if principal.auth_mode != AuthMode.WEB_SESSION.value:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='创建公司级大抽屉需在 Web 端操作')
         pool = (await db.execute(select(QuotaPool).where(QuotaPool.pool_type == 'org_public', QuotaPool.status == 'active').limit(1))).scalar_one_or_none()
         if pool is None:
@@ -187,7 +188,7 @@ async def create_drawer(body: DrawerCreate, principal: AuthPrincipal = Depends(g
 
 @router.patch('/{drawer_id}', response_model=DrawerOut)
 async def update_drawer(drawer_id: uuid.UUID, body: DrawerUpdate, principal: AuthPrincipal = Depends(get_current_principal), db: AsyncSession = Depends(get_db)):
-    if principal.auth_mode != 'web_session':
+    if principal.auth_mode != AuthMode.WEB_SESSION.value:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='抽屉策略与设置仅允许在 Web 页面手动修改（禁止 AI Token 直接改权限策略）')
     drawer = await _active_drawer(db, drawer_id)
     access, fields_set = await resolve_drawer_access(db, principal.user, drawer), body.model_fields_set
@@ -352,7 +353,7 @@ def _collection_grants_query(principal: AuthPrincipal, collection_id: uuid.UUID)
 
 @router.get('/collections/{collection_id}/grants', response_model=list[CollectionGrantOut])
 async def list_collection_grants(collection_id: uuid.UUID, principal: AuthPrincipal = Depends(get_current_principal), db: AsyncSession = Depends(get_db)):
-    if principal.auth_mode != 'web_session':
+    if principal.auth_mode != AuthMode.WEB_SESSION.value:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='分类规则清单仅在网页开放')
     await _managed_collection(db, principal, collection_id)
     return (await db.scalars(_collection_grants_query(principal, collection_id).order_by(CollectionGrant.created_at, CollectionGrant.id))).all()

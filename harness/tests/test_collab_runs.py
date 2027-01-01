@@ -326,7 +326,7 @@ async def test_interrupt_resume_rebuilt_graph_does_not_repeat_writes(monkeypatch
         assert started_steps == ['step_research', 'step_breakdown', 'step_draft_proposal']
         tool_calls = [e for e in events_before if e['type'] == 'tool_call']
         assert {e['payload'].get('tool') for e in tool_calls} == {
-            'kernel.get_goal_graph', 'kernel.search', 'llm.chat_completion', 'kernel.create_proposal'}
+            'kernel.get_goal_graph', 'harness.tools_ready', 'kernel.search', 'llm.chat_completion', 'kernel.create_proposal'}
         # LLM was called with the model-management config, never a hardcoded provider
         assert llm_calls and llm_calls[0]['url'] == 'https://model.example/v1/chat/completions'
         assert llm_calls[0]['json']['model'] == 'test-model'

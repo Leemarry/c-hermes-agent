@@ -1259,10 +1259,10 @@ test("多负责人选择器：胶囊可点选、aria-pressed 表达选中、支�
 
 test("AI 拆解入口：任务页可直接触发 Harness 运行并订阅真实进度，失败如实报错", () => {
   const workspaceSource = read(collabDir, "CollabTasksWorkspace.tsx");
-  assert.match(workspaceSource, /import \{ decideProposalAndResume, startHarnessRun \} from "@\/lib\/space-chat-api"/);
+  assert.match(workspaceSource, /import \{[^}]*decideProposalAndResume[^}]*startHarnessRun[^}]*\} from "@\/lib\/space-chat-api"/);
   assert.match(workspaceSource, /startHarnessRun\(token, \{ drawer_id: drawerId, goal_id: goalId, room_id: null, prompt \}\)/);
   assert.match(workspaceSource, /useRunEventStream\(\{/);
-  assert.match(workspaceSource, /<RunProgressCard state=\{stream\.state\} title="AI 拆解进度" \/>/);
+  assert.match(workspaceSource, /<RunProgressCard state=\{stream\.state\} title="AI 拆解进度"[^>]*\/>/);
   assert.match(workspaceSource, /toast\.error\(\(err as Error\)\.message \|\| "启动 AI 拆解失败"\)/);
   assert.match(workspaceSource, /AI 拆解已开始，执行进度显示在任务页顶部/);
   assert.match(workspaceSource, /AI 已给出计划变更提案，请在待确认卡片里查看并确认/);
@@ -1542,8 +1542,21 @@ test("工作台壳层第二轮：极简单行页头、内嵌目标条、条件�
   assert.doesNotMatch(workspaceSource, /0 条待确认变更/);
 
   const hubSource = read(collabDir, "CollabSpaceHub.tsx");
-  for (const token of ["collab-hub-head", "协作空间", "排任务依赖连线图"]) {
-    assert.ok(hubSource.includes(token), `CollabSpaceHub 缺少第二轮空间头：${token}`);
+  for (const token of ["collab-hub-bar", "collab-hub-tabs", "空间文件", "DrawerWorkspace", "embedded"]) {
+    assert.ok(hubSource.includes(token), `CollabSpaceHub 缺少新版细页头/内嵌文件区：${token}`);
+  }
+  assert.doesNotMatch(hubSource, /collab-hub-head|onOpenFiles/, "旧的大标题条与跳页入口已删除");
+  assert.match(hubSource, /type CollabHubTab = "tasks" \| "chat" \| "files"/, "协作办公页签应为 协作任务 / 轻群聊 / 空间文件 三个原地视图");
+  const mainPageSource = read(srcRoot, "app", "page.tsx");
+  assert.doesNotMatch(mainPageSource, /当前空间视图/, "左栏不再重复一套空间视图菜单");
+  const shellSource = read(collabDir, "SpaceStandaloneShell.tsx");
+  for (const token of ["collab-hub-bar", "collab-hub-tabs", "返回工作台"]) {
+    assert.ok(shellSource.includes(token), `独立深链页薄壳缺少统一页头：${token}`);
+  }
+  for (const routePath of [["app", "spaces", "[drawerId]", "tasks", "page.tsx"], ["app", "spaces", "[drawerId]", "chat", "page.tsx"]]) {
+    const routeSource = read(srcRoot, ...routePath);
+    assert.match(routeSource, /SpaceStandaloneShell/, "独立深链页必须套统一薄壳");
+    assert.match(routeSource, /embedded/, "独立深链页工作区应以嵌入态渲染，不再重复大标题头");
   }
 });
 

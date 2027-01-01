@@ -1,6 +1,6 @@
 "use client";
 import React, { useMemo, useState } from "react";
-import { LockOpen, Pencil, Plus, Trash2, X } from "lucide-react";
+import { LockOpen, Pencil, Plus, Trash2, Wrench, X } from "lucide-react";
 import { Badge, Button, CloseButton, Field, Input, MenuSelect, Modal, Textarea } from "@/components/ui";
 import type {
   CollabTask,
@@ -11,6 +11,7 @@ import type {
   TaskUpdatePayload,
 } from "@/lib/collab-tasks-api";
 import { AssigneePicker } from "./AssigneePicker";
+import type { SkillOption } from "./TaskCreateModals";
 import {
   TASK_STATUS_ORDER,
   checkDependency,
@@ -40,6 +41,7 @@ export function TaskDetailModal({
   tasks,
   edges,
   users,
+  skills = [],
   unlocked,
   canEdit = false,
   onClose,
@@ -52,6 +54,7 @@ export function TaskDetailModal({
   tasks: CollabTask[];
   edges: TaskEdge[];
   users: CollabUserOption[];
+  skills?: SkillOption[];
   unlocked: boolean;
   /** 有编辑权限且目标未归档时才展示编辑 / 删除 / 依赖增删入口（后端仍会独立校验 ACL 与归档状态）。 */
   canEdit?: boolean;
@@ -78,6 +81,8 @@ export function TaskDetailModal({
 
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(task.title);
+  const [stepCode, setStepCode] = useState(task.step_code ?? "");
+  const [skillId, setSkillId] = useState(task.skill_package_id ?? "");
   const [description, setDescription] = useState(task.description ?? "");
   const [status, setStatus] = useState<TaskStatus>(task.status);
   const [priority, setPriority] = useState<TaskPriority>(task.priority);
@@ -94,6 +99,8 @@ export function TaskDetailModal({
 
   const startEdit = () => {
     setTitle(task.title);
+    setStepCode(task.step_code ?? "");
+    setSkillId(task.skill_package_id ?? "");
     setDescription(task.description ?? "");
     setStatus(task.status);
     setPriority(task.priority);
@@ -119,6 +126,8 @@ export function TaskDetailModal({
     if (status !== task.status) payload.status = status;
     if (priority !== task.priority) payload.priority = priority;
     if (dueValue !== toDateTimeLocalValue(task.due_at)) payload.due_at = fromDateTimeLocalValue(dueValue);
+    if (stepCode.trim() !== (task.step_code ?? "")) payload.step_code = stepCode.trim() || null;
+    if ((skillId || null) !== (task.skill_package_id ?? null)) payload.skill_package_id = skillId || null;
     if (!sameIds(editAssigneeIds, assigneeIds)) payload.assignee_user_ids = editAssigneeIds;
     if (Object.keys(payload).length === 0) {
       setEditing(false);
@@ -234,14 +243,33 @@ export function TaskDetailModal({
     </div>
   );
 
+  const skillOptions = [
+    { value: "", label: "不挂载技能" },
+    ...skills.map((skill) => ({ value: skill.id, label: skill.name, hint: skill.hint })),
+  ];
+  const resolvedSkillLabel = task.skill_name || skills.find((s) => s.id === task.skill_package_id)?.name || null;
+
   return (
     <Modal label="任务详情" className="max-h-[calc(100vh-2rem)] max-w-xl overflow-y-auto p-5" onClose={() => { if (!saving && !deleting) onClose(); }}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-base font-semibold leading-6 text-[var(--ink-primary)]">{editing ? "编辑任务" : task.title}</h3>
+          <h3 className="flex items-center gap-2 text-base font-semibold leading-6 text-[var(--ink-primary)]">
+            {!editing && task.step_code && (
+              <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-[var(--brand)] px-2 text-[11px] font-semibold tabular-nums text-white">
+                {task.step_code}
+              </span>
+            )}
+            <span className="min-w-0 truncate">{editing ? "编辑任务" : task.title}</span>
+          </h3>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <Badge tone={taskStatusBadgeTone(task.status)}>{taskStatusLabel(task.status)}</Badge>
             <Badge tone={taskPriorityBadgeTone(task.priority)}>{taskPriorityLabel(task.priority)}优先</Badge>
+            {resolvedSkillLabel && (
+              <Badge tone="blue">
+                <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                {resolvedSkillLabel}
+              </Badge>
+            )}
             {unlocked && (
               <Badge tone="blue">
                 <LockOpen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -273,9 +301,14 @@ export function TaskDetailModal({
 
       {editing ? (
         <form onSubmit={submitEdit} className="mt-4 space-y-3.5">
-          <Field label="任务名称">
-            <Input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={240} disabled={saving} autoFocus required />
-          </Field>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[110px_1fr]">
+            <Field label="步骤编号">
+              <Input value={stepCode} onChange={(event) => setStepCode(event.target.value)} maxLength={24} placeholder="如 2a" disabled={saving} />
+            </Field>
+            <Field label="任务名称">
+              <Input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={240} disabled={saving} autoFocus required />
+            </Field>
+          </div>
           <Field label="任务说明">
             <Textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={3} placeholder="交付标准或注意事项（可选）" disabled={saving} />
           </Field>
@@ -304,7 +337,19 @@ export function TaskDetailModal({
               <Input type="datetime-local" value={dueValue} onChange={(event) => setDueValue(event.target.value)} disabled={saving} />
             </Field>
           </div>
-          <AssigneePicker users={users} value={editAssigneeIds} onChange={setEditAssigneeIds} disabled={saving} />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <AssigneePicker users={users} value={editAssigneeIds} onChange={setEditAssigneeIds} disabled={saving} />
+            <Field label="+ Skill（挂载技能）">
+              <MenuSelect
+                label="选择任务挂载技能"
+                value={skillId}
+                onChange={setSkillId}
+                options={skillOptions}
+                className="h-9 w-full justify-between"
+                menuWidth={260}
+              />
+            </Field>
+          </div>
           {users.length === 0 && assigneeIds.length > 0 && (
             <p className="text-xs text-[var(--ink-tertiary)]">当前负责人：{formatAssigneeNames(assigneeIds, userById, 5)}（成员列表未加载，仍保留原负责人，保存不会清空）</p>
           )}
@@ -330,6 +375,22 @@ export function TaskDetailModal({
             <dd className="tabular-nums text-[var(--ink-primary)]">{formatDateTime(task.due_at)}</dd>
             <dt className="text-[var(--ink-tertiary)]">来源</dt>
             <dd className="text-[var(--ink-primary)]">{task.source_kind === "ai_breakdown" ? "AI 拆解" : "手动创建"}</dd>
+            <dt className="text-[var(--ink-tertiary)]">技能</dt>
+            <dd className="flex flex-wrap items-center gap-2 text-[var(--ink-primary)]">
+              {resolvedSkillLabel ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--brand)]/10 px-2.5 py-0.5 text-xs font-medium text-[var(--brand)]">
+                  <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  {resolvedSkillLabel}
+                </span>
+              ) : (
+                <span className="text-[var(--ink-tertiary)]">未挂载</span>
+              )}
+              {canEditBasics && skills.length > 0 && (
+                <Button variant="ghost" size="xs" onClick={startEdit}>
+                  {resolvedSkillLabel ? "更换 Skill" : "+ Skill"}
+                </Button>
+              )}
+            </dd>
             {renderRelationList("前置任务", upstream, "upstream", predecessorOptions)}
             {renderRelationList("后续任务", downstream, "downstream", successorOptions)}
           </dl>

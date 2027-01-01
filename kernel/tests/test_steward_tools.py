@@ -83,6 +83,7 @@ async def _setup_access(
     chat_id = f'chat-{uuid4().hex}'
     sender = f'sender-{uuid4().hex}'
     async with db_session_factory() as db:
+        (await db.get(AgentToken, token_id)).token_kind = 'mount_runtime'
         persona = AgentPersona(
             name=f'角色-{username}-{uuid4().hex[:4]}',
             owner_scope='org_shared' if group else 'user_personal',

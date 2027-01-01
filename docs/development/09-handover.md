@@ -5,7 +5,8 @@
 这份文档只做交接：当前做到哪、下一步是什么、怎么跑、哪里有坑。需求与实现细节看同目录 01–08，大方向看白皮书。
 
 > [!IMPORTANT]
-> **2027-01-01 最新全量核销总汇总**：已完成 A–E 核销、右侧多标签预览工作台、`/进度汇报` 只读汇总分支、`/技能` 真实技能库、`@成员` 严格空间 ACL、`@文件` 自动 `asset_ref`、画布坐标落库、安全修复与三层代码 ≥15% 精简；过期过程文档与 `.tmp`（2.83 GB）已清理；白皮书 02/03/06/07 已按用户确认更新。详见 **[开发 24 · 全量核销总汇总](./24-collab-full-closure-audit-2027-01-01.md)**（契约见 [`../../contracts/collab-contracts-spec.md`](../../contracts/collab-contracts-spec.md)）。
+> **2027-01-01 最新会话交接与原视频进度总览**：对照原演示视频（`Kango/`）的 15 项能力逐项源码实查进度（已完成 / 部分完成 / 未开始）、工作区未提交现状、测试服基线与下一步优先级，统一见 **[开发 27 · 原视频对标功能进度总览与会话交接单](./27-video-feature-progress-and-handover.md)**。
+> **2027-01-01 全量核销总账**：已完成 A–E 核销、右侧多标签预览工作台、`/进度汇报` 只读汇总分支、`/技能` 真实技能库、`@成员` 严格空间 ACL、`@文件` 自动 `asset_ref`、画布坐标落库、安全修复与三层代码 ≥15% 精简；过期过程文档与 `.tmp`（2.83 GB）已清理；白皮书 02/03/06/07 已起草修订待验收拍板。详见 **[开发 24 · 全量核销总汇总](./24-collab-full-closure-audit-2027-01-01.md)**（契约见 [`../../contracts/collab-contracts-spec.md`](../../contracts/collab-contracts-spec.md)）。
 
 ## 0. 2026-12-31 第二轮增量（提交 `4d24e67` 之后）
 
@@ -30,9 +31,9 @@
 - **Harness 隐私出口闸门**：`kernel/app/api/routes/internal_harness.py` 改用 `secrets.compare_digest` 并新增 `POST /api/v1/internal/harness/search`；Kernel 从自身数据库权威判定 `is_local_private`（外部 / 环境变量模型一律上限 `cloud_allowed`），在 SQL 层强过滤 `disabled` 与无权 `local_only` 抽屉并写审计。`harness/app/{kernel_client,llm}.py` 改走该出口并处理隐私拦截提示。
 - **飞书 + 个人微信 E2E 与沙盒解耦**：
   - 修复 `kernel/app/services/assistant_jobs.py` 与 `integrations/hermes-drawer-hub/{hermes_runtime,turn}.py` 拦截 `weixin_dm` 入站消息的缺陷；
-  - `kernel/app/core/config.py` 新增可选 `HERMES_RUNTIME_URL` / `HERMES_RUNTIME_KEY`（缺省回退 `HERMES_AGENT_*`），允许 Ubuntu `apparmor_restrict_unprivileged_userns=1` 主机将沙盒执行交给具名 AppArmor 的 `drawer-hermes-v3` 服务、通道扫码/WS/长轮询交给 `hermes-agent` 容器，无需削弱宿主安全策略；
+  - `kernel/app/core/config.py` 新增可选 `HERMES_RUNTIME_URL`（纯路由地址，缺省回退 `HERMES_AGENT_URL`；原另配的独立服务密钥已于 2027-01-01 认证门禁简化中收口为统一 `INTERNAL_SERVICE_TOKEN` + `X-Service-Token`），允许 Ubuntu `apparmor_restrict_unprivileged_userns=1` 主机将沙盒执行交给具名 AppArmor 的 `drawer-hermes-v3` 服务、通道扫码/WS/长轮询交给 `hermes-agent` 容器，无需削弱宿主安全策略；
   - `agents_hub.py` 补齐个人微信跨用户重复扫码 `409 Conflict`（回滚并通知 `hermes-agent` 解绑）及 `unlink` 时同步清理 `ChannelBinding(platform='weixin_dm')`。
-- **命名与状态对齐**：根 `compose.yaml`、`.env.example`、`README.md`、`integrations/hermes-drawer-hub/README.md`、`kernel/tests/test_hermes_plugin.py` 统一将 `hermes-feishu` 同步为 `hermes-agent`（保留 `HERMES_FEISHU_*` 环境变量兼容）；`registered_services` DB 回灌与「管理后台 → 业务模块」租户开关、工作台同源 `<iframe>` 免贴 Token 均已落地并部署至测试服。
+- **命名与状态对齐**：根 `compose.yaml`、`.env.example`、`README.md`、`integrations/hermes-drawer-hub/README.md`、`kernel/tests/test_hermes_plugin.py` 统一将 `hermes-feishu` 同步为 `hermes-agent`（历史 `HERMES_FEISHU_*` 兼容 env 已于 2027-01-01 删除，只保留 `HERMES_AGENT_URL` / `HERMES_RUNTIME_URL` 路由地址与唯一 `INTERNAL_SERVICE_TOKEN`）；`registered_services` DB 回灌与「管理后台 → 业务模块」租户开关、工作台同源 `<iframe>` 免贴 Token 均已落地并部署至测试服。
 - **旧 8 个 Kernel 服务说明**：`ask_ai_service`、`steward_runtime_service`、`assistant_jobs`、`runtime_layers`、`prompt_registry_service`、`ai_client`、`push_throttle_service`、`digest_service` 仍被当前飞书 / 微信运行时、Web 对话、Wiki、通知与 Worker 活跃依赖，**不得在未完成 P1 整迁前直接删除**；本轮仅清除了缓存/临时目录与过期引用。
 
 ## 0.3 2026-12-31 第五轮：Hermes 满血能力释放、公网/禁内网安全沙盒与 3 账号实证验收（见 [开发 16](./16-hermes-full-capabilities-and-isolation-plan.md)）
@@ -41,6 +42,16 @@
 - **三层“通公网、绝禁内网”安全沙盒 + 200 MB 持久个人工作区**：`BwrapSandboxRunner` 保留 `--unshare-net` 与每助手独立 UID，开放持久 `/workspace`（200 MB 配额）并覆写 `--tmpfs /workspace/.hermes` 保护记忆/技能权限；新增 `egress_proxy.py`（仅放行公网 `is_global` IP + 80/443，阻断一切私网/环回/Docker/CGNAT/云元数据与分流 DNS）；`drawer-hermes-v3.service` 叠加内核级 `IPAddressDeny` 私网黑名单。
 - **微信 & 飞书完整文件/图片回传（≤10 MB）**：`turn.py` + `hermes_runtime.py` + `assistant_jobs.py` + MinIO 临时工件与 HMAC 签名路由 `/api/v1/stewards/runtime/artifacts/{id}`；`weixin_service.py` 直接复用官方 `weixin.adapter` 加密上传发送图片/文档/视频，`feishu_service.py` 补齐 `im/v1/files` 通用文件发送。
 - **测试服全量实证通过**：`admin` 助手已切 `deepseek-v4.1-flash-1214` 并实证通过定时任务、`note.txt`、`demo.html`（9.3 KB）跨轮持久读写、公网 HTTPS 抓取 + 同轮防打穿内网，以及 `admin`/`subadmin`/`zhangsan` 3 账号跨沙盒/跨抽屉隔离与隐私红线；清理根目录 `.vite/` 并入 `.gitignore`。
+
+## 0.4 2027-01-01 认证门禁简化落地（阶段 A–F，详见 [开发 26](./26-auth-gate-simplification-discussion.md) §7）
+
+- **A · 鉴权 helper 收口**：`kernel/app/api/deps.py` 新增唯一 `require_internal_service`（`X-Service-Token` + `secrets.compare_digest`）与 `require_super_admin_web`；`internal_harness` / `internal_biz` / `biz_registry` / `agents_hub` / `stewards` 改用统一依赖；`AuthPrincipal.mount_context` 复用同请求已解析挂载，`collab` / `space_chat` 的 `is_service_call` 语义保持。
+- **B · 删除飞书 OAuth 双轨**：飞书身份绑定只剩 6 位配对码 + `GET /links/me` + `DELETE /links/{id}`；删除 `ExternalIdentityAuthSession` 模型、`FEISHU_OAUTH_*` / `IDENTITY_OAUTH_TTL_SECONDS` 配置、`feishu_oauth_enabled`、前端回调页与 OAuth API。新增迁移 **`20270104_drop_identity_oauth_sessions.py`，revision `20270104_drop_oauth_sessions`**（`alembic_version.version_num` 仅 `varchar(32)`），`down_revision = '20270103_collab_task_canvas_pos'`。
+- **C · Web 聊天免多余委托**：`chat.py` 删除 `_require_mount_read_grant`（不再借 `service_agent_token_id` 查 `AgentDelegationGrant`），保留归属/分配、`active`、角色匹配、`allowed_scopes` 含 `file:read`、SQL ACL、`org_group` 禁读个人盘与隐私出口闸门；审计不再伪挂 `agent_token_id` / `delegation_grant_id`（拒绝结果键为 `denied_scope`）；同步修正 `docs/development/03` 第 122 行。
+- **D · `AgentToken.token_kind` + 删白名单**：新增列 `token_kind ∈ {'user_agent','mount_runtime'}` + DB CHECK，迁移 **`20270105_agent_token_kind.py`，revision `20270105_agent_token_kind`**（`down_revision = '20270104_drop_oauth_sessions'`，回填出现在 `steward_mounts.service_agent_token_id` 的令牌为 `mount_runtime`）。按用户拍板**方案 A 严格不可变**：`POST /api/v1/agents/tokens` 仅 `super_admin` 可签 `mount_runtime`（否则 403），`AgentTokenCreatedOut` 返回 `token_kind`；`POST /stewards/mounts` 只接受 `mount_runtime` 且未占用（否则 400/403/409），绝不改写 kind。删除 `RESTRICTED_MOUNT_ENDPOINTS`，默认依赖 `get_current_principal` 拒绝 `mount_runtime`（403 + `steward.restricted_route` 审计），仅显式声明依赖的 MCP / SSE / Steward 运行时 / 通道运行时入口允许。
+- **E · 单一内部服务凭证**：全链路统一 `INTERNAL_SERVICE_TOKEN` + `X-Service-Token`（Kernel、Hermes 桥 `feishu_service.py`、`scripts/hermes-service/service.py`、`compose.yaml`、`.env.example`、前端 `AgentHubModals.tsx` 飞书开通命令卡片）；删除 `HERMES_AGENT_KEY` / `HERMES_FEISHU_KEY` / `HERMES_RUNTIME_KEY` / `X-Feishu-Service-Key` 及 `effective_hermes_key` / `effective_hermes_runtime_key`；`main.py` CORS 不再放行 `X-Service-Token`；保留路由地址 `HERMES_RUNTIME_URL` 与挂载防串台指纹 `X-Mount-ID` / `X-Token-Hash`。
+- **F · 聚合上下文 + 枚举 + 前端收口**：Kernel 新增 `POST /api/v1/internal/biz/context`（`require_internal_service` + `get_current_principal`），`massage_store` 每次请求只在首次鉴权时调一次 `/context` 并在请求内复用，删除恒假字段 `auth_mode`；同阶段删除 `/internal/biz/authorize` 与 `/internal/biz/accessible-drawers`（`/auth/me` 保留给 Web 前端和 Harness）；新增 `kernel/app/core/auth_modes.py::AuthMode` 统一核心 `auth_mode`；`web-console/src/lib/api.ts` 成为 `dh_jwt` 唯一读写入口（`getStoredToken` / `setStoredToken` / `clearStoredToken`），`business-services/massage_store/web/main.tsx` 改读 `massage_store_token`，不做 Cookie 化。
+- **迁移与验证**：本轮新增两条 Kernel 迁移，Kernel 测试基线修订列表/head 已随启动迁移验证至 `20270105_agent_token_kind`；最小行为锁见 [开发 25](./25-feature-locks.md)。`scripts/verify-all.ps1` 最终全档 `PASS=13 FAIL=0 SKIP=0 exit 0`（Kernel `279 passed`、Harness 含真 PG `48 passed`、业务服务 `9 passed`、web-console `244 passed`）。Hermes 桥 `test_feishu_service.py` + `test_weixin_service.py` 需在 Linux 环境（官方镜像等价 Python 3.14 + 官方 `feishu`/`weixin` 插件 + `vendor/hermes-agent`）运行，20 条全部通过。QA 测试实例 `cplead1218-db-1:15433` 已补建 `_test` 专用库 `drawer_hub_harness_test` 供全档验证使用。
 
 ## 1. 当前阶段
 
@@ -61,7 +72,7 @@
 
 | 服务 | 目录 | 端口 | 数据库 / 迁移版本表 | 说明 |
 | --- | --- | --- | --- | --- |
-| Kernel API/worker | `kernel/` | 8000 | `drawer_hub` / `alembic_version`（head `20261231_chat_session_archive`） | 底座真相源；旧 Harness 过渡兼容仍在 |
+| Kernel API/worker | `kernel/` | 8000 | `drawer_hub` / `alembic_version`（head `20270105_agent_token_kind`） | 底座真相源；旧 Harness 过渡兼容仍在 |
 | Harness | `harness/` | 8200 | `drawer_hub_harness` / `alembic_version_harness` | 快问 + 会话 + `/chat` 页面；经 HTTP 调 Kernel |
 | Web Console | `web-console/` | 3100（容器 3000） | — | 底座工作台 + 业务菜单薄跳转 |
 | 业务服务 `massage_store` API | `business-services/massage_store/api` | 8300 | `drawer_hub_massage` / `alembic_version_biz_massage_store` | 独立样板；无跨层 import |

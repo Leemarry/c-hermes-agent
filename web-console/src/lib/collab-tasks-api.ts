@@ -9,12 +9,19 @@ const enc = encodeURIComponent;
 
 /* ---------- 枚举（与契约完全一致） ---------- */
 export type GoalStatus = "draft" | "active" | "completed" | "archived";
+export type GoalType = "completion" | "milestone" | "ongoing";
 export type TaskStatus = "todo" | "in_progress" | "waiting_approval" | "done" | "blocked";
 export type TaskPriority = "low" | "medium" | "high" | "urgent";
 export type TaskSourceKind = "manual" | "ai_breakdown";
 export type ProposalStatus = "pending" | "approved" | "counter_proposed" | "rejected" | "expired";
 export type ProposalOp = "create_task" | "update_task" | "delete_task" | "add_edge" | "remove_edge";
 export type ProposalDecisionAction = "approve" | "counter_propose" | "reject";
+
+export interface AcceptanceCriterion {
+  id: string;
+  text: string;
+  done: boolean;
+}
 
 /* ---------- 核心模型 ---------- */
 export interface CollabGoal {
@@ -23,6 +30,8 @@ export interface CollabGoal {
   drawer_id: string;
   title: string;
   description: string;
+  goal_type?: GoalType;
+  acceptance_criteria?: AcceptanceCriterion[];
   owner_user_id: string;
   due_at: string | null;
   status: GoalStatus;
@@ -46,6 +55,9 @@ export interface CollabTask {
   priority: TaskPriority;
   due_at: string | null;
   kanban_order: number;
+  step_code?: string | null;
+  skill_package_id?: string | null;
+  skill_name?: string | null;
   canvas_x?: number | null;
   canvas_y?: number | null;
   source_kind: TaskSourceKind;
@@ -113,6 +125,8 @@ export interface GoalGraph {
 export interface GoalCreatePayload {
   title: string;
   description?: string;
+  goal_type?: GoalType;
+  acceptance_criteria?: AcceptanceCriterion[];
   owner_user_id?: string;
   due_at?: string | null;
   status?: GoalStatus;
@@ -122,6 +136,8 @@ export interface GoalCreatePayload {
 export interface GoalUpdatePayload {
   title?: string;
   description?: string;
+  goal_type?: GoalType;
+  acceptance_criteria?: AcceptanceCriterion[];
   owner_user_id?: string;
   due_at?: string | null;
   status?: GoalStatus;
@@ -138,6 +154,8 @@ export interface TaskCreatePayload {
   priority?: TaskPriority;
   due_at?: string | null;
   kanban_order?: number;
+  step_code?: string | null;
+  skill_package_id?: string | null;
   source_kind?: TaskSourceKind;
   origin_id?: string | null;
   parent_asset_id?: string | null;
@@ -153,6 +171,8 @@ export interface TaskUpdatePayload {
   priority?: TaskPriority;
   due_at?: string | null;
   kanban_order?: number;
+  step_code?: string | null;
+  skill_package_id?: string | null;
   canvas_x?: number | null;
   canvas_y?: number | null;
   expected_version?: number;
@@ -184,9 +204,61 @@ export interface CollabUserOption {
   department_id?: string | null;
 }
 
+export interface CollabToolItem {
+  name: string;
+  label: string;
+  risk: "read" | "write" | "high_risk";
+  allowed: boolean;
+  reason?: string;
+}
+
+export interface CollabToolsResponse {
+  drawer_id: string;
+  privacy_mode: string;
+  capabilities: string[];
+  tool_count: number;
+  tools: CollabToolItem[];
+}
+
+export interface TeamProgressTask {
+  id: string;
+  goal_id: string;
+  goal_title: string;
+  step_code?: string | null;
+  title: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  due_at: string | null;
+  overdue: boolean;
+  skill_package_id?: string | null;
+  skill_name?: string | null;
+  blocked_by_titles: string[];
+}
+
+export interface TeamProgressMember {
+  user_id: string;
+  username: string;
+  display_name: string;
+  department_id?: string | null;
+  counts: Record<string, number>;
+  overdue_count: number;
+  tasks: TeamProgressTask[];
+}
+
+export interface TeamProgressResponse {
+  drawer_id: string;
+  drawer_name: string;
+  members: TeamProgressMember[];
+  unassigned_tasks: TeamProgressTask[];
+  total_tasks: number;
+  done_tasks: number;
+}
+
 /* ---------- 客户端接口 ---------- */
 export interface CollabTasksClient {
   listMembers(): Promise<CollabUserOption[]>;
+  listTools(): Promise<CollabToolsResponse>;
+  getTeamProgress(): Promise<TeamProgressResponse>;
   listGoals(): Promise<CollabGoal[]>;
   createGoal(payload: GoalCreatePayload): Promise<CollabGoal>;
   updateGoal(goalId: string, payload: GoalUpdatePayload): Promise<CollabGoal>;
@@ -288,6 +360,8 @@ export function createCollabTasksApi(options: CollabTasksClientOptions): CollabT
 
   return {
     listMembers: () => request<CollabUserOption[]>("GET", "/members"),
+    listTools: () => request<CollabToolsResponse>("GET", "/tools"),
+    getTeamProgress: () => request<TeamProgressResponse>("GET", "/team-progress"),
     listGoals: () => request<CollabGoal[]>("GET", "/goals"),
     createGoal: (payload) => request<CollabGoal>("POST", "/goals", payload),
     updateGoal: (goalId, payload) => request<CollabGoal>("PATCH", `/goals/${enc(goalId)}`, payload),

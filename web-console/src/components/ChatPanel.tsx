@@ -12,6 +12,8 @@ interface ChatPanelProps {
   onOpenAssistants?: () => void; onOpenModelsAdmin?: () => void; onCreateDrawer?: () => void;
   /** embedded：嵌入双排左排会话栏（无页级标题块，只保留助手/范围/会话控制行） */ variant?: "page" | "embedded";
   /** 条目引用的新会话上下文：首次发送时带入引用摘要 */ context?: { id: string; title: string; summary?: string } | null; onClearContext?: () => void;
+  /** 从全局搜索弹窗的「最近聊天」跳进来：按 nonce 只处理一次，自动切助手/范围并打开对应会话。 */
+  openSessionTarget?: { sessionId: string; nonce: number } | null;
 }
 const QUICK_QUESTIONS = ["报销标准是什么？", "总结最近更新的制度", "查找关于项目立项的资料"];
 const ALL_SCOPE = "__all__";
@@ -41,7 +43,7 @@ const STATUS_TONE_CLS = { red: "bg-rose-50 text-rose-700", amber: "bg-amber-50/8
 type StreamState = { message: ChatMessage; full: string; shown: number } | null;
 export function ChatPanel({
   token, loading: loadingProp = false, accessibleDrawers = [], discoverableDrawers = [], onOpenDrawer, onApplyDrawer,
-  onOpenAssistants, onOpenModelsAdmin, onCreateDrawer, variant = "page", context = null, onClearContext,
+  onOpenAssistants, onOpenModelsAdmin, onCreateDrawer, variant = "page", context = null, onClearContext, openSessionTarget = null,
 }: ChatPanelProps) {
   const toast = useToast();
   const [selectedScopeId, setSelectedScopeId] = useState(accessibleDrawers.length > 0 ? ALL_SCOPE : "");
@@ -67,6 +69,7 @@ export function ChatPanel({
   const speechRef = useRef<SpeechRec | null>(null), streamRef = useRef<{ raf: number; message: ChatMessage } | null>(null);
   const scopeVersionRef = useRef(0), sessionLoadVersionRef = useRef(0), messageLoadVersionRef = useRef(0);
   const skipNextLoadSessionRef = useRef<string | null>(null);
+  const handledOpenTargetRef = useRef(0);
   const hasScope = Boolean(selectedScopeId), embedded = variant === "embedded";
   const contextSessionTitle = context ? `关于「${context.title}」`.slice(0, 48) : null;
   const selectedAssistant = assistants.find((item) => item.id === selectedAssistantId) || assistants[0] || BUILTIN_ASSISTANT;
@@ -199,6 +202,33 @@ export function ChatPanel({
     const matched = target && assistants.find((a) => (a.mount_id || null) === (target.mount_id || null) && (a.module_agent_id || null) === (target.module_agent_id || null));
     if (matched && matched.id !== selectedAssistantId) setSelectedAssistantId(matched.id);
   };
+  // 全局搜索弹窗点「最近聊天」：不等当前范围/助手的列表筛选，直接定位会话并切到它所属助手与范围。
+  useEffect(() => {
+    const target = openSessionTarget;
+    if (!token || !target || handledOpenTargetRef.current === target.nonce) return;
+    handledOpenTargetRef.current = target.nonce;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const all = await api.listChatSessions(token, undefined, true);
+        if (cancelled) return;
+        const found = all.find((s) => s.id === target.sessionId);
+        if (!found) return;
+        const matched = assistants.find((a) => (a.mount_id || null) === (found.mount_id || null) && (a.module_agent_id || null) === (found.module_agent_id || null));
+        if (matched && matched.id !== selectedAssistantId) setSelectedAssistantId(matched.id);
+        const singleScope = found.drawer_ids?.length === 1 && accessibleDrawers.some((d) => d.id === found.drawer_ids[0]) ? found.drawer_ids[0] : ALL_SCOPE;
+        if (singleScope !== selectedScopeId) {
+          cancelStream(false);
+          scopeVersionRef.current += 1; sessionLoadVersionRef.current += 1; messageLoadVersionRef.current += 1;
+          setSelectedScopeId(singleScope);
+        }
+        setSessions((cur) => (cur.some((s) => s.id === found.id) ? cur.map((s) => (s.id === found.id ? { ...s, archived_at: null } : s)) : [found, ...cur]));
+        setSessionMenuOpen(false);
+        setActiveSessionId(found.id);
+      } catch { /* 打不开时保持当前对话 */ }
+    })();
+    return () => { cancelled = true; };
+  }, [openSessionTarget, token, assistants, accessibleDrawers, selectedAssistantId, selectedScopeId, cancelStream]);
   const startReveal = (userMsg: ChatMessage, assistant: ChatMessage) => {
     cancelStream(false); setMessages((cur) => [...cur, userMsg]); setPendingUserText(null);
     const full = assistant.content || "";
@@ -225,7 +255,7 @@ export function ChatPanel({
     try {
       let sessionId = activeSessionId;
       if (!sessionId) {
-        const title = contextSessionTitle || content.slice(0, 28);
+        const title = contextSessionTitle || "新对话";
         const created = scopeId === ALL_SCOPE
           ? await api.createChatSession(token, [], title, { allAccessible: true, mountId: assistant.mount_id, moduleAgentId: assistant.module_agent_id })
           : await api.createChatSession(token, [scopeId], title, { mountId: assistant.mount_id, moduleAgentId: assistant.module_agent_id });
@@ -239,6 +269,13 @@ export function ChatPanel({
       setSending(false);
       setSessions((cur) => cur.map((s) => (s.id === sessionId ? { ...s, title: result.session_title, updated_at: result.assistant_message.created_at, archived_at: null } : s)));
       startReveal(result.user_message, result.assistant_message);
+      if (createdSessionId && !contextSessionTitle) {
+        const autoNameSessionId = createdSessionId, authToken = token;
+        void api.autoNameChatSession(authToken, autoNameSessionId).then((res) => {
+          if (scopeVersion !== scopeVersionRef.current || !res?.title) return;
+          setSessions((cur) => cur.map((s) => (s.id === autoNameSessionId ? { ...s, title: res.title } : s)));
+        }).catch(() => { /* 自动命名失败保留首问截断兜底标题 */ });
+      }
     } catch (err) {
       if (scopeVersion === scopeVersionRef.current) { setDraft(content); setError(err instanceof Error ? err.message : "查询失败，请稍后重试"); }
     } finally {

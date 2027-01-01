@@ -8,9 +8,15 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator
 
-from app.collab_graph import STEP_AWAIT_APPROVAL, RunContext, build_collab_graph
+from app.collab_graph import (
+    STEP_AWAIT_ACTION_GATE,
+    STEP_AWAIT_APPROVAL,
+    RunContext,
+    build_collab_graph,
+)
 from app.config import HarnessSettings, get_harness_settings
 from app.kernel_client import KernelClientError
+from app.llm import estimate_cost_cents
 from app.run_events import RunEmitter, RunEventBus
 from app.run_store import ActiveRunConflictError
 
@@ -55,6 +61,14 @@ def _parse_iso_utc(value: Any) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
+def _hosting_tier_for(permission_tier: str) -> str:
+    if permission_tier == 'read_only':
+        return 'cloud_readonly'
+    if permission_tier == 'auto_write':
+        return 'cloud_auto'
+    return 'cloud_confirm'
+
+
 def build_thread_id(drawer_id: str, goal_id: str, room_id: str | None) -> str:
     return f'drawer:{drawer_id}:goal:{goal_id}:room:{room_id or "none"}'
 
@@ -97,22 +111,40 @@ class RunManager:
     async def start_run(
         self, *, token: str, user_id: str, tenant_id: str, drawer_id: str,
         goal_id: str, room_id: str | None, prompt: str, mode: str = 'breakdown',
+        permission_tier: str = 'ask_before_write', skill_ids: list[str] | None = None,
+        action_request: dict[str, Any] | None = None, parent_run_id: str | None = None,
     ) -> dict[str, Any]:
+        if mode == 'action_gate' and not action_request:
+            raise RunValidationError('高危外部动作确认模式需要提供 action_request')
+        hosting_tier = _hosting_tier_for(permission_tier)
         thread_id = build_thread_id(drawer_id, goal_id, room_id)
         try:
-            run = await self.store.create_run(thread_id=thread_id, user_id=user_id, tenant_id=tenant_id,
-                                              drawer_id=drawer_id, goal_id=goal_id, room_id=room_id, prompt=prompt)
+            run = await self.store.create_run(
+                thread_id=thread_id, user_id=user_id, tenant_id=tenant_id,
+                drawer_id=drawer_id, goal_id=goal_id, room_id=room_id, prompt=prompt,
+                mode=mode, hosting_tier=hosting_tier, parent_run_id=parent_run_id,
+            )
         except ActiveRunConflictError:
             await self._reconcile_blocking_run(token=token, drawer_id=drawer_id, goal_id=goal_id, thread_id=thread_id)
             try:
-                run = await self.store.create_run(thread_id=thread_id, user_id=user_id, tenant_id=tenant_id,
-                                                  drawer_id=drawer_id, goal_id=goal_id, room_id=room_id, prompt=prompt)
+                run = await self.store.create_run(
+                    thread_id=thread_id, user_id=user_id, tenant_id=tenant_id,
+                    drawer_id=drawer_id, goal_id=goal_id, room_id=room_id, prompt=prompt,
+                    mode=mode, hosting_tier=hosting_tier, parent_run_id=parent_run_id,
+                )
             except ActiveRunConflictError as exc2:
                 raise RunConflictError('该目标已有进行中的协作运行，请先完成或等待其结束') from exc2
         actual_run_id = str(run.get('id') or '')
         graph_input = {
             'run_id': actual_run_id, 'thread_id': thread_id, 'tenant_id': tenant_id, 'user_id': user_id,
-            'drawer_id': drawer_id, 'goal_id': goal_id, 'room_id': room_id, 'mode': mode, 'instruction': prompt,
+            'drawer_id': drawer_id, 'goal_id': goal_id, 'room_id': room_id, 'mode': mode,
+            'permission_tier': permission_tier, 'hosting_tier': hosting_tier,
+            'skill_ids': [str(s) for s in (skill_ids or [])][:20],
+            'attempt_number': int(run.get('attempt_number') or 1),
+            'action_request': dict(action_request or {}) if action_request else None,
+            'pending_action': None, 'action_gate_decision': {}, 'action_gate_result': {},
+            'tokens_in': 0, 'tokens_out': 0, 'tool_count': 0,
+            'instruction': prompt,
             'evidence': [], 'goal': {}, 'existing_tasks': [], 'existing_edges': [], 'research_hits': [],
             'breakdown_tasks': [], 'breakdown_edges': [], 'changes_json': [], 'summary': '', 'proposal_id': '',
             'proposal_expires_at': '', 'proposal_round': 1, 'max_proposal_rounds': max(1, int(self.settings.collab_max_proposal_rounds)),
@@ -121,6 +153,24 @@ class RunManager:
         }
         self._track(actual_run_id, asyncio.create_task(self._run_graph(run=run, token=token, graph_input=graph_input, resume_value=None, emit_started=True)))
         return run
+
+    async def list_runs(
+        self, *, token: str, user_id: str, drawer_id: str,
+        goal_id: str | None = None, active_only: bool = False, limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """List runs inside one collab drawer after live Kernel ACL verification (never cross-drawer)."""
+        caps = await self._drawer_capabilities(token=token, drawer_id=drawer_id)
+        if caps is not None and 'view_meta' not in caps:
+            raise RunPermissionError('没有查看该协作空间运行进度的权限')
+        rows = await self.store.list_runs(drawer_id=drawer_id, goal_id=goal_id, active_only=active_only, limit=limit)
+        if caps is None:
+            rows = [r for r in rows if str(r.get('user_id') or '') == user_id]
+        enriched: list[dict[str, Any]] = []
+        for row in rows:
+            events = await self.store.list_events(str(row['id']), after_seq=0)
+            last_label = next((str(e.get('step_label') or '') for e in reversed(events) if e.get('step_label')), '')
+            enriched.append({**row, 'current_step_label': last_label})
+        return enriched
 
     async def _drawer_capabilities(self, *, token: str, drawer_id: str) -> set[str] | None:
         """Ask Kernel which capabilities the caller really holds on the run's drawer.
@@ -229,9 +279,41 @@ class RunManager:
         note = (counter_note or '').strip()
         if action == 'counter_propose' and not note:
             raise RunValidationError('counter_propose 需要填写修改意见')
-        promoted = await self.store.list_inbox_items(run_id, status='promoted')
+        promoted = await self.store.list_steerable_inbox_items(run_id)
         resume_value = {'proposal_id': proposal_id, 'action': action, 'counter_note': note,
                         'extra_instructions': [str(i['content']) for i in promoted], 'inbox_item_ids': [str(i['id']) for i in promoted]}
+        if not await self.store.transition_run_status(run_id=run_id, expected='awaiting_approval', new='running', decision=action):
+            raise RunConflictError('当前运行已被其他请求恢复')
+        self._track(run_id, asyncio.create_task(self._run_graph(run=run, token=token, graph_input=None, resume_value=resume_value, emit_started=False)))
+        return await self.store.get_run(run_id=run_id) or run
+
+    async def resume_action_gate(
+        self,
+        *,
+        run_id: str,
+        token: str,
+        user_id: str,
+        gate_id: str,
+        action: str,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        run = await self._require_run(run_id=run_id, user_id=user_id, token=token, need='edit')
+        if run['status'] != 'awaiting_approval':
+            raise RunConflictError('当前运行不在等待高危动作确认状态')
+        pending_action = dict(run.get('pending_action_json') or {})
+        if not gate_id or gate_id != str(pending_action.get('gate_id') or ''):
+            raise RunConflictError('动作确认编号与当前运行不匹配')
+        expires_at = _parse_iso_utc(pending_action.get('expires_at'))
+        if expires_at is not None and expires_at <= datetime.now(timezone.utc):
+            raise RunConflictError('该高危动作确认请求已过期，请重新发起')
+        if action not in ('approve', 'reject'):
+            raise RunValidationError('不支持的动作确认操作')
+        promoted = await self.store.list_steerable_inbox_items(run_id)
+        resume_value = {
+            'gate_id': gate_id, 'action': action, 'note': (note or '').strip(),
+            'extra_instructions': [str(i['content']) for i in promoted],
+            'inbox_item_ids': [str(i['id']) for i in promoted],
+        }
         if not await self.store.transition_run_status(run_id=run_id, expected='awaiting_approval', new='running', decision=action):
             raise RunConflictError('当前运行已被其他请求恢复')
         self._track(run_id, asyncio.create_task(self._run_graph(run=run, token=token, graph_input=None, resume_value=resume_value, emit_started=False)))
@@ -270,9 +352,18 @@ class RunManager:
         started = time.perf_counter()
         try:
             if emit_started:
-                await emitter.emit('run_started', step_id='run', step_label='开始执行', duration_ms=0, status='running', evidence_tier='derived',
-                                   payload={'run_id': run_id, 'thread_id': thread_id, 'drawer_id': run.get('drawer_id'),
-                                            'goal_id': run.get('goal_id'), 'room_id': run.get('room_id'), 'prompt_summary': str(run.get('prompt') or '')[:120]})
+                await emitter.emit(
+                    'run_started', step_id='run', step_label='开始执行', duration_ms=0, status='running', evidence_tier='derived',
+                    payload={
+                        'run_id': run_id, 'thread_id': thread_id, 'drawer_id': run.get('drawer_id'),
+                        'goal_id': run.get('goal_id'), 'room_id': run.get('room_id'),
+                        'mode': run.get('mode') or 'breakdown',
+                        'attempt_number': int(run.get('attempt_number') or 1),
+                        'hosting_tier': run.get('hosting_tier') or 'cloud_confirm',
+                        'parent_run_id': run.get('parent_run_id'),
+                        'prompt_summary': str(run.get('prompt') or '')[:120],
+                    },
+                )
             config = {'configurable': {'thread_id': thread_id}}
             if graph_input is not None:
                 result = await self.graph.ainvoke(graph_input, config=config, context=ctx)
@@ -280,30 +371,75 @@ class RunManager:
                 from langgraph.types import Command
                 result = await self.graph.ainvoke(Command(resume=dict(resume_value or {})), config=config, context=ctx)
             values = result if isinstance(result, dict) else {}
+            tokens_in = int(values.get('tokens_in') or 0)
+            tokens_out = int(values.get('tokens_out') or 0)
+            cost_cents = estimate_cost_cents(tokens_in, tokens_out, settings=self.settings)
+            tool_count = int(values.get('tool_count') or 0)
+            usage_payload = {'tokens_in': tokens_in, 'tokens_out': tokens_out, 'total_tokens': tokens_in + tokens_out, 'cost_cents': cost_cents}
             if values.get('__interrupt__'):
+                pending_action = dict(values.get('pending_action') or {}) if values.get('pending_action') else None
+                if pending_action and pending_action.get('gate_id'):
+                    await self.store.update_run(
+                        run_id=run_id, status='awaiting_approval', pending_action_json=pending_action,
+                        tokens_in=tokens_in, tokens_out=tokens_out, cost_cents=cost_cents, tool_count=tool_count,
+                    )
+                    await emitter.emit(
+                        'awaiting_approval', step_id=STEP_AWAIT_ACTION_GATE, step_label='等待高危外部动作确认',
+                        duration_ms=0, status='waiting', evidence_tier='verified',
+                        payload={
+                            'gate_kind': 'external_action',
+                            'gate_id': pending_action['gate_id'],
+                            'action_type': pending_action.get('action_type'),
+                            'title': pending_action.get('title'),
+                            'summary': pending_action.get('summary') or '',
+                            'target_label': pending_action.get('target_label') or '当前协作空间',
+                            'risk_level': 'high',
+                            'expires_at': pending_action.get('expires_at'),
+                            'goal_id': run.get('goal_id'), 'drawer_id': run.get('drawer_id'),
+                            'room_id': run.get('room_id'), 'usage': usage_payload,
+                        },
+                    )
+                    return
                 proposal_id = str(values.get('proposal_id') or (run.get('proposal_id') or ''))
-                await self.store.update_run(run_id=run_id, status='awaiting_approval', proposal_id=proposal_id)
+                await self.store.update_run(
+                    run_id=run_id, status='awaiting_approval', proposal_id=proposal_id,
+                    tokens_in=tokens_in, tokens_out=tokens_out, cost_cents=cost_cents, tool_count=tool_count,
+                )
                 await emitter.emit('awaiting_approval', step_id=STEP_AWAIT_APPROVAL, step_label='等待确认计划变更', duration_ms=0, status='waiting', evidence_tier='derived',
                                    payload={'proposal_id': proposal_id, 'goal_id': run.get('goal_id'), 'drawer_id': run.get('drawer_id'),
                                             'room_id': run.get('room_id'), 'summary': str(values.get('summary') or ''),
                                             'change_count': len(values.get('changes_json') or []), 'expires_at': values.get('proposal_expires_at'),
                                             'proposal_round': int(values.get('proposal_round') or 1),
-                                            'max_proposal_rounds': int(values.get('max_proposal_rounds') or self.settings.collab_max_proposal_rounds)})
+                                            'max_proposal_rounds': int(values.get('max_proposal_rounds') or self.settings.collab_max_proposal_rounds),
+                                            'usage': usage_payload})
                 return
-            applied, report, delivery_passed = dict(values.get('decision_applied') or {}), dict(values.get('report') or {}), bool(values.get('delivery_passed'))
+            applied = dict(values.get('decision_applied') or values.get('action_gate_result') or {})
+            report, delivery_passed = dict(values.get('report') or {}), bool(values.get('delivery_passed'))
             duration_ms = int((time.perf_counter() - started) * 1000)
             if delivery_passed:
                 await emitter.emit('run_finished', step_id='run', step_label='执行完成', duration_ms=duration_ms, status='done', evidence_tier='derived',
-                                   payload={'status': 'completed', 'run_id': run_id, 'action': applied.get('action'), 'applied': bool(applied.get('applied')),
+                                   payload={'status': 'completed', 'run_id': run_id, 'action': applied.get('action'), 'applied': bool(applied.get('applied') or applied.get('executed')),
                                             'proposal_status': applied.get('proposal_status'), 'report_asset_id': report.get('asset_id'),
-                                            'delivery_passed': True, 'evidence_tier_summary': report.get('evidence_tier_summary')})
-                await self.store.update_run(run_id=run_id, status='completed', decision=applied.get('action'), report_asset_id=report.get('asset_id'), error=None)
+                                            'delivery_passed': True, 'evidence_tier_summary': report.get('evidence_tier_summary'),
+                                            'usage': usage_payload, 'tool_count': tool_count,
+                                            'attempt_number': int(run.get('attempt_number') or 1)})
+                await self.store.update_run(
+                    run_id=run_id, status='completed', decision=applied.get('action'),
+                    report_asset_id=report.get('asset_id'), error=None,
+                    tokens_in=tokens_in, tokens_out=tokens_out, cost_cents=cost_cents, tool_count=tool_count,
+                    pending_action_json=None,
+                )
+                await self._maybe_auto_continue_queue(run=run, token=token, emitter=emitter)
             else:
                 failed = [c for c in (values.get('delivery_checks') or []) if not c.get('passed')]
                 reason = '；'.join(f'{c.get("label")}: {c.get("detail")}' for c in failed) or str(applied.get('detail') or '交付自检未通过')
                 await emitter.emit('run_failed', step_id='run', step_label='执行失败', duration_ms=duration_ms, status='failed', evidence_tier='derived',
-                                   payload={'status': 'failed', 'run_id': run_id, 'error': reason[:500], 'failed_checks': [c.get('id') for c in failed], 'decision': applied})
-                await self.store.update_run(run_id=run_id, status='failed', decision=applied.get('action'), error=reason[:1000])
+                                   payload={'status': 'failed', 'run_id': run_id, 'error': reason[:500], 'failed_checks': [c.get('id') for c in failed], 'decision': applied, 'usage': usage_payload})
+                await self.store.update_run(
+                    run_id=run_id, status='failed', decision=applied.get('action'), error=reason[:1000],
+                    tokens_in=tokens_in, tokens_out=tokens_out, cost_cents=cost_cents, tool_count=tool_count,
+                    pending_action_json=None,
+                )
             self.bus.wake(run_id)
         except asyncio.CancelledError:
             message = 'Harness 服务正在关闭，本次运行已中断，请重新发起协作运行'
@@ -373,12 +509,73 @@ class RunManager:
         await self._emit_queue_event(run, {
             'action': 'queued',
             'item_id': item['id'],
+            'mode': item.get('mode', mode),
             'status': 'queued',
             'run_id': run_id,
             'queued_count': queued_count,
             'content_preview': content[:80],
         })
         return item
+
+    async def update_inbox_mode(self, *, run_id: str, user_id: str, item_id: str, mode: str,
+                                token: str | None = None) -> dict[str, Any]:
+        run = await self._require_run(run_id=run_id, user_id=user_id, token=token, need='edit')
+        if run['status'] not in ACTIVE_RUN_STATUSES:
+            raise RunConflictError('运行已结束，无法切换消息模式')
+        if mode not in ('queue', 'steer'):
+            raise RunValidationError('模式仅支持 queue 或 steer')
+        item = await self.store.get_inbox_item(run_id=run_id, item_id=item_id)
+        if item is None:
+            raise RunNotFoundError('待发送消息不存在')
+        updated = await self.store.update_inbox_mode(run_id=run_id, item_id=item_id, mode=mode)
+        if updated is None:
+            raise RunConflictError('该消息当前状态不可切换模式')
+        await self._emit_queue_event(run, {
+            'action': 'mode_updated',
+            'item_id': item_id,
+            'mode': mode,
+            'status': updated['status'],
+            'run_id': run_id,
+        })
+        return updated
+
+    async def _maybe_auto_continue_queue(self, *, run: dict[str, Any], token: str, emitter: RunEmitter) -> None:
+        max_depth = max(0, int(getattr(self.settings, 'collab_max_auto_continue', 5) or 0))
+        if max_depth <= 0:
+            return
+        run_id = str(run['id'])
+        depth = await self.store.count_auto_continue_depth(run_id=run_id, max_depth=max_depth + 1)
+        if depth >= max_depth:
+            return
+        next_item = await self.store.claim_next_queued_item(run_id=run_id)
+        if next_item is None or not str(next_item.get('content') or '').strip():
+            return
+        try:
+            next_run = await self.start_run(
+                token=token,
+                user_id=str(run['user_id']),
+                tenant_id=str(run['tenant_id']),
+                drawer_id=str(run['drawer_id']),
+                goal_id=str(run['goal_id']),
+                room_id=run.get('room_id'),
+                prompt=str(next_item['content']).strip(),
+                mode='breakdown',
+                permission_tier='read_only' if run.get('hosting_tier') == 'cloud_readonly' else (
+                    'auto_write' if run.get('hosting_tier') == 'cloud_auto' else 'ask_before_write'
+                ),
+                parent_run_id=run_id,
+            )
+            remaining = len(await self.store.list_inbox_items(run_id, status='queued'))
+            await emitter.emit(
+                'queue_updated', step_id='run_inbox', step_label='待发送队列', duration_ms=0,
+                status='done', evidence_tier='verified',
+                payload={
+                    'action': 'auto_continued', 'item_id': next_item['id'],
+                    'next_run_id': next_run['id'], 'queued_count': remaining, 'run_id': run_id,
+                },
+            )
+        except Exception as exc:
+            logger.warning('auto-continue queued inbox failed for run %s: %s', run_id, type(exc).__name__)
 
     async def promote_inbox_item(self, *, run_id: str, user_id: str, item_id: str,
                                  token: str | None = None) -> dict[str, Any]:

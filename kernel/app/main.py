@@ -58,7 +58,6 @@ app.add_middleware(
         'Authorization',
         'Content-Type',
         'Accept',
-        'X-Service-Token',
         'X-Model-Source',
         'Last-Event-ID',
         'Idempotency-Key',

@@ -4,7 +4,7 @@
 
 ## 独立部署件
 
-- `api/`：独立 FastAPI（`api.main:app`，端口 `8300`，挂载前缀 `/api/v1/biz/massage_store`），健康检查 `GET /healthz`；`api/deps.py` 用 Bearer 调 Kernel `/api/v1/auth/me` 校验身份；`api/kernel_client.py` 走 Kernel `/api/v1/internal/biz/*`（`X-Service-Token`）做权限、抽屉、资产、审计、事件与门店抽屉开通；`HarnessClient` 走 Harness `/api/v1/chat/ask` 做 AI 排查。
+- `api/`：独立 FastAPI（`api.main:app`，端口 `8300`，挂载前缀 `/api/v1/biz/massage_store`），健康检查 `GET /healthz`；`api/deps.py` 只提取 Bearer 凭证，`api/service.py` 每次请求只调一次 Kernel `POST /api/v1/internal/biz/context`（`X-Service-Token`）拿用户、权限、抽屉 ACL 与可选委托 `grant_id`，之后请求内复用；`api/kernel_client.py` 走 Kernel `/api/v1/internal/biz/*`（`X-Service-Token`）做用户/抽屉/资产校验、审计、事件与门店抽屉开通；`HarnessClient` 走 Harness `/api/v1/chat/ask` 做 AI 排查。
 - `migrations/`：独立 Alembic，版本表 `alembic_version_biz_massage_store`，数据库 `DATABASE_URL` 默认 `...@db:5432/drawer_hub_massage`；表名 `biz_massage_*`，无跨库外键。
 - `web/`：独立 Vite + React 前端（Dashboard / Devices / Inspections / Therapists / Tickets），自带 `package.json` / `tsconfig.json` / `vite.config.ts`，不依赖 `web-console` 的 `@/lib/api`、`@/biz/types`；本地 `npm run dev` 默认端口 `4300`，并把 `/api/v1/biz` 代理到 `8300`、其余 `/api/v1` 代理到 `8100`。`npm run build` 输出 `dist/`（可用 `VITE_OUT_DIR` 覆盖输出目录）。
 - `agent/`：`prompt.md`、`tools.py`、`skills/`（由 Harness 读取与调用）。

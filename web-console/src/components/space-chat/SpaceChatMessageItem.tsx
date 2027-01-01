@@ -4,6 +4,7 @@ import { FileText, Reply } from "lucide-react";
 import { AiMark, Button } from "@/components/ui";
 import type { SpaceChatMessage } from "@/lib/space-chat-api";
 import { ProposalRefCard } from "./ProposalRefCard";
+import { ActionGateCard } from "../run-progress/ActionGateCard";
 import { ReportPreviewCard } from "../run-progress/ReportPreviewCard";
 import type { EvidenceTier } from "../run-progress/runProgressLogic";
 import {
@@ -34,6 +35,7 @@ export interface SpaceChatMessageItemProps {
   reportSaving?: boolean;
   reportSaved?: boolean;
   proposalBusy?: boolean;
+  actionGateBusy?: boolean;
   onReply?: (message: SpaceChatMessage) => void;
   onOpenAsset?: (assetId: string) => void;
   onOpenReport?: (assetId: string) => void;
@@ -42,6 +44,7 @@ export interface SpaceChatMessageItemProps {
   onSaveReport?: (assetId: string, html: string, title: string) => void | Promise<void>;
   onOpenTaskGraph?: () => void;
   onDecideProposal?: (proposalId: string, action: "approve" | "counter_propose", note?: string, runId?: string | null) => void | Promise<void>;
+  onActionGateDecide?: (gateId: string, action: "approve" | "reject", runId?: string | null) => void | Promise<void>;
 }
 
 /** 单条站内轻群聊消息：文字 / 文件引用 / @助手指令 / 提案确认卡引用 / HTML 报告卡引用 / 系统消息。 */
@@ -56,6 +59,7 @@ export function SpaceChatMessageItem({
   reportSaving,
   reportSaved,
   proposalBusy,
+  actionGateBusy,
   onReply,
   onOpenAsset,
   onOpenReport,
@@ -64,6 +68,7 @@ export function SpaceChatMessageItem({
   onSaveReport,
   onOpenTaskGraph,
   onDecideProposal,
+  onActionGateDecide,
 }: SpaceChatMessageItemProps) {
   const payload = normalizeSpaceChatPayload(message.payload_json);
   const senderName = chatSenderName(message, { currentUserId, displayNameById });
@@ -129,6 +134,35 @@ export function SpaceChatMessageItem({
             </Button>
           )}
         </div>
+      </div>
+    );
+  }
+
+  if (message.msg_type === "action_gate_card") {
+    const gateId = typeof payload.gate_id === "string" ? payload.gate_id : message.id;
+    const runId = typeof payload.run_id === "string" ? payload.run_id : null;
+    return (
+      <div className="ui-msg-in" data-message-id={message.id} data-msg-type="action_gate_card">
+        <div className="mb-0.5 flex flex-wrap items-center gap-2 pl-0.5 text-[11px] text-[var(--ink-tertiary)]">
+          <span className="font-medium text-[var(--ink-secondary)]">{senderName}</span>
+          <span>{time}</span>
+          {replyButton}
+        </div>
+        {replyBlock}
+        <ActionGateCard
+          gate={{
+            gateId,
+            actionType: String(payload.action_type || "space_chat_broadcast"),
+            title: String(payload.title || message.content_text || "高危外部动作确认"),
+            summary: String(payload.summary || message.content_text || ""),
+            targetLabel: String(payload.target_label || "当前协作空间"),
+            riskLevel: String(payload.risk_level || "high"),
+            expiresAt: typeof payload.expires_at === "string" ? payload.expires_at : null,
+            status: typeof payload.status === "string" ? payload.status : "pending",
+          }}
+          busy={actionGateBusy}
+          onDecide={onActionGateDecide && runId ? (id, act) => onActionGateDecide(id, act, runId) : undefined}
+        />
       </div>
     );
   }

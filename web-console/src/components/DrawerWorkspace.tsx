@@ -22,6 +22,8 @@ interface Props {
   eventTick?: number; initialTab?: "files" | "members" | "wiki"; initialWikiPageId?: string | null;
   onJumpToWiki?: (drawerId: string, wikiPageId: string) => void; initialAssetId?: string | null; onAssetJumpHandled?: () => void;
   onRefreshAll: () => Promise<void>;
+  /** 嵌在协作办公页的「空间文件」页签里：隐藏空间大头与三页签，只渲染文件区，不重复导航。 */
+  embedded?: boolean;
 }
 const TYPE_LABEL: Record<string, string> = { personal: "个人私有", collab: "协同办公空间" };
 const ROLE_LABELS: Record<string, string> = { owner: "空间主", maintainer: "协管员", editor: "协作者", viewer_download: "只读可下载", viewer_preview: "仅在线预览", collection_scoped: "仅限授权目录" };
@@ -172,11 +174,11 @@ function LineageModal({ loading, lineageData, busy, onRollback, onClose }: {
 }
 export function DrawerWorkspace({
   token, currentUser, drawer, allAccessibleDrawers, users, departments, groups,
-  eventTick = 0, initialTab = "files", initialWikiPageId = null, initialAssetId, onAssetJumpHandled, onJumpToWiki, onRefreshAll,
+  eventTick = 0, initialTab = "files", initialWikiPageId = null, initialAssetId, onAssetJumpHandled, onJumpToWiki, onRefreshAll, embedded = false,
 }: Props) {
   const pendingJump = useRef({ assetId: initialAssetId, pageId: initialWikiPageId });
   const toast = useToast(), { busy, run: runBusy } = useBusy();
-  const [tab, setTab] = useState<"files" | "members" | "wiki">(initialTab), [viewMode, setViewMode] = useState<"list" | "gallery">("list");
+  const [tab, setTab] = useState<"files" | "members" | "wiki">(embedded ? "files" : initialTab), [viewMode, setViewMode] = useState<"list" | "gallery">("list");
   const [collections, setCollections] = useState<Collection[]>([]), [subId, setSubId] = useState<string | null>(null);
   const [selectedColId, setSelectedColId] = useState<string | null>(null), [assets, setAssets] = useState<Asset[]>([]);
   const [submissions, setSubmissions] = useState<Asset[]>([]), [showSubmissions, setShowSubmissions] = useState(true);
@@ -476,7 +478,7 @@ export function DrawerWorkspace({
   const subjectOptions: Array<[string, string]> = subjectType === "user" ? users.map((u) => [u.id, `${u.display_name} (@${u.username})`])
     : subjectType === "department" ? departments.map((d) => [d.id, d.name]) : groups.map((g) => [g.id, g.name]);
   const openWikiRef = (ref: NonNullable<Asset["related_wiki_refs"]>[number]) => {
-    if (ref.is_same_drawer) { setTab("wiki"); setSelectedWikiId(ref.wiki_page_id); void loadWikiDetail(ref.wiki_page_id); }
+    if (ref.is_same_drawer && !embedded) { setTab("wiki"); setSelectedWikiId(ref.wiki_page_id); void loadWikiDetail(ref.wiki_page_id); }
     else onJumpToWiki?.(ref.drawer_id, ref.wiki_page_id);
   };
   const versionUpload = (asset: Asset, isBusy: boolean, label: string, variant: "outline" | "primary-soft" = "outline") => (
@@ -487,7 +489,8 @@ export function DrawerWorkspace({
   );
   const identicalDiffCol = promoteCheck?.status === "identical_exists" && promoteColId && promoteColId !== promoteCheck.existing_collection_id;
   return (
-    <div className="space-y-4">
+    <div className={embedded ? "space-y-3" : "space-y-4"}>
+      {!embedded && (
       <header>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
@@ -528,6 +531,7 @@ export function DrawerWorkspace({
           {drawer.drawer_type === "collab" && drawer.owner_user_id === currentUser.id && <Button variant="danger-outline" icon={ico(Trash2)} onClick={() => setConfirmDissolve(true)}>解散并回收空间</Button>}
         </div>
       </header>
+      )}
       {uploadState && (
         <div className="ui-slide-up rounded-xl border border-blue-200/70 bg-blue-50/70 px-4 py-3">
           <div className="flex items-center justify-between gap-3 text-xs text-blue-800">
@@ -753,7 +757,7 @@ export function DrawerWorkspace({
           )}
         </div>
       )}
-      {tab === "wiki" && (
+      {!embedded && tab === "wiki" && (
         <div className="ui-fade-in grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(12rem,0.29fr)_minmax(0,1fr)]">
           <aside className="min-w-0 space-y-4" aria-label="知识页目录和引用">
             <Card className="p-4">
@@ -852,7 +856,7 @@ export function DrawerWorkspace({
           </div>
         </div>
       )}
-      {tab === "members" && (
+      {!embedded && tab === "members" && (
         <div className="ui-fade-in grid grid-cols-1 gap-4 lg:grid-cols-3">
           <Card className="p-4 lg:col-span-2">
             <h3 className="text-[15px] font-semibold text-slate-900">空间动态授权清单（支持个人 / 部门 / 用户组）</h3>

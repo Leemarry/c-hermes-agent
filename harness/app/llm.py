@@ -183,23 +183,49 @@ async def _request_completion(config: ModelConfig, prompt: str, sources: str) ->
     return _completion_text_or_error(data, max_tokens=800)
 
 
-async def complete_text(
+def extract_usage(data: Any) -> dict[str, int]:
+    """Extract real token usage counts from an OpenAI-compatible response (0 when omitted)."""
+    usage = data.get('usage') if isinstance(data, dict) else None
+    if not isinstance(usage, dict):
+        return {'tokens_in': 0, 'tokens_out': 0, 'total_tokens': 0}
+
+    def _int_val(key: str) -> int:
+        try:
+            return max(0, int(usage.get(key) or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    tokens_in = _int_val('prompt_tokens') or _int_val('input_tokens')
+    tokens_out = _int_val('completion_tokens') or _int_val('output_tokens')
+    total = _int_val('total_tokens') or (tokens_in + tokens_out)
+    return {'tokens_in': tokens_in, 'tokens_out': tokens_out, 'total_tokens': total}
+
+
+def estimate_cost_cents(tokens_in: int, tokens_out: int, *, settings: Any = None) -> int | None:
+    """Estimate cost in CNY cents only when operator configured explicit token rates."""
+    cfg = settings or get_harness_settings()
+    in_rate = float(getattr(cfg, 'llm_input_cost_per_1m_cents', 0.0) or 0.0)
+    out_rate = float(getattr(cfg, 'llm_output_cost_per_1m_cents', 0.0) or 0.0)
+    if in_rate <= 0.0 and out_rate <= 0.0:
+        return None
+    raw = (max(0, int(tokens_in)) * in_rate + max(0, int(tokens_out)) * out_rate) / 1_000_000.0
+    return max(0, int(round(raw)))
+
+
+async def complete_text_with_usage(
     config: ModelConfig,
     *,
     system_prompt: str,
     user_prompt: str,
     max_tokens: int = 1200,
     temperature: float = 0.2,
-) -> tuple[str | None, str | None]:
-    """Generic OpenAI-compatible chat completion for Harness flows (no vendor hardcoding).
-
-    Reuses the same ``_http_client`` hook as quick-ask so tests can inject a mock transport.
-    Returns ``(text, error)`` and never logs the API key.
-    """
+) -> tuple[str | None, str | None, dict[str, int]]:
+    """OpenAI-compatible chat completion returning ``(text, error, usage)``."""
+    empty_usage = {'tokens_in': 0, 'tokens_out': 0, 'total_tokens': 0}
     try:
         url = chat_completions_url(config.base_url)
     except ValueError as exc:
-        return None, str(exc)
+        return None, str(exc), empty_usage
     headers = {'Content-Type': 'application/json'}
     if config.api_key:
         headers['Authorization'] = f'Bearer {config.api_key}'
@@ -218,15 +244,36 @@ async def complete_text(
             resp = await client.post(url, headers=headers, json=body)
     except httpx.HTTPError as exc:
         logger.warning('LLM request failed: %s', type(exc).__name__)
-        return None, '模型服务连接失败或超时'
+        return None, '模型服务连接失败或超时', empty_usage
     if resp.status_code >= 400:
         logger.warning('LLM endpoint returned HTTP %s', resp.status_code)
-        return None, f'模型服务返回 HTTP {resp.status_code}'
+        return None, f'模型服务返回 HTTP {resp.status_code}', empty_usage
     try:
         data = resp.json()
     except ValueError:
-        return None, '模型服务返回了非 JSON 响应'
-    return _completion_text_or_error(data, max_tokens=max_tokens)
+        return None, '模型服务返回了非 JSON 响应', empty_usage
+    text, error = _completion_text_or_error(data, max_tokens=max_tokens)
+    return text, error, extract_usage(data)
+
+
+async def complete_text(
+    config: ModelConfig,
+    *,
+    system_prompt: str,
+    user_prompt: str,
+    max_tokens: int = 1200,
+    temperature: float = 0.2,
+) -> tuple[str | None, str | None]:
+    """Generic OpenAI-compatible chat completion for Harness flows (no vendor hardcoding).
+
+    Reuses the same ``_http_client`` hook as quick-ask so tests can inject a mock transport.
+    Returns ``(text, error)`` and never logs the API key.
+    """
+    text, error, _usage = await complete_text_with_usage(
+        config, system_prompt=system_prompt, user_prompt=user_prompt,
+        max_tokens=max_tokens, temperature=temperature,
+    )
+    return text, error
 
 
 async def answer_question(

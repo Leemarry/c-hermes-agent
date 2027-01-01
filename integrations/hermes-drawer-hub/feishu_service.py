@@ -395,7 +395,7 @@ def _hub_base() -> str:
     return (os.getenv('DRAWER_HUB_URL') or DEFAULT_HUB_URL).strip().rstrip('/') or DEFAULT_HUB_URL
 
 def _service_headers() -> dict[str, str]:
-    return {'X-FEISHU-SERVICE-KEY': os.getenv('HERMES_AGENT_KEY') or os.getenv('HERMES_FEISHU_KEY', '')}
+    return {'X-Service-Token': os.getenv('INTERNAL_SERVICE_TOKEN', '')}
 
 def resolve_runtime_token(mount_id: str, token_hash: str | None) -> tuple[str, str] | None:
     if not token_hash or not TOKEN_HASH_RE.fullmatch(token_hash):
@@ -613,9 +613,9 @@ class FeishuBots:
                 return reply(502, error='send_failed')
 
 def create_app(home=None):
-    key = os.getenv('HERMES_AGENT_KEY') or os.getenv('HERMES_FEISHU_KEY', '')
+    key = os.getenv('INTERNAL_SERVICE_TOKEN', '')
     if len(key) < 32:
-        raise RuntimeError('Configure HERMES_AGENT_KEY or HERMES_FEISHU_KEY (at least 32 characters)')
+        raise RuntimeError('Configure INTERNAL_SERVICE_TOKEN (at least 32 characters)')
     root = Path(home) if home is not None else Path(os.environ['HERMES_HOME']); bots = FeishuBots(root, key)
     from weixin_service import WeixinBots
     wx_bots = WeixinBots(root, key, resolve_runtime_token=resolve_runtime_token)
@@ -640,7 +640,7 @@ def create_app(home=None):
 
     async def manage(request):
         headers = request.headers
-        if not secrets.compare_digest(headers.get('authorization', ''), 'Bearer ' + key):
+        if not secrets.compare_digest(headers.get('x-service-token', ''), key):
             return reply(401)
         token_hash = headers.get('x-token-hash', '')
         if not TOKEN_HASH_RE.match(token_hash):
@@ -655,7 +655,7 @@ def create_app(home=None):
 
     async def manage_weixin(request):
         headers = request.headers
-        if not secrets.compare_digest(headers.get('authorization', ''), 'Bearer ' + key):
+        if not secrets.compare_digest(headers.get('x-service-token', ''), key):
             return reply(401)
         token_hash = headers.get('x-token-hash', '')
         if not TOKEN_HASH_RE.match(token_hash):
@@ -671,7 +671,7 @@ def create_app(home=None):
 
     async def push(request):
         headers = request.headers
-        if not secrets.compare_digest(headers.get('authorization', ''), 'Bearer ' + key):
+        if not secrets.compare_digest(headers.get('x-service-token', ''), key):
             return reply(401)
         try:
             body = await request.json()
@@ -695,12 +695,12 @@ def create_app(home=None):
                                        relay_card=relay_card, idempotency_key=delivery_id)
 
     async def capabilities(request):
-        if not secrets.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + key):
+        if not secrets.compare_digest(request.headers.get('x-service-token', ''), key):
             return reply(401)
         return reply(features=features)
 
     async def workspace(request):
-        if not secrets.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + key):
+        if not secrets.compare_digest(request.headers.get('x-service-token', ''), key):
             return reply(401)
         if not features:
             return reply(503)
@@ -712,7 +712,7 @@ def create_app(home=None):
             return reply(422)
 
     async def artifact(request):
-        if not secrets.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + key):
+        if not secrets.compare_digest(request.headers.get('x-service-token', ''), key):
             return reply(401)
         if not features:
             return reply(503)
@@ -731,7 +731,7 @@ def create_app(home=None):
             return reply(422)
 
     async def turn(request):
-        if not secrets.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + key):
+        if not secrets.compare_digest(request.headers.get('x-service-token', ''), key):
             return reply(401)
         if not features:
             return reply(503)

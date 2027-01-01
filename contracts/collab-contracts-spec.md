@@ -51,7 +51,7 @@
 ## 3. 站内轻群聊（SpaceChat — 严格 6 项边界）
 
 ### 3.1 消息类型枚举
-- `msg_type`: `"text" | "asset_ref" | "ai_command" | "proposal_card" | "report_card" | "system_event"`
+- `msg_type`: `"text" | "asset_ref" | "ai_command" | "proposal_card" | "report_card" | "system_event" | "action_gate_card"`
 
 ### 3.2 核心表
 - `space_chat_rooms`: `id` (UUID PK), `tenant_id`, `drawer_id` (UUID UNIQUE FK drawers.id), `created_at`（严格一协作空间一轻群聊，`drawer_type='personal'` 禁止建房）

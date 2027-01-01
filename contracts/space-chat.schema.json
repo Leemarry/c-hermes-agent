@@ -42,7 +42,8 @@
         "ai_command",
         "proposal_card",
         "report_card",
-        "system_event"
+        "system_event",
+        "action_gate_card"
       ]
     },
     "SpaceChatPayload": {

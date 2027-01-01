@@ -69,7 +69,7 @@ test("旧登录 token 失效按“登录已失效”清 token，不再误报账�
   const page = read("src/app/page.tsx");
   assert.match(page, /const AUTH_FAILURE_RE = \/[^/]*账号不存在[^/]*已停用[^/]*\//);
   assert.match(page, /errStatus === 401 \|\| AUTH_FAILURE_RE\.test\(msg\)/);
-  assert.match(page, /removeItem\("dh_jwt"\)/);
+  assert.match(page, /clearStoredToken\(\)/);
   assert.match(page, /toast\.error\("登录已失效，请重新登录"\)/);
   assert.match(page, /setBootError\(null\)/);
 });

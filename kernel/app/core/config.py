@@ -20,20 +20,10 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 60 * 24 * 7
     model_encryption_key: str | None = None
     hermes_agent_url: str = ''
-    hermes_agent_key: str = ''
     hermes_runtime_url: str = ''
-    hermes_runtime_key: str = ''
-    hermes_feishu_url: str = 'http://hermes-agent:8080'
     assistant_timeout_seconds: int = 900
-    hermes_feishu_key: str = ''
     public_base_url: str = ''
     enable_channel_runtime: bool = False
-    feishu_oauth_app_id: str = ''
-    feishu_oauth_app_secret: str = ''
-    feishu_oauth_redirect_uri: str = ''
-    feishu_oauth_authorize_url: str = 'https://accounts.feishu.cn/open-apis/authen/v1/authorize'
-    feishu_oauth_api_base: str = 'https://open.feishu.cn/open-apis'
-    identity_oauth_ttl_seconds: int = 600
     default_user_quota_bytes: int = 10 * 1024 * 1024 * 1024
     org_public_quota_bytes: int = 100 * 1024 * 1024 * 1024
     bootstrap_admin_username: str = 'admin'
@@ -55,21 +45,11 @@ class Settings(BaseSettings):
 
     @property
     def effective_hermes_url(self) -> str:
-        return (
-            self.hermes_agent_url or self.hermes_feishu_url or 'http://hermes-agent:8080'
-        ).rstrip('/')
-
-    @property
-    def effective_hermes_key(self) -> str:
-        return self.hermes_agent_key or self.hermes_feishu_key
+        return (self.hermes_agent_url or 'http://hermes-agent:8080').rstrip('/')
 
     @property
     def effective_hermes_runtime_url(self) -> str:
         return (self.hermes_runtime_url or self.effective_hermes_url).rstrip('/')
-
-    @property
-    def effective_hermes_runtime_key(self) -> str:
-        return self.hermes_runtime_key or self.effective_hermes_key
 
 
 @lru_cache

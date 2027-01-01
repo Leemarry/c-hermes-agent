@@ -8,7 +8,7 @@
  */
 import { openSseStream } from "./sse";
 
-export type ChatMsgType = "text" | "asset_ref" | "ai_command" | "proposal_card" | "report_card" | "system_event";
+export type ChatMsgType = "text" | "asset_ref" | "ai_command" | "proposal_card" | "report_card" | "system_event" | "action_gate_card";
 export type ChatSenderType = "user" | "agent" | "system";
 export type ProposalAction = "approve" | "counter_propose" | "reject";
 
@@ -303,8 +303,75 @@ export interface StartHarnessRunBody {
   drawer_id: string;
   goal_id: string;
   room_id?: string | null;
-  mode?: "breakdown" | "progress_report";
+  mode?: "breakdown" | "progress_report" | "action_gate";
+  permission_tier?: "read_only" | "ask_before_write" | "auto_write";
+  skill_ids?: string[];
   prompt: string;
+  action_request?: {
+    action_type: "space_chat_broadcast" | "task_batch_notify";
+    title: string;
+    summary: string;
+    target_label?: string;
+    message?: string;
+    recipient_user_ids?: string[];
+    report_asset_id?: string | null;
+  };
+}
+
+export interface HarnessRunSummary {
+  id: string;
+  run_id: string;
+  thread_id: string;
+  user_id: string;
+  drawer_id: string;
+  goal_id: string;
+  room_id?: string | null;
+  prompt?: string;
+  mode?: string;
+  attempt_number?: number;
+  hosting_tier?: string;
+  tokens_in?: number;
+  tokens_out?: number;
+  total_tokens?: number;
+  cost_cents?: number | null;
+  tool_count?: number;
+  pending_action_json?: Record<string, unknown> | null;
+  status: string;
+  proposal_id?: string | null;
+  decision?: string | null;
+  report_asset_id?: string | null;
+  current_step_label?: string;
+  error?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export async function listHarnessRuns(
+  token: string,
+  drawerId: string,
+  opts: { goalId?: string | null; activeOnly?: boolean; limit?: number } = {},
+  harnessBase = "",
+): Promise<HarnessRunSummary[]> {
+  const sp = new URLSearchParams({ drawer_id: drawerId });
+  if (opts.goalId) sp.set("goal_id", opts.goalId);
+  if (opts.activeOnly) sp.set("active_only", "true");
+  if (opts.limit) sp.set("limit", String(opts.limit));
+  const raw = await request<unknown>(harnessUrl(`${runsPath()}?${sp.toString()}`, harnessBase), token, { method: "GET" });
+  const obj = asRecord(raw);
+  const rows = Array.isArray(obj.runs) ? obj.runs : [];
+  return rows.filter((item): item is HarnessRunSummary => Boolean(item) && typeof asRecord(item).id === "string");
+}
+
+export async function resumeActionGate(
+  token: string,
+  runId: string,
+  payload: { gate_id: string; action: "approve" | "reject"; note?: string },
+  harnessBase = "",
+): Promise<unknown> {
+  return request<unknown>(harnessUrl(`${runsPath()}/${enc(runId)}/action-gate`, harnessBase), token, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export interface StartHarnessRunResult {
@@ -329,8 +396,8 @@ export async function startHarnessRun(
 
 /* 待发送队列（run_inbox） ---------------------------------------------------- */
 
-export function buildInboxCreateBody(content: string): { content: string; mode: "queue" } {
-  return { content, mode: "queue" };
+export function buildInboxCreateBody(content: string, mode: "queue" | "steer" = "queue"): { content: string; mode: "queue" | "steer" } {
+  return { content, mode };
 }
 
 export async function listInbox(token: string, runId: string, harnessBase = ""): Promise<InboxItem[]> {
@@ -338,8 +405,30 @@ export async function listInbox(token: string, runId: string, harnessBase = ""):
   return normalizeInboxItems(raw);
 }
 
-export async function enqueueInboxItem(token: string, runId: string, content: string, harnessBase = ""): Promise<InboxItem | null> {
-  const raw = await request<unknown>(harnessUrl(inboxPath(runId), harnessBase), token, { method: "POST", body: JSON.stringify(buildInboxCreateBody(content)) });
+export async function enqueueInboxItem(
+  token: string,
+  runId: string,
+  content: string,
+  harnessBase = "",
+  mode: "queue" | "steer" = "queue",
+): Promise<InboxItem | null> {
+  const raw = await request<unknown>(harnessUrl(inboxPath(runId), harnessBase), token, { method: "POST", body: JSON.stringify(buildInboxCreateBody(content, mode)) });
+  const obj = asRecord(raw);
+  const item = obj.item && typeof asRecord(obj.item).id === "string" ? obj.item : raw;
+  return typeof asRecord(item).id === "string" ? (item as InboxItem) : null;
+}
+
+export async function updateInboxMode(
+  token: string,
+  runId: string,
+  itemId: string,
+  mode: "queue" | "steer",
+  harnessBase = "",
+): Promise<InboxItem | null> {
+  const raw = await request<unknown>(harnessUrl(`${inboxPath(runId)}/${enc(itemId)}`, harnessBase), token, {
+    method: "PATCH",
+    body: JSON.stringify({ mode }),
+  });
   const obj = asRecord(raw);
   const item = obj.item && typeof asRecord(obj.item).id === "string" ? obj.item : raw;
   return typeof asRecord(item).id === "string" ? (item as InboxItem) : null;

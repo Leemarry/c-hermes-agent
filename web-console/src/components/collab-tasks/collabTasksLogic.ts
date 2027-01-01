@@ -5,9 +5,11 @@
  */
 import dagre from "@dagrejs/dagre";
 import type {
+  AcceptanceCriterion,
   CollabTask,
   CollabUserOption,
   GoalStatus,
+  GoalType,
   PlanChangeProposal,
   ProposalOp,
   ProposalStatus,
@@ -17,7 +19,23 @@ import type {
   TaskStatus,
 } from "../../lib/collab-tasks-api";
 
-export type CollabTaskView = "kanban" | "graph" | "list";
+export type CollabTaskView = "kanban" | "graph" | "list" | "team";
+
+export const GOAL_TYPE_LABELS: Record<GoalType, string> = {
+  completion: "完成型",
+  milestone: "里程碑",
+  ongoing: "持续推进",
+};
+
+export const goalTypeLabel = (type?: string | null): string =>
+  type && GOAL_TYPE_LABELS[type as GoalType] ? GOAL_TYPE_LABELS[type as GoalType] : GOAL_TYPE_LABELS.completion;
+
+export function acceptanceProgress(criteria?: ReadonlyArray<AcceptanceCriterion> | null): { done: number; total: number; pct: number } {
+  const list = Array.isArray(criteria) ? criteria : [];
+  const total = list.length;
+  const done = list.filter((item) => Boolean(item?.done)).length;
+  return { done, total, pct: total > 0 ? Math.round((done / total) * 100) : 0 };
+}
 
 export const TASK_STATUS_ORDER: readonly TaskStatus[] = ["todo", "in_progress", "waiting_approval", "done", "blocked"];
 

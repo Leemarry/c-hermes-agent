@@ -65,7 +65,7 @@ export interface AccessRequest {
 }
 export interface AgentScope { scope_key: string; label: string; risk: "low" | "medium" | "high" | "critical"; default_enabled: boolean; }
 export interface AgentTokenInfo {
-  id: string; name: string; agent_type: string; is_active: boolean; last_used_at: string | null; expires_at: string | null; created_at: string;
+  id: string; name: string; agent_type: string; token_kind: "user_agent" | "mount_runtime"; is_active: boolean; last_used_at: string | null; expires_at: string | null; created_at: string;
   grants: Array<{ scope_key: string; is_enabled: boolean; constraint_json: Record<string, unknown>; require_passphrase: boolean; confirmed_in_web_at: string; }>;
 }
 export interface AiModelProvider {
@@ -197,15 +197,13 @@ export interface ChannelDeliveryLog {
   summary: string; error: string | null; created_at: string; delivered_at: string | null;
 }
 export interface ChannelRuntimeStatus { enabled: boolean; platforms: ChannelPlatform[]; active_bindings: number; }
-export interface FeishuOAuthStart { authorize_url: string; expires_at: string; }
-export interface FeishuOAuthComplete { code: string; state: string; }
 export interface BizModuleAdminItem {
   id: string; name: string; version: string; api_base_url: string; web_entry_url: string;
   source: "db" | "disk" | "db+disk" | "test"; menu_count: number; permission_count: number; enabled: boolean;
 }
 export interface BizModulesAdminResponse { tenant_id: string; tenant_name: string; enabled_biz?: string[]; services: BizModuleAdminItem[]; }
 export interface SystemCapabilities {
-  assistant_features?: Record<string, boolean>; biz_modules?: BizModuleCap[]; feishu_oauth_enabled: boolean;
+  assistant_features?: Record<string, boolean>; biz_modules?: BizModuleCap[];
   feishu_bot_qr_enabled: boolean; channel_runtime_enabled: boolean; has_default_text_model: boolean;
   has_default_vision_model: boolean; has_default_embedding_model: boolean; demo_accounts_enabled: boolean; tenant_name: string;
 }
@@ -267,6 +265,10 @@ export interface ChatAssistant {
 export interface ChatSession {
   id: string; drawer_ids: string[]; title: string; mount_id: string | null; module_agent_id: string | null;
   archived_at?: string | null; created_at: string; updated_at: string;
+}
+export interface RecentChatSession extends ChatSession {
+  /** 最近一条当前可见消息的摘要（全局搜索弹窗「最近聊天」列表展示用）。 */
+  preview: string;
 }
 export interface ChatMessage {
   id: string; role: "user" | "assistant" | "system"; content: string; citations: ChatCitation[];

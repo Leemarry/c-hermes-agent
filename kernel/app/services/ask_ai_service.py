@@ -117,8 +117,8 @@ async def run_ask_turn(db: AsyncSession, *, user: User, drawer_ids: list[str], p
     return await answer_once(db, user=user, acl=acl, prompt=prompt, system_prompt=system_prompt)
 
 
-async def answer_once(db, *, user, acl, prompt, mount=None, grant=None, system_prompt: str | None = None):
-    result = dict(citations=[], tool_calls=[], grant_ids=[grant] if grant else [], model_label='权限内检索')
+async def answer_once(db, *, user, acl, prompt, mount=None, system_prompt: str | None = None):
+    result = dict(citations=[], tool_calls=[], model_label='权限内检索')
     if not acl:
         return dict(result, status='denied_consent', content='请在「我的助手」确认知识库读取权限。')
     hits, _ = await federated_hybrid_search(db, user=user, query=prompt, limit=8,

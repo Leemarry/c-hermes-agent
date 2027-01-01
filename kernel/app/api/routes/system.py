@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import require_web_session, require_super_admin
+from app.api.deps import require_web_session, require_super_admin_web
 from app.services.assistant_jobs import plugin_features
 from app.api.routes.mcp import get_mcp_tools
 from app.biz_registry.loader import refresh_registry_from_db, visible_biz_modules_for_user
@@ -33,7 +33,7 @@ class SystemOverviewOut(BaseModel):
 
 @router.get('/overview', response_model=SystemOverviewOut)
 async def overview(db: DB, principal: Web) -> SystemOverviewOut:
-    require_super_admin(principal)
+    require_super_admin_web(principal)
     tenant_id = principal.tenant_id
     models = (
         select(func.count())
@@ -82,7 +82,6 @@ class BizModuleCapOut(BaseModel):
 
 class SystemCapabilitiesOut(BaseModel):
     model_config = ConfigDict(extra='forbid', from_attributes=True)
-    feishu_oauth_enabled: bool
     feishu_bot_qr_enabled: bool
     channel_runtime_enabled: bool
     has_default_text_model: bool
@@ -92,23 +91,6 @@ class SystemCapabilitiesOut(BaseModel):
     tenant_name: str
     assistant_features: dict[str, bool]
     biz_modules: list[BizModuleCapOut] = []
-
-
-def _feishu_oauth_enabled() -> bool:
-    settings = get_settings()
-    return bool(
-        all(
-            (
-                value.strip()
-                for value in (
-                    settings.feishu_oauth_app_id,
-                    settings.feishu_oauth_app_secret,
-                    settings.feishu_oauth_redirect_uri,
-                )
-            )
-        )
-        and settings.feishu_oauth_api_base.startswith('https://')
-    )
 
 
 async def _model_slots(db: AsyncSession, tenant_id) -> set[str]:
@@ -142,9 +124,8 @@ async def capabilities(db: DB, principal: Web) -> SystemCapabilitiesOut:
     return SystemCapabilitiesOut(
         assistant_features=await plugin_features(tools),
         biz_modules=biz_modules,
-        feishu_oauth_enabled=_feishu_oauth_enabled(),
         feishu_bot_qr_enabled=bool(settings.enable_channel_runtime)
-        and len(settings.effective_hermes_key) >= 32,
+        and len(settings.internal_service_token) >= 32,
         channel_runtime_enabled=bool(settings.enable_channel_runtime),
         has_default_text_model='text_llm' in slots,
         has_default_vision_model='vision_vlm' in slots or 'vision_text_llm' in slots,

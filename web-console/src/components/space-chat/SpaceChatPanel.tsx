@@ -43,6 +43,8 @@ export interface SpaceChatPanelProps {
   token?: string;
   drawerId: string;
   drawerName: string;
+  /** 嵌在协作办公页里时，外层细页头已经显示空间名，卡片头不再重复「空间名 · 群聊」。 */
+  hideDrawerName?: boolean;
   /** 站内轻群聊只绑定 collab 协作空间（drawer_type='collab'），其它类型直接拒绝进入。 */
   drawerType?: string;
   currentUserId?: string;
@@ -70,6 +72,8 @@ export interface SpaceChatPanelProps {
   composerSlot?: React.ReactNode;
   onSend?: (body: ChatMessageCreateBody) => Promise<SpaceChatMessage | null | void> | SpaceChatMessage | null | void;
   onDecideProposal?: (proposalId: string, action: "approve" | "counter_propose", note?: string, runId?: string | null) => Promise<unknown> | unknown;
+  onActionGateDecide?: (gateId: string, action: "approve" | "reject", runId?: string | null) => Promise<void> | void;
+  actionGateBusyId?: string | null;
   onLoadReport?: (assetId: string) => Promise<string> | string;
   onSaveReport?: (assetId: string, html: string, title: string) => Promise<void> | void;
   onOpenAsset?: (assetId: string) => void;
@@ -94,6 +98,7 @@ export function SpaceChatPanel({
   token,
   drawerId,
   drawerName,
+  hideDrawerName = false,
   drawerType = "collab",
   currentUserId,
   displayNameById,
@@ -111,6 +116,8 @@ export function SpaceChatPanel({
   composerSlot,
   onSend,
   onDecideProposal,
+  onActionGateDecide,
+  actionGateBusyId = null,
   onLoadReport,
   onSaveReport,
   onOpenAsset,
@@ -617,7 +624,7 @@ export function SpaceChatPanel({
     <section className={cn("ui-card flex min-h-[420px] flex-col overflow-hidden", className)} aria-label={`协作群聊：${drawerName}`} data-drawer-id={drawerId}>
       <header className="flex flex-wrap items-center gap-2 border-b border-[var(--line-soft)] px-4 py-3">
         <MessageSquare className="h-4 w-4 shrink-0 text-[var(--ink-secondary)]" aria-hidden="true" />
-        <h3 className="min-w-0 truncate text-[15px] font-semibold tracking-tight text-[var(--ink-primary)]">{drawerName} · 群聊</h3>
+        <h3 className="min-w-0 truncate text-[15px] font-semibold tracking-tight text-[var(--ink-primary)]">{hideDrawerName ? "群聊" : `${drawerName} · 群聊`}</h3>
         <span className="ui-chip">仅本空间成员可见</span>
         <span className="min-w-0 flex-1" />
         {previewTabCount > 0 && onTogglePreview && (
@@ -656,6 +663,7 @@ export function SpaceChatPanel({
               const payload = normalizeSpaceChatPayload(message.payload_json);
               const reportAssetId = message.msg_type === "report_card" ? String(payload.report_asset_id || payload.asset_id || "") : "";
               const proposalId = message.msg_type === "proposal_card" ? String(payload.proposal_id || "") : "";
+              const gateId = message.msg_type === "action_gate_card" ? String(payload.gate_id || "") : "";
               return (
                 <SpaceChatMessageItem
                   key={message.id} message={message} currentUserId={currentUserId} displayNameById={displayNameById}
@@ -663,9 +671,11 @@ export function SpaceChatPanel({
                   reportHtml={reportAssetId ? reportHtmlMap[reportAssetId] ?? reportHtmlById?.[reportAssetId] ?? null : null}
                   reportLoading={Boolean(reportLoading[reportAssetId])} reportSaving={Boolean(reportSaving[reportAssetId])}
                   reportSaved={Boolean(reportSaved[reportAssetId])} proposalBusy={Boolean(proposalBusyMap[proposalId])}
+                  actionGateBusy={Boolean(gateId && actionGateBusyId === gateId)}
                   onReply={(target) => { setReplyTarget(target); composerRef.current?.focus(); }}
                   onOpenAsset={onOpenAsset} onOpenReport={onOpenReport} onOpenReportTab={onOpenReportTab}
-                  onLoadReport={handleLoadReport} onSaveReport={handleSaveReport} onOpenTaskGraph={onOpenTaskGraph} onDecideProposal={handleDecideProposal}
+                  onLoadReport={handleLoadReport} onSaveReport={handleSaveReport} onOpenTaskGraph={onOpenTaskGraph}
+                  onDecideProposal={handleDecideProposal} onActionGateDecide={onActionGateDecide}
                 />
               );
             })}

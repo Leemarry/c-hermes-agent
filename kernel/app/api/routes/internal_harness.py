@@ -6,17 +6,15 @@ before any snippet leaves the database; Harness self-reports are never trusted.
 """
 from __future__ import annotations
 
-import secrets
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_principal
-from app.core.config import get_settings
+from app.api.deps import get_current_principal, require_internal_service
 from app.core.security import decrypt_secret
 from app.db.session import get_db
 from app.models.drawer import Drawer
@@ -25,7 +23,11 @@ from app.services.audit_service import record_audit
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
 from app.services.search_service import federated_hybrid_search
 
-router = APIRouter(prefix='/internal/harness', tags=['Internal Harness Bridge'])
+router = APIRouter(
+    prefix='/internal/harness',
+    tags=['Internal Harness Bridge'],
+    dependencies=[Depends(require_internal_service)],
+)
 
 
 class HarnessSearchRequest(BaseModel):
@@ -33,12 +35,6 @@ class HarnessSearchRequest(BaseModel):
     drawer_id: uuid.UUID | None = None
     limit: int = Field(default=8, ge=1, le=50)
     model_source: Literal['kernel_default', 'external'] = 'kernel_default'
-
-
-def _require_service_token(x_service_token: str) -> None:
-    expected = get_settings().internal_service_token or ''
-    if not expected or not x_service_token or not secrets.compare_digest(x_service_token, expected):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='无效的内部服务凭证')
 
 
 async def _choose_default_text_provider(db: AsyncSession, tenant_id: uuid.UUID) -> AiModelProvider | None:
@@ -67,9 +63,7 @@ def _effective_max_privacy_mode(provider: AiModelProvider | None, model_source: 
 async def get_harness_model_config(
     principal: AuthPrincipal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
-    x_service_token: str = Header(default='', alias='X-Service-Token'),
 ):
-    _require_service_token(x_service_token)
     chosen = await _choose_default_text_provider(db, principal.tenant_id)
     if chosen is None:
         return {'configured': False, 'is_local_private': False}
@@ -91,7 +85,6 @@ async def harness_privacy_gated_search(
     body: HarnessSearchRequest,
     principal: AuthPrincipal = Depends(get_current_principal),
     db: AsyncSession = Depends(get_db),
-    x_service_token: str = Header(default='', alias='X-Service-Token'),
 ):
     """Privacy-gated knowledge search for the independent Harness service.
 
@@ -100,7 +93,6 @@ async def harness_privacy_gated_search(
       provider has is_local_private=True and model_source == 'kernel_default'.
     - Always enforces SQL-layer ACL, published_only=True, and agent=True (no audit tickets).
     """
-    _require_service_token(x_service_token)
     chosen = await _choose_default_text_provider(db, principal.tenant_id)
     max_privacy_mode, is_local_private = _effective_max_privacy_mode(chosen, body.model_source)
 

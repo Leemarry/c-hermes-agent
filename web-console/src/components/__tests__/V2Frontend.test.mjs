@@ -918,7 +918,7 @@ test("导航与后台分区源码：4 组侧栏、动态业务模块、管理员
   assert.match(pageSource, /const skillLibraryEnabled = Boolean\(systemCaps\?\.assistant_features\?\.skill_install\);/);
   assert.match(pageSource, /const bizModules = systemCaps\?\.biz_modules \?\? \[\];/);
   assert.match(pageSource, /buildBizEmbedUrl\(activeBizModule\.web_entry_url/);
-  assert.match(pageSource, /href=\{activeBizModule\.web_entry_url\}/);
+  assert.match(pageSource, /href=\{activeBizOpenUrl \?\? activeBizModule\.web_entry_url\}/);
   assert.match(pageSource, /<Tabs<"todo" \| "relay">/);
   assert.match(pageSource, /<ApprovalsPanel\s+mode="relay"[\s\S]*?accessibleDrawers=\{accessibleDrawers\}/);
   for (const label of ["首页", "对话", "待办", "我的助手"]) {
@@ -962,6 +962,7 @@ test("快问页与新建向导：只读检索、来源跳转与真实成功门�
       new Set((chatSource.match(/api\s*\.\s*\w+/g) || []).map((match) => match.replace(/\s+/g, "")))
     ).sort(),
     [
+      "api.autoNameChatSession",
       "api.createChatSession",
       "api.deleteChatSession",
       "api.listChatAssistants",
@@ -1273,6 +1274,8 @@ test("模块化弹窗复用与工位空间范围回归", () => {
   assert.doesNotMatch(modalsSource, /export function NotificationPrefsModal/);
   assert.match(modalsSource, /export function FeishuSetupModal/);
   assert.match(modalsSource, /export function PermissionRequestModal/);
+  assert.match(modalsSource, /INTERNAL_SERVICE_TOKEN=<你的32位以上随机密钥>/);
+  assert.doesNotMatch(modalsSource, /HERMES_AGENT_KEY|HERMES_RUNTIME_KEY|HERMES_FEISHU_KEY/);
 
   const wsSource = sourceOf("components", "AgentWorkstationPanel.tsx");
   assert.match(wsSource, /drawers_constrained/);

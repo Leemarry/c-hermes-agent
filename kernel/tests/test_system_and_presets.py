@@ -31,10 +31,7 @@ async def test_capabilities_auth_shape_and_switches(client, db_session_factory, 
     from app.core.config import get_settings
 
     settings = get_settings()
-    monkeypatch.setattr(settings, 'feishu_oauth_app_id', '')
-    monkeypatch.setattr(settings, 'feishu_oauth_app_secret', '')
-    monkeypatch.setattr(settings, 'feishu_oauth_redirect_uri', '')
-    monkeypatch.setattr(settings, 'hermes_feishu_key', '')
+    monkeypatch.setattr(settings, 'internal_service_token', '')
     monkeypatch.setattr(settings, 'enable_channel_runtime', False)
     monkeypatch.setattr(settings, 'bootstrap_seed_demo_users', False)
     assert (await client.get(CAPABILITIES)).status_code == 401
@@ -42,7 +39,6 @@ async def test_capabilities_auth_shape_and_switches(client, db_session_factory, 
     expected_keys = {
         'assistant_features',
         'biz_modules',
-        'feishu_oauth_enabled',
         'feishu_bot_qr_enabled',
         'channel_runtime_enabled',
         'has_default_text_model',
@@ -61,7 +57,6 @@ async def test_capabilities_auth_shape_and_switches(client, db_session_factory, 
         return data
 
     data = await read(employee)
-    assert data['feishu_oauth_enabled'] is False
     assert data['feishu_bot_qr_enabled'] is False
     assert not data['assistant_features']
     assert data['biz_modules'] == []
@@ -86,10 +81,7 @@ async def test_capabilities_auth_shape_and_switches(client, db_session_factory, 
     await _provider(client, admin, provider='embed', capability_slot='embedding')
     overview = await client.get('/api/v1/system/overview', headers=auth_headers(admin))
     assert overview.json()['configured_models'] == 2
-    monkeypatch.setattr(settings, 'feishu_oauth_app_id', 'cli_test')
-    monkeypatch.setattr(settings, 'feishu_oauth_app_secret', 'oauth-secret')
-    monkeypatch.setattr(settings, 'feishu_oauth_redirect_uri', 'https://example.invalid/callback')
-    monkeypatch.setattr(settings, 'hermes_feishu_key', 'k' * 32)
+    monkeypatch.setattr(settings, 'internal_service_token', 'k' * 32)
     monkeypatch.setattr(settings, 'enable_channel_runtime', False)
     assert (await read(employee))['feishu_bot_qr_enabled'] is False
     monkeypatch.setattr(settings, 'enable_channel_runtime', True)
@@ -101,14 +93,13 @@ async def test_capabilities_auth_shape_and_switches(client, db_session_factory, 
     monkeypatch.setattr(settings, 'bootstrap_seed_demo_users', True)
     data = await read(employee)
     assert data['assistant_features'] == {'memory_write': True}
-    assert data['feishu_oauth_enabled'] is True
     assert data['feishu_bot_qr_enabled'] is True
     assert data['channel_runtime_enabled'] is True
     assert data['has_default_text_model'] is True
     assert data['has_default_vision_model'] is True
     assert data['has_default_embedding_model'] is True
     assert data['demo_accounts_enabled'] is True
-    assert 'oauth-secret' not in str(data) and 'k' * 32 not in str(data)
+    assert 'k' * 32 not in str(data)
 
 
 async def test_model_presets_shape_order_and_no_keys(client):

@@ -1,6 +1,6 @@
 "use client";
 import React, { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Clock, LockOpen } from "lucide-react";
+import { ChevronDown, ChevronUp, Clock, LockOpen, Wrench } from "lucide-react";
 import { Badge, MenuSelect, cn } from "@/components/ui";
 import type { CollabTask, CollabUserOption, TaskStatus } from "@/lib/collab-tasks-api";
 import {
@@ -144,12 +144,23 @@ export function KanbanView({
                     <button
                       type="button"
                       onClick={() => onOpenTask(task.id)}
-                      className="block w-full text-left text-[13px] font-medium leading-5 text-[var(--ink-primary)] transition-colors hover:text-[var(--brand)]"
+                      className="flex w-full items-start gap-1.5 text-left text-[13px] font-medium leading-5 text-[var(--ink-primary)] transition-colors hover:text-[var(--brand)]"
                     >
-                      {task.title}
+                      {task.step_code && (
+                        <span className="mt-0.5 inline-flex h-[18px] shrink-0 items-center rounded-full bg-[var(--brand)] px-1.5 text-[11px] font-semibold tabular-nums text-white">
+                          {task.step_code}
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1 break-words">{task.title}</span>
                     </button>
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       <Badge tone={taskPriorityBadgeTone(task.priority)}>{taskPriorityLabel(task.priority)}优先</Badge>
+                      {task.skill_name && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--brand)]/10 px-1.5 py-0.5 text-[11px] font-medium text-[var(--brand)]">
+                          <Wrench className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          {task.skill_name}
+                        </span>
+                      )}
                       {isUnlocked && (
                         <Badge tone="blue">
                           <LockOpen className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />

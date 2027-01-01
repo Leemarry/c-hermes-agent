@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -327,6 +327,7 @@ class LineageOut(BaseModel):
 class AgentTokenCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     agent_type: str = 'hermes'
+    token_kind: Literal['user_agent', 'mount_runtime'] = 'user_agent'
     expires_days: int | None = Field(default=365, ge=1, le=3650)
 
 
@@ -334,6 +335,7 @@ class AgentTokenCreatedOut(BaseModel):
     id: uuid.UUID
     name: str
     agent_type: str
+    token_kind: str
     raw_token: str
     created_at: datetime
 

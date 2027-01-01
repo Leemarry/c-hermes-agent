@@ -35,6 +35,12 @@ class HarnessSettings(BaseSettings):
     collab_max_tasks: int = 12
     # Max proposal rounds per run: round 1 drafts, each counter_propose re-drafts (1 -> 2 -> 3).
     collab_max_proposal_rounds: int = 3
+    # Guardrail for automatic queued follow-up runs after a completed run.
+    collab_max_auto_continue: int = 5
+    # Optional cost estimation rates (in CNY cents per 1M tokens). Left at 0 so cost_cents stays None
+    # unless explicitly configured by the operator (never fabricate fake prices).
+    llm_input_cost_per_1m_cents: float = 0.0
+    llm_output_cost_per_1m_cents: float = 0.0
     # SSE live stream heartbeat / persisted-event poll interval (also the worst-case
     # cross-worker delivery latency when no in-process bus wake-up arrives).
     collab_sse_heartbeat_seconds: float = 15.0

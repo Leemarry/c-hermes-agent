@@ -1,9 +1,11 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, Check, ChevronDown, Cloud, Cpu, FolderOpen, Loader2, Mic, Paperclip, ShieldCheck, Wrench, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Cloud, Cpu, FolderOpen, Laptop, Loader2, Mic, Paperclip, Scissors, ShieldCheck, Wrench, X } from "lucide-react";
 import { InfoTip, MenuSelect, cn } from "@/components/ui";
-import { cancelInboxItem, enqueueInboxItem, listInbox, promoteInboxItem, type InboxItem } from "@/lib/space-chat-api";
+import { cancelInboxItem, enqueueInboxItem, listInbox, promoteInboxItem, updateInboxMode, type InboxItem } from "@/lib/space-chat-api";
+import { FloatingVoiceCapsule } from "./FloatingVoiceCapsule";
+import { ScreenshotCropModal } from "./ScreenshotCropModal";
 import {
   StructuredComposerInput,
   type StructuredComposerInputHandle,
@@ -20,16 +22,19 @@ import {
   DEFAULT_PERMISSION_TIER,
   DEFAULT_RUNTIME_ENV,
   PERMISSION_TIERS,
-  RUNTIME_ENVS,
   buildComposerSendPayload,
   formatConsumptionLine,
+  getRuntimeEnvs,
+  isDesktopLocalAvailable,
   makeLocalQueueItem,
+  nextQueueMode,
   permissionTierOption,
   promoteQueuedItem,
   queueCountLabel,
   removeQueuedItem,
   resolveOptionId,
   runtimeEnvOption,
+  setQueuedItemMode,
   toggleSkill,
   visibleQueue,
   type ComposerConsumption,
@@ -90,9 +95,14 @@ export interface UnifiedComposerProps {
   runId?: string | null;
   token?: string;
   harnessBase?: string;
-  onEnqueue?: (content: string) => Promise<InboxItem | null | void> | InboxItem | null | void;
+  onEnqueue?: (content: string, mode?: "queue" | "steer") => Promise<InboxItem | null | void> | InboxItem | null | void;
   onCancelQueued?: (id: string) => Promise<void> | void;
   onPromoteQueued?: (id: string) => Promise<void> | void;
+  onToggleQueuedMode?: (id: string, mode: "queue" | "steer") => Promise<void> | void;
+  onRuntimeEnvChange?: (env: RuntimeEnvId) => void;
+  onPickLocalFolder?: () => Promise<string | null> | string | null;
+  localFolderPath?: string | null;
+  onAttachScreenshot?: (file: File) => Promise<void> | void;
   onSend?: (payload: ComposerSendPayload) => Promise<void> | void;
   onAttachFile?: () => void;
   className?: string;
@@ -150,17 +160,30 @@ export function UnifiedComposer({
   onEnqueue,
   onCancelQueued,
   onPromoteQueued,
+  onToggleQueuedMode,
+  onRuntimeEnvChange,
+  onPickLocalFolder,
+  localFolderPath = null,
+  onAttachScreenshot,
   onSend,
   onAttachFile,
   className,
 }: UnifiedComposerProps) {
   const [innerSpaceId, setInnerSpaceId] = useState(spaceId ?? spaces[0]?.id ?? "");
   const [innerModelId, setInnerModelId] = useState(modelId ?? models[0]?.id ?? "");
+  const [innerEnv, setInnerEnv] = useState<RuntimeEnvId>(runtimeEnv ?? DEFAULT_RUNTIME_ENV);
+  const [desktopLocalReady, setDesktopLocalReady] = useState(false);
+  const [innerLocalFolder, setInnerLocalFolder] = useState<string | null>(null);
   const [innerTier, setInnerTier] = useState<PermissionTierId>(permissionTier ?? DEFAULT_PERMISSION_TIER);
   const [innerSkills, setInnerSkills] = useState<string[]>(selectedSkillIds ?? []);
   const [innerDraft, setInnerDraft] = useState("");
   const [innerQueue, setInnerQueue] = useState<InboxItem[]>(() => queue || []);
   const [innerListening, setInnerListening] = useState(false);
+  const [voiceMuted, setVoiceMuted] = useState(false);
+  const [voiceElapsed, setVoiceElapsed] = useState(0);
+  const [voiceTranscript, setVoiceTranscript] = useState("");
+  const [cropOpen, setCropOpen] = useState(false);
+  const [attachedShot, setAttachedShot] = useState<{ name: string; previewUrl: string } | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
@@ -169,10 +192,13 @@ export function UnifiedComposer({
   const skillBtnRef = useRef<HTMLButtonElement | null>(null);
   const skillPopRef = useRef<HTMLDivElement | null>(null);
   const speechRef = useRef<SpeechRec | null>(null);
+  const voiceMutedRef = useRef(false);
   const queueSeqRef = useRef(0);
 
   const activeSpaceId = resolveOptionId(spaceId, innerSpaceId, spaces);
   const activeModelId = resolveOptionId(modelId, innerModelId, models);
+  const activeEnv = runtimeEnv ?? innerEnv;
+  const activeLocalFolder = localFolderPath ?? innerLocalFolder;
   const activeTier = permissionTier ?? innerTier;
   const activeSkills = selectedSkillIds ?? innerSkills;
   const draft = value ?? innerDraft;
@@ -186,7 +212,7 @@ export function UnifiedComposer({
   const items = queue ?? innerQueue;
   const isListening = listening ?? innerListening;
   const queuedItems = visibleQueue(items);
-  const envOption = runtimeEnvOption(runtimeEnv ?? DEFAULT_RUNTIME_ENV);
+  const envOption = runtimeEnvOption(activeEnv);
   const consumptionLine = formatConsumptionLine(consumption);
   const working = Boolean(sending) || busyKey !== null;
   const structuredRef = useRef<StructuredComposerInputHandle | null>(null);
@@ -243,8 +269,17 @@ export function UnifiedComposer({
     onSkillsChange?.(next);
   };
 
-  useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    setMounted(true);
+    setDesktopLocalReady(isDesktopLocalAvailable());
+  }, []);
   useEffect(() => () => { speechRef.current?.stop(); speechRef.current = null; }, []);
+  useEffect(() => () => { if (attachedShot?.previewUrl) URL.revokeObjectURL(attachedShot.previewUrl); }, [attachedShot]);
+  useEffect(() => {
+    if (!isListening || voiceMuted) return;
+    const timer = window.setInterval(() => setVoiceElapsed((s) => s + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [isListening, voiceMuted]);
 
   // 未受控且带 token / runId 时：挂载或切换 run 后从 Harness 拉回已有待发送队列（页面刷新不丢队列）。
   useEffect(() => {
@@ -356,6 +391,42 @@ export function UnifiedComposer({
     }
   };
 
+  const handleToggleQueuedMode = async (id: string, currentMode?: string) => {
+    const nextMode = nextQueueMode(currentMode);
+    setBusyKey(`mode:${id}`);
+    setNotice(null);
+    if (!onToggleQueuedMode && !(token && runId)) {
+      updateLocalQueue((prev) => setQueuedItemMode(prev, id, nextMode));
+      setBusyKey(null);
+      return;
+    }
+    try {
+      if (onToggleQueuedMode) await onToggleQueuedMode(id, nextMode);
+      else await updateInboxMode(token as string, runId as string, id, nextMode, harnessBase);
+      updateLocalQueue((prev) => setQueuedItemMode(prev, id, nextMode));
+    } catch (err) {
+      setNotice((err as Error)?.message || "切换排队/插话模式失败");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handlePickLocalFolder = async () => {
+    if (onPickLocalFolder) {
+      const picked = await onPickLocalFolder();
+      if (picked) setInnerLocalFolder(picked);
+      return;
+    }
+    if (!desktopLocalReady) return;
+    try {
+      const win = window as unknown as { __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> } };
+      const picked = await win.__TAURI_INTERNALS__?.invoke?.("pick_local_workspace");
+      if (typeof picked === "string" && picked) setInnerLocalFolder(picked);
+    } catch {
+      setNotice("无法打开本地授权目录选择器，请重试");
+    }
+  };
+
   const handleSubmit = async () => {
     const currentStructured = structuredRef.current?.getValue() ?? structuredValueRef.current;
     const text = (currentStructured?.text ?? draft).trim();
@@ -382,7 +453,7 @@ export function UnifiedComposer({
     const payload = buildComposerSendPayload({
       text,
       spaceId: activeSpaceId,
-      runtimeEnv: runtimeEnv ?? DEFAULT_RUNTIME_ENV,
+      runtimeEnv: activeEnv,
       permissionTier: activeTier,
       skillIds: activeSkills,
       modelId: activeModelId,
@@ -415,6 +486,7 @@ export function UnifiedComposer({
     if (isListening) {
       stopDictation();
       setInnerListening(false);
+      setVoiceMuted(false);
       return;
     }
     const Ctor = speechCtor();
@@ -424,13 +496,22 @@ export function UnifiedComposer({
     }
     const rec = new Ctor();
     rec.lang = "zh-CN";
-    rec.interimResults = false;
-    rec.continuous = false;
+    rec.interimResults = true;
+    rec.continuous = true;
     rec.onresult = (event) => {
       let spoken = "";
-      for (let i = event.resultIndex; i < event.results.length; i += 1) spoken += event.results[i][0]?.transcript || "";
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const res = event.results[i] as ArrayLike<{ transcript: string }> & { isFinal?: boolean };
+        const txt = res[0]?.transcript || "";
+        if (res.isFinal === false) {
+          setVoiceTranscript(txt.trim());
+        } else {
+          spoken += txt;
+        }
+      }
       const clean = spoken.trim();
       if (!clean) return;
+      setVoiceTranscript(clean);
       if (structuredRef.current) {
         // 追加到结构化输入末尾，已有 @ / 命令 Token 保持原子块不被冲成纯文本。
         structuredRef.current.appendText(clean);
@@ -441,10 +522,16 @@ export function UnifiedComposer({
     };
     rec.onerror = () => setInnerListening(false);
     rec.onend = () => {
+      if (voiceMutedRef.current) return;
       speechRef.current = null;
       setInnerListening(false);
+      setVoiceMuted(false);
     };
+    voiceMutedRef.current = false;
     speechRef.current = rec;
+    setVoiceElapsed(0);
+    setVoiceTranscript("");
+    setVoiceMuted(false);
     setInnerListening(true);
     setNotice(null);
     try {
@@ -472,7 +559,7 @@ export function UnifiedComposer({
   const spaceOptions = spaces.map((space) => ({ value: space.id, label: space.name, hint: space.hint }));
   const modelOptions = models.map((model) => ({ value: model.id, label: model.label, hint: model.hint }));
   const tierOptions = PERMISSION_TIERS.map((tier) => ({ value: tier.id, label: tier.label, hint: tier.hint }));
-  const runtimeOptions = RUNTIME_ENVS.map((env) => ({ value: env.id, label: env.label, hint: env.hint, disabled: !env.available }));
+  const runtimeOptions = getRuntimeEnvs(desktopLocalReady).map((env) => ({ value: env.id, label: env.label, hint: env.hint, disabled: !env.available }));
   const skillCount = activeSkills.length;
   const hasSkills = Boolean(skills && skills.length > 0);
 
@@ -493,6 +580,18 @@ export function UnifiedComposer({
           <ul className="space-y-1">
             {queuedItems.map((item) => (
               <li key={item.id} className="flex items-center gap-2 rounded-xl bg-black/[0.03] px-2.5 py-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleQueuedMode(item.id, item.mode)}
+                  disabled={working}
+                  title="点击切换：排队（本轮完自动续跑）↔ 插话（下一步自动注入）"
+                  className={cn(
+                    "ui-press shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium disabled:opacity-40",
+                    item.mode === "steer" ? "bg-[#0071e3]/12 text-[#0062c4]" : "bg-black/[0.05] text-[var(--ink-secondary)]",
+                  )}
+                >
+                  {item.mode === "steer" ? "插话" : "排队"}
+                </button>
                 <span className="min-w-0 flex-1 truncate text-xs text-[var(--ink-primary)]" title={item.content}>
                   {item.content}
                 </span>
@@ -544,6 +643,22 @@ export function UnifiedComposer({
           />
         </div>
 
+        {attachedShot && (
+          <div className="mx-4 mt-2 flex items-center gap-2 rounded-xl border border-[var(--line-soft)] bg-[var(--fill-subtle)]/60 px-2.5 py-1.5 text-xs">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={attachedShot.previewUrl} alt={attachedShot.name} className="h-8 w-8 rounded-md object-cover" />
+            <span className="min-w-0 flex-1 truncate text-[var(--ink-primary)]">{attachedShot.name}</span>
+            <button
+              type="button"
+              aria-label="移除截图"
+              onClick={() => { URL.revokeObjectURL(attachedShot.previewUrl); setAttachedShot(null); }}
+              className="ui-icon-btn h-6 w-6"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
         {notice && (
           <p role="alert" className="mx-4 mt-1.5 rounded-xl bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
             {notice}
@@ -552,8 +667,34 @@ export function UnifiedComposer({
 
         <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2.5 pt-2">
           <MenuSelect value={activeSpaceId} onChange={(id) => { if (spaceId === undefined) setInnerSpaceId(id); onSpaceChange?.(id); }} options={spaceOptions} label="选择空间" icon={FolderOpen} menuWidth={240} placeholder="选择空间" />
-          <MenuSelect value={runtimeEnv ?? DEFAULT_RUNTIME_ENV} onChange={() => {}} options={runtimeOptions} label="运行环境" icon={Cloud} menuWidth={260} />
-          <InfoTip label="运行环境说明">本轮默认在云电脑中运行，关掉页面任务也会继续；本地电脑为桌面端预留，本版本暂未开放。</InfoTip>
+          <MenuSelect
+            value={activeEnv}
+            onChange={(id) => {
+              const nextEnv: RuntimeEnvId = id === "local" && desktopLocalReady ? "local" : "cloud";
+              if (runtimeEnv === undefined) setInnerEnv(nextEnv);
+              onRuntimeEnvChange?.(nextEnv);
+            }}
+            options={runtimeOptions}
+            label="运行环境"
+            icon={activeEnv === "local" ? Laptop : Cloud}
+            menuWidth={260}
+          />
+          {activeEnv === "local" && desktopLocalReady && (
+            <button
+              type="button"
+              onClick={() => void handlePickLocalFolder()}
+              className="ui-pill max-w-[180px] text-xs"
+              title={activeLocalFolder || "选择本机授权目录"}
+            >
+              <FolderOpen className="h-3.5 w-3.5 shrink-0 opacity-60" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">{activeLocalFolder ? activeLocalFolder.split(/[\\/]/).pop() : "选授权目录"}</span>
+            </button>
+          )}
+          <InfoTip label="运行环境说明">
+            {desktopLocalReady
+              ? "可切云电脑（后台持续执行）或本地电脑（仅读取你显式选择的单个目录）。"
+              : "本轮默认在云电脑中运行，关掉页面任务也会继续；本地电脑需在桌面客户端内使用。"}
+          </InfoTip>
           <MenuSelect
             value={activeTier}
             onChange={(id) => {
@@ -588,6 +729,15 @@ export function UnifiedComposer({
               <Paperclip className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setCropOpen(true)}
+            aria-label="截图裁剪"
+            title="截图裁剪"
+            className="ui-icon-btn h-8 w-8"
+          >
+            <Scissors className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+          </button>
           <button
             type="button"
             onClick={toggleVoice}
@@ -645,6 +795,47 @@ export function UnifiedComposer({
           </div>,
           document.body,
         )}
+      <FloatingVoiceCapsule
+        active={isListening}
+        muted={voiceMuted}
+        elapsedSeconds={voiceElapsed}
+        transcript={voiceTranscript}
+        onToggleMute={() => {
+          setVoiceMuted((prev) => {
+            const next = !prev;
+            voiceMutedRef.current = next;
+            if (next) speechRef.current?.stop();
+            else {
+              try {
+                speechRef.current?.start();
+              } catch {
+                voiceMutedRef.current = false;
+                setInnerListening(false);
+              }
+            }
+            return next;
+          });
+        }}
+        onHangup={() => {
+          voiceMutedRef.current = false;
+          if (onToggleVoice) { onToggleVoice(); return; }
+          stopDictation();
+          setInnerListening(false);
+          setVoiceMuted(false);
+        }}
+      />
+
+      {cropOpen && (
+        <ScreenshotCropModal
+          onClose={() => setCropOpen(false)}
+          onCapture={(file, previewUrl) => {
+            if (attachedShot?.previewUrl) URL.revokeObjectURL(attachedShot.previewUrl);
+            setAttachedShot({ name: file.name, previewUrl });
+            if (onAttachScreenshot) void onAttachScreenshot(file);
+            else setNotice(`已截取 ${file.name}（当前视图未配置上传回调，已暂存预览）`);
+          }}
+        />
+      )}
     </form>
   );
 }

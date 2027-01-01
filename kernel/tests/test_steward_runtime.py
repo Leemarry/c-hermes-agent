@@ -152,7 +152,7 @@ async def runtime_env(client, db_session_factory):
         token_resp = await client.post(
             '/api/v1/agents/tokens',
             headers=auth_headers(web),
-            json={'name': f'runtime-{uuid4().hex[:6]}', 'agent_type': 'custom'},
+            json={'name': f'runtime-{uuid4().hex[:6]}', 'agent_type': 'custom', 'token_kind': 'mount_runtime'},
         )
         assert token_resp.status_code == 201, token_resp.text
         token_data = token_resp.json()

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { CollabTasksWorkspace } from "@/components/collab-tasks/CollabTasksWorkspace";
+import { SpaceStandaloneShell } from "@/components/collab-tasks/SpaceStandaloneShell";
 
 export const metadata: Metadata = {
   title: "协作任务 · 知识空间",
@@ -7,10 +8,14 @@ export const metadata: Metadata = {
 };
 
 /**
- * 协作空间任务页（独立子路由，不往 src/app/page.tsx 堆代码）：
- * /spaces/{drawerId}/tasks 进入三视图工作区，数据全部来自真实 Kernel 接口（不再有演示数据开关）。
+ * 协作空间任务页（独立深链，不往 src/app/page.tsx 堆代码）：
+ * 与工作台内嵌协作办公页共用同一套细页头和内嵌任务工作区，数据全部来自真实 Kernel 接口。
  */
 export default async function CollabTasksPage({ params }: { params: Promise<{ drawerId: string }> }) {
   const { drawerId } = await params;
-  return <CollabTasksWorkspace drawerId={drawerId} />;
+  return (
+    <SpaceStandaloneShell drawerId={drawerId} active="tasks">
+      <CollabTasksWorkspace drawerId={drawerId} embedded />
+    </SpaceStandaloneShell>
+  );
 }

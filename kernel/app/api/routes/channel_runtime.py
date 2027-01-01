@@ -6,7 +6,7 @@ from pydantic import Field, StringConstraints
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_principal, require_permission, require_web_session
+from app.api.deps import get_mount_principal, require_permission, require_web_session
 from app.api.routes.stewards import _now
 from app.core.config import get_settings
 from app.db.session import get_db
@@ -54,12 +54,8 @@ class DeliveryOut(Claim):
     delivered_at: datetime | None
 
 
-def runtime_principal(principal: AuthPrincipal = Depends(get_current_principal)) -> AuthPrincipal:
-    if (
-        not get_settings().enable_channel_runtime
-        or not principal.mount_id
-        or (not principal.agent_token)
-    ):
+def runtime_principal(principal: AuthPrincipal = Depends(get_mount_principal)) -> AuthPrincipal:
+    if not get_settings().enable_channel_runtime:
         raise denied()
     return principal
 

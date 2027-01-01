@@ -18,6 +18,7 @@ KANBAN_ORDER_MIN = -1_000_000
 KANBAN_ORDER_MAX = 1_000_000
 
 GoalStatus = Literal['draft', 'active', 'completed', 'archived']
+GoalType = Literal['completion', 'milestone', 'ongoing']
 CollabTaskStatus = Literal['todo', 'in_progress', 'waiting_approval', 'done', 'blocked']
 CollabTaskPriority = Literal['low', 'medium', 'high', 'urgent']
 CollabTaskSourceKind = Literal['manual', 'ai_breakdown']
@@ -26,8 +27,14 @@ ProposalOp = Literal['create_task', 'update_task', 'delete_task', 'add_edge', 'r
 ProposalDecisionAction = Literal['approve', 'counter_propose', 'reject']
 SpaceChatSenderType = Literal['user', 'agent', 'system']
 SpaceChatMsgType = Literal[
-    'text', 'asset_ref', 'ai_command', 'proposal_card', 'report_card', 'system_event'
+    'text', 'asset_ref', 'ai_command', 'proposal_card', 'report_card', 'system_event', 'action_gate_card'
 ]
+
+
+class AcceptanceCriterion(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    text: str = Field(..., min_length=1, max_length=400)
+    done: bool = False
 
 
 def _require_non_blank(value: str | None, label: str) -> str | None:
@@ -51,6 +58,8 @@ def _dedupe_assignee_ids(ids: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
 class CollabGoalCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     description: str = Field(default='', max_length=10000)
+    goal_type: GoalType = 'completion'
+    acceptance_criteria: list[AcceptanceCriterion] = Field(default_factory=list, max_length=30)
     owner_user_id: uuid.UUID | None = None
     due_at: datetime | None = None
     status: GoalStatus = 'active'
@@ -65,6 +74,8 @@ class CollabGoalCreate(BaseModel):
 class CollabGoalUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=10000)
+    goal_type: GoalType | None = None
+    acceptance_criteria: list[AcceptanceCriterion] | None = Field(default=None, max_length=30)
     owner_user_id: uuid.UUID | None = None
     due_at: datetime | None = None
     status: GoalStatus | None = None
@@ -82,6 +93,8 @@ class CollabGoalOut(BaseModel):
     drawer_id: uuid.UUID
     title: str
     description: str
+    goal_type: GoalType = 'completion'
+    acceptance_criteria: list[dict[str, Any]] = Field(default_factory=list)
     owner_user_id: uuid.UUID
     due_at: datetime | None
     status: GoalStatus
@@ -107,6 +120,8 @@ class CollabTaskCreate(BaseModel):
     priority: CollabTaskPriority = 'medium'
     due_at: datetime | None = None
     kanban_order: int = Field(default=0, ge=KANBAN_ORDER_MIN, le=KANBAN_ORDER_MAX)
+    step_code: str | None = Field(default=None, max_length=24)
+    skill_package_id: uuid.UUID | None = None
     source_kind: CollabTaskSourceKind = 'manual'
     origin_id: uuid.UUID | None = None
     parent_asset_id: uuid.UUID | None = None
@@ -131,6 +146,8 @@ class CollabTaskUpdate(BaseModel):
     priority: CollabTaskPriority | None = None
     due_at: datetime | None = None
     kanban_order: int | None = Field(default=None, ge=KANBAN_ORDER_MIN, le=KANBAN_ORDER_MAX)
+    step_code: str | None = Field(default=None, max_length=24)
+    skill_package_id: uuid.UUID | None = None
     canvas_x: float | None = Field(default=None, ge=-100000, le=100000)
     canvas_y: float | None = Field(default=None, ge=-100000, le=100000)
     expected_version: int | None = Field(default=None, ge=1)
@@ -160,6 +177,9 @@ class CollabTaskOut(BaseModel):
     priority: CollabTaskPriority
     due_at: datetime | None
     kanban_order: int
+    step_code: str | None = None
+    skill_package_id: uuid.UUID | None = None
+    skill_name: str | None = None
     canvas_x: float | None = None
     canvas_y: float | None = None
     source_kind: CollabTaskSourceKind
@@ -290,3 +310,74 @@ class SpaceChatMessageListOut(BaseModel):
     messages: list[SpaceChatMessageOut]
     next_cursor: str | None = None
     has_more: bool = False
+
+
+class CollabToolItemOut(BaseModel):
+    name: str
+    label: str
+    risk: Literal['read', 'write', 'high_risk']
+    allowed: bool
+    reason: str = ''
+
+
+class CollabToolsOut(BaseModel):
+    drawer_id: uuid.UUID
+    privacy_mode: str
+    capabilities: list[str]
+    tool_count: int
+    tools: list[CollabToolItemOut]
+
+
+class TeamProgressTaskOut(BaseModel):
+    id: uuid.UUID
+    goal_id: uuid.UUID
+    goal_title: str
+    step_code: str | None = None
+    title: str
+    status: CollabTaskStatus
+    priority: CollabTaskPriority
+    due_at: datetime | None = None
+    overdue: bool = False
+    skill_package_id: uuid.UUID | None = None
+    skill_name: str | None = None
+    blocked_by_titles: list[str] = Field(default_factory=list)
+
+
+class TeamProgressMemberOut(BaseModel):
+    user_id: uuid.UUID
+    username: str
+    display_name: str
+    department_id: uuid.UUID | None = None
+    counts: dict[str, int] = Field(default_factory=dict)
+    overdue_count: int = 0
+    tasks: list[TeamProgressTaskOut] = Field(default_factory=list)
+
+
+class TeamProgressOut(BaseModel):
+    drawer_id: uuid.UUID
+    drawer_name: str
+    members: list[TeamProgressMemberOut]
+    unassigned_tasks: list[TeamProgressTaskOut] = Field(default_factory=list)
+    total_tasks: int = 0
+    done_tasks: int = 0
+
+
+class ActionGateExecuteIn(BaseModel):
+    gate_id: str = Field(..., min_length=1, max_length=64)
+    action_type: Literal['space_chat_broadcast', 'task_batch_notify'] = 'space_chat_broadcast'
+    title: str = Field(..., min_length=1, max_length=160)
+    summary: str = Field(default='', max_length=1000)
+    target_label: str = Field(default='当前协作空间', max_length=160)
+    message: str = Field(default='', max_length=2000)
+    recipient_user_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+    report_asset_id: uuid.UUID | None = None
+    run_id: str | None = Field(default=None, max_length=128)
+
+
+class ActionGateExecuteOut(BaseModel):
+    gate_id: str
+    action_type: str
+    executed: bool
+    detail: str
+    message_id: uuid.UUID | None = None
+    notified_count: int = 0

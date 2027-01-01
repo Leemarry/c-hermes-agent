@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.auth_modes import AuthMode
 from app.models.asset import AssetNode, AssetVersion, Collection
 from app.models.drawer import Drawer
 from app.models.org import User
@@ -299,7 +300,7 @@ async def compile_wiki_for_asset(
         action='wiki.ai_compile',
         target_type='wiki_page',
         actor_user_id=asset.created_by,
-        auth_mode='system_worker',
+        auth_mode=AuthMode.SYSTEM_WORKER.value,
         target_id=page.id,
         drawer_id=drawer.id,
         origin_id=asset.origin_id,
@@ -317,7 +318,7 @@ async def human_edit_wiki_page(
     content_md: str,
     locked_by_human: bool | None = None,
     change_summary: str = '人工编辑更新知识页',
-    auth_mode: str = 'web_session',
+    auth_mode: str = AuthMode.WEB_SESSION.value,
     agent_token_id: uuid.UUID | None = None,
     delegation_grant_id: uuid.UUID | None = None,
 ) -> WikiRevision:
@@ -362,7 +363,7 @@ async def decide_wiki_candidate(
     drawer: Drawer,
     decider_user_id: uuid.UUID,
     decision: str,
-    auth_mode: str = 'web_session',
+    auth_mode: str = AuthMode.WEB_SESSION.value,
     agent_token_id: uuid.UUID | None = None,
     delegation_grant_id: uuid.UUID | None = None,
 ) -> WikiRevision:

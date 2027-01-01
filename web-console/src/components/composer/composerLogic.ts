@@ -11,11 +11,23 @@ export interface RuntimeEnvOption {
   hint: string;
   available: boolean;
 }
-/** 本轮默认云电脑；本地电脑为桌面端预留（只读禁用说明位）。 */
+/** 本轮默认云电脑；浏览器下本地电脑保持禁用说明位，Tauri 桌面壳内开放显式授权目录模式。 */
 export const RUNTIME_ENVS: readonly RuntimeEnvOption[] = [
   { id: "cloud", label: "云电脑", hint: "在托管云电脑中运行，关掉页面任务也会继续", available: true },
-  { id: "local", label: "本地电脑", hint: "桌面端预留：本版本暂未开放", available: false },
+  { id: "local", label: "本地电脑", hint: "仅桌面客户端可用（浏览器端暂未开放）：按你显式授权的本机目录读取", available: false },
 ];
+export function isDesktopLocalAvailable(): boolean {
+  if (typeof window === "undefined") return false;
+  const win = window as unknown as { __TAURI_INTERNALS__?: { invoke?: unknown } };
+  return typeof win.__TAURI_INTERNALS__?.invoke === "function";
+}
+export function getRuntimeEnvs(localAvailable = false): readonly RuntimeEnvOption[] {
+  if (!localAvailable) return RUNTIME_ENVS;
+  return [
+    RUNTIME_ENVS[0],
+    { id: "local", label: "本地电脑", hint: "仅读取你在桌面端显式选择的单个授权目录（不会全盘扫描）", available: true },
+  ];
+}
 export const DEFAULT_RUNTIME_ENV: RuntimeEnvId = "cloud";
 export function runtimeEnvOption(id?: string | null): RuntimeEnvOption {
   return RUNTIME_ENVS.find((env) => env.id === id) ?? RUNTIME_ENVS[0];
@@ -121,6 +133,13 @@ export function removeQueuedItem<T extends PendingQueueItem>(items: readonly T[]
 /** 追加到本次：标记为 promoted（不再停留在待发送队列）。 */
 export function promoteQueuedItem<T extends PendingQueueItem>(items: readonly T[], id: string): T[] {
   return items.map((item) => (item.id === id ? ({ ...item, status: "promoted" } as T) : item));
+}
+/** 切换单条待发送消息模式：排队（本轮结束后自动续跑）↔ 插话（下一步骤边界自动注入）。 */
+export function nextQueueMode(mode?: string | null): "queue" | "steer" {
+  return mode === "steer" ? "queue" : "steer";
+}
+export function setQueuedItemMode<T extends PendingQueueItem>(items: readonly T[], id: string, mode: "queue" | "steer"): T[] {
+  return items.map((item) => (item.id === id ? ({ ...item, mode } as T) : item));
 }
 
 /* 发送负载 ----------------------------------------------------------------- */

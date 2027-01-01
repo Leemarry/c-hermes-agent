@@ -23,6 +23,9 @@
 | 16 | [16-hermes-full-capabilities-and-isolation-plan.md](./16-hermes-full-capabilities-and-isolation-plan.md) | Hermes 满血能力释放、公网/禁内网安全云电脑沙盒与 3 账号防串号实证验收 |
 | 24 | [24-collab-full-closure-audit-2027-01-01.md](./24-collab-full-closure-audit-2027-01-01.md) | **协作闭环全量核销与精简总汇总（2027-01-01）**：契约见 [`../../contracts/collab-contracts-spec.md`](../../contracts/collab-contracts-spec.md) |
 | 25 | [25-feature-locks.md](./25-feature-locks.md) | **功能 → 最小验证脚本台账（代码正确性门禁）**：核心功能锁、实跑基线与已知失败/跳过清单 |
+| 26 | [26-auth-gate-simplification-discussion.md](./26-auth-gate-simplification-discussion.md) | 认证门禁简化讨论、8 项议题拍板与阶段 A–F 落地结果 |
+| 27 | [27-video-feature-progress-and-handover.md](./27-video-feature-progress-and-handover.md) | **原视频对标功能进度总览与会话交接单（2027-01-01）**：15 项能力真实进度、待办优先级与防踩坑交接 |
+| 28 | [28-ai-agency-progress-and-template-discussion.md](./28-ai-agency-progress-and-template-discussion.md) | **总目标与全量施工图（一次性做完）**：终局目标 + 4 张流程图（总流程 / 云电脑 vs 本机 / 任务状态机 / 施工顺序）+ W0–W12 全量清单（AI 真去干活、交付验收、模板、**W8 连接器先做**（WorkBuddy / 豆包）、W9 桌面端本机 Harness 后期不做、外部同步、P3/P4）+ 工程授权 + 执行回执（图在 `28-assets/`） |
 
 ## 规则
 

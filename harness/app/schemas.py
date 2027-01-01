@@ -22,16 +22,31 @@ class AskResponse(BaseModel):
     message: dict | None = None
 
 
+class ActionGateSpec(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    action_type: Literal['space_chat_broadcast', 'task_batch_notify'] = 'space_chat_broadcast'
+    title: str = Field(default='高危外部动作确认', min_length=1, max_length=160)
+    summary: str = Field(min_length=1, max_length=1000)
+    target_label: str = Field(default='当前协作空间', min_length=1, max_length=160)
+    message: str = Field(default='', max_length=2000)
+    recipient_user_ids: list[str] = Field(default_factory=list, max_length=50)
+    report_asset_id: str | None = Field(default=None, max_length=64)
+
+
 class RunCreateRequest(BaseModel):
     drawer_id: str = Field(min_length=1, max_length=64)
     goal_id: str = Field(min_length=1, max_length=64)
     room_id: str | None = Field(default=None, max_length=64)
-    mode: Literal['breakdown', 'progress_report'] = 'breakdown'
+    mode: Literal['breakdown', 'progress_report', 'action_gate'] = 'breakdown'
+    permission_tier: Literal['read_only', 'ask_before_write', 'auto_write'] = 'ask_before_write'
+    skill_ids: list[str] = Field(default_factory=list, max_length=20)
     prompt: str = Field(
         default='',
         max_length=4000,
         validation_alias=AliasChoices('prompt', 'instruction'),
     )
+    action_request: ActionGateSpec | None = None
 
 
 class RunResumeRequest(BaseModel):
@@ -42,8 +57,22 @@ class RunResumeRequest(BaseModel):
     counter_note: str | None = Field(default=None, max_length=2000)
 
 
+class ActionGateResumeRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    gate_id: str = Field(min_length=1, max_length=64)
+    action: Literal['approve', 'reject']
+    note: str | None = Field(default=None, max_length=1000)
+
+
 class InboxCreateRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
     content: str = Field(min_length=1, max_length=4000)
-    mode: Literal['queue'] = 'queue'
+    mode: Literal['queue', 'steer'] = 'queue'
+
+
+class InboxModeUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    mode: Literal['queue', 'steer']

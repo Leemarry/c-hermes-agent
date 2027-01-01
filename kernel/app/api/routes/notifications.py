@@ -202,6 +202,9 @@ async def stream_user_events(request: Request, principal: AuthPrincipal = Depend
             raise denied() from exc
     await db.commit()
 
+    # 长连接期间必须逐条事件回到数据库重新校验挂载、角色、令牌与委派状态，不复用建连时的挂载快照。
+    principal.mount_context = None
+
     async def event_generator():
         scope = tenant_scope(principal.tenant_id)
         scope.__enter__()

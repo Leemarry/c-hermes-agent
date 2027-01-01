@@ -8,7 +8,7 @@ from pydantic import Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.api.deps import get_current_principal, get_mount_principal, require_permission, require_web_session
+from app.api.deps import get_agent_or_web_principal, get_mount_principal, require_permission, require_super_admin_web, require_web_session
 from app.core.config import get_settings
 from app.core.security import encrypt_secret
 from app.core.tenant import get_current_tenant_id
@@ -28,11 +28,6 @@ class HermesTurn(Contract):
     context: StewardResolveContextIn
     prompt: str = Field(min_length=1, max_length=4000)
     event_id: str = Field(min_length=1, max_length=180)
-
-
-def _require_super_admin(principal: AuthPrincipal) -> None:
-    if principal.user.global_role != 'super_admin':
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='仅总监管可管理组织管家挂载与群通道绑定')
 
 
 def _now() -> datetime:
@@ -94,6 +89,8 @@ async def _validate_own_token(db: AsyncSession, principal: AuthPrincipal, token_
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Agent Token 不存在')
     if token.user_id != principal.user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='只能使用本人签发的专用 Agent Token')
+    if token.token_kind != 'mount_runtime':
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='组织群挂载只能绑定“组织群挂载专用”凭证（mount_runtime）')
     _ensure_token_usable(token)
     return token
 
@@ -196,13 +193,13 @@ async def _save_persona_audit(db: AsyncSession, principal: AuthPrincipal, person
 
 @router.get('/personas', response_model=list[AgentPersonaOut])
 async def list_personas(principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
-    _require_super_admin(principal)
+    require_super_admin_web(principal)
     return [AgentPersonaOut.model_validate(r) for r in (await db.scalars(select(AgentPersona).where(AgentPersona.tenant_id == principal.tenant_id, AgentPersona.owner_scope == 'org_shared', AgentPersona.owner_user_id.is_(None), AgentPersona.deleted_at.is_(None)).order_by(AgentPersona.name, AgentPersona.id))).all()]
 
 
 @router.post('/personas', response_model=AgentPersonaOut, status_code=status.HTTP_201_CREATED)
 async def create_persona(body: AgentPersonaCreate, principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
-    _require_super_admin(principal)
+    require_super_admin_web(principal)
     if body.owner_scope != 'org_shared' or body.owner_user_id is not None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='本接口仅登记组织共享角色，个人角色由员工本人维护')
     await _validate_persona_refs(db, principal, body)
@@ -215,7 +212,7 @@ async def create_persona(body: AgentPersonaCreate, principal: AuthPrincipal = De
 
 @router.put('/personas/{persona_id}', response_model=AgentPersonaOut)
 async def update_persona(persona_id: uuid.UUID, body: AgentPersonaUpdate, principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
-    _require_super_admin(principal)
+    require_super_admin_web(principal)
     p = await _get_org_persona_for_update(db, persona_id, principal.tenant_id)
     await _validate_persona_refs(db, principal, body)
     _apply_persona_content(p, body)
@@ -225,7 +222,7 @@ async def update_persona(persona_id: uuid.UUID, body: AgentPersonaUpdate, princi
 
 @router.delete('/personas/{persona_id}', status_code=status.HTTP_204_NO_CONTENT)
 async def delete_persona(persona_id: uuid.UUID, principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
-    _require_super_admin(principal)
+    require_super_admin_web(principal)
     p = await _get_org_persona_for_update(db, persona_id, principal.tenant_id)
     p.status, p.deleted_at = 'disabled', _now()
     await _save_persona_audit(db, principal, p, 'steward.persona_delete', deleted=True)
@@ -263,7 +260,7 @@ async def delete_my_persona(persona_id: uuid.UUID, principal: AuthPrincipal = De
 
 
 @router.get('/personas/authorized', response_model=list[AgentPersonaOut])
-async def list_authorized_personas(principal: AuthPrincipal = Depends(get_current_principal), db: AsyncSession = Depends(get_db)):
+async def list_authorized_personas(principal: AuthPrincipal = Depends(get_agent_or_web_principal), db: AsyncSession = Depends(get_db)):
     if principal.mount_id is not None:
         if principal.agent_token is None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='挂载角色授权不可用')
@@ -279,13 +276,13 @@ async def list_authorized_personas(principal: AuthPrincipal = Depends(get_curren
 
 @router.get('/mounts', response_model=list[StewardMountOut])
 async def list_mounts(principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
-    _require_super_admin(principal)
+    require_super_admin_web(principal)
     return [StewardMountOut.model_validate(r) for r in (await db.scalars(select(StewardMount).join(AgentToken, AgentToken.id == StewardMount.service_agent_token_id).where(StewardMount.tenant_id == principal.tenant_id, AgentToken.tenant_id == principal.tenant_id, StewardMount.mount_scope == 'org_group', StewardMount.deleted_at.is_(None), AgentToken.user_id == principal.user.id).order_by(StewardMount.name, StewardMount.id))).all()]
 
 
 @router.post('/mounts', response_model=StewardMountOut, status_code=status.HTTP_201_CREATED)
 async def create_mount(body: StewardMountWrite, principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
-    _require_super_admin(principal)
+    require_super_admin_web(principal)
     if body.mount_scope != 'org_group':
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='本接口仅管理 org_group 组织群挂载')
     await _ensure_org_persona(db, body.persona_id, principal.tenant_id)
@@ -306,7 +303,7 @@ async def create_mount(body: StewardMountWrite, principal: AuthPrincipal = Depen
 
 @router.put('/mounts/{mount_id}', response_model=StewardMountOut)
 async def update_mount(mount_id: uuid.UUID, body: StewardMountWrite, principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
-    _require_super_admin(principal)
+    require_super_admin_web(principal)
     mount = await _get_managed_mount(db, principal, mount_id)
     if body.mount_scope != 'org_group':
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='本接口仅管理 org_group 组织群挂载')
@@ -316,6 +313,8 @@ async def update_mount(mount_id: uuid.UUID, body: StewardMountWrite, principal: 
         token = await db.scalar(select(AgentToken).where(AgentToken.tenant_id == principal.tenant_id, AgentToken.id == mount.service_agent_token_id))
         if token is None or token.user_id != principal.user.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='只能使用本人签发的专用 Agent Token')
+        if token.token_kind != 'mount_runtime':
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='挂载绑定的凭证类型必须为 mount_runtime')
         _ensure_token_usable(token)
     if body.runtime_type != mount.runtime_type:
         await _ensure_runtime_compatible_bindings(db, mount.id, body.runtime_type)
@@ -336,7 +335,7 @@ async def update_mount(mount_id: uuid.UUID, body: StewardMountWrite, principal: 
 
 @router.delete('/mounts/{mount_id}', status_code=status.HTTP_204_NO_CONTENT)
 async def disable_mount(mount_id: uuid.UUID, principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
-    _require_super_admin(principal)
+    require_super_admin_web(principal)
     mount = await _get_managed_mount(db, principal, mount_id)
     mount.status = 'disabled'
     await record_audit(db, action='steward.mount_disable', target_type='steward_mount', actor_user_id=principal.user.id, target_id=mount.id, detail_json={'name': mount.name}, ip_address=principal.ip_address)
@@ -345,7 +344,7 @@ async def disable_mount(mount_id: uuid.UUID, principal: AuthPrincipal = Depends(
 
 @router.post('/mounts/{mount_id}/feishu', response_model=FeishuResult)
 async def manage_feishu(mount_id: uuid.UUID, request: Request, response: Response, principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
-    _require_super_admin(principal)
+    require_super_admin_web(principal)
     mount = await _get_managed_mount(db, principal, mount_id)
     try:
         command = FeishuCommand.model_validate_json(await request.body())
@@ -357,18 +356,18 @@ async def manage_feishu(mount_id: uuid.UUID, request: Request, response: Respons
     if command.action not in ('status', 'unlink', 'cancel'):
         _ensure_token_usable(token)
     config = get_settings()
-    if len(config.effective_hermes_key) < 32:
-        raise HTTPException(503, '请配置 HERMES_AGENT_KEY 并启动 hermes-agent 服务')
+    if len(config.internal_service_token) < 32:
+        raise HTTPException(503, '请配置 INTERNAL_SERVICE_TOKEN 并启动 hermes-agent 服务')
     payload = command.model_dump(mode='json', exclude_none=True)
     if command.app_secret:
         payload['app_secret'] = command.app_secret.get_secret_value()
-    headers, actor_id = {'Authorization': f'Bearer {config.effective_hermes_key}', 'X-Mount-ID': str(mount_id), 'X-Token-Hash': token.token_hash if token else ''}, principal.user.id
+    headers, actor_id = {'X-Service-Token': config.internal_service_token, 'X-Mount-ID': str(mount_id), 'X-Token-Hash': token.token_hash if token else ''}, principal.user.id
     await db.commit()
     try:
         async with httpx.AsyncClient(timeout=35, trust_env=False) as client:
             result = await client.post(config.effective_hermes_url + '/manage', headers=headers, json=payload)
         if result.status_code != 200:
-            messages = {401: '请核对两个服务的 HERMES_AGENT_KEY', 403: '此 Hermes 服务的专用 Token 与当前挂载不匹配', 409: '关联状态已变化，请重新打开机器人设置', 410: '二维码或确认会话已失效，请重新开始', 422: '飞书未能验证机器人，请检查应用凭据、机器人能力和发布状态', 424: '无法读取群列表，请检查群信息权限和应用发布状态后刷新'}
+            messages = {401: '请核对两个服务的 INTERNAL_SERVICE_TOKEN', 403: '此 Hermes 服务的专用 Token 与当前挂载不匹配', 409: '关联状态已变化，请重新打开机器人设置', 410: '二维码或确认会话已失效，请重新开始', 422: '飞书未能验证机器人，请检查应用凭据、机器人能力和发布状态', 424: '无法读取群列表，请检查群信息权限和应用发布状态后刷新'}
             raise HTTPException(502, messages.get(result.status_code, '飞书服务暂不可用，请稍后重试'))
         output = FeishuResult.model_validate(result.json())
     except (httpx.HTTPError, ValueError):
@@ -382,7 +381,7 @@ async def manage_feishu(mount_id: uuid.UUID, request: Request, response: Respons
 
 @router.post('/mounts/{mount_id}/export', response_model=StewardExport)
 async def export_mount(mount_id: uuid.UUID, principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
-    _require_super_admin(principal)
+    require_super_admin_web(principal)
     mount = await _get_managed_mount(db, principal, mount_id)
     if mount.runtime_type not in ('hermes', 'muse'):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='仅 Hermes 或 Muse 挂载支持导出配置包')

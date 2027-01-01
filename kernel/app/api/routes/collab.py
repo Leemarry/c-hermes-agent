@@ -24,6 +24,8 @@ from app.models.collab import (
 )
 from app.models.org import User
 from app.schemas.collab import (
+    ActionGateExecuteIn,
+    ActionGateExecuteOut,
     CollabGoalCreate,
     CollabGoalGraphOut,
     CollabGoalOut,
@@ -34,16 +36,21 @@ from app.schemas.collab import (
     CollabTaskEdgeOut,
     CollabTaskOut,
     CollabTaskUpdate,
+    CollabToolsOut,
     GoalStatus,
     PlanChangeProposalCreate,
     PlanChangeProposalDecide,
     PlanChangeProposalOut,
     ProposalStatus,
+    TeamProgressOut,
 )
+from app.models.collab import SpaceChatMessage
 from app.services.audit_service import record_audit
 from app.services.collab_service import (
     authorize_collab_drawer,
+    build_authorized_collab_tools,
     build_task_out,
+    build_team_progress,
     create_edge_validated,
     create_proposal_idempotent,
     decide_proposal,
@@ -52,6 +59,8 @@ from app.services.collab_service import (
     ensure_utc,
     expire_overdue_proposals,
     get_collab_goal_or_404,
+    get_or_create_space_chat_room,
+    get_skill_name_map,
     get_task_assignee_map,
     release_unblocked_tasks,
     resolve_parent_asset_origin,
@@ -59,8 +68,9 @@ from app.services.collab_service import (
     sync_task_assignees,
     unlock_downstream_tasks,
     validate_assignee_ids,
+    validate_published_skill_id,
 )
-from app.services.event_service import resolve_related_recipients
+from app.services.event_service import publish_event, resolve_related_recipients
 from app.services.permission_service import AuthPrincipal
 
 router = APIRouter(prefix='/drawers/{drawer_id}/collab', tags=['Collab Tasks'])
@@ -229,6 +239,8 @@ async def create_collab_goal(
         drawer_id=ctx.drawer.id,
         title=body.title.strip(),
         description=body.description,
+        goal_type=body.goal_type,
+        acceptance_criteria=[item.model_dump() for item in body.acceptance_criteria],
         owner_user_id=owner_user_id,
         due_at=ensure_utc(body.due_at) if body.due_at is not None else None,
         status=body.status,
@@ -281,6 +293,10 @@ async def update_collab_goal(
         goal.title = body.title.strip()
     if 'description' in fields and body.description is not None:
         goal.description = body.description
+    if 'goal_type' in fields and body.goal_type is not None:
+        goal.goal_type = body.goal_type
+    if 'acceptance_criteria' in fields and body.acceptance_criteria is not None:
+        goal.acceptance_criteria = [item.model_dump() for item in body.acceptance_criteria]
     if 'owner_user_id' in fields and body.owner_user_id is not None:
         await ensure_active_tenant_user(
             db, principal.tenant_id, body.owner_user_id, label='目标负责人'
@@ -386,9 +402,23 @@ async def get_collab_goal_graph(
     assignee_map = await get_task_assignee_map(
         db, tenant_id=principal.tenant_id, task_ids=[t.id for t in tasks]
     )
+    skill_map = await get_skill_name_map(
+        db,
+        tenant_id=principal.tenant_id,
+        skill_ids=[getattr(t, 'skill_package_id', None) for t in tasks],
+    )
     return CollabGoalGraphOut(
         goal=CollabGoalOut.model_validate(goal),
-        tasks=[build_task_out(t, assignee_map.get(t.id)) for t in tasks],
+        tasks=[
+            build_task_out(
+                t,
+                assignee_map.get(t.id),
+                skill_name=skill_map.get(getattr(t, 'skill_package_id', None))
+                if getattr(t, 'skill_package_id', None)
+                else None,
+            )
+            for t in tasks
+        ],
         edges=[CollabTaskEdgeOut.model_validate(e) for e in edges],
         proposals_pending=[PlanChangeProposalOut.model_validate(p) for p in proposals_pending],
     )
@@ -439,6 +469,7 @@ async def create_collab_task(
         if body.parent_asset_id is not None
         else body.origin_id
     )
+    skill_pkg = await validate_published_skill_id(db, principal.tenant_id, body.skill_package_id)
     task = CollabTask(
         tenant_id=principal.tenant_id,
         drawer_id=ctx.drawer.id,
@@ -450,6 +481,8 @@ async def create_collab_task(
         priority=body.priority,
         due_at=ensure_utc(body.due_at) if body.due_at is not None else None,
         kanban_order=body.kanban_order,
+        step_code=(body.step_code.strip()[:24] or None) if body.step_code is not None else None,
+        skill_package_id=skill_pkg.id if skill_pkg is not None else None,
         source_kind=body.source_kind,
         origin_id=origin_id,
         parent_asset_id=body.parent_asset_id,
@@ -481,7 +514,7 @@ async def create_collab_task(
     )
     await db.commit()
     await db.refresh(task)
-    return build_task_out(task, assignee_ids)
+    return build_task_out(task, assignee_ids, skill_name=skill_pkg.name if skill_pkg else None)
 
 
 @router.patch('/tasks/{task_id}', response_model=CollabTaskOut)
@@ -551,6 +584,14 @@ async def update_collab_task(
         task.due_at = ensure_utc(body.due_at) if body.due_at is not None else None
     if 'kanban_order' in fields and body.kanban_order is not None:
         task.kanban_order = body.kanban_order
+    if 'step_code' in fields:
+        task.step_code = (
+            (body.step_code.strip()[:24] or None) if body.step_code is not None else None
+        )
+    if 'skill_package_id' in fields:
+        if body.skill_package_id is not None:
+            await validate_published_skill_id(db, principal.tenant_id, body.skill_package_id)
+        task.skill_package_id = body.skill_package_id
     if 'canvas_x' in fields:
         task.canvas_x = body.canvas_x
     if 'canvas_y' in fields:
@@ -584,8 +625,14 @@ async def update_collab_task(
     )
     await db.commit()
     await db.refresh(task)
+    skill_id = getattr(task, 'skill_package_id', None)
+    skill_map = await get_skill_name_map(
+        db, tenant_id=principal.tenant_id, skill_ids=[skill_id]
+    )
     return build_task_out(
-        task, await resolve_task_assignee_ids(db, tenant_id=principal.tenant_id, task=task)
+        task,
+        await resolve_task_assignee_ids(db, tenant_id=principal.tenant_id, task=task),
+        skill_name=skill_map.get(skill_id) if skill_id else None,
     )
 
 
@@ -922,3 +969,152 @@ async def decide_plan_change_proposal(
     await db.commit()
     await db.refresh(proposal)
     return PlanChangeProposalOut.model_validate(proposal)
+
+
+@router.get('/tools', response_model=CollabToolsOut)
+async def list_authorized_collab_tools(
+    drawer_id: uuid.UUID,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+    x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
+    x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
+):
+    ctx = await _auth(
+        db,
+        principal,
+        drawer_id,
+        'view_meta',
+        'collab:read',
+        'collab.tools.list',
+        'drawer',
+        drawer_id,
+        x_service_token,
+        x_model_source,
+    )
+    return await build_authorized_collab_tools(db, ctx=ctx, principal=principal)
+
+
+@router.get('/team-progress', response_model=TeamProgressOut)
+async def get_collab_team_progress(
+    drawer_id: uuid.UUID,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+    x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
+    x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
+):
+    ctx = await _auth(
+        db,
+        principal,
+        drawer_id,
+        'view_meta',
+        'collab:read',
+        'collab.team_progress.read',
+        'drawer',
+        drawer_id,
+        x_service_token,
+        x_model_source,
+    )
+    return await build_team_progress(db, drawer=ctx.drawer, tenant_id=principal.tenant_id)
+
+
+@router.post('/action-gates/execute', response_model=ActionGateExecuteOut)
+async def execute_collab_action_gate(
+    drawer_id: uuid.UUID,
+    body: ActionGateExecuteIn,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+    x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
+    x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
+):
+    ctx = await _auth(
+        db,
+        principal,
+        drawer_id,
+        'edit_own',
+        'collab:write',
+        'collab.action_gate.execute',
+        'drawer',
+        drawer_id,
+        x_service_token,
+        x_model_source,
+    )
+    message_id: uuid.UUID | None = None
+    notified_count = 0
+    if body.action_type == 'space_chat_broadcast':
+        room = await get_or_create_space_chat_room(db, drawer=ctx.drawer)
+        content = (body.message or body.summary or body.title).strip()[:2000]
+        msg = SpaceChatMessage(
+            tenant_id=principal.tenant_id,
+            room_id=room.id,
+            drawer_id=ctx.drawer.id,
+            sender_type='system',
+            sender_user_id=None,
+            sender_agent_token_id=principal.agent_token.id if principal.agent_token else None,
+            msg_type='system_event',
+            content_text=f'已确认执行「{body.title}」：{content}',
+            payload_json={
+                'gate_id': body.gate_id,
+                'action_type': body.action_type,
+                'target_label': body.target_label,
+                'run_id': body.run_id,
+                'report_asset_id': str(body.report_asset_id) if body.report_asset_id else None,
+                'confirmed_by_user_id': str(principal.user.id),
+            },
+        )
+        db.add(msg)
+        await db.flush()
+        message_id = msg.id
+        detail = f'已向「{body.target_label}」发布确认公告'
+    else:
+        allowed_recipients = set(
+            await resolve_related_recipients(db, drawer=ctx.drawer, exclude_actor=False)
+        )
+        targets = (
+            [uid for uid in dict.fromkeys(body.recipient_user_ids) if uid in allowed_recipients]
+            if body.recipient_user_ids
+            else list(allowed_recipients)
+        )
+        if targets:
+            await publish_event(
+                db,
+                event_type='collab.action_gate.notify',
+                summary=f'{body.title}：{(body.message or body.summary)[:120]}',
+                recipient_user_ids=targets,
+                drawer_id=ctx.drawer.id,
+                context={
+                    'gate_id': body.gate_id,
+                    'run_id': body.run_id,
+                    'drawer_id': str(ctx.drawer.id),
+                    'confirmed_by_user_id': str(principal.user.id),
+                },
+                urgency='normal',
+                notify_mode='members',
+            )
+        notified_count = len(targets)
+        detail = f'已向 {notified_count} 位空间成员发送确认提醒'
+
+    await _audit(
+        db,
+        principal,
+        ctx,
+        action='collab.action_gate.execute',
+        target_type='drawer',
+        target_id=ctx.drawer.id,
+        detail={
+            'gate_id': body.gate_id,
+            'action_type': body.action_type,
+            'target_label': body.target_label,
+            'message_id': str(message_id) if message_id else None,
+            'notified_count': notified_count,
+            'run_id': body.run_id,
+        },
+    )
+    await db.commit()
+    return ActionGateExecuteOut(
+        gate_id=body.gate_id,
+        action_type=body.action_type,
+        executed=True,
+        detail=detail,
+        message_id=message_id,
+        notified_count=notified_count,
+    )

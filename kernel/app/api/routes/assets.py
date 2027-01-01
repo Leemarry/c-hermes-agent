@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from fastapi.responses import Response
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.auth_modes import AuthMode
 from app.api.deps import get_current_principal, require_web_session
 from app.db.session import get_db
 from app.models.asset import AssetNode, AssetShare, AssetVersion, Collection, OriginRecord, PromotionRequest
@@ -330,7 +331,7 @@ async def _serve_signed_asset(db: AsyncSession, *, asset_id: uuid.UUID, uid: uui
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='无可用缩略图')
         return Response(content=await read_object_bytes(version.thumbnail_object_key), media_type='image/webp', headers={'Cache-Control': 'no-store'})
     data = await read_object_bytes(version.minio_object_key)
-    await record_audit(db, action='asset.signed_download' if kind == 'download' else 'asset.signed_preview', target_type='asset', actor_user_id=user.id, auth_mode='signed_link', target_id=node.id, drawer_id=drawer.id, origin_id=node.origin_id, detail_json={'title': node.title})
+    await record_audit(db, action='asset.signed_download' if kind == 'download' else 'asset.signed_preview', target_type='asset', actor_user_id=user.id, auth_mode=AuthMode.SIGNED_LINK.value, target_id=node.id, drawer_id=drawer.id, origin_id=node.origin_id, detail_json={'title': node.title})
     await db.commit()
     disposition = 'attachment' if kind == 'download' else 'inline'
     return Response(content=data, media_type=node.mime_type, headers={'Content-Disposition': f"{disposition}; filename*=UTF-8''{quote(node.title)}", 'Cache-Control': 'no-store'})

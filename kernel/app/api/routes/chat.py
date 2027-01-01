@@ -5,20 +5,22 @@ import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_web_session
 from app.biz_registry.loader import all_biz_chat_agents, is_module_enabled_for_tenant
+from app.core.auth_modes import AuthMode
 from app.core.redaction import redact_text
 from app.db.session import get_db
 from app.models.drawer import Drawer
 from app.models.steward import AgentAssignment, AgentPersona, StewardMount, WebChatMessage, WebChatSession
 from app.models.tenant import Tenant
-from app.models.wiki_and_ai import AgentDelegationGrant, AgentToken, AiModelProvider
+from app.models.wiki_and_ai import AiModelProvider
 from app.services.admin_rbac_service import resolve_user_permissions
 from app.services.ask_ai_service import answer_once, run_ask_turn, visible_history
 from app.services.audit_service import record_audit
-from app.services.permission_service import AuthPrincipal, delegation_drawers
+from app.services.chat_title_service import PLACEHOLDER_TITLES, fallback_session_title, generate_session_title
+from app.services.permission_service import AuthPrincipal
 from app.services.search_service import compute_user_acl_filters
 
 router = APIRouter(prefix='/chat', tags=['Web Chat'])
@@ -125,20 +127,9 @@ async def _load_chat_mount(db: AsyncSession, principal: AuthPrincipal, mount_id:
     return mount, persona
 
 
-async def _require_mount_read_grant(db: AsyncSession, principal: AuthPrincipal, mount: StewardMount) -> tuple[AgentToken, AgentDelegationGrant]:
-    now = datetime.now(timezone.utc)
+def _ensure_mount_read_scope(mount: StewardMount) -> None:
     if 'file:read' not in (mount.allowed_scopes_json if isinstance(mount.allowed_scopes_json, list) else []):
         raise HTTPException(status_code=403, detail='该助手未开放知识库只读权限（file:read）')
-    token_stmt = select(AgentToken).where(AgentToken.id == mount.service_agent_token_id, AgentToken.tenant_id == principal.tenant_id, AgentToken.is_active.is_(True), or_(AgentToken.expires_at.is_(None), AgentToken.expires_at > now))
-    if mount.mount_scope != 'org_group':
-        token_stmt = token_stmt.where(AgentToken.user_id == principal.user.id)
-    token = await db.scalar(token_stmt.execution_options(populate_existing=True))
-    if token is None:
-        raise HTTPException(status_code=403, detail='助手凭证已吊销或不属于当前用户')
-    grant = await db.scalar(select(AgentDelegationGrant).where(AgentDelegationGrant.tenant_id == principal.tenant_id, AgentDelegationGrant.agent_token_id == token.id, AgentDelegationGrant.user_id == token.user_id, AgentDelegationGrant.scope_key == 'file:read', AgentDelegationGrant.is_enabled.is_(True), AgentDelegationGrant.confirmed_in_web_at <= now, AgentDelegationGrant.revoked_at.is_(None), AgentDelegationGrant.require_passphrase.is_(False)).execution_options(populate_existing=True))
-    if grant is None:
-        raise HTTPException(status_code=403, detail='缺少 Web 端确认的知识库读取授权（file:read），请先在【AI 授权台】勾选并确认')
-    return token, grant
 
 
 async def _require_biz_agent(db: AsyncSession, principal: AuthPrincipal, module_agent_id: str):
@@ -172,6 +163,34 @@ async def list_chat_sessions(drawer_id: uuid.UUID | None = Query(default=None), 
     if drawer_id is not None:
         stmt = stmt.where(WebChatSession.drawer_ids_json.contains([str(drawer_id)]))
     return [_serialize_session(r) for r in (await db.execute(stmt.order_by(WebChatSession.updated_at.desc()).limit(60))).scalars().all()]
+
+
+@router.get('/sessions/recent')
+async def list_recent_chat_sessions(limit: int = Query(default=8, ge=1, le=20), principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
+    """全局搜索弹窗的「最近聊天」记忆：按最近使用倒序返回，附最后一条当前可见消息摘要。"""
+    sessions = (await db.execute(
+        select(WebChatSession).where(
+            WebChatSession.tenant_id == principal.tenant_id,
+            WebChatSession.user_id == principal.user.id,
+            WebChatSession.archived_at.is_(None),
+        ).order_by(WebChatSession.updated_at.desc()).limit(limit)
+    )).scalars().all()
+    recent = []
+    for session in sessions:
+        rows = (await db.execute(
+            select(WebChatMessage).where(
+                WebChatMessage.tenant_id == principal.tenant_id,
+                WebChatMessage.session_id == session.id,
+            ).order_by(WebChatMessage.created_at.desc()).limit(6)
+        )).scalars().all()
+        visible = await visible_history(db, principal.user, _stored_drawer_ids(session), list(rows))
+        preview = next((" ".join((m.content or "").split())[:80] for m in visible if (m.content or "").strip()), "")
+        if not preview:
+            continue
+        item = _serialize_session(session)
+        item["preview"] = preview
+        recent.append(item)
+    return recent
 
 
 @router.post('/sessions', status_code=status.HTTP_201_CREATED)
@@ -217,8 +236,8 @@ async def list_chat_messages(session_id: uuid.UUID, principal: AuthPrincipal = D
     return [{'id': str(m.id), 'role': m.role, 'content': m.content, 'citations': m.citations_json or [], 'tool_calls': m.tool_calls_json or [], 'status': m.status, 'model_label': m.model_label, 'created_at': m.created_at} for m in rows]
 
 
-async def _record_mount_denied(db: AsyncSession, *, tenant_id: uuid.UUID, actor_user_id: uuid.UUID, ip_address: str, session_id: uuid.UUID, mount_id: uuid.UUID | None, reason: str, token_id: uuid.UUID | None = None, grant_id: uuid.UUID | None = None) -> None:
-    await record_audit(db, action='web_chat.turn', target_type='web_chat_session', tenant_id=tenant_id, actor_user_id=actor_user_id, auth_mode='web_session', agent_token_id=token_id, delegation_grant_id=grant_id, target_id=session_id, result='denied_delegation', detail_json={'reason': reason, 'mount_id': str(mount_id) if mount_id else None}, ip_address=ip_address)
+async def _record_mount_denied(db: AsyncSession, *, tenant_id: uuid.UUID, actor_user_id: uuid.UUID, ip_address: str, session_id: uuid.UUID, mount_id: uuid.UUID | None, reason: str) -> None:
+    await record_audit(db, action='web_chat.turn', target_type='web_chat_session', tenant_id=tenant_id, actor_user_id=actor_user_id, auth_mode=AuthMode.WEB_SESSION.value, target_id=session_id, result='denied_scope', detail_json={'reason': reason, 'mount_id': str(mount_id) if mount_id else None}, ip_address=ip_address)
     await db.commit()
 
 
@@ -230,37 +249,33 @@ async def send_chat_message(session_id: uuid.UUID, body: ChatMessageCreate, prin
         raise HTTPException(status_code=422, detail='消息内容不能为空')
     drawer_ids = _stored_drawer_ids(session)
     actor_user_id, tenant_id, ip_address, session_pk, session_mount_id = principal.user.id, principal.tenant_id, principal.ip_address, session.id, session.mount_id
-    mount = persona = grant = token = acl = biz_mod_spec = None
+    mount = persona = acl = biz_mod_spec = None
     if session_mount_id is not None:
         try:
             mount, persona = await _load_chat_mount(db, principal, session_mount_id)
-            token, grant = await _require_mount_read_grant(db, principal, mount)
-            allowed, requested = delegation_drawers(grant), {uuid.UUID(v) for v in drawer_ids}
-            if allowed is not None and (not requested or not requested.issubset(allowed)):
-                raise HTTPException(status_code=403, detail='Web 授权限定的知识库范围不包含当前对话范围')
+            _ensure_mount_read_scope(mount)
+            requested = {uuid.UUID(v) for v in drawer_ids}
             acl = await compute_user_acl_filters(db, principal.user, allowed_drawer_ids=requested) if requested else {}
             if len(acl) != len(requested):
                 raise HTTPException(status_code=403, detail='所选知识范围已不可访问')
             if mount.mount_scope == 'org_group' and _has_personal_drawer(acl):
                 raise HTTPException(status_code=403, detail='隐私红线：公司共享助手不可访问个人私有文件柜')
         except HTTPException as exc:
-            tok_id = token.id if token is not None else (mount.service_agent_token_id if mount is not None else None)
-            gr_id = grant.id if grant is not None else None
             await db.rollback()
-            await _record_mount_denied(db, tenant_id=tenant_id, actor_user_id=actor_user_id, ip_address=ip_address, session_id=session_pk, mount_id=session_mount_id, reason=str(exc.detail), token_id=tok_id, grant_id=gr_id)
+            await _record_mount_denied(db, tenant_id=tenant_id, actor_user_id=actor_user_id, ip_address=ip_address, session_id=session_pk, mount_id=session_mount_id, reason=str(exc.detail))
             raise
     elif session.module_agent_id:
         biz_mod_spec = await _require_biz_agent(db, principal, session.module_agent_id)
     user_msg = WebChatMessage(tenant_id=principal.tenant_id, session_id=session.id, role='user', content=prompt_text)
     db.add(user_msg)
-    if session.title in ('新问题', '新对话'):
-        session.title = prompt_text[:28]
+    if session.title in PLACEHOLDER_TITLES:
+        session.title = fallback_session_title(prompt_text)
     session.archived_at, session.updated_at = None, datetime.now(timezone.utc)
     await db.flush()
     detail: dict = {'drawer_ids': drawer_ids}
     if session.mount_id is not None:
-        assert mount is not None and persona is not None and grant is not None and token is not None
-        turn = await answer_once(db, user=principal.user, acl=acl or {}, prompt=prompt_text, mount=mount, grant=grant, system_prompt=(persona.system_prompt or '').strip() or None)
+        assert mount is not None and persona is not None
+        turn = await answer_once(db, user=principal.user, acl=acl or {}, prompt=prompt_text, mount=mount, system_prompt=(persona.system_prompt or '').strip() or None)
         detail['mount_id'] = str(mount.id)
     elif biz_mod_spec is not None:
         mod, spec = biz_mod_spec
@@ -275,7 +290,7 @@ async def send_chat_message(session_id: uuid.UUID, body: ChatMessageCreate, prin
     else:
         turn = await run_ask_turn(db, user=principal.user, drawer_ids=drawer_ids, prompt=prompt_text)
     detail.update(model_label=turn['model_label'], status=turn['status'], citations_count=len(turn['citations']))
-    audit_entry = await record_audit(db, action='web_chat.turn', target_type='web_chat_session', tenant_id=principal.tenant_id, actor_user_id=principal.user.id, auth_mode='web_session', agent_token_id=token.id if token is not None else None, delegation_grant_id=grant.id if grant is not None else None, target_id=session.id, result='denied_scope' if turn['status'] == 'denied_consent' else 'success', detail_json=detail, ip_address=principal.ip_address)
+    audit_entry = await record_audit(db, action='web_chat.turn', target_type='web_chat_session', tenant_id=principal.tenant_id, actor_user_id=principal.user.id, auth_mode=AuthMode.WEB_SESSION.value, target_id=session.id, result='denied_scope' if turn['status'] == 'denied_consent' else 'success', detail_json=detail, ip_address=principal.ip_address)
     assistant_msg = WebChatMessage(tenant_id=principal.tenant_id, session_id=session.id, role='assistant', content=turn['content'], citations_json=turn['citations'], tool_calls_json=turn['tool_calls'], status=turn['status'], model_label=turn['model_label'], audit_log_id=audit_entry.id)
     db.add(assistant_msg)
     await db.commit()
@@ -285,6 +300,35 @@ async def send_chat_message(session_id: uuid.UUID, body: ChatMessageCreate, prin
         'assistant_message': {'id': str(assistant_msg.id), 'role': 'assistant', 'content': assistant_msg.content, 'citations': assistant_msg.citations_json, 'tool_calls': assistant_msg.tool_calls_json, 'status': assistant_msg.status, 'model_label': assistant_msg.model_label, 'created_at': assistant_msg.created_at},
         'model_label': turn['model_label'], 'status': turn['status'],
     }
+
+
+@router.post('/sessions/{session_id}/auto-title')
+async def auto_title_chat_session(session_id: uuid.UUID, principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
+    """首轮问答后自动命名：基于第一条用户提问让默认模型起简短标题；用户手动改名过则原样返回。"""
+    session = await _get_session(db, principal, session_id)
+    first_user = await db.scalar(
+        select(WebChatMessage).where(
+            WebChatMessage.tenant_id == principal.tenant_id,
+            WebChatMessage.session_id == session.id,
+            WebChatMessage.role == 'user',
+        ).order_by(WebChatMessage.created_at.asc()).limit(1)
+    )
+    if first_user is None:
+        return {'id': str(session.id), 'title': session.title, 'generated': False}
+    fallback = fallback_session_title(first_user.content)
+    if session.title not in PLACEHOLDER_TITLES and session.title != fallback:
+        return {'id': str(session.id), 'title': session.title, 'generated': False}
+    title = await generate_session_title(db, user=principal.user, session=session, prompt=first_user.content)
+    changed = bool(title and title != session.title)
+    current_title = title or session.title
+    if changed:
+        # 自动命名不改 updated_at，避免把老会话顶到「最近聊天」最前面
+        await db.execute(
+            update(WebChatSession).where(WebChatSession.id == session.id)
+            .values(title=current_title, updated_at=WebChatSession.updated_at)
+        )
+        await db.commit()
+    return {'id': str(session.id), 'title': current_title, 'generated': changed}
 
 
 @router.patch('/sessions/{session_id}')

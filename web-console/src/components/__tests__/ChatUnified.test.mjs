@@ -106,6 +106,7 @@ test("统一对话：ChatPanel 只发对话与助手列表请求，不直接发�
     new Set((chatSource.match(/api\s*\.\s*\w+/g) || []).map((match) => match.replace(/\s+/g, ""))),
   ).sort();
   assert.deepEqual(methods, [
+    "api.autoNameChatSession",
     "api.createChatSession",
     "api.deleteChatSession",
     "api.listChatAssistants",
