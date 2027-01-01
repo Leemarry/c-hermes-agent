@@ -1,7 +1,8 @@
 """Pydantic schemas for collaborative goals, task DAG, plan change proposals, and space light chat.
 
-Field names and enums strictly follow docs/development/17-collab-tasks-execution/01-contracts-spec.md.
+Field names and enums strictly follow contracts/collab-contracts-spec.md.
 """
+
 from __future__ import annotations
 
 import json
@@ -12,6 +13,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 MAX_CHAT_PAYLOAD_BYTES = 16 * 1024
+MAX_TASK_ASSIGNEES = 20
 KANBAN_ORDER_MIN = -1_000_000
 KANBAN_ORDER_MAX = 1_000_000
 
@@ -23,16 +25,27 @@ ProposalStatus = Literal['pending', 'approved', 'counter_proposed', 'rejected', 
 ProposalOp = Literal['create_task', 'update_task', 'delete_task', 'add_edge', 'remove_edge']
 ProposalDecisionAction = Literal['approve', 'counter_propose', 'reject']
 SpaceChatSenderType = Literal['user', 'agent', 'system']
-SpaceChatMsgType = Literal['text', 'asset_ref', 'ai_command', 'proposal_card', 'report_card', 'system_event']
+SpaceChatMsgType = Literal[
+    'text', 'asset_ref', 'ai_command', 'proposal_card', 'report_card', 'system_event'
+]
 
 
-def _require_non_blank(value: str | None, field_label: str) -> str | None:
+def _require_non_blank(value: str | None, label: str) -> str | None:
     if value is None:
         return None
     stripped = value.strip()
     if not stripped:
-        raise ValueError(f'{field_label}不能为空')
+        raise ValueError(f'{label}不能为空')
     return stripped
+
+
+def _dedupe_assignee_ids(ids: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
+    if ids is None:
+        return None
+    deduped = list(dict.fromkeys(ids))
+    if len(deduped) > MAX_TASK_ASSIGNEES:
+        raise ValueError(f'单个任务最多指派 {MAX_TASK_ASSIGNEES} 位负责人')
+    return deduped
 
 
 class CollabGoalCreate(BaseModel):
@@ -64,7 +77,6 @@ class CollabGoalUpdate(BaseModel):
 
 class CollabGoalOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
     tenant_id: uuid.UUID
     drawer_id: uuid.UUID
@@ -78,10 +90,19 @@ class CollabGoalOut(BaseModel):
     updated_at: datetime
 
 
+class CollabMemberOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    username: str
+    display_name: str
+    department_id: uuid.UUID | None = None
+
+
 class CollabTaskCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=240)
     description: str = Field(default='', max_length=10000)
     assignee_user_id: uuid.UUID | None = None
+    assignee_user_ids: list[uuid.UUID] | None = None
     status: CollabTaskStatus = 'todo'
     priority: CollabTaskPriority = 'medium'
     due_at: datetime | None = None
@@ -95,15 +116,23 @@ class CollabTaskCreate(BaseModel):
     def _clean_title(cls, v: str) -> str:
         return _require_non_blank(v, '任务标题') or ''
 
+    @field_validator('assignee_user_ids')
+    @classmethod
+    def _clean_assignees(cls, v: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
+        return _dedupe_assignee_ids(v)
+
 
 class CollabTaskUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=240)
     description: str | None = Field(default=None, max_length=10000)
     assignee_user_id: uuid.UUID | None = None
+    assignee_user_ids: list[uuid.UUID] | None = None
     status: CollabTaskStatus | None = None
     priority: CollabTaskPriority | None = None
     due_at: datetime | None = None
     kanban_order: int | None = Field(default=None, ge=KANBAN_ORDER_MIN, le=KANBAN_ORDER_MAX)
+    canvas_x: float | None = Field(default=None, ge=-100000, le=100000)
+    canvas_y: float | None = Field(default=None, ge=-100000, le=100000)
     expected_version: int | None = Field(default=None, ge=1)
 
     @field_validator('title')
@@ -111,10 +140,14 @@ class CollabTaskUpdate(BaseModel):
     def _clean_title(cls, v: str | None) -> str | None:
         return _require_non_blank(v, '任务标题')
 
+    @field_validator('assignee_user_ids')
+    @classmethod
+    def _clean_assignees(cls, v: list[uuid.UUID] | None) -> list[uuid.UUID] | None:
+        return _dedupe_assignee_ids(v)
+
 
 class CollabTaskOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
     tenant_id: uuid.UUID
     drawer_id: uuid.UUID
@@ -122,10 +155,13 @@ class CollabTaskOut(BaseModel):
     title: str
     description: str
     assignee_user_id: uuid.UUID | None
+    assignee_user_ids: list[uuid.UUID] = Field(default_factory=list)
     status: CollabTaskStatus
     priority: CollabTaskPriority
     due_at: datetime | None
     kanban_order: int
+    canvas_x: float | None = None
+    canvas_y: float | None = None
     source_kind: CollabTaskSourceKind
     origin_id: uuid.UUID | None
     parent_asset_id: uuid.UUID | None
@@ -143,7 +179,6 @@ class CollabTaskEdgeCreate(BaseModel):
 
 class CollabTaskEdgeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
     tenant_id: uuid.UUID
     drawer_id: uuid.UUID
@@ -186,7 +221,6 @@ class PlanChangeProposalDecide(BaseModel):
 
 class PlanChangeProposalOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
     tenant_id: uuid.UUID
     drawer_id: uuid.UUID
@@ -215,7 +249,6 @@ class CollabGoalGraphOut(BaseModel):
 
 class SpaceChatMessageCreate(BaseModel):
     model_config = ConfigDict(extra='forbid')
-
     msg_type: SpaceChatMsgType = 'text'
     content_text: str = Field(default='', max_length=8000)
     reply_to_message_id: uuid.UUID | None = None
@@ -227,15 +260,16 @@ class SpaceChatMessageCreate(BaseModel):
     def _validate_content(self) -> 'SpaceChatMessageCreate':
         if self.msg_type in ('text', 'ai_command') and not self.content_text.strip():
             raise ValueError('消息内容不能为空')
-        encoded_size = len(json.dumps(self.payload_json, ensure_ascii=False).encode('utf-8'))
-        if encoded_size > MAX_CHAT_PAYLOAD_BYTES:
+        if (
+            len(json.dumps(self.payload_json, ensure_ascii=False).encode('utf-8'))
+            > MAX_CHAT_PAYLOAD_BYTES
+        ):
             raise ValueError(f'payload_json 体积超出上限（最大 {MAX_CHAT_PAYLOAD_BYTES} 字节）')
         return self
 
 
 class SpaceChatMessageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
     tenant_id: uuid.UUID
     room_id: uuid.UUID

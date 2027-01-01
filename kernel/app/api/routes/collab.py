@@ -1,8 +1,9 @@
 """REST routes for collaborative space goals, task DAG, and plan change proposals.
 
 Prefix: /api/v1/drawers/{drawer_id}/collab
-Strictly aligned with docs/development/17-collab-tasks-execution/01-contracts-spec.md.
+Strictly aligned with contracts/collab-contracts-spec.md.
 """
+
 from __future__ import annotations
 
 import uuid
@@ -13,12 +14,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_principal
 from app.db.session import get_db
-from app.models.collab import CollabGoal, CollabTask, CollabTaskEdge, PlanChangeProposal, utcnow
+from app.models.collab import (
+    CollabGoal,
+    CollabTask,
+    CollabTaskAssignee,
+    CollabTaskEdge,
+    PlanChangeProposal,
+    utcnow,
+)
+from app.models.org import User
 from app.schemas.collab import (
     CollabGoalCreate,
     CollabGoalGraphOut,
     CollabGoalOut,
     CollabGoalUpdate,
+    CollabMemberOut,
     CollabTaskCreate,
     CollabTaskEdgeCreate,
     CollabTaskEdgeOut,
@@ -33,18 +43,122 @@ from app.schemas.collab import (
 from app.services.audit_service import record_audit
 from app.services.collab_service import (
     authorize_collab_drawer,
+    build_task_out,
     create_edge_validated,
     create_proposal_idempotent,
     decide_proposal,
     ensure_active_tenant_user,
+    ensure_goal_mutable,
     ensure_utc,
+    expire_overdue_proposals,
     get_collab_goal_or_404,
+    get_task_assignee_map,
+    release_unblocked_tasks,
     resolve_parent_asset_origin,
+    resolve_task_assignee_ids,
+    sync_task_assignees,
     unlock_downstream_tasks,
+    validate_assignee_ids,
 )
+from app.services.event_service import resolve_related_recipients
 from app.services.permission_service import AuthPrincipal
 
 router = APIRouter(prefix='/drawers/{drawer_id}/collab', tags=['Collab Tasks'])
+
+
+async def _auth(
+    db: AsyncSession,
+    principal: AuthPrincipal,
+    drawer_id: uuid.UUID,
+    cap: str,
+    scope: str,
+    action: str,
+    target_type: str,
+    target_id: uuid.UUID | None = None,
+    x_service_token: str | None = None,
+    x_model_source: str | None = None,
+):
+    return await authorize_collab_drawer(
+        db,
+        principal,
+        drawer_id=drawer_id,
+        required_capability=cap,
+        agent_scope=scope,
+        audit_action=action,
+        audit_target_type=target_type,
+        target_id=target_id,
+        x_service_token=x_service_token,
+        x_model_source=x_model_source,
+    )
+
+
+async def _audit(
+    db: AsyncSession,
+    principal: AuthPrincipal,
+    ctx,
+    *,
+    action: str,
+    target_type: str,
+    target_id: uuid.UUID,
+    detail: dict,
+    origin_id: uuid.UUID | None = None,
+) -> None:
+    await record_audit(
+        db,
+        action=action,
+        target_type=target_type,
+        tenant_id=principal.tenant_id,
+        actor_user_id=principal.user.id,
+        auth_mode=principal.auth_mode,
+        agent_token_id=principal.agent_token.id if principal.agent_token else None,
+        delegation_grant_id=ctx.delegation_grant.id if ctx.delegation_grant else None,
+        target_id=target_id,
+        drawer_id=ctx.drawer.id,
+        origin_id=origin_id,
+        detail_json=detail,
+        ip_address=principal.ip_address,
+    )
+
+
+@router.get('/members', response_model=list[CollabMemberOut])
+async def list_collab_members(
+    drawer_id: uuid.UUID,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+    x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
+    x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
+):
+    ctx = await _auth(
+        db,
+        principal,
+        drawer_id,
+        'view_meta',
+        'collab:read',
+        'collab.member.list',
+        'drawer',
+        drawer_id,
+        x_service_token,
+        x_model_source,
+    )
+    member_ids = await resolve_related_recipients(db, drawer=ctx.drawer, exclude_actor=False)
+    if not member_ids:
+        return []
+    users = (
+        (
+            await db.execute(
+                select(User)
+                .where(
+                    User.tenant_id == principal.tenant_id,
+                    User.id.in_(member_ids),
+                    User.status == 'active',
+                )
+                .order_by(User.display_name.asc(), User.username.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [CollabMemberOut.model_validate(u) for u in users]
 
 
 @router.get('/goals', response_model=list[CollabGoalOut])
@@ -57,25 +171,33 @@ async def list_collab_goals(
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
 ):
-    await authorize_collab_drawer(
+    await _auth(
         db,
         principal,
-        drawer_id=drawer_id,
-        required_capability='view_meta',
-        agent_scope='collab:read',
-        audit_action='collab.goal.list',
-        audit_target_type='collab_goal',
-        x_service_token=x_service_token,
-        x_model_source=x_model_source,
+        drawer_id,
+        'view_meta',
+        'collab:read',
+        'collab.goal.list',
+        'collab_goal',
+        None,
+        x_service_token,
+        x_model_source,
     )
     stmt = select(CollabGoal).where(
-        CollabGoal.tenant_id == principal.tenant_id,
-        CollabGoal.drawer_id == drawer_id,
+        CollabGoal.tenant_id == principal.tenant_id, CollabGoal.drawer_id == drawer_id
     )
     if goal_status is not None:
         stmt = stmt.where(CollabGoal.status == goal_status)
-    rows = (await db.execute(stmt.order_by(CollabGoal.created_at.desc(), CollabGoal.id.desc()).limit(limit))).scalars().all()
-    return [CollabGoalOut.model_validate(row) for row in rows]
+    rows = (
+        (
+            await db.execute(
+                stmt.order_by(CollabGoal.created_at.desc(), CollabGoal.id.desc()).limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [CollabGoalOut.model_validate(r) for r in rows]
 
 
 @router.post('/goals', response_model=CollabGoalOut, status_code=status.HTTP_201_CREATED)
@@ -87,21 +209,21 @@ async def create_collab_goal(
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
 ):
-    ctx = await authorize_collab_drawer(
+    ctx = await _auth(
         db,
         principal,
-        drawer_id=drawer_id,
-        required_capability='edit_own',
-        agent_scope='collab:write',
-        audit_action='collab.goal.create',
-        audit_target_type='collab_goal',
-        x_service_token=x_service_token,
-        x_model_source=x_model_source,
+        drawer_id,
+        'edit_own',
+        'collab:write',
+        'collab.goal.create',
+        'collab_goal',
+        None,
+        x_service_token,
+        x_model_source,
     )
     owner_user_id = body.owner_user_id or principal.user.id
     if owner_user_id != principal.user.id:
         await ensure_active_tenant_user(db, principal.tenant_id, owner_user_id, label='目标负责人')
-
     goal = CollabGoal(
         tenant_id=principal.tenant_id,
         drawer_id=ctx.drawer.id,
@@ -114,20 +236,15 @@ async def create_collab_goal(
     )
     db.add(goal)
     await db.flush()
-    await record_audit(
+    await _audit(
         db,
+        principal,
+        ctx,
         action='collab.goal.create',
         target_type='collab_goal',
-        tenant_id=principal.tenant_id,
-        actor_user_id=principal.user.id,
-        auth_mode=principal.auth_mode,
-        agent_token_id=principal.agent_token.id if principal.agent_token else None,
-        delegation_grant_id=ctx.delegation_grant.id if ctx.delegation_grant else None,
         target_id=goal.id,
-        drawer_id=ctx.drawer.id,
         origin_id=goal.origin_id,
-        detail_json={'title': goal.title, 'status': goal.status},
-        ip_address=principal.ip_address,
+        detail={'title': goal.title, 'status': goal.status},
     )
     await db.commit()
     await db.refresh(goal)
@@ -144,46 +261,45 @@ async def update_collab_goal(
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
 ):
-    ctx = await authorize_collab_drawer(
+    ctx = await _auth(
         db,
         principal,
-        drawer_id=drawer_id,
-        required_capability='edit_own',
-        agent_scope='collab:write',
-        audit_action='collab.goal.update',
-        audit_target_type='collab_goal',
-        target_id=goal_id,
-        x_service_token=x_service_token,
-        x_model_source=x_model_source,
+        drawer_id,
+        'edit_own',
+        'collab:write',
+        'collab.goal.update',
+        'collab_goal',
+        goal_id,
+        x_service_token,
+        x_model_source,
     )
-    goal = await get_collab_goal_or_404(db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal_id)
+    goal = await get_collab_goal_or_404(
+        db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal_id
+    )
     fields = body.model_fields_set
     if 'title' in fields and body.title is not None:
         goal.title = body.title.strip()
     if 'description' in fields and body.description is not None:
         goal.description = body.description
     if 'owner_user_id' in fields and body.owner_user_id is not None:
-        await ensure_active_tenant_user(db, principal.tenant_id, body.owner_user_id, label='目标负责人')
+        await ensure_active_tenant_user(
+            db, principal.tenant_id, body.owner_user_id, label='目标负责人'
+        )
         goal.owner_user_id = body.owner_user_id
     if 'due_at' in fields:
         goal.due_at = ensure_utc(body.due_at) if body.due_at is not None else None
     if 'status' in fields and body.status is not None:
         goal.status = body.status
     goal.updated_at = utcnow()
-    await record_audit(
+    await _audit(
         db,
+        principal,
+        ctx,
         action='collab.goal.update',
         target_type='collab_goal',
-        tenant_id=principal.tenant_id,
-        actor_user_id=principal.user.id,
-        auth_mode=principal.auth_mode,
-        agent_token_id=principal.agent_token.id if principal.agent_token else None,
-        delegation_grant_id=ctx.delegation_grant.id if ctx.delegation_grant else None,
         target_id=goal.id,
-        drawer_id=ctx.drawer.id,
         origin_id=goal.origin_id,
-        detail_json={'updated_fields': sorted(fields), 'status': goal.status},
-        ip_address=principal.ip_address,
+        detail={'updated_fields': sorted(fields), 'status': goal.status},
     )
     await db.commit()
     await db.refresh(goal)
@@ -199,53 +315,88 @@ async def get_collab_goal_graph(
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
 ):
-    ctx = await authorize_collab_drawer(
+    ctx = await _auth(
         db,
         principal,
-        drawer_id=drawer_id,
-        required_capability='view_meta',
-        agent_scope='collab:read',
-        audit_action='collab.goal.graph',
-        audit_target_type='collab_goal',
-        target_id=goal_id,
-        x_service_token=x_service_token,
-        x_model_source=x_model_source,
+        drawer_id,
+        'view_meta',
+        'collab:read',
+        'collab.goal.graph',
+        'collab_goal',
+        goal_id,
+        x_service_token,
+        x_model_source,
     )
-    goal = await get_collab_goal_or_404(db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal_id)
-    tasks = (await db.execute(
-        select(CollabTask).where(
-            CollabTask.tenant_id == principal.tenant_id,
-            CollabTask.drawer_id == ctx.drawer.id,
-            CollabTask.goal_id == goal.id,
-        ).order_by(CollabTask.kanban_order.asc(), CollabTask.created_at.asc(), CollabTask.id.asc())
-    )).scalars().all()
-    edges = (await db.execute(
-        select(CollabTaskEdge).where(
-            CollabTaskEdge.tenant_id == principal.tenant_id,
-            CollabTaskEdge.drawer_id == ctx.drawer.id,
-            CollabTaskEdge.goal_id == goal.id,
-        ).order_by(CollabTaskEdge.created_at.asc(), CollabTaskEdge.id.asc())
-    )).scalars().all()
-    now = utcnow()
-    proposals_pending = (await db.execute(
-        select(PlanChangeProposal).where(
-            PlanChangeProposal.tenant_id == principal.tenant_id,
-            PlanChangeProposal.drawer_id == ctx.drawer.id,
-            PlanChangeProposal.goal_id == goal.id,
-            PlanChangeProposal.status == 'pending',
-            PlanChangeProposal.expires_at > now,
-        ).order_by(PlanChangeProposal.created_at.desc(), PlanChangeProposal.id.desc())
-    )).scalars().all()
-
+    goal = await get_collab_goal_or_404(
+        db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal_id
+    )
+    if await expire_overdue_proposals(
+        db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal.id
+    ):
+        await db.commit()
+    tasks = (
+        (
+            await db.execute(
+                select(CollabTask)
+                .where(
+                    CollabTask.tenant_id == principal.tenant_id,
+                    CollabTask.drawer_id == ctx.drawer.id,
+                    CollabTask.goal_id == goal.id,
+                )
+                .order_by(
+                    CollabTask.kanban_order.asc(), CollabTask.created_at.asc(), CollabTask.id.asc()
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    edges = (
+        (
+            await db.execute(
+                select(CollabTaskEdge)
+                .where(
+                    CollabTaskEdge.tenant_id == principal.tenant_id,
+                    CollabTaskEdge.drawer_id == ctx.drawer.id,
+                    CollabTaskEdge.goal_id == goal.id,
+                )
+                .order_by(CollabTaskEdge.created_at.asc(), CollabTaskEdge.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    proposals_pending = (
+        (
+            await db.execute(
+                select(PlanChangeProposal)
+                .where(
+                    PlanChangeProposal.tenant_id == principal.tenant_id,
+                    PlanChangeProposal.drawer_id == ctx.drawer.id,
+                    PlanChangeProposal.goal_id == goal.id,
+                    PlanChangeProposal.status == 'pending',
+                    PlanChangeProposal.expires_at > utcnow(),
+                )
+                .order_by(PlanChangeProposal.created_at.desc(), PlanChangeProposal.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assignee_map = await get_task_assignee_map(
+        db, tenant_id=principal.tenant_id, task_ids=[t.id for t in tasks]
+    )
     return CollabGoalGraphOut(
         goal=CollabGoalOut.model_validate(goal),
-        tasks=[CollabTaskOut.model_validate(t) for t in tasks],
+        tasks=[build_task_out(t, assignee_map.get(t.id)) for t in tasks],
         edges=[CollabTaskEdgeOut.model_validate(e) for e in edges],
         proposals_pending=[PlanChangeProposalOut.model_validate(p) for p in proposals_pending],
     )
 
 
-@router.post('/goals/{goal_id}/tasks', response_model=CollabTaskOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    '/goals/{goal_id}/tasks', response_model=CollabTaskOut, status_code=status.HTTP_201_CREATED
+)
 async def create_collab_task(
     drawer_id: uuid.UUID,
     goal_id: uuid.UUID,
@@ -255,39 +406,46 @@ async def create_collab_task(
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
 ):
-    ctx = await authorize_collab_drawer(
+    ctx = await _auth(
         db,
         principal,
-        drawer_id=drawer_id,
-        required_capability='edit_own',
-        agent_scope='collab:write',
-        audit_action='collab.task.create',
-        audit_target_type='collab_task',
-        target_id=goal_id,
-        x_service_token=x_service_token,
-        x_model_source=x_model_source,
+        drawer_id,
+        'edit_own',
+        'collab:write',
+        'collab.task.create',
+        'collab_task',
+        goal_id,
+        x_service_token,
+        x_model_source,
     )
-    goal = await get_collab_goal_or_404(db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal_id)
-    if body.assignee_user_id is not None:
-        await ensure_active_tenant_user(db, principal.tenant_id, body.assignee_user_id, label='负责人')
-
-    origin_id = body.origin_id
-    if body.parent_asset_id is not None:
-        origin_id = await resolve_parent_asset_origin(
+    goal = await get_collab_goal_or_404(
+        db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal_id
+    )
+    await ensure_goal_mutable(goal)
+    raw_ids = (
+        body.assignee_user_ids
+        if body.assignee_user_ids is not None
+        else ([body.assignee_user_id] if body.assignee_user_id is not None else [])
+    )
+    assignee_ids = await validate_assignee_ids(db, principal.tenant_id, raw_ids) if raw_ids else []
+    origin_id = (
+        await resolve_parent_asset_origin(
             db,
             drawer=ctx.drawer,
             principal=principal,
             parent_asset_id=body.parent_asset_id,
-            explicit_origin_id=origin_id,
+            explicit_origin_id=body.origin_id,
         )
-
+        if body.parent_asset_id is not None
+        else body.origin_id
+    )
     task = CollabTask(
         tenant_id=principal.tenant_id,
         drawer_id=ctx.drawer.id,
         goal_id=goal.id,
         title=body.title.strip(),
         description=body.description,
-        assignee_user_id=body.assignee_user_id,
+        assignee_user_id=assignee_ids[0] if assignee_ids else None,
         status=body.status,
         priority=body.priority,
         due_at=ensure_utc(body.due_at) if body.due_at is not None else None,
@@ -301,24 +459,29 @@ async def create_collab_task(
     )
     db.add(task)
     await db.flush()
-    await record_audit(
+    if assignee_ids:
+        await sync_task_assignees(
+            db, task=task, user_ids=assignee_ids, actor_user_id=principal.user.id
+        )
+    await _audit(
         db,
+        principal,
+        ctx,
         action='collab.task.create',
         target_type='collab_task',
-        tenant_id=principal.tenant_id,
-        actor_user_id=principal.user.id,
-        auth_mode=principal.auth_mode,
-        agent_token_id=principal.agent_token.id if principal.agent_token else None,
-        delegation_grant_id=ctx.delegation_grant.id if ctx.delegation_grant else None,
         target_id=task.id,
-        drawer_id=ctx.drawer.id,
         origin_id=task.origin_id,
-        detail_json={'goal_id': str(goal.id), 'title': task.title, 'status': task.status, 'source_kind': task.source_kind},
-        ip_address=principal.ip_address,
+        detail={
+            'goal_id': str(goal.id),
+            'title': task.title,
+            'status': task.status,
+            'source_kind': task.source_kind,
+            'assignee_user_ids': [str(uid) for uid in assignee_ids],
+        },
     )
     await db.commit()
     await db.refresh(task)
-    return CollabTaskOut.model_validate(task)
+    return build_task_out(task, assignee_ids)
 
 
 @router.patch('/tasks/{task_id}', response_model=CollabTaskOut)
@@ -331,44 +494,55 @@ async def update_collab_task(
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
 ):
-    ctx = await authorize_collab_drawer(
+    ctx = await _auth(
         db,
         principal,
-        drawer_id=drawer_id,
-        required_capability='edit_own',
-        agent_scope='collab:write',
-        audit_action='collab.task.update',
-        audit_target_type='collab_task',
-        target_id=task_id,
-        x_service_token=x_service_token,
-        x_model_source=x_model_source,
+        drawer_id,
+        'edit_own',
+        'collab:write',
+        'collab.task.update',
+        'collab_task',
+        task_id,
+        x_service_token,
+        x_model_source,
     )
     task = await db.scalar(
-        select(CollabTask).where(
+        select(CollabTask)
+        .where(
             CollabTask.tenant_id == principal.tenant_id,
             CollabTask.drawer_id == ctx.drawer.id,
             CollabTask.id == task_id,
-        ).with_for_update()
+        )
+        .with_for_update()
     )
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='协作任务不存在')
-
+    goal = await get_collab_goal_or_404(
+        db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=task.goal_id
+    )
+    await ensure_goal_mutable(goal)
     if body.expected_version is not None and task.version != body.expected_version:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f'任务版本冲突（期望版本 {body.expected_version}，当前版本 {task.version}），请刷新后重试。',
         )
-
-    fields = body.model_fields_set
-    previous_status = task.status
+    fields, previous_status = body.model_fields_set, task.status
     if 'title' in fields and body.title is not None:
         task.title = body.title.strip()
     if 'description' in fields and body.description is not None:
         task.description = body.description
-    if 'assignee_user_id' in fields:
-        if body.assignee_user_id is not None:
-            await ensure_active_tenant_user(db, principal.tenant_id, body.assignee_user_id, label='负责人')
-        task.assignee_user_id = body.assignee_user_id
+    if 'assignee_user_ids' in fields and body.assignee_user_ids is not None:
+        await sync_task_assignees(
+            db,
+            task=task,
+            user_ids=await validate_assignee_ids(db, principal.tenant_id, body.assignee_user_ids),
+            actor_user_id=principal.user.id,
+        )
+    elif 'assignee_user_id' in fields:
+        single = [body.assignee_user_id] if body.assignee_user_id is not None else []
+        if single:
+            await validate_assignee_ids(db, principal.tenant_id, single)
+        await sync_task_assignees(db, task=task, user_ids=single, actor_user_id=principal.user.id)
     if 'status' in fields and body.status is not None:
         task.status = body.status
     if 'priority' in fields and body.priority is not None:
@@ -377,33 +551,29 @@ async def update_collab_task(
         task.due_at = ensure_utc(body.due_at) if body.due_at is not None else None
     if 'kanban_order' in fields and body.kanban_order is not None:
         task.kanban_order = body.kanban_order
-
+    if 'canvas_x' in fields:
+        task.canvas_x = body.canvas_x
+    if 'canvas_y' in fields:
+        task.canvas_y = body.canvas_y
     task.version += 1
     task.updated_at = utcnow()
     await db.flush()
-
-    unblocked_ids: list[uuid.UUID] = []
-    if 'status' in fields and task.status == 'done':
-        unblocked_ids = await unlock_downstream_tasks(
-            db,
-            drawer=ctx.drawer,
-            completed_task=task,
-            actor_user_id=principal.user.id,
+    unblocked_ids = (
+        await unlock_downstream_tasks(
+            db, drawer=ctx.drawer, completed_task=task, actor_user_id=principal.user.id
         )
-
-    await record_audit(
+        if ('status' in fields and task.status == 'done')
+        else []
+    )
+    await _audit(
         db,
+        principal,
+        ctx,
         action='collab.task.update',
         target_type='collab_task',
-        tenant_id=principal.tenant_id,
-        actor_user_id=principal.user.id,
-        auth_mode=principal.auth_mode,
-        agent_token_id=principal.agent_token.id if principal.agent_token else None,
-        delegation_grant_id=ctx.delegation_grant.id if ctx.delegation_grant else None,
         target_id=task.id,
-        drawer_id=ctx.drawer.id,
         origin_id=task.origin_id,
-        detail_json={
+        detail={
             'goal_id': str(task.goal_id),
             'previous_status': previous_status,
             'status': task.status,
@@ -411,11 +581,12 @@ async def update_collab_task(
             'updated_fields': sorted(fields - {'expected_version'}),
             'unblocked_task_ids': [str(tid) for tid in unblocked_ids],
         },
-        ip_address=principal.ip_address,
     )
     await db.commit()
     await db.refresh(task)
-    return CollabTaskOut.model_validate(task)
+    return build_task_out(
+        task, await resolve_task_assignee_ids(db, tenant_id=principal.tenant_id, task=task)
+    )
 
 
 @router.delete('/tasks/{task_id}', status_code=status.HTTP_204_NO_CONTENT)
@@ -427,54 +598,87 @@ async def delete_collab_task(
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
 ):
-    ctx = await authorize_collab_drawer(
+    ctx = await _auth(
         db,
         principal,
-        drawer_id=drawer_id,
-        required_capability='edit_own',
-        agent_scope='collab:write',
-        audit_action='collab.task.delete',
-        audit_target_type='collab_task',
-        target_id=task_id,
-        x_service_token=x_service_token,
-        x_model_source=x_model_source,
+        drawer_id,
+        'edit_own',
+        'collab:write',
+        'collab.task.delete',
+        'collab_task',
+        task_id,
+        x_service_token,
+        x_model_source,
     )
     task = await db.scalar(
-        select(CollabTask).where(
+        select(CollabTask)
+        .where(
             CollabTask.tenant_id == principal.tenant_id,
             CollabTask.drawer_id == ctx.drawer.id,
             CollabTask.id == task_id,
-        ).with_for_update()
+        )
+        .with_for_update()
     )
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='协作任务不存在')
-
+    goal = await get_collab_goal_or_404(
+        db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=task.goal_id
+    )
+    await ensure_goal_mutable(goal)
+    downstream_ids = list(
+        (
+            await db.execute(
+                select(CollabTaskEdge.to_task_id).where(
+                    CollabTaskEdge.tenant_id == principal.tenant_id,
+                    CollabTaskEdge.drawer_id == ctx.drawer.id,
+                    CollabTaskEdge.goal_id == task.goal_id,
+                    CollabTaskEdge.from_task_id == task.id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    task_title, goal_id, deleted_id = task.title, task.goal_id, task.id
     await db.execute(
         delete(CollabTaskEdge).where(
             CollabTaskEdge.tenant_id == principal.tenant_id,
             or_(CollabTaskEdge.from_task_id == task.id, CollabTaskEdge.to_task_id == task.id),
         )
     )
-    await record_audit(
+    await db.execute(
+        delete(CollabTaskAssignee).where(
+            CollabTaskAssignee.tenant_id == principal.tenant_id,
+            CollabTaskAssignee.task_id == task.id,
+        )
+    )
+    await _audit(
         db,
+        principal,
+        ctx,
         action='collab.task.delete',
         target_type='collab_task',
-        tenant_id=principal.tenant_id,
-        actor_user_id=principal.user.id,
-        auth_mode=principal.auth_mode,
-        agent_token_id=principal.agent_token.id if principal.agent_token else None,
-        delegation_grant_id=ctx.delegation_grant.id if ctx.delegation_grant else None,
         target_id=task.id,
-        drawer_id=ctx.drawer.id,
         origin_id=task.origin_id,
-        detail_json={'goal_id': str(task.goal_id), 'title': task.title},
-        ip_address=principal.ip_address,
+        detail={'goal_id': str(task.goal_id), 'title': task.title},
     )
     await db.delete(task)
+    await db.flush()
+    await release_unblocked_tasks(
+        db,
+        drawer=ctx.drawer,
+        goal_id=goal_id,
+        candidate_task_ids=downstream_ids,
+        trigger_id=deleted_id,
+        trigger_label=f'前置任务「{task_title}」已删除',
+        actor_user_id=principal.user.id,
+    )
     await db.commit()
 
 
-@router.post('/goals/{goal_id}/edges', response_model=CollabTaskEdgeOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    '/goals/{goal_id}/edges', response_model=CollabTaskEdgeOut, status_code=status.HTTP_201_CREATED
+)
 async def create_collab_task_edge(
     drawer_id: uuid.UUID,
     goal_id: uuid.UUID,
@@ -484,19 +688,22 @@ async def create_collab_task_edge(
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
 ):
-    ctx = await authorize_collab_drawer(
+    ctx = await _auth(
         db,
         principal,
-        drawer_id=drawer_id,
-        required_capability='edit_own',
-        agent_scope='collab:write',
-        audit_action='collab.edge.create',
-        audit_target_type='collab_task_edge',
-        target_id=goal_id,
-        x_service_token=x_service_token,
-        x_model_source=x_model_source,
+        drawer_id,
+        'edit_own',
+        'collab:write',
+        'collab.edge.create',
+        'collab_task_edge',
+        goal_id,
+        x_service_token,
+        x_model_source,
     )
-    goal = await get_collab_goal_or_404(db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal_id)
+    goal = await get_collab_goal_or_404(
+        db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal_id
+    )
+    await ensure_goal_mutable(goal)
     edge = await create_edge_validated(
         db,
         tenant_id=principal.tenant_id,
@@ -505,19 +712,18 @@ async def create_collab_task_edge(
         from_task_id=body.from_task_id,
         to_task_id=body.to_task_id,
     )
-    await record_audit(
+    await _audit(
         db,
+        principal,
+        ctx,
         action='collab.edge.create',
         target_type='collab_task_edge',
-        tenant_id=principal.tenant_id,
-        actor_user_id=principal.user.id,
-        auth_mode=principal.auth_mode,
-        agent_token_id=principal.agent_token.id if principal.agent_token else None,
-        delegation_grant_id=ctx.delegation_grant.id if ctx.delegation_grant else None,
         target_id=edge.id,
-        drawer_id=ctx.drawer.id,
-        detail_json={'goal_id': str(goal.id), 'from_task_id': str(edge.from_task_id), 'to_task_id': str(edge.to_task_id)},
-        ip_address=principal.ip_address,
+        detail={
+            'goal_id': str(goal.id),
+            'from_task_id': str(edge.from_task_id),
+            'to_task_id': str(edge.to_task_id),
+        },
     )
     await db.commit()
     await db.refresh(edge)
@@ -533,17 +739,17 @@ async def delete_collab_task_edge(
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
 ):
-    ctx = await authorize_collab_drawer(
+    ctx = await _auth(
         db,
         principal,
-        drawer_id=drawer_id,
-        required_capability='edit_own',
-        agent_scope='collab:write',
-        audit_action='collab.edge.delete',
-        audit_target_type='collab_task_edge',
-        target_id=edge_id,
-        x_service_token=x_service_token,
-        x_model_source=x_model_source,
+        drawer_id,
+        'edit_own',
+        'collab:write',
+        'collab.edge.delete',
+        'collab_task_edge',
+        edge_id,
+        x_service_token,
+        x_model_source,
     )
     edge = await db.scalar(
         select(CollabTaskEdge).where(
@@ -554,22 +760,35 @@ async def delete_collab_task_edge(
     )
     if edge is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='任务依赖边不存在')
-
-    await record_audit(
+    goal = await get_collab_goal_or_404(
+        db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=edge.goal_id
+    )
+    await ensure_goal_mutable(goal)
+    await _audit(
         db,
+        principal,
+        ctx,
         action='collab.edge.delete',
         target_type='collab_task_edge',
-        tenant_id=principal.tenant_id,
-        actor_user_id=principal.user.id,
-        auth_mode=principal.auth_mode,
-        agent_token_id=principal.agent_token.id if principal.agent_token else None,
-        delegation_grant_id=ctx.delegation_grant.id if ctx.delegation_grant else None,
         target_id=edge.id,
-        drawer_id=ctx.drawer.id,
-        detail_json={'goal_id': str(edge.goal_id), 'from_task_id': str(edge.from_task_id), 'to_task_id': str(edge.to_task_id)},
-        ip_address=principal.ip_address,
+        detail={
+            'goal_id': str(edge.goal_id),
+            'from_task_id': str(edge.from_task_id),
+            'to_task_id': str(edge.to_task_id),
+        },
     )
+    to_task_id, goal_id, deleted_edge_id = edge.to_task_id, edge.goal_id, edge.id
     await db.delete(edge)
+    await db.flush()
+    await release_unblocked_tasks(
+        db,
+        drawer=ctx.drawer,
+        goal_id=goal_id,
+        candidate_task_ids=[to_task_id],
+        trigger_id=deleted_edge_id,
+        trigger_label='前置依赖已移除',
+        actor_user_id=principal.user.id,
+    )
     await db.commit()
 
 
@@ -584,17 +803,22 @@ async def list_plan_change_proposals(
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
 ):
-    await authorize_collab_drawer(
+    await _auth(
         db,
         principal,
-        drawer_id=drawer_id,
-        required_capability='view_meta',
-        agent_scope='collab:read',
-        audit_action='collab.proposal.list',
-        audit_target_type='plan_change_proposal',
-        x_service_token=x_service_token,
-        x_model_source=x_model_source,
+        drawer_id,
+        'view_meta',
+        'collab:read',
+        'collab.proposal.list',
+        'plan_change_proposal',
+        None,
+        x_service_token,
+        x_model_source,
     )
+    if await expire_overdue_proposals(
+        db, tenant_id=principal.tenant_id, drawer_id=drawer_id, goal_id=goal_id
+    ):
+        await db.commit()
     stmt = select(PlanChangeProposal).where(
         PlanChangeProposal.tenant_id == principal.tenant_id,
         PlanChangeProposal.drawer_id == drawer_id,
@@ -603,13 +827,23 @@ async def list_plan_change_proposals(
         stmt = stmt.where(PlanChangeProposal.goal_id == goal_id)
     if proposal_status is not None:
         stmt = stmt.where(PlanChangeProposal.status == proposal_status)
-    rows = (await db.execute(
-        stmt.order_by(PlanChangeProposal.created_at.desc(), PlanChangeProposal.id.desc()).limit(limit)
-    )).scalars().all()
+    rows = (
+        (
+            await db.execute(
+                stmt.order_by(
+                    PlanChangeProposal.created_at.desc(), PlanChangeProposal.id.desc()
+                ).limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
     return [PlanChangeProposalOut.model_validate(r) for r in rows]
 
 
-@router.post('/proposals', response_model=PlanChangeProposalOut, status_code=status.HTTP_201_CREATED)
+@router.post(
+    '/proposals', response_model=PlanChangeProposalOut, status_code=status.HTTP_201_CREATED
+)
 async def create_plan_change_proposal(
     drawer_id: uuid.UUID,
     body: PlanChangeProposalCreate,
@@ -619,19 +853,22 @@ async def create_plan_change_proposal(
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
 ):
-    ctx = await authorize_collab_drawer(
+    ctx = await _auth(
         db,
         principal,
-        drawer_id=drawer_id,
-        required_capability='edit_own',
-        agent_scope='collab:propose',
-        audit_action='collab.proposal.create',
-        audit_target_type='plan_change_proposal',
-        target_id=body.goal_id,
-        x_service_token=x_service_token,
-        x_model_source=x_model_source,
+        drawer_id,
+        'edit_own',
+        'collab:propose',
+        'collab.proposal.create',
+        'plan_change_proposal',
+        body.goal_id,
+        x_service_token,
+        x_model_source,
     )
-    goal = await get_collab_goal_or_404(db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=body.goal_id)
+    goal = await get_collab_goal_or_404(
+        db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=body.goal_id
+    )
+    await ensure_goal_mutable(goal)
     proposal, created = await create_proposal_idempotent(
         db,
         ctx=ctx,
@@ -662,17 +899,17 @@ async def decide_plan_change_proposal(
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
 ):
-    ctx = await authorize_collab_drawer(
+    ctx = await _auth(
         db,
         principal,
-        drawer_id=drawer_id,
-        required_capability='edit_own',
-        agent_scope='collab:write',
-        audit_action=f'collab.proposal.{body.action}',
-        audit_target_type='plan_change_proposal',
-        target_id=proposal_id,
-        x_service_token=x_service_token,
-        x_model_source=x_model_source,
+        drawer_id,
+        'edit_own',
+        'collab:write',
+        f'collab.proposal.{body.action}',
+        'plan_change_proposal',
+        proposal_id,
+        x_service_token,
+        x_model_source,
     )
     proposal = await decide_proposal(
         db,

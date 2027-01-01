@@ -4,12 +4,10 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime, timezone
-
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.api.deps import require_permission, require_web_session
 from app.core.security import encrypt_secret, generate_agent_token
 from app.db.session import get_db
@@ -18,17 +16,13 @@ from app.models.org import User
 from app.models.steward import AgentAssignment, AgentChannelAccount, AgentPersona, StewardMount
 from app.models.tenant import Tenant
 from app.models.wiki_and_ai import AgentToken, AiModelProvider
+from app.services.admin_rbac_service import resolve_user_permissions
 from app.services.audit_service import record_audit
-from app.services.steward_service import check_mount_quota
+from app.services.digest_service import validate_cron
 from app.services.event_service import publish_event
 from app.services.permission_service import AuthPrincipal
-from app.services.admin_rbac_service import resolve_user_permissions
-from app.services.skill_library_service import (
-    CATEGORIES, ROLE_PRESETS, build_distill_preview, get_mount_for_distill,
-    get_tenant_extra_keywords, has_blocking_secret, redact_package_payload,
-    sanitize_package_payload, scan_package_payload, serialize_package,
-)
-from app.services.digest_service import validate_cron
+from app.services.skill_library_service import ROLE_PRESETS, build_distill_preview, get_mount_for_distill, get_tenant_extra_keywords, has_blocking_secret, redact_package_payload, sanitize_package_payload, scan_package_payload, serialize_package
+from app.services.steward_service import check_mount_quota
 
 router = APIRouter(prefix='/skill-library', tags=['Skill Library'])
 
@@ -71,16 +65,16 @@ async def _can_review(db: AsyncSession, principal: AuthPrincipal) -> bool:
 
 
 async def _author_names(db: AsyncSession, tenant_id: uuid.UUID, user_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
-    if not user_ids:
-        return {}
-    rows = (await db.execute(select(User.id, User.display_name).where(User.tenant_id == tenant_id, User.id.in_(list(user_ids))))).all()
-    return {row[0]: row[1] for row in rows}
+    return dict((await db.execute(select(User.id, User.display_name).where(User.tenant_id == tenant_id, User.id.in_(list(user_ids))))).all()) if user_ids else {}
+
+
+async def _audit_pkg(db: AsyncSession, principal: AuthPrincipal, action: str, target_type: str, target_id: uuid.UUID, detail: dict, *, agent_token_id: uuid.UUID | None = None) -> None:
+    await record_audit(db, action=action, target_type=target_type, tenant_id=principal.tenant_id, actor_user_id=principal.user.id, agent_token_id=agent_token_id, target_id=target_id, detail_json=detail, ip_address=principal.ip_address)
 
 
 async def _ensure_unique_slug(db: AsyncSession, tenant_id: uuid.UUID, raw: str | None, name: str, exclude_id: uuid.UUID | None = None) -> str:
     base = re.sub(r'[^a-z0-9]+', '-', (raw or name).strip().lower()).strip('-')[:90]
-    if not base or len(base) < 2:
-        base = f'pkg-{uuid.uuid4().hex[:8]}'
+    base = base if len(base) >= 2 else f'pkg-{uuid.uuid4().hex[:8]}'
     candidate = base
     for idx in range(1, 100):
         stmt = select(SkillPackage.id).where(SkillPackage.tenant_id == tenant_id, SkillPackage.slug == candidate)
@@ -93,17 +87,8 @@ async def _ensure_unique_slug(db: AsyncSession, tenant_id: uuid.UUID, raw: str |
 
 
 async def _stripped_fields_for_mount(db: AsyncSession, mount: StewardMount, persona: AgentPersona | None) -> list[str]:
-    accounts = (await db.execute(select(AgentChannelAccount.id).where(AgentChannelAccount.tenant_id == mount.tenant_id, AgentChannelAccount.mount_id == mount.id))).scalars().all()
-    fields: list[str] = []
-    if persona is not None and persona.default_drawer_ids_json:
-        fields.append('default_drawer_ids_json')
-    if mount.model_override_json:
-        fields.append('model_override_json')
-    fields.extend(['service_agent_token_id', 'agent_tokens'])
-    if accounts:
-        fields.append('feishu_credentials')
-    fields.append('workstation_memories')
-    return fields
+    has_acc = bool((await db.execute(select(AgentChannelAccount.id).where(AgentChannelAccount.tenant_id == mount.tenant_id, AgentChannelAccount.mount_id == mount.id))).scalars().all())
+    return [*(['default_drawer_ids_json'] if persona and persona.default_drawer_ids_json else []), *(['model_override_json'] if mount.model_override_json else []), 'service_agent_token_id', 'agent_tokens', *(['feishu_credentials'] if has_acc else []), 'workstation_memories']
 
 
 @router.post('/distill-preview')
@@ -115,9 +100,7 @@ async def distill_preview(body: DistillPreviewRequest, principal: AuthPrincipal 
     if body.redact:
         draft = redact_package_payload(preview['draft'], keywords)
         findings = scan_package_payload(draft, keywords)
-        preview['draft'] = draft
-        preview['findings'] = findings
-        preview['has_blocking_secret'] = has_blocking_secret(findings)
+        preview.update(draft=draft, findings=findings, has_blocking_secret=has_blocking_secret(findings))
     return preview
 
 
@@ -134,64 +117,54 @@ async def create_or_submit_package(body: PackageWrite, principal: AuthPrincipal 
     cleaned = sanitize_package_payload(raw)
     if not cleaned['name']:
         raise HTTPException(status_code=400, detail='技能包名称不能为空')
-    stripped_fields: list[str] = []
     if body.source_mount_id is not None:
         mount = await get_mount_for_distill(db, principal.user, body.source_mount_id)
         persona = await db.scalar(select(AgentPersona).where(AgentPersona.tenant_id == principal.tenant_id, AgentPersona.id == mount.persona_id, AgentPersona.deleted_at.is_(None)))
-        stripped_fields = await _stripped_fields_for_mount(db, mount, persona)
-        source_mount_id = mount.id
+        stripped_fields, source_mount_id = await _stripped_fields_for_mount(db, mount, persona), mount.id
     else:
         stripped_fields = ['default_drawer_ids_json', 'model_override_json', 'service_agent_token_id', 'agent_tokens', 'feishu_credentials']
         source_mount_id = existing_pkg.source_mount_id if existing_pkg is not None else None
     keywords = await get_tenant_extra_keywords(db, principal.tenant_id)
     findings = scan_package_payload(cleaned, keywords)
-    blocking = has_blocking_secret(findings)
     if body.submit_for_review:
-        if blocking:
+        if has_blocking_secret(findings):
             raise HTTPException(status_code=400, detail='检测到疑似密钥 / Token / 带密码链接，禁止提交审核，请先清除或点击「自动替换脱敏占位符」')
         if not body.confirm_redacted:
             raise HTTPException(status_code=400, detail='请先确认已核对脱敏扫描结果（confirm_redacted=true）后再提交审核')
-    report = {'stripped_fields': stripped_fields, 'findings': findings, 'confirmed_by_author': bool(body.confirm_redacted)}
-    target_status = 'pending_review' if body.submit_for_review else 'draft'
+    report, target_status = {'stripped_fields': stripped_fields, 'findings': findings, 'confirmed_by_author': bool(body.confirm_redacted)}, ('pending_review' if body.submit_for_review else 'draft')
     if existing_pkg is not None:
         pkg = existing_pkg
-        slug = pkg.slug
-        pkg.name = cleaned['name']; pkg.category = cleaned['category']; pkg.summary = cleaned['summary']
-        pkg.source_mount_id = source_mount_id; pkg.role_preset = cleaned['role_preset']; pkg.role_md_template = cleaned['role_md_template']
-        pkg.skills_json = cleaned['skills_json']; pkg.quick_prompts_json = cleaned['quick_prompts_json']; pkg.patrol_templates_json = cleaned['patrol_templates_json']
-        pkg.recommended_model_slot = cleaned['recommended_model_slot']; pkg.tags_json = cleaned['tags_json']; pkg.redaction_report_json = report
-        pkg.status = target_status
+        for k, v in cleaned.items():
+            setattr(pkg, k, v)
+        pkg.source_mount_id, pkg.redaction_report_json, pkg.status = source_mount_id, report, target_status
         if target_status == 'pending_review':
             pkg.review_note = ''
     else:
-        slug = await _ensure_unique_slug(db, principal.tenant_id, body.slug, cleaned['name'])
-        pkg = SkillPackage(tenant_id=principal.tenant_id, slug=slug, author_user_id=principal.user.id, source_mount_id=source_mount_id, **cleaned, redaction_report_json=report, status=target_status)
+        pkg = SkillPackage(tenant_id=principal.tenant_id, slug=await _ensure_unique_slug(db, principal.tenant_id, body.slug, cleaned['name']), author_user_id=principal.user.id, source_mount_id=source_mount_id, **cleaned, redaction_report_json=report, status=target_status)
         db.add(pkg)
     await db.flush()
-    await record_audit(db, action='skill.package_create', target_type='skill_package', tenant_id=principal.tenant_id, actor_user_id=principal.user.id, target_id=pkg.id, detail_json={'name': pkg.name, 'status': pkg.status, 'updated': existing_pkg is not None, 'slug': pkg.slug}, ip_address=principal.ip_address)
+    await _audit_pkg(db, principal, 'skill.package_create', 'skill_package', pkg.id, {'name': pkg.name, 'status': pkg.status, 'updated': existing_pkg is not None, 'slug': pkg.slug})
     if body.submit_for_review:
-        await record_audit(db, action='skill.package_submit', target_type='skill_package', tenant_id=principal.tenant_id, actor_user_id=principal.user.id, target_id=pkg.id, detail_json={'name': pkg.name, 'findings_count': len(findings), 'stripped_fields': stripped_fields}, ip_address=principal.ip_address)
+        await _audit_pkg(db, principal, 'skill.package_submit', 'skill_package', pkg.id, {'name': pkg.name, 'findings_count': len(findings), 'stripped_fields': stripped_fields})
     await db.commit()
     return serialize_package(pkg, author_name=principal.user.display_name)
 
 
 @router.get('/packages')
 async def list_packages(status_filter: str | None = Query(default='published', alias='status'), mine: bool = Query(default=False), category: str | None = Query(default=None), q: str | None = Query(default=None), principal: AuthPrincipal = Depends(require_permission('skill.library.submit')), db: AsyncSession = Depends(get_db)):
-    reviewer = await _can_review(db, principal)
-    effective_status = status_filter or 'published'
+    reviewer, eff_status = await _can_review(db, principal), status_filter or 'published'
     stmt = select(SkillPackage).where(SkillPackage.tenant_id == principal.tenant_id)
     if mine:
         stmt = stmt.where(SkillPackage.author_user_id == principal.user.id)
-        if effective_status != 'all':
-            stmt = stmt.where(SkillPackage.status == effective_status)
+        if eff_status != 'all':
+            stmt = stmt.where(SkillPackage.status == eff_status)
+    elif eff_status == 'all':
+        if not reviewer:
+            raise HTTPException(status_code=403, detail='仅技能库审核员可查看全部状态投稿')
     else:
-        if effective_status == 'all':
-            if not reviewer:
-                raise HTTPException(status_code=403, detail='仅技能库审核员可查看全部状态投稿')
-        else:
-            if effective_status != 'published' and not reviewer:
-                raise HTTPException(status_code=403, detail='仅技能库审核员可查看待审或非公开投稿')
-            stmt = stmt.where(SkillPackage.status == effective_status)
+        if eff_status != 'published' and not reviewer:
+            raise HTTPException(status_code=403, detail='仅技能库审核员可查看待审或非公开投稿')
+        stmt = stmt.where(SkillPackage.status == eff_status)
     if category:
         stmt = stmt.where(SkillPackage.category == category)
     if q:
@@ -207,9 +180,8 @@ async def get_package(package_id: uuid.UUID, principal: AuthPrincipal = Depends(
     pkg = await db.scalar(select(SkillPackage).where(SkillPackage.tenant_id == principal.tenant_id, SkillPackage.id == package_id))
     if pkg is None:
         raise HTTPException(status_code=404, detail='技能包不存在')
-    if pkg.status != 'published':
-        if pkg.author_user_id != principal.user.id and not await _can_review(db, principal):
-            raise HTTPException(status_code=403, detail='无权查看未公开的技能包')
+    if pkg.status != 'published' and pkg.author_user_id != principal.user.id and not await _can_review(db, principal):
+        raise HTTPException(status_code=403, detail='无权查看未公开的技能包')
     names = await _author_names(db, principal.tenant_id, {pkg.author_user_id})
     return serialize_package(pkg, author_name=names.get(pkg.author_user_id, ''))
 
@@ -221,22 +193,20 @@ async def review_package(package_id: uuid.UUID, body: ReviewRequest, principal: 
     pkg = await db.scalar(select(SkillPackage).where(SkillPackage.tenant_id == principal.tenant_id, SkillPackage.id == package_id).with_for_update())
     if pkg is None:
         raise HTTPException(status_code=404, detail='技能包不存在')
-    now = datetime.now(timezone.utc)
     if body.decision in ('approve', 'reject'):
         if pkg.status != 'pending_review':
             raise HTTPException(status_code=409, detail=f'仅待审核（pending_review）状态可审批；当前状态：{pkg.status}')
+        pkg.status = 'published' if body.decision == 'approve' else 'rejected'
         if body.decision == 'approve':
-            pkg.status = 'published'; pkg.published_at = now; pkg.reviewer_user_id = principal.user.id; pkg.review_note = body.note
-        else:
-            pkg.status = 'rejected'; pkg.reviewer_user_id = principal.user.id; pkg.review_note = body.note
+            pkg.published_at = datetime.now(timezone.utc)
         audit_action = 'skill.package_review'
     else:
         if pkg.status == 'archived':
             raise HTTPException(status_code=409, detail='技能包已归档')
-        pkg.status = 'archived'; pkg.reviewer_user_id = principal.user.id; pkg.review_note = body.note
-        audit_action = 'skill.package_archive'
+        pkg.status, audit_action = 'archived', 'skill.package_archive'
+    pkg.reviewer_user_id, pkg.review_note = principal.user.id, body.note
     await db.flush()
-    await record_audit(db, action=audit_action, target_type='skill_package', tenant_id=principal.tenant_id, actor_user_id=principal.user.id, target_id=pkg.id, detail_json={'decision': body.decision, 'status': pkg.status, 'note': body.note}, ip_address=principal.ip_address)
+    await _audit_pkg(db, principal, audit_action, 'skill_package', pkg.id, {'decision': body.decision, 'status': pkg.status, 'note': body.note})
     if pkg.author_user_id != principal.user.id:
         label = {'approve': '已通过并上架', 'reject': '已驳回', 'archive': '已归档下架'}[body.decision]
         await publish_event(db, event_type='skill.package_reviewed', summary=f'技能包《{pkg.name}》{label}。' + (f'审核意见：{body.note[:120]}' if body.note else ''), recipient_user_ids=[pkg.author_user_id], context={'package_id': str(pkg.id), 'decision': body.decision}, notify_mode='members')
@@ -258,66 +228,43 @@ async def clone_package(package_id: uuid.UUID, body: CloneRequest, principal: Au
     if pkg.status != 'published':
         raise HTTPException(status_code=409, detail='仅已上架（published）的技能包可克隆')
     await check_mount_quota(db, principal)
-    selected_provider_id = None
     if body.preferred_model_id is not None:
-        selected_provider_id = await db.scalar(select(AiModelProvider.id).where(AiModelProvider.tenant_id == principal.tenant_id, AiModelProvider.id == body.preferred_model_id))
-        if selected_provider_id is None:
+        provider_id = await db.scalar(select(AiModelProvider.id).where(AiModelProvider.tenant_id == principal.tenant_id, AiModelProvider.id == body.preferred_model_id))
+        if provider_id is None:
             raise HTTPException(status_code=404, detail='模型配置不存在')
     else:
-        selected_provider_id = await db.scalar(select(AiModelProvider.id).where(AiModelProvider.tenant_id == principal.tenant_id, AiModelProvider.capability_slot == pkg.recommended_model_slot).order_by(AiModelProvider.is_default.desc(), AiModelProvider.updated_at.desc()).limit(1))
-    skill_items = pkg.skills_json if isinstance(pkg.skills_json, list) else []
-    skill_ids = [str(item.get('id')) for item in skill_items if isinstance(item, dict) and str(item.get('id') or '').strip()][:20]
-    role_preset = pkg.role_preset if pkg.role_preset in ROLE_PRESETS else 'default'
-    persona = AgentPersona(
-        tenant_id=principal.tenant_id, owner_scope='user_personal', owner_user_id=principal.user.id,
-        name=body.assistant_name.strip(), avatar='', role_preset=role_preset,
-        system_prompt=(pkg.role_md_template or '')[:20000], bound_skill_ids_json=skill_ids,
-        preferred_model_id=selected_provider_id, default_drawer_ids_json=[], allowed_extension_slots_json=[], status='active',
-    )
-    db.add(persona); await db.flush()
+        provider_id = await db.scalar(select(AiModelProvider.id).where(AiModelProvider.tenant_id == principal.tenant_id, AiModelProvider.capability_slot == pkg.recommended_model_slot).order_by(AiModelProvider.is_default.desc(), AiModelProvider.updated_at.desc()).limit(1))
+    name = body.assistant_name.strip()
+    skill_ids = [str(i.get('id')) for i in (pkg.skills_json if isinstance(pkg.skills_json, list) else []) if isinstance(i, dict) and str(i.get('id') or '').strip()][:20]
+    persona = AgentPersona(tenant_id=principal.tenant_id, owner_scope='user_personal', owner_user_id=principal.user.id, name=name, avatar='', role_preset=pkg.role_preset if pkg.role_preset in ROLE_PRESETS else 'default', system_prompt=(pkg.role_md_template or '')[:20000], bound_skill_ids_json=skill_ids, preferred_model_id=provider_id, default_drawer_ids_json=[], allowed_extension_slots_json=[], status='active')
+    db.add(persona)
+    await db.flush()
     raw_token, token_hash = generate_agent_token()
-    token = AgentToken(tenant_id=principal.tenant_id, user_id=principal.user.id, name=f'{body.assistant_name.strip()} 专用令牌'[:120], agent_type='custom', token_hash=token_hash, token_secret_encrypted=encrypt_secret(raw_token), is_active=True, expires_at=None)
-    db.add(token); await db.flush()
-    mount = StewardMount(
-        tenant_id=principal.tenant_id, name=body.assistant_name.strip(), mount_scope='user_personal_hosted', runtime_type='self_runtime',
-        persona_id=persona.id, service_agent_token_id=token.id, owner_user_id=principal.user.id,
-        model_provider_id=selected_provider_id, model_override_json={}, entry_modes_json=['dm', 'group'],
-        allowed_scopes_json=[], allowed_extension_slots_json=[], status='active',
-    )
-    db.add(mount); await db.flush()
+    token = AgentToken(tenant_id=principal.tenant_id, user_id=principal.user.id, name=f'{name} 专用令牌'[:120], agent_type='custom', token_hash=token_hash, token_secret_encrypted=encrypt_secret(raw_token), is_active=True, expires_at=None)
+    db.add(token)
+    await db.flush()
+    mount = StewardMount(tenant_id=principal.tenant_id, name=name, mount_scope='user_personal_hosted', runtime_type='self_runtime', persona_id=persona.id, service_agent_token_id=token.id, owner_user_id=principal.user.id, model_provider_id=provider_id, model_override_json={}, entry_modes_json=['dm', 'group'], allowed_scopes_json=[], allowed_extension_slots_json=[], status='active')
+    db.add(mount)
+    await db.flush()
     db.add(AgentAssignment(tenant_id=principal.tenant_id, mount_id=mount.id, user_id=principal.user.id, role='owner', assigned_by=principal.user.id))
     created_rule_ids: list[str] = []
-    patrols = pkg.patrol_templates_json if isinstance(pkg.patrol_templates_json, list) else []
-    for tpl in patrols[:10]:
+    for tpl in (pkg.patrol_templates_json if isinstance(pkg.patrol_templates_json, list) else [])[:10]:
         if not isinstance(tpl, dict):
             continue
-        trigger_type = 'cron' if str(tpl.get('trigger_type') or 'cron') == 'cron' else 'event'
+        ttype = 'cron' if str(tpl.get('trigger_type') or 'cron') == 'cron' else 'event'
         cron_expr = str(tpl.get('cron_expr') or '').strip()[:64] or None
-        if trigger_type == 'cron' and not validate_cron(cron_expr or ''):
-            trigger_type, cron_expr = 'event', None
-        severity = str(tpl.get('severity_threshold') or 'warning')
-        if severity not in ('info', 'warning', 'high'):
-            severity = 'warning'
-        instruction = str(tpl.get('prompt_instruction') or '')[:1000]
-        rule = InsightRule(
-            tenant_id=principal.tenant_id, owner_user_id=principal.user.id, mount_id=mount.id,
-            name=str(tpl.get('name') or f'{pkg.name} 巡检草稿')[:120], trigger_type=trigger_type,
-            event_types_json=[str(x)[:64] for x in (tpl.get('event_types_json') or ['asset.uploaded', 'asset.new_version']) if str(x).strip()][:10],
-            cron_expr=cron_expr, drawer_ids_json=[], keywords_json=[str(x).strip()[:64] for x in (tpl.get('keywords_json') or []) if str(x).strip()][:20],
-            prompt_instruction=instruction, skill_id=None, severity_threshold=severity,
-            skip_if_empty=bool(tpl.get('skip_if_empty', True)), notify_channels_json=['in_app'],
-            target_group_binding_id=None, cooldown_minutes=30, daily_max_runs=20, is_enabled=False, last_run_status='never',
-        )
-        db.add(rule); await db.flush(); created_rule_ids.append(str(rule.id))
+        if ttype == 'cron' and not validate_cron(cron_expr or ''):
+            ttype, cron_expr = 'event', None
+        sev = str(tpl.get('severity_threshold') or 'warning')
+        rule = InsightRule(tenant_id=principal.tenant_id, owner_user_id=principal.user.id, mount_id=mount.id, name=str(tpl.get('name') or f'{pkg.name} 巡检草稿')[:120], trigger_type=ttype, event_types_json=[str(x)[:64] for x in (tpl.get('event_types_json') or ['asset.uploaded', 'asset.new_version']) if str(x).strip()][:10], cron_expr=cron_expr, drawer_ids_json=[], keywords_json=[str(x).strip()[:64] for x in (tpl.get('keywords_json') or []) if str(x).strip()][:20], prompt_instruction=str(tpl.get('prompt_instruction') or '')[:1000], skill_id=None, severity_threshold=sev if sev in ('info', 'warning', 'high') else 'warning', skip_if_empty=bool(tpl.get('skip_if_empty', True)), notify_channels_json=['in_app'], target_group_binding_id=None, cooldown_minutes=30, daily_max_runs=20, is_enabled=False, last_run_status='never')
+        db.add(rule)
+        await db.flush()
+        created_rule_ids.append(str(rule.id))
     pkg.clone_count = int(pkg.clone_count or 0) + 1
     await db.flush()
-    await record_audit(db, action='skill.package_clone', target_type='steward_mount', tenant_id=principal.tenant_id, actor_user_id=principal.user.id, agent_token_id=token.id, target_id=mount.id, detail_json={'package_id': str(pkg.id), 'clone_count': pkg.clone_count, 'zero_inheritance': True, 'default_drawer_ids': [], 'delegation_grants': 0, 'draft_rule_ids': created_rule_ids}, ip_address=principal.ip_address)
+    await _audit_pkg(db, principal, 'skill.package_clone', 'steward_mount', mount.id, {'package_id': str(pkg.id), 'clone_count': pkg.clone_count, 'zero_inheritance': True, 'default_drawer_ids': [], 'delegation_grants': 0, 'draft_rule_ids': created_rule_ids}, agent_token_id=token.id)
     await db.commit()
-    return {
-        'mount_id': str(mount.id), 'package_id': str(pkg.id), 'assistant_name': mount.name,
-        'clone_count': pkg.clone_count, 'draft_rule_ids': created_rule_ids,
-        'next_steps': [{'key': 'drawers', 'label': '去选授权抽屉'}, {'key': 'feishu', 'label': '去绑飞书'}, {'key': 'insights', 'label': '去开启巡检'}],
-    }
+    return {'mount_id': str(mount.id), 'package_id': str(pkg.id), 'assistant_name': mount.name, 'clone_count': pkg.clone_count, 'draft_rule_ids': created_rule_ids, 'next_steps': [{'key': 'drawers', 'label': '去选授权抽屉'}, {'key': 'feishu', 'label': '去绑飞书'}, {'key': 'insights', 'label': '去开启巡检'}]}
 
 
 @router.delete('/packages/{package_id}')
@@ -325,17 +272,16 @@ async def delete_or_archive_package(package_id: uuid.UUID, principal: AuthPrinci
     pkg = await db.scalar(select(SkillPackage).where(SkillPackage.tenant_id == principal.tenant_id, SkillPackage.id == package_id).with_for_update())
     if pkg is None:
         raise HTTPException(status_code=404, detail='技能包不存在')
-    reviewer = await _can_review(db, principal)
     if pkg.author_user_id == principal.user.id and pkg.status in ('draft', 'rejected'):
         await db.delete(pkg)
-        await record_audit(db, action='skill.package_archive', target_type='skill_package', tenant_id=principal.tenant_id, actor_user_id=principal.user.id, target_id=package_id, detail_json={'hard_deleted': True, 'previous_status': 'draft_or_rejected'}, ip_address=principal.ip_address)
+        await _audit_pkg(db, principal, 'skill.package_archive', 'skill_package', package_id, {'hard_deleted': True, 'previous_status': 'draft_or_rejected'})
         await db.commit()
         return {'status': 'deleted'}
-    if reviewer:
+    if await _can_review(db, principal):
         if pkg.status == 'archived':
             return {'status': 'archived'}
-        pkg.status = 'archived'; pkg.reviewer_user_id = principal.user.id
-        await record_audit(db, action='skill.package_archive', target_type='skill_package', tenant_id=principal.tenant_id, actor_user_id=principal.user.id, target_id=package_id, detail_json={'hard_deleted': False, 'status': 'archived'}, ip_address=principal.ip_address)
+        pkg.status, pkg.reviewer_user_id = 'archived', principal.user.id
+        await _audit_pkg(db, principal, 'skill.package_archive', 'skill_package', package_id, {'hard_deleted': False, 'status': 'archived'})
         await db.commit()
         return {'status': 'archived'}
     raise HTTPException(status_code=403, detail='仅作者可删除草稿/驳回投稿，或由审核员归档')

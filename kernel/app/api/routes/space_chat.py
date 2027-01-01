@@ -1,7 +1,7 @@
 """REST routes for in-app space light chat (SpaceChat — strictly 6 boundaries).
 
 Prefix: /api/v1/drawers/{drawer_id}/chat
-Strictly aligned with docs/development/17-collab-tasks-execution/01-contracts-spec.md.
+Strictly aligned with contracts/collab-contracts-spec.md.
 No social feeds, audio/video calls, sticker packs, read animations, or IM friend lists.
 """
 from __future__ import annotations
@@ -26,6 +26,16 @@ from app.services.event_service import publish_event, resolve_related_recipients
 from app.services.permission_service import AuthPrincipal
 
 router = APIRouter(prefix='/drawers/{drawer_id}/chat', tags=['Space Chat'])
+
+
+def _has_structured_slash_commands(payload: dict) -> bool:
+    """Return True when the structured composer attached explicit "/" Token(s) (command or skill)."""
+    commands = payload.get('commands')
+    return isinstance(commands, list) and any(
+        isinstance(item, dict)
+        and (item.get('kind') in ('command', 'skill') or item.get('trigger') == '/')
+        for item in commands
+    )
 
 
 @router.get('/messages', response_model=SpaceChatMessageListOut)
@@ -112,7 +122,11 @@ async def post_space_chat_message(
         if effective_msg_type == 'text':
             effective_msg_type = 'ai_command'
     elif effective_msg_type == 'ai_command':
-        cleaned_payload['mentions_assistant'] = True
+        # Structured slash commands already carry their explicit command Token(s);
+        # keep them distinct from an @助手 mention so notifications/audit don't
+        # misreport "/命令" as "@助手". Legacy clients without structured commands
+        # keep the old behaviour.
+        cleaned_payload['mentions_assistant'] = not _has_structured_slash_commands(cleaned_payload)
 
     if principal.agent_token is not None:
         sender_type = 'agent'

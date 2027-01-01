@@ -25,7 +25,7 @@ from sqlalchemy.exc import DBAPIError
 from app.core.config import get_settings
 from app.db.base import Base
 from app.models.audit import AuditLog, EventDelivery
-from app.models.collab import CollabTask, PlanChangeProposal, SpaceChatRoom
+from app.models.collab import CollabTask, CollabTaskAssignee, PlanChangeProposal, SpaceChatMessage, SpaceChatRoom
 from app.models.drawer import DrawerGrant
 from app.models.org import Department, User, UserGroup, UserGroupMember
 from app.models.wiki_and_ai import AiModelProvider
@@ -35,6 +35,7 @@ CONTRACTS_DIR = Path(__file__).resolve().parents[2] / 'contracts'
 COLLAB_TABLES = (
     'collab_goals',
     'collab_tasks',
+    'collab_task_assignees',
     'collab_task_edges',
     'plan_change_proposals',
     'space_chat_rooms',
@@ -67,7 +68,7 @@ async def test_collab_migration_schema_parity_downgrade_upgrade_and_append_only(
     """Verify our 6 tables match Base.metadata 1:1 in real Postgres and downgrade/upgrade is clean."""
     def _verify_tables(connection):
         schema = inspect(connection)
-        assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '20270101_collab_tasks_chat'
+        assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '20270103_collab_task_canvas_pos'
         assert set(COLLAB_TABLES) <= set(schema.get_table_names())
         for name in COLLAB_TABLES:
             table = Base.metadata.tables[name]
@@ -381,6 +382,14 @@ async def test_collab_full_lifecycle_dag_unlock_proposals_and_space_chat(client,
     async with db_session_factory() as db:
         row = await db.scalar(select(PlanChangeProposal).where(PlanChangeProposal.id == uuid.UUID(exp_prop['id'])))
         assert row is not None and row.status == 'expired'
+        exp_card = await db.scalar(
+            select(SpaceChatMessage).where(
+                SpaceChatMessage.drawer_id == uuid.UUID(drawer_id),
+                SpaceChatMessage.msg_type == 'proposal_card',
+                SpaceChatMessage.payload_json['proposal_id'].astext == exp_prop['id'],
+            )
+        )
+        assert exp_card is not None and exp_card.payload_json['proposal_status'] == 'expired'
 
     # Cyclic proposal must fail 400 and roll back partial create_task in same proposal
     cyc_prop = (await client.post(
@@ -413,7 +422,7 @@ async def test_collab_full_lifecycle_dag_unlock_proposals_and_space_chat(client,
             'idempotency_key': 'prop-valid-1',
             'summary': '新增任务E并更新D标题',
             'changes_json': [
-                {'op': 'create_task', 'task_id': 'tmp_e', 'after': {'title': '任务E：复盘归档'}},
+                {'op': 'create_task', 'task_id': 'tmp_e', 'after': {'title': '任务E：复盘归档', 'assignee_user_ids': [owner_user['id'], collab_user['id']]}},
                 {'op': 'add_edge', 'after': {'from_task_id': t_d['id'], 'to_task_id': 'tmp_e'}},
                 {'op': 'update_task', 'task_id': t_d['id'], 'before': {'title': t_d['title']}, 'after': {'title': '任务D：灰度上线'}},
             ],
@@ -433,6 +442,17 @@ async def test_collab_full_lifecycle_dag_unlock_proposals_and_space_chat(client,
     )
     assert p2.status_code == 200 and p2.json()['id'] == p1.json()['id']
     prop_id = p1.json()['id']
+    # Idempotent replay must NOT duplicate the proposal_card chat message
+    async with db_session_factory() as db:
+        cards_for_prop = (await db.execute(
+            select(SpaceChatMessage).where(
+                SpaceChatMessage.drawer_id == uuid.UUID(drawer_id),
+                SpaceChatMessage.msg_type == 'proposal_card',
+                SpaceChatMessage.payload_json['proposal_id'].astext == prop_id,
+            )
+        )).scalars().all()
+        assert len(cards_for_prop) == 1
+        assert cards_for_prop[0].payload_json['proposal_status'] == 'pending'
 
     # Agent self-approve blocked (403)
     assert (await client.post(
@@ -446,6 +466,21 @@ async def test_collab_full_lifecycle_dag_unlock_proposals_and_space_chat(client,
         headers=owner_h, json={'action': 'approve'},
     )
     assert dec_ok.status_code == 200 and dec_ok.json()['status'] == 'approved'
+    # The chat proposal_card created atomically with the proposal is synced to approved (same txn as decide)
+    async with db_session_factory() as db:
+        card = await db.scalar(
+            select(SpaceChatMessage).where(
+                SpaceChatMessage.drawer_id == uuid.UUID(drawer_id),
+                SpaceChatMessage.msg_type == 'proposal_card',
+                SpaceChatMessage.payload_json['proposal_id'].astext == prop_id,
+            )
+        )
+        assert card is not None
+        assert card.payload_json['proposal_status'] == 'approved'
+        assert card.payload_json['changes_count'] == 3
+        assert card.payload_json['run_id'] == 'run_01'
+        assert card.payload_json['goal_id'] == goal_id
+        assert card.sender_type == 'agent'
     # Re-deciding already approved proposal -> 409
     assert (await client.post(
         f'/api/v1/drawers/{drawer_id}/collab/proposals/{prop_id}/decide',
@@ -487,6 +522,10 @@ async def test_collab_full_lifecycle_dag_unlock_proposals_and_space_chat(client,
     _assert_matches_object_schema(graph_data['goal'], gt_schema['$defs']['CollabGoal'], gt_schema)
     for t in graph_data['tasks']:
         _assert_matches_object_schema(t, gt_schema['$defs']['CollabTask'], gt_schema)
+    # Task E created via proposal carries both assignees (multi-assignee set)
+    task_e = next(t for t in graph_data['tasks'] if t['title'] == '任务E：复盘归档')
+    assert set(task_e['assignee_user_ids']) == {owner_user['id'], collab_user['id']}
+    assert task_e['assignee_user_id'] == owner_user['id']
     for e in graph_data['edges']:
         _assert_matches_object_schema(e, gt_schema['$defs']['CollabTaskEdge'], gt_schema)
     for p in props_list:
@@ -523,8 +562,75 @@ async def test_collab_full_lifecycle_dag_unlock_proposals_and_space_chat(client,
     assert (await client.delete(f'/api/v1/drawers/{drawer_id}/collab/edges/{del_edge_id}', headers=owner_h)).status_code == 204
     new_task_e = next(t for t in graph_data['tasks'] if t['title'] == '任务E：复盘归档')
     assert (await client.delete(f"/api/v1/drawers/{drawer_id}/collab/tasks/{new_task_e['id']}", headers=owner_h)).status_code == 204
+    async with db_session_factory() as db:
+        assert (await db.execute(
+            select(CollabTaskAssignee).where(CollabTaskAssignee.task_id == uuid.UUID(new_task_e['id']))
+        )).scalars().all() == []
 
-    # 7. SpaceChat: post 3 messages (text, reply + proposal_card, @助手), cursor pagination, contract validation
+    # Multi-assignee CRUD: create with assignee_user_ids, patch replace, legacy single clear, reject unknown user
+    multi_task = await client.post(
+        f'/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}/tasks',
+        headers=owner_h,
+        json={'title': '多人协作任务', 'assignee_user_ids': [owner_user['id'], collab_user['id']]},
+    )
+    assert multi_task.status_code == 201
+    mt = multi_task.json()
+    assert mt['assignee_user_ids'] == [owner_user['id'], collab_user['id']]
+    assert mt['assignee_user_id'] == owner_user['id']
+    patched = await client.patch(
+        f"/api/v1/drawers/{drawer_id}/collab/tasks/{mt['id']}",
+        headers=owner_h, json={'assignee_user_ids': [collab_user['id']], 'expected_version': mt['version']},
+    )
+    assert patched.status_code == 200
+    assert patched.json()['assignee_user_ids'] == [collab_user['id']]
+    assert patched.json()['assignee_user_id'] == collab_user['id']
+    bad_assignee = await client.patch(
+        f"/api/v1/drawers/{drawer_id}/collab/tasks/{mt['id']}",
+        headers=owner_h, json={'assignee_user_ids': [str(uuid.uuid4())]},
+    )
+    assert bad_assignee.status_code == 400
+    cleared = await client.patch(
+        f"/api/v1/drawers/{drawer_id}/collab/tasks/{mt['id']}",
+        headers=owner_h, json={'assignee_user_ids': [], 'expected_version': patched.json()['version']},
+    )
+    assert cleared.status_code == 200 and cleared.json()['assignee_user_ids'] == [] and cleared.json()['assignee_user_id'] is None
+    assert (await client.delete(f"/api/v1/drawers/{drawer_id}/collab/tasks/{mt['id']}", headers=owner_h)).status_code == 204
+
+    # Archived goal is read-only: task/edge/proposal mutations return 409 until restored
+    arch = await client.patch(
+        f'/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}',
+        headers=owner_h, json={'status': 'archived'},
+    )
+    assert arch.status_code == 200 and arch.json()['status'] == 'archived'
+    assert (await client.post(
+        f'/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}/tasks',
+        headers=owner_h, json={'title': '归档后不应创建'},
+    )).status_code == 409
+    assert (await client.patch(
+        f"/api/v1/drawers/{drawer_id}/collab/tasks/{t_d['id']}",
+        headers=owner_h, json={'title': '归档后不应修改'},
+    )).status_code == 409
+    assert (await client.post(
+        f'/api/v1/drawers/{drawer_id}/collab/proposals',
+        headers=owner_h,
+        json={'goal_id': goal_id, 'idempotency_key': 'prop-archived', 'summary': '归档提案',
+              'changes_json': [{'op': 'create_task', 'after': {'title': '不应生效'}}]},
+    )).status_code == 409
+    restored = await client.patch(
+        f'/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}',
+        headers=owner_h, json={'status': 'active'},
+    )
+    assert restored.status_code == 200 and restored.json()['status'] == 'active'
+
+    # 7. SpaceChat: 5 proposal_cards were auto-posted on proposal creation + post 3 messages, cursor pagination, contract validation
+    async with db_session_factory() as db:
+        auto_cards = (await db.execute(
+            select(SpaceChatMessage).where(
+                SpaceChatMessage.drawer_id == uuid.UUID(drawer_id),
+                SpaceChatMessage.msg_type == 'proposal_card',
+            )
+        )).scalars().all()
+        assert len(auto_cards) == 5
     m1 = (await client.post(
         f'/api/v1/drawers/{drawer_id}/chat/messages',
         headers=owner_h,
@@ -550,15 +656,30 @@ async def test_collab_full_lifecycle_dag_unlock_proposals_and_space_chat(client,
     page1 = (await client.get(f'/api/v1/drawers/{drawer_id}/chat/messages?limit=2', headers=owner_h)).json()
     assert len(page1['messages']) == 2 and page1['has_more'] is True and page1['next_cursor'] is not None
     assert [m['id'] for m in page1['messages']] == [m2['id'], m3['id']]
-    page2 = (await client.get(
-        f"/api/v1/drawers/{drawer_id}/chat/messages?limit=2&cursor={page1['next_cursor']}", headers=owner_h,
-    )).json()
-    assert len(page2['messages']) == 1 and page2['has_more'] is False and page2['messages'][0]['id'] == m1['id']
+    # Drain the remaining pages via cursor: 5 auto proposal_cards + m1 must all appear exactly once, oldest first
+    collected = list(page1['messages'])
+    cursor = page1['next_cursor']
+    pages = 1
+    while cursor:
+        page = (await client.get(
+            f'/api/v1/drawers/{drawer_id}/chat/messages?limit=2&cursor={cursor}', headers=owner_h,
+        )).json()
+        pages += 1
+        assert len(page['messages']) <= 2
+        collected = list(page['messages']) + collected
+        cursor = page['next_cursor']
+    assert pages >= 4
+    assert len(collected) == 8
+    assert [m['id'] for m in collected][-3:] == [m1['id'], m2['id'], m3['id']]
+    assert sum(1 for m in collected if m['msg_type'] == 'proposal_card') == 6
 
     chat_schema = json.loads((CONTRACTS_DIR / 'space-chat.schema.json').read_text(encoding='utf-8'))
     _assert_matches_object_schema(page1, chat_schema['$defs']['SpaceChatMessageListResponse'], chat_schema)
-    for m in page1['messages']:
+    for m in collected[-3:]:
         _assert_matches_object_schema(m, chat_schema)
+    for m in collected:
+        if m['msg_type'] == 'proposal_card' and m['payload_json'].get('proposal_summary'):
+            assert set(m['payload_json']) >= {'proposal_id', 'proposal_summary', 'proposal_status', 'expires_at', 'changes_count'}
 
 
 @pytest.mark.asyncio

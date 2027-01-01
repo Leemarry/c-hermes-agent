@@ -1,4 +1,6 @@
-import asyncio, ipaddress, socket
+import asyncio
+import ipaddress
+import socket
 
 def ip_is_forbidden(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_private: bool = False) -> bool:
     if getattr(ip, 'ipv4_mapped', None) is not None:

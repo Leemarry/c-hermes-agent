@@ -1,10 +1,6 @@
 """Module A acceptance tests: RBAC menu/function templates, red-line locks, and 403 regression fixes."""
-import uuid
 import pytest
-from sqlalchemy import select
 
-from app.models.org import User, UserGroup, UserGroupMember
-from app.models.tenant import Tenant
 from test_phase1_invariants import auth_headers, login_user
 
 

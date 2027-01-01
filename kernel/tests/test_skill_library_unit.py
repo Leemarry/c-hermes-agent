@@ -1,5 +1,4 @@
 """Module C acceptance tests: sensitive scanning, redaction, knowledge re-use safety."""
-import pytest
 from app.services.skill_library_service import (
     has_blocking_secret, redact_package_payload, redact_sensitive_text,
     sanitize_package_payload, scan_package_payload, scan_sensitive_text,

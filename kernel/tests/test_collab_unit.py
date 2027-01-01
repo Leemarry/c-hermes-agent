@@ -132,12 +132,16 @@ def test_alembic_head_and_ddl_match_models():
     cfg.set_main_option('script_location', str(KERNEL_ROOT / 'alembic'))
     scripts = ScriptDirectory.from_config(cfg)
     heads = scripts.get_heads()
-    assert heads == ['20270101_collab_tasks_chat']
+    assert heads == ['20270103_collab_task_canvas_pos']
     assert len(heads[0]) <= 32
 
     revs = [r.revision for r in scripts.walk_revisions()]
-    assert revs[0] == '20270101_collab_tasks_chat'
-    assert revs[1] == '20261231_chat_session_archive'
+    assert revs[:4] == [
+        '20270103_collab_task_canvas_pos',
+        '20270102_collab_task_assignees',
+        '20270101_collab_tasks_chat',
+        '20261231_chat_session_archive',
+    ]
 
     migration_src = (KERNEL_ROOT / 'alembic' / 'versions' / '20270101_collab_tasks_chat.py').read_text(encoding='utf-8')
     expected_tables = (
@@ -156,6 +160,14 @@ def test_alembic_head_and_ddl_match_models():
         assert f'CREATE TABLE IF NOT EXISTS {tbl_name}' in migration_src
         for idx in table.indexes:
             assert idx.name in migration_src, f'Index {idx.name} missing from migration DDL'
+
+    assignee_migration_src = (KERNEL_ROOT / 'alembic' / 'versions' / '20270102_collab_task_assignees.py').read_text(encoding='utf-8')
+    assignee_table = Base.metadata.tables['collab_task_assignees']
+    assert 'tenant_id' in assignee_table.columns and 'drawer_id' in assignee_table.columns
+    assert 'CREATE TABLE IF NOT EXISTS collab_task_assignees' in assignee_migration_src
+    assert 'INSERT INTO collab_task_assignees' in assignee_migration_src
+    for idx in assignee_table.indexes:
+        assert idx.name in assignee_migration_src, f'Index {idx.name} missing from migration DDL'
 
 
 def test_contracts_json_schemas_match_frozen_spec():
@@ -372,6 +384,7 @@ async def test_unlock_downstream_tasks_waits_for_all_preds_and_is_idempotent():
         _ExecuteResult(rows=[downstream]),
         _ExecuteResult(rows=[pred_a.id, pred_b.id]),
         _ExecuteResult(rows=['done', 'done']),
+        _ExecuteResult(rows=[]),  # collab_task_assignees rows for downstream (legacy single assignee fallback)
     ])
     db2.scalar = AsyncMock(side_effect=[
         goal,
@@ -501,7 +514,8 @@ async def test_proposal_expired_returns_409_marks_expired_and_leaves_plan_untouc
         decided_at=None,
     )
     db = _make_db_mock()
-    db.scalar = AsyncMock(return_value=expired_prop)
+    goal_obj = SimpleNamespace(id=expired_prop.goal_id, status='active')
+    db.scalar = AsyncMock(side_effect=[expired_prop, goal_obj, None])
 
     with (
         patch.object(collab_service, '_apply_proposal_changes', new=AsyncMock()) as apply_mock,
@@ -516,6 +530,37 @@ async def test_proposal_expired_returns_409_marks_expired_and_leaves_plan_untouc
     apply_mock.assert_not_awaited()
     assert audit_mock.await_args.kwargs['result'] == 'denied_expired'
     db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_expire_overdue_proposals_marks_expired_and_syncs_chat_card():
+    """Overdue pending proposals must not stay `pending` invisibly while hiding from graph.proposals_pending."""
+    tenant_id = uuid.uuid4()
+    drawer_id = uuid.uuid4()
+    overlapping_card = SimpleNamespace(
+        payload_json={'proposal_id': 'x', 'proposal_status': 'pending'},
+    )
+    overdue = SimpleNamespace(
+        id=uuid.uuid4(), tenant_id=tenant_id, drawer_id=drawer_id, goal_id=uuid.uuid4(),
+        status='pending', expires_at=datetime.now(timezone.utc) - timedelta(minutes=1), counter_note='',
+        decided_at=None,
+    )
+    db = _make_db_mock()
+    db.execute = AsyncMock(return_value=_ExecuteResult(rows=[overdue]))
+    db.scalar = AsyncMock(return_value=overlapping_card)
+
+    count = await collab_service.expire_overdue_proposals(db, tenant_id=tenant_id, drawer_id=drawer_id, goal_id=overdue.goal_id)
+
+    assert count == 1
+    assert overdue.status == 'expired'
+    assert overlapping_card.payload_json['proposal_status'] == 'expired'
+    db.flush.assert_awaited()
+
+    # Nothing overdue -> no flush and zero changes (read path stays cheap)
+    db2 = _make_db_mock()
+    db2.execute = AsyncMock(return_value=_ExecuteResult(rows=[]))
+    assert await collab_service.expire_overdue_proposals(db2, tenant_id=tenant_id, drawer_id=drawer_id) == 0
+    db2.flush.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -567,7 +612,8 @@ async def test_proposal_decide_blocks_agent_self_approval_and_records_dual_signa
         decided_at=None,
     )
     db_ok = _make_db_mock()
-    db_ok.scalar = AsyncMock(return_value=proposal)
+    goal_ok = SimpleNamespace(id=proposal.goal_id, status='active')
+    db_ok.scalar = AsyncMock(side_effect=[proposal, goal_ok, None])
 
     with (
         patch.object(collab_service, '_apply_proposal_changes', new=AsyncMock(return_value=[])) as apply_mock,
@@ -793,6 +839,81 @@ async def test_space_chat_post_forbids_user_spoofing_system_event_and_promotes_m
     assert auth_mock.await_args.kwargs['require_ai_privacy_check'] is True
     assert out.msg_type == 'ai_command'
     assert out.sender_type == 'user'
+    assert out.payload_json['mentions_assistant'] is True
+    assert pub_mock.await_args.kwargs['event_type'] == 'collab.chat.assistant_mentioned'
+
+
+@pytest.mark.asyncio
+async def test_space_chat_post_structured_slash_command_is_not_marked_as_assistant_mention():
+    tenant_id = uuid.uuid4()
+    drawer = _make_drawer(tenant_id=tenant_id, drawer_type='collab', ai_privacy_mode='cloud_allowed')
+    principal = _make_principal(tenant_id=tenant_id, auth_mode='web_session')
+    ctx = collab_service.AuthorizedCollabContext(
+        drawer=drawer,
+        access=ResolvedCapabilities(has_access=True, effective_role='editor', capabilities={'view_meta', 'edit_own'}),
+    )
+    db = _make_db_mock()
+    room = SimpleNamespace(id=uuid.uuid4(), tenant_id=tenant_id, drawer_id=drawer.id)
+    cleaned = {
+        'commands': [{
+            'id': 'progress-report', 'kind': 'command', 'label': '进度汇报',
+            'trigger': '/', 'invokes_assistant': True,
+        }],
+    }
+    with (
+        patch.object(space_chat_routes, 'authorize_collab_drawer', new=AsyncMock(return_value=ctx)) as auth_mock,
+        patch.object(space_chat_routes, 'get_or_create_space_chat_room', new=AsyncMock(return_value=room)),
+        patch.object(space_chat_routes, 'validate_space_chat_payload', new=AsyncMock(return_value=cleaned)),
+        patch.object(space_chat_routes, 'record_audit', new=AsyncMock()),
+        patch.object(space_chat_routes, 'resolve_related_recipients', new=AsyncMock(return_value=[principal.user.id])),
+        patch.object(space_chat_routes, 'publish_event', new=AsyncMock()) as pub_mock,
+    ):
+        out = await space_chat_routes.post_space_chat_message(
+            drawer_id=drawer.id,
+            body=SpaceChatMessageCreate(msg_type='ai_command', content_text='/进度汇报'),
+            principal=principal,
+            db=db,
+            x_service_token=None,
+            x_model_source=None,
+        )
+    assert auth_mock.await_args.kwargs['require_ai_privacy_check'] is True
+    assert out.msg_type == 'ai_command'
+    assert out.payload_json['mentions_assistant'] is False
+    assert out.payload_json['commands'][0]['id'] == 'progress-report'
+    pub_mock.assert_not_awaited()
+    # Slash skill tokens (kind='skill') must behave the same as built-in commands.
+    assert space_chat_routes._has_structured_slash_commands(
+        {'commands': [{'id': 'skill-1', 'kind': 'skill', 'trigger': '/'}]}
+    ) is True
+
+
+@pytest.mark.asyncio
+async def test_space_chat_post_legacy_ai_command_without_structured_commands_keeps_assistant_mention():
+    tenant_id = uuid.uuid4()
+    drawer = _make_drawer(tenant_id=tenant_id, drawer_type='collab', ai_privacy_mode='cloud_allowed')
+    principal = _make_principal(tenant_id=tenant_id, auth_mode='web_session')
+    ctx = collab_service.AuthorizedCollabContext(
+        drawer=drawer,
+        access=ResolvedCapabilities(has_access=True, effective_role='editor', capabilities={'view_meta', 'edit_own'}),
+    )
+    db = _make_db_mock()
+    room = SimpleNamespace(id=uuid.uuid4(), tenant_id=tenant_id, drawer_id=drawer.id)
+    with (
+        patch.object(space_chat_routes, 'authorize_collab_drawer', new=AsyncMock(return_value=ctx)),
+        patch.object(space_chat_routes, 'get_or_create_space_chat_room', new=AsyncMock(return_value=room)),
+        patch.object(space_chat_routes, 'validate_space_chat_payload', new=AsyncMock(return_value={})),
+        patch.object(space_chat_routes, 'record_audit', new=AsyncMock()),
+        patch.object(space_chat_routes, 'resolve_related_recipients', new=AsyncMock(return_value=[principal.user.id])),
+        patch.object(space_chat_routes, 'publish_event', new=AsyncMock()) as pub_mock,
+    ):
+        out = await space_chat_routes.post_space_chat_message(
+            drawer_id=drawer.id,
+            body=SpaceChatMessageCreate(msg_type='ai_command', content_text='@助手 汇总进展'),
+            principal=principal,
+            db=db,
+            x_service_token=None,
+            x_model_source=None,
+        )
     assert out.payload_json['mentions_assistant'] is True
     assert pub_mock.await_args.kwargs['event_type'] == 'collab.chat.assistant_mentioned'
 
@@ -1101,9 +1222,11 @@ async def test_all_14_http_endpoints_end_to_end_via_asgi_transport():
 
                 # 4. GET /goals/{goal_id}/graph
                 db.execute = AsyncMock(side_effect=[
+                    _ExecuteResult(rows=[]),  # expire_overdue_proposals: nothing overdue
                     _ExecuteResult(rows=[task_obj]),
                     _ExecuteResult(rows=[edge_obj]),
                     _ExecuteResult(rows=[prop_obj]),
+                    _ExecuteResult(rows=[]),  # collab_task_assignees batch lookup
                 ])
                 with patch.object(collab_routes, 'get_collab_goal_or_404', new=AsyncMock(return_value=goal_obj)):
                     r = await ac.get(f'/api/v1/drawers/{drawer.id}/collab/goals/{goal_id}/graph')
@@ -1121,6 +1244,7 @@ async def test_all_14_http_endpoints_end_to_end_via_asgi_transport():
 
                 # 6. PATCH /tasks/{task_id} (409 on stale version, 200 on matching version + null clear)
                 db.scalar = AsyncMock(return_value=task_obj)
+                db.execute = AsyncMock(return_value=_ExecuteResult(rows=[]))
                 r_conflict = await ac.patch(
                     f'/api/v1/drawers/{drawer.id}/collab/tasks/{task_id}',
                     json={'title': '过期更新', 'expected_version': 99},
@@ -1131,10 +1255,15 @@ async def test_all_14_http_endpoints_end_to_end_via_asgi_transport():
                     json={'assignee_user_id': None, 'due_at': None, 'expected_version': 1},
                 )
                 assert r_ok.status_code == 200 and r_ok.json()['version'] == 2 and r_ok.json()['assignee_user_id'] is None
+                assert r_ok.json()['assignee_user_ids'] == []
 
                 # 7. DELETE /tasks/{task_id}
                 db.scalar = AsyncMock(return_value=task_obj)
-                db.execute = AsyncMock()
+                db.execute = AsyncMock(side_effect=[
+                    _ExecuteResult(rows=[]),  # outgoing edges before delete
+                    _ExecuteResult(rows=[]),  # delete edges
+                    _ExecuteResult(rows=[]),  # delete assignees
+                ])
                 r = await ac.delete(f'/api/v1/drawers/{drawer.id}/collab/tasks/{task_id}')
                 assert r.status_code == 204
 
@@ -1150,12 +1279,16 @@ async def test_all_14_http_endpoints_end_to_end_via_asgi_transport():
                     assert r.status_code == 201 and r.json()['id'] == str(edge_id)
 
                 # 9. DELETE /edges/{edge_id}
-                db.scalar = AsyncMock(return_value=edge_obj)
+                db.scalar = AsyncMock(side_effect=[edge_obj, goal_obj])
+                db.execute = AsyncMock(return_value=_ExecuteResult(rows=[]))
                 r = await ac.delete(f'/api/v1/drawers/{drawer.id}/collab/edges/{edge_id}')
                 assert r.status_code == 204
 
                 # 10. GET /proposals
-                db.execute = AsyncMock(return_value=_ExecuteResult(rows=[prop_obj]))
+                db.execute = AsyncMock(side_effect=[
+                    _ExecuteResult(rows=[]),  # expire_overdue_proposals: nothing overdue
+                    _ExecuteResult(rows=[prop_obj]),
+                ])
                 r = await ac.get(f'/api/v1/drawers/{drawer.id}/collab/proposals')
                 assert r.status_code == 200 and len(r.json()) == 1
 
@@ -1260,13 +1393,76 @@ async def test_apply_proposal_skips_unlock_for_task_deleted_in_same_proposal():
     )
     db = _make_db_mock()
     db.scalar = AsyncMock(side_effect=[task_row, task_row])
-    db.execute = AsyncMock()
+    db.execute = AsyncMock(side_effect=[
+        _ExecuteResult(rows=[]),  # outgoing edges before delete
+        _ExecuteResult(rows=[]),  # delete edges
+    ])
     with patch.object(collab_service, 'unlock_downstream_tasks', new=AsyncMock()) as unlock_mock:
         unblocked = await collab_service._apply_proposal_changes(
             db, drawer=drawer, proposal=proposal, decider=principal,
         )
     assert unblocked == []
     unlock_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_release_unblocked_tasks_unlocks_when_no_remaining_preds_and_respects_open_preds():
+    tenant_id = uuid.uuid4()
+    owner_id = uuid.uuid4()
+    assignee_id = uuid.uuid4()
+    drawer = _make_drawer(tenant_id=tenant_id, owner_user_id=owner_id)
+    goal_id = uuid.uuid4()
+    trigger_id = uuid.uuid4()
+    downstream = SimpleNamespace(
+        id=uuid.uuid4(), tenant_id=tenant_id, drawer_id=drawer.id, goal_id=goal_id,
+        title='下游D', status='blocked', assignee_user_id=assignee_id, version=3, updated_at=None,
+    )
+    goal = SimpleNamespace(id=goal_id, owner_user_id=owner_id)
+
+    # Case 1: another predecessor is still todo -> stay blocked
+    db1 = _make_db_mock()
+    db1.execute = AsyncMock(side_effect=[
+        _ExecuteResult(rows=[downstream]),
+        _ExecuteResult(rows=[uuid.uuid4()]),
+        _ExecuteResult(rows=['todo']),
+    ])
+    db1.scalar = AsyncMock(return_value=goal)
+    released1 = await collab_service.release_unblocked_tasks(
+        db1, drawer=drawer, goal_id=goal_id, candidate_task_ids=[downstream.id],
+        trigger_id=trigger_id, trigger_label='前置依赖已移除', actor_user_id=owner_id,
+    )
+    assert released1 == []
+    assert downstream.status == 'blocked'
+
+    # Case 2: zero remaining predecessors -> blocked -> todo + idempotent EventDelivery
+    db2 = _make_db_mock()
+    db2.execute = AsyncMock(side_effect=[
+        _ExecuteResult(rows=[downstream]),
+        _ExecuteResult(rows=[]),
+        _ExecuteResult(rows=[]),  # collab_task_assignees
+    ])
+    db2.scalar = AsyncMock(side_effect=[
+        goal,
+        None,
+        SimpleNamespace(id=assignee_id, tenant_id=tenant_id, status='active'),
+    ])
+    with patch.object(
+        collab_service,
+        'resolve_drawer_access',
+        new=AsyncMock(return_value=ResolvedCapabilities(has_access=True, effective_role='editor', capabilities={'view_meta'})),
+    ):
+        released2 = await collab_service.release_unblocked_tasks(
+            db2, drawer=drawer, goal_id=goal_id, candidate_task_ids=[downstream.id],
+            trigger_id=trigger_id, trigger_label='前置任务「A」已删除', actor_user_id=owner_id,
+        )
+    assert released2 == [downstream.id]
+    assert downstream.status == 'todo'
+    assert downstream.version == 4
+    deliveries = [obj for obj in db2.added if isinstance(obj, EventDelivery)]
+    assert len(deliveries) == 1
+    assert deliveries[0].event_type == 'collab.task.unblocked'
+    assert deliveries[0].recipient_user_id == assignee_id
+
 
 
 

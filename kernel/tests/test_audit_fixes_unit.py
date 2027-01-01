@@ -1,4 +1,5 @@
 """Pure unit tests for the architecture/security audit fixes (no database required)."""
+
 import uuid
 import pytest
 from unittest.mock import AsyncMock, Mock
@@ -29,8 +30,9 @@ async def test_agent_success_audit_requires_full_dual_signature(missing):
     db = Mock()
     db.flush = AsyncMock()
     with pytest.raises(ValueError, match='Successful Agent audit records require'):
-        await record_audit(db, action='test.agent_action', target_type='asset',
-                           auth_mode='agent_mcp', **values)
+        await record_audit(
+            db, action='test.agent_action', target_type='asset', auth_mode='agent_mcp', **values
+        )
     db.add.assert_not_called()
     db.flush.assert_not_awaited()
 
@@ -39,9 +41,15 @@ async def test_agent_success_audit_requires_full_dual_signature(missing):
 async def test_agent_denial_audit_can_omit_missing_delegation():
     db = Mock()
     db.flush = AsyncMock()
-    await record_audit(db, action='test.denied_action', target_type='asset',
-                       actor_user_id=uuid.uuid4(), agent_token_id=uuid.uuid4(),
-                       auth_mode='agent_api', result='denied_delegation')
+    await record_audit(
+        db,
+        action='test.denied_action',
+        target_type='asset',
+        actor_user_id=uuid.uuid4(),
+        agent_token_id=uuid.uuid4(),
+        auth_mode='agent_api',
+        result='denied_delegation',
+    )
     db.add.assert_called_once()
     db.flush.assert_awaited_once()
 
@@ -75,15 +83,22 @@ async def test_validate_host_resolution_rejects_literal_private_host():
 
 
 def test_signed_link_kind_enforced_and_verifies():
-    aid = uuid.uuid4(); uid = uuid.uuid4()
+    aid = uuid.uuid4()
+    uid = uuid.uuid4()
     with pytest.raises(ValueError):
         make_signed_asset_path(aid, uid, kind='raw')
     path = make_signed_asset_path(aid, uid, kind='download', ttl_seconds=120, now_ts=1000)
     assert '/signed-download?' in path
     query = dict(pair.split('=', 1) for pair in path.split('?', 1)[1].split('&'))
-    assert verify_signed_asset_token(aid, uid, 'download', int(query['exp']), query['sig'], now_ts=1001)
-    assert not verify_signed_asset_token(aid, uid, 'preview', int(query['exp']), query['sig'], now_ts=1001)
-    assert not verify_signed_asset_token(aid, uid, 'download', int(query['exp']), query['sig'], now_ts=int(query['exp']) + 1)
+    assert verify_signed_asset_token(
+        aid, uid, 'download', int(query['exp']), query['sig'], now_ts=1001
+    )
+    assert not verify_signed_asset_token(
+        aid, uid, 'preview', int(query['exp']), query['sig'], now_ts=1001
+    )
+    assert not verify_signed_asset_token(
+        aid, uid, 'download', int(query['exp']), query['sig'], now_ts=int(query['exp']) + 1
+    )
 
 
 def test_safe_int_rejects_malformed_template_values():
@@ -96,7 +111,13 @@ def test_safe_int_rejects_malformed_template_values():
 
 def test_ask_citations_redact_and_deduplicate():
     from app.services.ask_ai_service import _format_citations
-    hit = {'hit_type': 'asset', 'asset_id': '123', 'title': '指南', 'excerpt': 'sk-abcdefghijklmnopqrst dh_ag_secret_12345'}
+
+    hit = {
+        'hit_type': 'asset',
+        'asset_id': '123',
+        'title': '指南',
+        'excerpt': 'sk-abcdefghijklmnopqrst dh_ag_secret_12345',
+    }
     result = _format_citations([hit, hit])
     assert len(result) == 1
     assert '[REDACTED]' in result[0]['excerpt']
@@ -105,22 +126,39 @@ def test_ask_citations_redact_and_deduplicate():
 
 def test_resolve_insight_channels_honors_flags_and_blocks_personal_group():
     from app.services.insight_service import resolve_insight_channels
+
     assert resolve_insight_channels([], has_group_binding=False, is_personal_drawer=False) == {
-        'in_app': True, 'feishu_dm': False, 'group': False,
+        'in_app': True,
+        'feishu_dm': False,
+        'group': False,
     }
-    assert resolve_insight_channels(['feishu_dm'], has_group_binding=True, is_personal_drawer=False) == {
-        'in_app': False, 'feishu_dm': True, 'group': False,
+    assert resolve_insight_channels(
+        ['feishu_dm'], has_group_binding=True, is_personal_drawer=False
+    ) == {
+        'in_app': False,
+        'feishu_dm': True,
+        'group': False,
     }
-    assert resolve_insight_channels(['in_app', 'group'], has_group_binding=True, is_personal_drawer=True) == {
-        'in_app': True, 'feishu_dm': False, 'group': False,
+    assert resolve_insight_channels(
+        ['in_app', 'group'], has_group_binding=True, is_personal_drawer=True
+    ) == {
+        'in_app': True,
+        'feishu_dm': False,
+        'group': False,
     }
-    assert resolve_insight_channels(['in_app', 'group'], has_group_binding=True, is_personal_drawer=False) == {
-        'in_app': True, 'feishu_dm': False, 'group': True,
+    assert resolve_insight_channels(
+        ['in_app', 'group'], has_group_binding=True, is_personal_drawer=False
+    ) == {
+        'in_app': True,
+        'feishu_dm': False,
+        'group': True,
     }
 
 
 @pytest.mark.asyncio
-async def test_agent_model_probe_reuses_key_only_for_same_endpoint_and_blocks_employee_ssrf(monkeypatch):
+async def test_agent_model_probe_reuses_key_only_for_same_endpoint_and_blocks_employee_ssrf(
+    monkeypatch,
+):
     import json
     from types import SimpleNamespace
     from fastapi import HTTPException, Response
@@ -183,7 +221,15 @@ async def test_agent_model_probe_reuses_key_only_for_same_endpoint_and_blocks_em
     resp = Response()
     out = await agents_hub.test_agent_model(
         mount_id,
-        make_req({'model_override_json': {'base_url': 'https://8.8.8.8/v1', 'model_id': 'deepseek-v4.1-flash', 'api_protocol': 'openai_chat'}}),
+        make_req(
+            {
+                'model_override_json': {
+                    'base_url': 'https://8.8.8.8/v1',
+                    'model_id': 'deepseek-v4.1-flash',
+                    'api_protocol': 'openai_chat',
+                }
+            }
+        ),
         resp,
         db,
         employee,
@@ -196,7 +242,15 @@ async def test_agent_model_probe_reuses_key_only_for_same_endpoint_and_blocks_em
     # 2) Changing base_url must NOT forward saved key to the new host
     await agents_hub.test_agent_model(
         mount_id,
-        make_req({'model_override_json': {'base_url': 'https://1.1.1.1/v1', 'model_id': 'deepseek-v4.1-flash', 'api_protocol': 'openai_chat'}}),
+        make_req(
+            {
+                'model_override_json': {
+                    'base_url': 'https://1.1.1.1/v1',
+                    'model_id': 'deepseek-v4.1-flash',
+                    'api_protocol': 'openai_chat',
+                }
+            }
+        ),
         Response(),
         db,
         employee,
@@ -207,7 +261,15 @@ async def test_agent_model_probe_reuses_key_only_for_same_endpoint_and_blocks_em
     with pytest.raises(HTTPException) as exc:
         await agents_hub.test_agent_model(
             mount_id,
-            make_req({'model_override_json': {'base_url': 'http://127.0.0.1:11434/v1', 'model_id': 'llama3', 'api_protocol': 'openai_chat'}}),
+            make_req(
+                {
+                    'model_override_json': {
+                        'base_url': 'http://127.0.0.1:11434/v1',
+                        'model_id': 'llama3',
+                        'api_protocol': 'openai_chat',
+                    }
+                }
+            ),
             Response(),
             db,
             employee,
@@ -224,7 +286,15 @@ async def test_agent_model_probe_reuses_key_only_for_same_endpoint_and_blocks_em
     )
     local_out = await agents_hub.test_agent_model(
         mount_id,
-        make_req({'model_override_json': {'base_url': 'http://127.0.0.1:11434/v1', 'model_id': 'llama3', 'api_protocol': 'openai_chat'}}),
+        make_req(
+            {
+                'model_override_json': {
+                    'base_url': 'http://127.0.0.1:11434/v1',
+                    'model_id': 'llama3',
+                    'api_protocol': 'openai_chat',
+                }
+            }
+        ),
         Response(),
         db,
         admin,
@@ -236,7 +306,15 @@ async def test_agent_model_probe_reuses_key_only_for_same_endpoint_and_blocks_em
     with pytest.raises(HTTPException) as forbidden:
         await agents_hub.test_agent_model(
             mount_id,
-            make_req({'model_override_json': {'base_url': 'https://8.8.8.8/v1', 'model_id': 'deepseek-v4.1-flash'}, 'api_key': 'sk-brand-new-secret'}),
+            make_req(
+                {
+                    'model_override_json': {
+                        'base_url': 'https://8.8.8.8/v1',
+                        'model_id': 'deepseek-v4.1-flash',
+                    },
+                    'api_key': 'sk-brand-new-secret',
+                }
+            ),
             Response(),
             db,
             employee,
@@ -247,15 +325,20 @@ async def test_agent_model_probe_reuses_key_only_for_same_endpoint_and_blocks_em
 
 def test_build_distilled_skill_item_never_copies_system_prompt():
     from app.services.skill_library_service import build_distilled_skill_item
+
     stub = build_distilled_skill_item('contract_check')
     assert stub['id'] == 'contract_check'
     assert 'SKILL.md' in stub['content_md']
-    real = build_distilled_skill_item('contract_check', {'contract_check': '# 真实合同检查\n1. 查违约金'})
+    real = build_distilled_skill_item(
+        'contract_check', {'contract_check': '# 真实合同检查\n1. 查违约金'}
+    )
     assert real['content_md'].startswith('# 真实合同检查')
 
 
 @pytest.mark.asyncio
-async def test_visible_history_keeps_empty_citation_replies_and_fails_closed_on_revoked_drawer(monkeypatch):
+async def test_visible_history_keeps_empty_citation_replies_and_fails_closed_on_revoked_drawer(
+    monkeypatch,
+):
     from types import SimpleNamespace
     from app.services import ask_ai_service
 
@@ -264,9 +347,15 @@ async def test_visible_history_keeps_empty_citation_replies_and_fails_closed_on_
     user = SimpleNamespace(id=uuid.uuid4(), tenant_id=uuid.uuid4())
     messages = [
         SimpleNamespace(role='user', content='q1', citations_json=[]),
-        SimpleNamespace(role='assistant', content='在当前授权的知识库中没有找到相关资料。', citations_json=[]),
+        SimpleNamespace(
+            role='assistant', content='在当前授权的知识库中没有找到相关资料。', citations_json=[]
+        ),
         SimpleNamespace(role='assistant', content='无 citation 字段', citations_json=None),
-        SimpleNamespace(role='assistant', content='已失效引用', citations_json=[{'asset_id': str(asset_id), 'drawer_id': str(drawer_id)}]),
+        SimpleNamespace(
+            role='assistant',
+            content='已失效引用',
+            citations_json=[{'asset_id': str(asset_id), 'drawer_id': str(drawer_id)}],
+        ),
     ]
 
     class _EmptyDb:
@@ -279,7 +368,11 @@ async def test_visible_history_keeps_empty_citation_replies_and_fails_closed_on_
     monkeypatch.setattr(ask_ai_service, 'compute_user_acl_filters', _grant_acl)
     monkeypatch.setattr(ask_ai_service, 'collection_acl_clause', lambda *_a, **_kw: True)
     kept = await ask_ai_service.visible_history(_EmptyDb(), user, [str(drawer_id)], messages)
-    assert [m.content for m in kept] == ['q1', '在当前授权的知识库中没有找到相关资料。', '无 citation 字段']
+    assert [m.content for m in kept] == [
+        'q1',
+        '在当前授权的知识库中没有找到相关资料。',
+        '无 citation 字段',
+    ]
 
     async def _revoke_acl(_db, _user, allowed_drawer_ids):
         return {}
@@ -322,13 +415,19 @@ async def test_workstation_drawers_follow_live_delegation_constraints(monkeypatc
 
     monkeypatch.setattr(workstation, 'resolve_drawer_access', _allow_all)
     grant = SimpleNamespace(constraint_json={'drawer_ids': [str(d_allowed)]})
-    db = _FakeDb([grant], [SimpleNamespace(id=d_allowed, name='公共库', drawer_type='company_public')])
-    rows, constrained = await workstation._resolve_mount_authorized_drawers(db, user, mount, persona)
+    db = _FakeDb(
+        [grant], [SimpleNamespace(id=d_allowed, name='公共库', drawer_type='company_public')]
+    )
+    rows, constrained = await workstation._resolve_mount_authorized_drawers(
+        db, user, mount, persona
+    )
     assert constrained is True
     assert [r['id'] for r in rows] == [str(d_allowed)]
 
     empty_db = _FakeDb([], [])
-    empty_rows, empty_constrained = await workstation._resolve_mount_authorized_drawers(empty_db, user, mount, persona)
+    empty_rows, empty_constrained = await workstation._resolve_mount_authorized_drawers(
+        empty_db, user, mount, persona
+    )
     assert empty_rows == [] and empty_constrained is True
 
 
@@ -337,9 +436,16 @@ async def test_rbac_user_grant_keeps_redline_keys_locked(monkeypatch):
     from types import SimpleNamespace
     from app.services import admin_rbac_service
 
-    tenant = SimpleNamespace(id=uuid.uuid4(), settings_json={
-        'rbac_templates': {'roles': {'employee': []}, 'groups': {}, 'users': {'u1': ['admin.audit.view', 'admin.models.manage']}}
-    })
+    tenant = SimpleNamespace(
+        id=uuid.uuid4(),
+        settings_json={
+            'rbac_templates': {
+                'roles': {'employee': []},
+                'groups': {},
+                'users': {'u1': ['admin.audit.view', 'admin.models.manage']},
+            }
+        },
+    )
     user = SimpleNamespace(id='u1', tenant_id=tenant.id, global_role='employee')
 
     class _FakeScalars:

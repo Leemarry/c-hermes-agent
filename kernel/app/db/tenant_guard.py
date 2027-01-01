@@ -1,6 +1,8 @@
-from sqlalchemy import event, inspect as sa_inspect; from sqlalchemy.orm import Session, with_loader_criteria
+from sqlalchemy import event, inspect as sa_inspect
+from sqlalchemy.orm import Session, with_loader_criteria
 from app.core.tenant import get_current_tenant_id, is_tenant_bypassed
 from app.models.tenant import TenantScopedMixin
+
 
 @event.listens_for(Session, 'do_orm_execute')
 def _apply_tenant_criteria(execute_state) -> None:
@@ -11,7 +13,12 @@ def _apply_tenant_criteria(execute_state) -> None:
     if not (execute_state.is_select or execute_state.is_update or execute_state.is_delete):
         return
     tenant_id = get_current_tenant_id()
-    execute_state.statement = execute_state.statement.options(with_loader_criteria(TenantScopedMixin, lambda cls: cls.tenant_id == tenant_id, include_aliases=True))
+    execute_state.statement = execute_state.statement.options(
+        with_loader_criteria(
+            TenantScopedMixin, lambda cls: cls.tenant_id == tenant_id, include_aliases=True
+        )
+    )
+
 
 @event.listens_for(Session, 'before_flush')
 def _populate_and_protect_tenant_id(session, flush_context, instances) -> None:

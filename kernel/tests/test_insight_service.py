@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 
 from app.models.asset import AssetNode
 from app.models.drawer import Drawer
-from app.models.enterprise import InsightRule, InsightRun
+from app.models.enterprise import InsightRule
 from app.models.steward import ChannelBinding, StewardMount
 from app.services import insight_service
 from app.services.digest_service import SHANGHAI
@@ -166,7 +166,7 @@ async def test_privacy_disabled_personal_group_hard_block_and_acl_denied(client,
         d.ai_privacy_mode = 'disabled'
         mount = await db.scalar(select(StewardMount).where(StewardMount.id == uuid.UUID(agent['mount_id'])))
         rule = InsightRule(
-            tenant_id=user['tenant_id'] if isinstance(user, dict) and user.get('tenant_id') else d.tenant_id,
+            tenant_id=uuid.UUID(str(user['tenant_id'])) if isinstance(user, dict) and user.get('tenant_id') else d.tenant_id,
             owner_user_id=uuid.UUID(user['id']) if isinstance(user, dict) else uuid.UUID(user['id']),
             mount_id=mount.id, name='隐私规则', trigger_type='event',
             event_types_json=['asset.uploaded'], drawer_ids_json=[drawer['id']], keywords_json=['违约'],

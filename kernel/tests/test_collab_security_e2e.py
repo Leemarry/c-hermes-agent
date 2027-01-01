@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import ast
-import asyncio
 import json
 import os
 import re
@@ -170,7 +169,7 @@ def _iter_enum_arrays(node):
 # ===========================================================================
 def test_contract_enums_in_spec_reference_are_complete():
     """冻结规格里出现过的枚举，测试基准本身不能漏项或写错。"""
-    spec = _read_text(REPO_ROOT / 'docs' / 'development' / '17-collab-tasks-execution' / '01-contracts-spec.md')
+    spec = _read_text(REPO_ROOT / 'contracts' / 'collab-contracts-spec.md')
     if not spec:
         # 允许本测试文件被复制到只看代码的环境：退化为只校验常量自身完整性
         spec = ''
@@ -773,7 +772,7 @@ async def test_dag_rejects_cycle_self_cross_goal_cross_drawer_and_unblocks_idemp
 
     await _patch_task(client, alice_tok, drawer, task_b['id'], {'status': 'done'}, expect=200)
     done_events = await _unblock_events(db_session_factory, task_c_id)
-    assert len(done_events) >= 1, f'A、B 均 done 后应发出 collab.task.unblocked 事件给 C，实际 0 条'
+    assert len(done_events) >= 1, 'A、B 均 done 后应发出 collab.task.unblocked 事件给 C，实际 0 条'
     assert any(_event_has_key(ev, f"unblock:{task_c_id}:{task_b['id']}") for ev in done_events), \
         f'C 解锁事件缺少幂等键 unblock:{task_c_id}:{task_b["id"]}: {done_events}'
 

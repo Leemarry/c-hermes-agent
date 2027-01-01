@@ -9,8 +9,6 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import Column, MetaData, String, Table
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
 
 from app.api.routes import mcp as mcp_route
 from app.biz_registry import (

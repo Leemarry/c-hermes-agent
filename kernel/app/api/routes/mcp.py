@@ -1,46 +1,68 @@
-import base64, json, mimetypes, uuid; from datetime import datetime, timezone; from typing import Any
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status; from fastapi.encoders import jsonable_encoder
-from sqlalchemy import select; from sqlalchemy.ext.asyncio import AsyncSession; from app.api.deps import get_current_principal
-from app.api.routes.assets import append_version, move_asset, readable_asset, trace_asset_lineage, version_target; from app.api.routes.audit import list_audit_logs
+import base64
+import json
+import mimetypes
+import uuid
+from typing import Any
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.encoders import jsonable_encoder
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.api.deps import get_current_principal
+from app.api.routes.assets import append_version, move_asset, readable_asset, trace_asset_lineage, version_target
+from app.api.routes.audit import list_audit_logs
 from app.api.routes.drawers import create_access_request, create_collection, create_drawer, decide_access_request, kick_drawer_member, list_drawers, upsert_drawer_grant
-from app.api.routes.governance import ContentDecisionRequest, decide_asset_publication; from app.api.routes.search import SearchRequest
-from app.api.routes.steward_tools import drawer_recent_digest, pending_approvals_list; from app.api.routes.wiki import get_wiki_page_detail
+from app.api.routes.governance import ContentDecisionRequest, decide_asset_publication
+from app.api.routes.search import SearchRequest
+from app.api.routes.steward_tools import drawer_recent_digest, pending_approvals_list
+from app.api.routes.wiki import get_wiki_page_detail
 from app.biz_registry.loader import all_biz_mcp_tools, get_biz_mcp_tool, is_module_enabled_for_tenant
-from app.db.session import get_db; from app.models.asset import AssetNode, AssetVersion, Collection, OriginRecord; from app.models.steward import StewardMount
-from app.models.drawer import AccessRequest, Drawer; from app.models.tenant import Tenant
+from app.db.session import get_db
+from app.models.asset import AssetNode, AssetVersion, Collection, OriginRecord
+from app.models.drawer import AccessRequest, Drawer
+from app.models.tenant import Tenant
 from app.schemas import AccessRequestCreate, AccessRequestDecision, AssetMoveRequest, CollectionCreate, DrawerCreate, DrawerGrantUpsert
 from app.schemas.steward import DrawerRecentDigestIn, PendingApprovalsIn, StewardResolveContextIn
 from app.services.admin_rbac_service import resolve_user_permissions
+from app.services.assistant_jobs import schedule_tool
 from app.services.audit_service import record_audit
-from app.services.permission_service import AuthPrincipal, delegation_drawers, require_agent_delegation, resolve_asset_access, resolve_collection_access
-from app.services.pipeline_service import process_asset_ingest; from app.services.quota_service import consume_quota
-from app.services.search_service import federated_hybrid_search; from app.services.storage_service import read_object_bytes, store_asset_blob; from app.services.assistant_jobs import schedule_tool
+from app.services.permission_service import AuthPrincipal, delegation_drawers, require_agent_delegation, resolve_collection_access
+from app.services.pipeline_service import process_asset_ingest
+from app.services.quota_service import consume_quota
+from app.services.search_service import federated_hybrid_search
 from app.services.steward_service import StewardAccess, denied, resolve_steward_context, touch_mount
-router = APIRouter(tags=['MCP Server']); MOUNT_ONLY = {'schedule_create', 'schedule_list', 'schedule_delete', 'steward_resolve_context', 'drawer_recent_digest', 'pending_approvals_list'}
-MCP_TOOLS: list[dict[str, Any]] = [{'name': 'steward_resolve_context', 'description': '按当前挂载、通道和 Web 委托返回会话模式及每个工具可访问的抽屉。', 'inputSchema': StewardResolveContextIn.model_json_schema()}, {'name': 'drawer_recent_digest', 'description': '查询当前通道获准读取的近期文件版本和已提交 Wiki 修订，可附变更摘要。', 'inputSchema': DrawerRecentDigestIn.model_json_schema()}, {'name': 'pending_approvals_list', 'description': '在已验证的个人通道汇总当前可处理的加入申请、内容审批和 Wiki 候选。', 'inputSchema': PendingApprovalsIn.model_json_schema()}, {'name': 'drawer_list_accessible', 'description': '列出当前员工有权访问的个人、协同与公共大抽屉（含空间配额）及可发现申请的抽屉。', 'inputSchema': {'type': 'object', 'properties': {}}}, {'name': 'drawer_create_collab', 'description': '从当前员工个人主配额划拨空间创建一个多人协同抽屉（需 Web 确认授权 drawer:create_collab）。', 'inputSchema': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'description': {'type': 'string'}, 'carve_quota_mb': {'type': 'integer', 'default': 1024}, 'visibility_mode': {'type': 'string', 'enum': ['hidden', 'discoverable'], 'default': 'hidden'}, 'join_policy': {'type': 'string', 'enum': ['invite_only', 'approval_required'], 'default': 'invite_only'}, 'initial_member_ids': {'type': 'array', 'items': {'type': 'string'}}, 'initial_member_role': {'type': 'string', 'default': 'editor'}}, 'required': ['name']}}, {'name': 'drawer_manage_member', 'description': '邀请成员/部门/群组加入抽屉或踢除已有授权（需 Web 授权 member:manage_owned）。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string'}, 'operation': {'type': 'string', 'enum': ['invite', 'kick']}, 'subject_type': {'type': 'string', 'enum': ['user', 'department', 'group'], 'default': 'user'}, 'subject_id': {'type': 'string'}, 'grant_id': {'type': 'string'}, 'role': {'type': 'string', 'default': 'editor'}, 'expires_days': {'type': 'integer'}}, 'required': ['drawer_id', 'operation']}}, {'name': 'collection_manage', 'description': '在抽屉内创建自定义子分类（图库、客户资源、工作记录、通用文档）。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string'}, 'name': {'type': 'string'}, 'collection_kind': {'type': 'string', 'enum': ['general', 'gallery', 'customer', 'worklog'], 'default': 'general'}}, 'required': ['drawer_id', 'name']}}, {'name': 'file_upload_text_or_base64', 'description': '上传文本笔记、工作记录或 Base64 文件/图片到指定抽屉，未指定分类时自动 AI 归类与打标并构建索引。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string'}, 'collection_id': {'type': 'string'}, 'filename': {'type': 'string'}, 'text_content': {'type': 'string'}, 'base64_content': {'type': 'string'}, 'mime_type': {'type': 'string'}, 'tags': {'type': 'array', 'items': {'type': 'string'}}, 'compile_wiki': {'type': 'boolean'}, 'commit_message': {'type': 'string', 'default': 'Agent 自动归档上传'}}, 'required': ['drawer_id', 'filename']}}, {'name': 'file_get_download_link', 'description': '校验下载权限后返回文件访问入口与元数据（viewer_preview 禁下载角色将被拦截）。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string'}}, 'required': ['asset_id']}}, {'name': 'kb_federated_search', 'description': '在当前员工权限边界内联邦检索个人+协同+公共大抽屉的 LLM Wiki、正文切片与图库文件。', 'inputSchema': {'type': 'object', 'properties': {'query': {'type': 'string'}, 'drawer_id': {'type': 'string'}, 'limit': {'type': 'integer', 'default': 15}}, 'required': ['query']}}, {'name': 'wiki_read_and_cite', 'description': '读取指定 LLM Wiki 知识页全文及其关联的最源头引用锚点。', 'inputSchema': {'type': 'object', 'properties': {'page_id': {'type': 'string'}}, 'required': ['page_id']}}, {'name': 'asset_trace_origin', 'description': '根据任意文件 ID 追寻其最源头上传人、原始抽屉、流转路径与版本 Diff。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string'}}, 'required': ['asset_id']}}, {'name': 'asset_move', 'description': '在有权限的抽屉之间移动文件并同步 ACL 索引。', 'inputSchema': {'type': 'object', 'additionalProperties': False, 'properties': {'asset_id': {'type': 'string', 'format': 'uuid'}, 'expected_source_drawer_id': {'type': 'string', 'format': 'uuid'}, 'target_drawer_id': {'type': 'string', 'format': 'uuid'}, 'target_collection_id': {'type': 'string', 'format': 'uuid'}}, 'required': ['asset_id', 'expected_source_drawer_id', 'target_drawer_id']}}, {'name': 'doc_read', 'description': '读取已发布的文本、Word 或 Excel 文件当前版本。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string'}}, 'required': ['asset_id']}}, {'name': 'doc_write_version', 'description': '按读取时的版本号创建新版本。文本用 text_content，Office 用 content_base64。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string'}, 'base_version_num': {'type':'integer', 'minimum':1}, 'text_content': {'type': 'string'}, 'content_base64': {'type': 'string'}, 'commit_message': {'type': 'string'}}, 'required': ['asset_id', 'base_version_num']}}, {'name': 'access_request_submit', 'description': '代表员工向白名单内可发现抽屉提交加入申请（需 Web 确认授权 access:request_join）。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string'}, 'requested_role': {'type': 'string', 'default': 'viewer_download'}, 'requested_expires_days': {'type': 'integer'}, 'reason': {'type': 'string'}}, 'required': ['drawer_id', 'reason']}}, {'name': 'access_request_decide', 'description': '代抽屉主（如 1G 协同空间）或监管（如公共大抽屉）审批他人的抽屉加入申请（需 Web 确认授权）。', 'inputSchema': {'type': 'object', 'properties': {'request_id': {'type': 'string'}, 'decision': {'type': 'string', 'enum': ['approve', 'reject', 'retract']}, 'granted_role': {'type': 'string'}, 'expires_days': {'type': 'integer'}, 'note': {'type': 'string', 'default': '通过 AI Agent 对话审批'}}, 'required': ['request_id', 'decision']}}, {'name': 'governance_decide_content', 'description': '代分监管或总监管审批公共大抽屉的待审核文件发布（需 Web 授权 governance:approve_content）。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string'}, 'decision': {'type': 'string', 'enum': ['approve', 'reject', 'retract']}, 'note': {'type': 'string', 'default': '通过 AI Agent 对话审批'}}, 'required': ['asset_id', 'decision']}}, {'name': 'feed_and_audit_summary', 'description': '获取近期审计动态与变更摘要（按当前员工权限范围过滤）。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string'}, 'limit': {'type': 'integer', 'default': 20}}}}, {'name': 'schedule_create', 'description': '在本会话创建提醒。默认只提醒一次，重复提醒时指定 once=false。',
- 'inputSchema': {'type': 'object', 'properties': {'prompt': {'type': 'string', 'maxLength': 2000},
- 'cron_expr': {'type': 'string', 'description': '五段 cron 表达式，例如每天早上十点为 0 10 * * *'},
- 'timezone_name': {'type': 'string', 'default': 'Asia/Shanghai'}, 'once': {'type': 'boolean', 'default': True}},
- 'required': ['cron_expr', 'prompt']}},
- {'name': 'schedule_list', 'description': '列出本会话提醒。', 'inputSchema': {'type': 'object', 'properties': {}}},
- {'name': 'schedule_delete', 'description': '取消本会话提醒。', 'inputSchema': {'type': 'object',
- 'properties': {'schedule_id': {'type': 'string'}}, 'required': ['schedule_id']}}]
+from app.services.storage_service import read_object_bytes, store_asset_blob
 
-
-MCP_TOOLS.append({
-    'name': 'harness_task_run', 'description': '在指定抽屉中进行一次只读问答，返回答案与出处。',
-    'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['drawer_id', 'prompt'],
-                    'properties': {'drawer_id': {'type': 'string', 'format': 'uuid'},
-                                   'prompt': {'type': 'string', 'minLength': 1, 'maxLength': 2000}}}
-})
+router = APIRouter(tags=['MCP Server'])
+MOUNT_ONLY = {'schedule_create', 'schedule_list', 'schedule_delete', 'steward_resolve_context', 'drawer_recent_digest', 'pending_approvals_list'}
+MCP_TOOLS: list[dict[str, Any]] = [
+    {'name': 'steward_resolve_context', 'description': '按当前挂载、通道和 Web 委托返回会话模式及每个工具可访问的抽屉。', 'inputSchema': StewardResolveContextIn.model_json_schema()},
+    {'name': 'drawer_recent_digest', 'description': '查询当前通道获准读取的近期文件版本和已提交 Wiki 修订，可附变更摘要。', 'inputSchema': DrawerRecentDigestIn.model_json_schema()},
+    {'name': 'pending_approvals_list', 'description': '在已验证的个人通道汇总当前可处理的加入申请、内容审批和 Wiki 候选。', 'inputSchema': PendingApprovalsIn.model_json_schema()},
+    {'name': 'drawer_list_accessible', 'description': '列出当前员工有权访问的个人、协同与公共大抽屉（含空间配额）及可发现申请的抽屉。', 'inputSchema': {'type': 'object', 'properties': {}}},
+    {'name': 'drawer_create_collab', 'description': '从当前员工个人主配额划拨空间创建一个多人协同抽屉（需 Web 确认授权 drawer:create_collab）。', 'inputSchema': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'description': {'type': 'string'}, 'carve_quota_mb': {'type': 'integer', 'default': 1024}, 'visibility_mode': {'type': 'string', 'enum': ['hidden', 'discoverable'], 'default': 'hidden'}, 'join_policy': {'type': 'string', 'enum': ['invite_only', 'approval_required'], 'default': 'invite_only'}, 'initial_member_ids': {'type': 'array', 'items': {'type': 'string'}}, 'initial_member_role': {'type': 'string', 'default': 'editor'}}, 'required': ['name']}},
+    {'name': 'drawer_manage_member', 'description': '邀请成员/部门/群组加入抽屉或踢除已有授权（需 Web 授权 member:manage_owned）。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string'}, 'operation': {'type': 'string', 'enum': ['invite', 'kick']}, 'subject_type': {'type': 'string', 'enum': ['user', 'department', 'group'], 'default': 'user'}, 'subject_id': {'type': 'string'}, 'grant_id': {'type': 'string'}, 'role': {'type': 'string', 'default': 'editor'}, 'expires_days': {'type': 'integer'}}, 'required': ['drawer_id', 'operation']}},
+    {'name': 'collection_manage', 'description': '在抽屉内创建自定义子分类（图库、客户资源、工作记录、通用文档）。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string'}, 'name': {'type': 'string'}, 'collection_kind': {'type': 'string', 'enum': ['general', 'gallery', 'customer', 'worklog'], 'default': 'general'}}, 'required': ['drawer_id', 'name']}},
+    {'name': 'file_upload_text_or_base64', 'description': '上传文本笔记、工作记录或 Base64 文件/图片到指定抽屉，未指定分类时自动 AI 归类与打标并构建索引。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string'}, 'collection_id': {'type': 'string'}, 'filename': {'type': 'string'}, 'text_content': {'type': 'string'}, 'base64_content': {'type': 'string'}, 'mime_type': {'type': 'string'}, 'tags': {'type': 'array', 'items': {'type': 'string'}}, 'compile_wiki': {'type': 'boolean'}, 'commit_message': {'type': 'string', 'default': 'Agent 自动归档上传'}}, 'required': ['drawer_id', 'filename']}},
+    {'name': 'file_get_download_link', 'description': '校验下载权限后返回文件访问入口与元数据（viewer_preview 禁下载角色将被拦截）。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string'}}, 'required': ['asset_id']}},
+    {'name': 'kb_federated_search', 'description': '在当前员工权限边界内联邦检索个人+协同+公共大抽屉的 LLM Wiki、正文切片与图库文件。', 'inputSchema': {'type': 'object', 'properties': {'query': {'type': 'string'}, 'drawer_id': {'type': 'string'}, 'limit': {'type': 'integer', 'default': 15}}, 'required': ['query']}},
+    {'name': 'wiki_read_and_cite', 'description': '读取指定 LLM Wiki 知识页全文及其关联的最源头引用锚点。', 'inputSchema': {'type': 'object', 'properties': {'page_id': {'type': 'string'}}, 'required': ['page_id']}},
+    {'name': 'asset_trace_origin', 'description': '根据任意文件 ID 追寻其最源头上传人、原始抽屉、流转路径与版本 Diff。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string'}}, 'required': ['asset_id']}},
+    {'name': 'asset_move', 'description': '在有权限的抽屉之间移动文件并同步 ACL 索引。', 'inputSchema': {'type': 'object', 'additionalProperties': False, 'properties': {'asset_id': {'type': 'string', 'format': 'uuid'}, 'expected_source_drawer_id': {'type': 'string', 'format': 'uuid'}, 'target_drawer_id': {'type': 'string', 'format': 'uuid'}, 'target_collection_id': {'type': 'string', 'format': 'uuid'}}, 'required': ['asset_id', 'expected_source_drawer_id', 'target_drawer_id']}},
+    {'name': 'doc_read', 'description': '读取已发布的文本、Word 或 Excel 文件当前版本。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string'}}, 'required': ['asset_id']}},
+    {'name': 'doc_write_version', 'description': '按读取时的版本号创建新版本。文本用 text_content，Office 用 content_base64。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string'}, 'base_version_num': {'type': 'integer', 'minimum': 1}, 'text_content': {'type': 'string'}, 'content_base64': {'type': 'string'}, 'commit_message': {'type': 'string'}}, 'required': ['asset_id', 'base_version_num']}},
+    {'name': 'access_request_submit', 'description': '代表员工向白名单内可发现抽屉提交加入申请（需 Web 确认授权 access:request_join）。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string'}, 'requested_role': {'type': 'string', 'default': 'viewer_download'}, 'requested_expires_days': {'type': 'integer'}, 'reason': {'type': 'string'}}, 'required': ['drawer_id', 'reason']}},
+    {'name': 'access_request_decide', 'description': '代抽屉主（如 1G 协同空间）或监管（如公共大抽屉）审批他人的抽屉加入申请（需 Web 确认授权）。', 'inputSchema': {'type': 'object', 'properties': {'request_id': {'type': 'string'}, 'decision': {'type': 'string', 'enum': ['approve', 'reject', 'retract']}, 'granted_role': {'type': 'string'}, 'expires_days': {'type': 'integer'}, 'note': {'type': 'string', 'default': '通过 AI Agent 对话审批'}}, 'required': ['request_id', 'decision']}},
+    {'name': 'governance_decide_content', 'description': '代分监管或总监管审批公共大抽屉的待审核文件发布（需 Web 授权 governance:approve_content）。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string'}, 'decision': {'type': 'string', 'enum': ['approve', 'reject', 'retract']}, 'note': {'type': 'string', 'default': '通过 AI Agent 对话审批'}}, 'required': ['asset_id', 'decision']}},
+    {'name': 'feed_and_audit_summary', 'description': '获取近期审计动态与变更摘要（按当前员工权限范围过滤）。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string'}, 'limit': {'type': 'integer', 'default': 20}}}},
+    {'name': 'schedule_create', 'description': '在本会话创建提醒。默认只提醒一次，重复提醒时指定 once=false。', 'inputSchema': {'type': 'object', 'properties': {'prompt': {'type': 'string', 'maxLength': 2000}, 'cron_expr': {'type': 'string', 'description': '五段 cron 表达式，例如每天早上十点为 0 10 * * *'}, 'timezone_name': {'type': 'string', 'default': 'Asia/Shanghai'}, 'once': {'type': 'boolean', 'default': True}}, 'required': ['cron_expr', 'prompt']}},
+    {'name': 'schedule_list', 'description': '列出本会话提醒。', 'inputSchema': {'type': 'object', 'properties': {}}},
+    {'name': 'schedule_delete', 'description': '取消本会话提醒。', 'inputSchema': {'type': 'object', 'properties': {'schedule_id': {'type': 'string'}}, 'required': ['schedule_id']}},
+    {'name': 'harness_task_run', 'description': '在指定抽屉中进行一次只读问答，返回答案与出处。', 'inputSchema': {'type': 'object', 'additionalProperties': False, 'required': ['drawer_id', 'prompt'], 'properties': {'drawer_id': {'type': 'string', 'format': 'uuid'}, 'prompt': {'type': 'string', 'minLength': 1, 'maxLength': 2000}}}},
+]
 
 
 def get_mcp_tools() -> list[dict[str, Any]]:
-    biz_defs = [
-        {'name': spec.name, 'description': spec.description, 'inputSchema': spec.input_schema}
-        for _, spec in all_biz_mcp_tools()
-    ]
-    return [*MCP_TOOLS, *biz_defs]
+    return [*MCP_TOOLS, *({'name': s.name, 'description': s.description, 'inputSchema': s.input_schema} for _, s in all_biz_mcp_tools())]
 
 
 async def _dispatch_biz_mcp_tool(name: str, args: dict[str, Any], principal: AuthPrincipal, db: AsyncSession):
@@ -51,50 +73,28 @@ async def _dispatch_biz_mcp_tool(name: str, args: dict[str, Any], principal: Aut
     tenant = await db.scalar(select(Tenant).where(Tenant.id == principal.tenant_id))
     if not is_module_enabled_for_tenant(tenant, mod.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='业务模块未开通')
-    if spec.required_permission and principal.user.global_role != 'super_admin':
-        user_perms = set(await resolve_user_permissions(db, principal.user))
-        if spec.required_permission not in user_perms:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='缺少业务模块功能权限')
-    action = f'mcp.biz.{mod.id}.{spec.name}'
-    target_type = f'biz:{mod.id}'
-    grants = [
-        await require_agent_delegation(db, principal, scope_key=scope, action=action, target_type=target_type)
-        for scope in spec.required_scopes
-    ]
-    # Business MCP handlers live inside the independent business service process.
-    # Kernel only keeps metadata validation, delegation and audit; it never imports service code.
+    if spec.required_permission and principal.user.global_role != 'super_admin' and spec.required_permission not in set(await resolve_user_permissions(db, principal.user)):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='缺少业务模块功能权限')
+    action, target_type = f'mcp.biz.{mod.id}.{spec.name}', f'biz:{mod.id}'
+    grants = [await require_agent_delegation(db, principal, scope_key=sc, action=action, target_type=target_type) for sc in spec.required_scopes]
     first_grant = next((g for g in grants if g is not None), None)
-    await record_audit(
-        db,
-        action=action,
-        target_type=target_type,
-        actor_user_id=principal.user.id,
-        auth_mode=principal.auth_mode,
-        agent_token_id=principal.agent_token.id if principal.agent_token else None,
-        delegation_grant_id=first_grant.id if first_grant else None,
-        detail_json={'module_id': mod.id, 'tool': spec.name, 'forwarded_to': mod.api_base_url or 'unconfigured'},
-        ip_address=principal.ip_address,
-    )
+    await record_audit(db, action=action, target_type=target_type, actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id if principal.agent_token else None, delegation_grant_id=first_grant.id if first_grant else None, detail_json={'module_id': mod.id, 'tool': spec.name, 'forwarded_to': mod.api_base_url or 'unconfigured'}, ip_address=principal.ip_address)
     await db.commit()
-    raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        detail=f'业务工具 {spec.name} 由独立业务服务 {mod.id} 提供，请经 {mod.api_base_url or "业务服务地址"} 调用')
+    raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f'业务工具 {spec.name} 由独立业务服务 {mod.id} 提供，请经 {mod.api_base_url or "业务服务地址"} 调用')
 
 
 async def external_question(db, principal, args):
     from app.services.ask_ai_service import answer_once
     from app.services.search_service import compute_user_acl_filters
-
     if not principal.agent_token or principal.mount_id:
         raise HTTPException(403, '仅限个人外部助手授权')
     prompt = args.get('prompt')
-    if (set(args) != {'drawer_id', 'prompt'} or not isinstance(prompt, str)
-            or not prompt.strip() or len(prompt) > 2000 or not isinstance(args['drawer_id'], str)):
+    if set(args) != {'drawer_id', 'prompt'} or not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 2000 or not isinstance(args['drawer_id'], str):
         raise HTTPException(422, '请指定一个抽屉及一个问题')
     drawer_id = uuid.UUID(args['drawer_id'])
 
     async def authorize():
-        grants = [await require_agent_delegation(db, principal, scope_key=scope, drawer_id=drawer_id,
-                  action='harness.authorize', target_type='drawer') for scope in ('harness:run', 'kb:search')]
+        grants = [await require_agent_delegation(db, principal, scope_key=sc, drawer_id=drawer_id, action='harness.authorize', target_type='drawer') for sc in ('harness:run', 'kb:search')]
         acl = await compute_user_acl_filters(db, principal.user, target_drawer_id=drawer_id, agent=bool(principal.agent_token))
         if drawer_id not in acl or acl[drawer_id].drawer.ai_privacy_mode == 'disabled':
             raise HTTPException(403, '该抽屉未开放知识任务')
@@ -105,13 +105,9 @@ async def external_question(db, principal, args):
     current, confirmed = await authorize()
     if confirmed != grants or current != acl:
         raise HTTPException(403, '授权已变更，请重试')
-    await record_audit(db, action='harness.task_run', target_type='drawer', target_id=drawer_id,
-                       actor_user_id=principal.user.id, auth_mode=principal.auth_mode, drawer_id=drawer_id,
-                       agent_token_id=principal.agent_token.id, delegation_grant_id=grants[0],
-                       detail_json={'search_grant_id': str(grants[1]), 'status': result['status']},
-                       ip_address=principal.ip_address)
+    await record_audit(db, action='harness.task_run', target_type='drawer', target_id=drawer_id, actor_user_id=principal.user.id, auth_mode=principal.auth_mode, drawer_id=drawer_id, agent_token_id=principal.agent_token.id, delegation_grant_id=grants[0], detail_json={'search_grant_id': str(grants[1]), 'status': result['status']}, ip_address=principal.ip_address)
     await db.commit()
-    return {key: result[key] for key in ('content', 'citations', 'status')}
+    return {k: result[k] for k in ('content', 'citations', 'status')}
 
 
 async def _dispatch_mcp_tool(name: str, args: dict[str, Any], principal: AuthPrincipal, db: AsyncSession) -> Any:
@@ -120,102 +116,83 @@ async def _dispatch_mcp_tool(name: str, args: dict[str, Any], principal: AuthPri
     if name == 'drawer_list_accessible':
         if principal.mount_id:
             rows = await db.execute(select(Drawer.id, Drawer.name, Drawer.drawer_type).where(Drawer.tenant_id == principal.tenant_id, Drawer.id.in_(principal.tool_drawer_ids or set()), Drawer.status == 'active').order_by(Drawer.created_at))
-            return {'accessible': [dict(row) for row in rows.mappings()], 'discoverable': []}
+            return {'accessible': [dict(r) for r in rows.mappings()], 'discoverable': []}
         return await list_drawers(principal=principal, db=db)
     if name == 'drawer_create_collab':
-        body = DrawerCreate(name=args['name'], description=args.get('description', ''), drawer_type='collab', carve_quota_mb=int(args.get('carve_quota_mb', 1024)), visibility_mode=args.get('visibility_mode', 'hidden'), join_policy=args.get('join_policy', 'invite_only'), initial_member_ids=[uuid.UUID(i) for i in args.get('initial_member_ids', [])], initial_member_role=args.get('initial_member_role', 'editor'))
-        return await create_drawer(body=body, principal=principal, db=db)
+        return await create_drawer(body=DrawerCreate(name=args['name'], description=args.get('description', ''), drawer_type='collab', carve_quota_mb=int(args.get('carve_quota_mb', 1024)), visibility_mode=args.get('visibility_mode', 'hidden'), join_policy=args.get('join_policy', 'invite_only'), initial_member_ids=[uuid.UUID(i) for i in args.get('initial_member_ids', [])], initial_member_role=args.get('initial_member_role', 'editor')), principal=principal, db=db)
     if name == 'drawer_manage_member':
         d_id = uuid.UUID(args['drawer_id'])
         if args['operation'] == 'invite':
-            body = DrawerGrantUpsert(subject_type=args.get('subject_type', 'user'), subject_id=uuid.UUID(args['subject_id']), role=args.get('role', 'editor'), expires_days=args.get('expires_days'))
-            return await upsert_drawer_grant(drawer_id=d_id, body=body, principal=principal, db=db)
-        g_id = uuid.UUID(args['grant_id']); await kick_drawer_member(drawer_id=d_id, grant_id=g_id, principal=principal, db=db)
+            return await upsert_drawer_grant(drawer_id=d_id, body=DrawerGrantUpsert(subject_type=args.get('subject_type', 'user'), subject_id=uuid.UUID(args['subject_id']), role=args.get('role', 'editor'), expires_days=args.get('expires_days')), principal=principal, db=db)
+        g_id = uuid.UUID(args['grant_id'])
+        await kick_drawer_member(drawer_id=d_id, grant_id=g_id, principal=principal, db=db)
         return {'status': 'kicked', 'grant_id': str(g_id)}
     if name == 'collection_manage':
-        body = CollectionCreate(name=args['name'], collection_kind=args.get('collection_kind', 'general'))
-        return await create_collection(drawer_id=uuid.UUID(args['drawer_id']), body=body, principal=principal, db=db)
+        return await create_collection(drawer_id=uuid.UUID(args['drawer_id']), body=CollectionCreate(name=args['name'], collection_kind=args.get('collection_kind', 'general')), principal=principal, db=db)
     if name == 'file_upload_text_or_base64':
-        drawer_id = uuid.UUID(args['drawer_id']); col_id = uuid.UUID(args['collection_id']) if args.get('collection_id') else None
+        drawer_id, col_id = uuid.UUID(args['drawer_id']), (uuid.UUID(args['collection_id']) if args.get('collection_id') else None)
         drawer = (await db.execute(select(Drawer).where(Drawer.tenant_id == principal.tenant_id, Drawer.id == drawer_id, Drawer.status == 'active'))).scalar_one_or_none()
         if drawer is None:
             raise HTTPException(status_code=404, detail='抽屉不存在')
-        if col_id and (not await db.scalar(select(Collection.id).where(Collection.tenant_id == principal.tenant_id, Collection.id == col_id, Collection.drawer_id == drawer.id))):
+        if col_id and not await db.scalar(select(Collection.id).where(Collection.tenant_id == principal.tenant_id, Collection.id == col_id, Collection.drawer_id == drawer.id)):
             raise denied()
-        acc = await resolve_collection_access(db, principal.user, drawer, col_id)
-        if not acc.allows('upload'):
+        if not (await resolve_collection_access(db, principal.user, drawer, col_id)).allows('upload'):
             raise HTTPException(status_code=403, detail='无权向目标抽屉或分类上传')
         scope_key = 'file:submit_public' if drawer.drawer_type in ('company_public', 'department') else 'file:upload_personal'
         ag_grant = await require_agent_delegation(db, principal, scope_key=scope_key, action='mcp.file_upload', target_type='drawer', drawer_id=drawer_id)
         filename = args['filename']
-        if args.get('base64_content'):
-            raw_bytes = base64.b64decode(args['base64_content'], validate=True)
-        else:
-            raw_bytes = (args.get('text_content') or '').encode('utf-8')
+        raw_bytes = base64.b64decode(args['base64_content'], validate=True) if args.get('base64_content') else (args.get('text_content') or '').encode('utf-8')
         mime_type = args.get('mime_type') or mimetypes.guess_type(filename)[0] or 'text/plain'
         await consume_quota(db, quota_pool_id=drawer.quota_pool_id, size_bytes=len(raw_bytes))
         sha256, obj_key, thumb_key = await store_asset_blob(raw_bytes, mime_type)
         origin = OriginRecord(origin_uploader_id=principal.user.id, origin_drawer_id=drawer.id, origin_filename=filename, origin_sha256=sha256, origin_channel=principal.auth_mode, origin_agent_id=principal.agent_token.id if principal.agent_token else None)
-        db.add(origin); await db.flush(); pub_status = 'pending_stage1' if drawer.publish_policy == 'pre_audit' else 'published'
+        db.add(origin)
+        await db.flush()
+        pub_status = 'pending_stage1' if drawer.publish_policy == 'pre_audit' else 'published'
         node = AssetNode(drawer_id=drawer.id, collection_id=col_id, origin_id=origin.id, derivation_type='original', title=filename, mime_type=mime_type, current_version_num=1, tags_json=[str(t) for t in args.get('tags', [])], publish_status=pub_status, created_by=principal.user.id)
-        db.add(node); await db.flush()
+        db.add(node)
+        await db.flush()
         ver = AssetVersion(asset_id=node.id, version_num=1, blob_sha256=sha256, minio_object_key=obj_key, thumbnail_object_key=thumb_key, size_bytes=len(raw_bytes), editor_user_id=principal.user.id, via_agent_id=principal.agent_token.id if principal.agent_token else None, commit_message=args.get('commit_message', 'Agent 自动归档上传'), diff_summary='MCP Agent 初始上传')
-        db.add(ver); await db.flush(); node.current_version_id = ver.id
+        db.add(ver)
+        await db.flush()
+        node.current_version_id = ver.id
         await record_audit(db, action='asset.upload', target_type='asset', actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id if principal.agent_token else None, delegation_grant_id=ag_grant.id if ag_grant else None, target_id=node.id, drawer_id=drawer.id, origin_id=origin.id, detail_json={'filename': filename, 'size_bytes': len(raw_bytes)}, ip_address=principal.ip_address)
         await db.commit()
-        ingest_res = await process_asset_ingest(db, asset_id=node.id, version_id=ver.id, compile_wiki=None if principal.mount_id else args.get('compile_wiki'))
-        return {'asset_id': str(node.id), 'origin_id': str(origin.id), 'publish_status': pub_status, 'ingest': ingest_res}
+        return {'asset_id': str(node.id), 'origin_id': str(origin.id), 'publish_status': pub_status, 'ingest': await process_asset_ingest(db, asset_id=node.id, version_id=ver.id, compile_wiki=None if principal.mount_id else args.get('compile_wiki'))}
     if name == 'file_get_download_link':
-        asset_id = uuid.UUID(args['asset_id'])
-        node, drawer, acc = await readable_asset(db, principal.user, asset_id, principal)
+        node, drawer, acc = await readable_asset(db, principal.user, uuid.UUID(args['asset_id']), principal)
         if not acc.allows('download'):
             raise HTTPException(status_code=403, detail='无权下载该原文件（可能受仅预览权限限制）')
         grant = await require_agent_delegation(db, principal, scope_key='file:download_url', action='mcp.download_link', target_type='asset', drawer_id=drawer.id, target_id=node.id)
-        await record_audit(db, action='mcp.download_link', target_type='asset', actor_user_id=principal.user.id,
-                           auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id if principal.agent_token else None,
-                           delegation_grant_id=grant.id if grant else None, target_id=node.id, drawer_id=drawer.id,
-                           origin_id=node.origin_id, ip_address=principal.ip_address)
+        await record_audit(db, action='mcp.download_link', target_type='asset', actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id if principal.agent_token else None, delegation_grant_id=grant.id if grant else None, target_id=node.id, drawer_id=drawer.id, origin_id=node.origin_id, ip_address=principal.ip_address)
         await db.commit()
         return {'asset_id': str(node.id), 'title': node.title, 'api_download_path': f'/api/v1/assets/{node.id}/content?download=true', 'api_preview_path': f'/api/v1/assets/{node.id}/content?download=false'}
     if name == 'kb_federated_search':
         body = SearchRequest.model_validate({'limit': 15, **args})
         grant = await require_agent_delegation(db, principal, scope_key='kb:search', action='mcp.kb_search', target_type='search', drawer_id=body.drawer_id)
-        hits, expanded_terms = await federated_hybrid_search(db, user=principal.user, query=body.query, drawer_id=body.drawer_id, limit=body.limit, allowed_drawer_ids=principal.tool_drawer_ids if principal.mount_id else delegation_drawers(grant), published_only=bool(principal.agent_token), agent=bool(principal.agent_token))
-        return {'total': len(hits), 'expanded_terms': expanded_terms, 'hits': hits}
+        hits, terms = await federated_hybrid_search(db, user=principal.user, query=body.query, drawer_id=body.drawer_id, limit=body.limit, allowed_drawer_ids=principal.tool_drawer_ids if principal.mount_id else delegation_drawers(grant), published_only=bool(principal.agent_token), agent=bool(principal.agent_token))
+        return {'total': len(hits), 'expanded_terms': terms, 'hits': hits}
     if name == 'wiki_read_and_cite':
         return await get_wiki_page_detail(page_id=uuid.UUID(args['page_id']), principal=principal, db=db)
     if name == 'asset_move':
-        return await move_asset(asset_id=uuid.UUID(args['asset_id']), body=AssetMoveRequest(
-            expected_source_drawer_id=uuid.UUID(args['expected_source_drawer_id']),
-            target_drawer_id=uuid.UUID(args['target_drawer_id']),
-            target_collection_id=uuid.UUID(args['target_collection_id']) if args.get('target_collection_id') else None),
-            principal=principal, db=db)
+        return await move_asset(asset_id=uuid.UUID(args['asset_id']), body=AssetMoveRequest(expected_source_drawer_id=uuid.UUID(args['expected_source_drawer_id']), target_drawer_id=uuid.UUID(args['target_drawer_id']), target_collection_id=uuid.UUID(args['target_collection_id']) if args.get('target_collection_id') else None), principal=principal, db=db)
     if name in {'doc_read', 'doc_write_version'}:
         if not principal.agent_token:
             raise HTTPException(403, '文档工具需要已授权的 Agent Token')
         writing = name == 'doc_write_version'
-        node, drawer, acc = await version_target(db, principal, uuid.UUID(args['asset_id']),
-                                                 published_only=True, lock=writing)
-        read_grant = await require_agent_delegation(db, principal, scope_key='file:read', action='mcp.doc_read',
-                                                    target_type='asset', drawer_id=drawer.id, target_id=node.id)
-        office = node.mime_type in ('application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        node, drawer, acc = await version_target(db, principal, uuid.UUID(args['asset_id']), published_only=True, lock=writing)
+        read_grant = await require_agent_delegation(db, principal, scope_key='file:read', action='mcp.doc_read', target_type='asset', drawer_id=drawer.id, target_id=node.id)
+        office = node.mime_type in ('application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         if not office and not node.mime_type.startswith('text/') and node.mime_type not in ('application/json', 'application/xml', 'application/markdown'):
             raise HTTPException(415, '只支持文本、DOCX 和 XLSX')
         if not writing:
-            version = await db.scalar(select(AssetVersion).where(AssetVersion.tenant_id == principal.tenant_id,
-                                      AssetVersion.asset_id == node.id, AssetVersion.id == node.current_version_id))
-            if not version or version.size_bytes > 8 * 1024 ** 2:
+            ver = await db.scalar(select(AssetVersion).where(AssetVersion.tenant_id == principal.tenant_id, AssetVersion.asset_id == node.id, AssetVersion.id == node.current_version_id))
+            if not ver or ver.size_bytes > 8 * 1024 ** 2:
                 raise HTTPException(413, '文档不存在或超过 8 MB')
-            raw = await read_object_bytes(version.minio_object_key)
-            payload = {'content_base64': base64.b64encode(raw).decode()} if office else {'text_content': raw.decode('utf-8')}
-            await record_audit(db, action='mcp.doc_read', target_type='asset', target_id=node.id,
-                               drawer_id=drawer.id, origin_id=node.origin_id, actor_user_id=principal.user.id,
-                               auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id,
-                               delegation_grant_id=read_grant.id, detail_json={'version_num': version.version_num})
+            raw = await read_object_bytes(ver.minio_object_key)
+            await record_audit(db, action='mcp.doc_read', target_type='asset', target_id=node.id, drawer_id=drawer.id, origin_id=node.origin_id, actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id, delegation_grant_id=read_grant.id, detail_json={'version_num': ver.version_num})
             await db.commit()
-            return dict(asset_id=str(node.id), drawer_id=str(drawer.id), version_num=version.version_num, title=node.title,
-                        mime_type=node.mime_type, **payload)
+            return dict(asset_id=str(node.id), drawer_id=str(drawer.id), version_num=ver.version_num, title=node.title, mime_type=node.mime_type, **({'content_base64': base64.b64encode(raw).decode()} if office else {'text_content': raw.decode('utf-8')}))
         if type(args.get('base_version_num')) is not int or args['base_version_num'] != node.current_version_num:
             raise HTTPException(409, '文档版本已改变，请重新读取')
         field = 'content_base64' if office else 'text_content'
@@ -234,78 +211,69 @@ async def _dispatch_mcp_tool(name: str, args: dict[str, Any], principal: AuthPri
                         raise HTTPException(422, 'Office 文档格式或解压大小不合规')
             except BadZipFile as exc:
                 raise HTTPException(422, '无法打开 Office 文档') from exc
-        version = await append_version(db, principal, node, drawer, acc, new_raw, node.mime_type,
-                                       str(args.get('commit_message') or '助手更新文档')[:500], action='mcp.doc_write_version')
-        return dict(asset_id=str(node.id), version_num=version.version_num, publish_status=node.publish_status,
-                    diff_summary=version.diff_summary, diff_patch=version.diff_patch)
+        ver = await append_version(db, principal, node, drawer, acc, new_raw, node.mime_type, str(args.get('commit_message') or '助手更新文档')[:500], action='mcp.doc_write_version')
+        return dict(asset_id=str(node.id), version_num=ver.version_num, publish_status=node.publish_status, diff_summary=ver.diff_summary, diff_patch=ver.diff_patch)
     if name == 'asset_trace_origin':
         return await trace_asset_lineage(asset_id=uuid.UUID(args['asset_id']), principal=principal, db=db)
     if name == 'access_request_submit':
-        body = AccessRequestCreate(requested_role=args.get('requested_role', 'viewer_download'), requested_expires_days=args.get('requested_expires_days'), reason=args.get('reason', 'AI Agent 代发起申请'))
-        return await create_access_request(drawer_id=uuid.UUID(args['drawer_id']), body=body, principal=principal, db=db)
+        return await create_access_request(drawer_id=uuid.UUID(args['drawer_id']), body=AccessRequestCreate(requested_role=args.get('requested_role', 'viewer_download'), requested_expires_days=args.get('requested_expires_days'), reason=args.get('reason', 'AI Agent 代发起申请')), principal=principal, db=db)
     if name == 'access_request_decide':
-        body = AccessRequestDecision(decision=args['decision'], granted_role=args.get('granted_role'), expires_days=args.get('expires_days'), note=args.get('note', '通过 AI Agent 对话审批'))
-        return await decide_access_request(request_id=uuid.UUID(args['request_id']), body=body, principal=principal, db=db)
+        return await decide_access_request(request_id=uuid.UUID(args['request_id']), body=AccessRequestDecision(decision=args['decision'], granted_role=args.get('granted_role'), expires_days=args.get('expires_days'), note=args.get('note', '通过 AI Agent 对话审批')), principal=principal, db=db)
     if name == 'governance_decide_content':
-        body = ContentDecisionRequest(decision=args['decision'], note=args.get('note', '通过 AI Agent 对话审批'))
-        return await decide_asset_publication(asset_id=uuid.UUID(args['asset_id']), body=body, principal=principal, db=db)
+        return await decide_asset_publication(asset_id=uuid.UUID(args['asset_id']), body=ContentDecisionRequest(decision=args['decision'], note=args.get('note', '通过 AI Agent 对话审批')), principal=principal, db=db)
     if name == 'feed_and_audit_summary':
-        await require_agent_delegation(db, principal, scope_key='file:read', action='mcp.audit_summary', target_type='audit', drawer_id=uuid.UUID(args['drawer_id']) if args.get('drawer_id') else None)
         d_id = uuid.UUID(args['drawer_id']) if args.get('drawer_id') else None
+        await require_agent_delegation(db, principal, scope_key='file:read', action='mcp.audit_summary', target_type='audit', drawer_id=d_id)
         return await list_audit_logs(drawer_id=d_id, origin_id=None, action=None, limit=int(args.get('limit', 20)), principal=principal, db=db)
     if get_biz_mcp_tool(name) is not None:
         return await _dispatch_biz_mcp_tool(name, args, principal, db)
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f'未知 MCP 工具: {name}')
+
 
 async def _approval_drawer(db: AsyncSession, principal: AuthPrincipal, access: StewardAccess, name: str, args: dict) -> uuid.UUID:
     """Lock the actual target before entering a handler that may commit."""
     if args['decision'] not in ('approve', 'reject'):
         raise denied()
     if name == 'access_request_decide':
-        target = AccessRequest; condition = AccessRequest.id == uuid.UUID(args['request_id'])
-        state, stages = (AccessRequest.status, ('pending', 'stage1_approved'))
+        target, cond, state, stages = AccessRequest, AccessRequest.id == uuid.UUID(args['request_id']), AccessRequest.status, ('pending', 'stage1_approved')
     else:
         target = AssetNode
-        condition = (AssetNode.id == uuid.UUID(args['asset_id'])) & AssetNode.is_deleted.is_(False) & await access.collection_filter(db, AssetNode, 'governance:approve_content')
-        state, stages = (AssetNode.publish_status, ('pending_stage1', 'pending_stage2'))
-    stmt = select(Drawer, state).join(target, target.drawer_id == Drawer.id).where(condition, target.drawer_id.in_(principal.tool_drawer_ids or ()), Drawer.status == 'active').with_for_update(of=target)
-    row = (await db.execute(stmt)).one_or_none()
+        cond = (AssetNode.id == uuid.UUID(args['asset_id'])) & AssetNode.is_deleted.is_(False) & await access.collection_filter(db, AssetNode, 'governance:approve_content')
+        state, stages = AssetNode.publish_status, ('pending_stage1', 'pending_stage2')
+    row = (await db.execute(select(Drawer, state).join(target, target.drawer_id == Drawer.id).where(cond, target.drawer_id.in_(principal.tool_drawer_ids or ()), Drawer.status == 'active').with_for_update(of=target))).one_or_none()
     if not row:
         raise denied()
-    drawer, current = row; principal.require_approval_stage(drawer, current, *stages); return drawer.id
+    principal.require_approval_stage(row[0], row[1], *stages)
+    return row[0].id
+
 
 async def _mounted_call(db: AsyncSession, principal: AuthPrincipal, name: str, args: dict, metadata: dict):
-    resolving = name == 'steward_resolve_context'
-    all_tools = get_mcp_tools()
-    is_biz_tool = get_biz_mcp_tool(name) is not None
+    resolving, all_tools, is_biz = name == 'steward_resolve_context', get_mcp_tools(), get_biz_mcp_tool(name) is not None
     audit = dict(actor_user_id=principal.user.id, auth_mode=principal.auth_mode, agent_token_id=principal.agent_token.id if principal.agent_token else None, action='steward.resolve_context' if resolving else 'mcp.tool_invoked', target_type='steward_mount', target_id=principal.mount_id, ip_address=principal.ip_address)
-    detail = {'tool': name if any((t['name'] == name for t in all_tools)) else 'unknown'}
+    detail = {'tool': name if any(t['name'] == name for t in all_tools) else 'unknown'}
     try:
         if not principal.mount_id:
             raise denied()
         raw = args if resolving else metadata.get('steward')
-        if not raw or (resolving and 'steward' in metadata and (metadata['steward'] != raw)):
+        if not raw or (resolving and 'steward' in metadata and metadata['steward'] != raw):
             raise denied()
-        request = StewardResolveContextIn.model_validate(raw); access = await resolve_steward_context(db, principal, request)
-        detail.update(binding_id=str(access.binding.id), mode=access.context.mode); drawer_id = None
+        req = StewardResolveContextIn.model_validate(raw)
+        access = await resolve_steward_context(db, principal, req)
+        detail.update(binding_id=str(access.binding.id), mode=access.context.mode)
+        drawer_id = None
         if not resolving:
             if name not in access.context.allowed_tools:
                 raise denied()
-            schema = next((t['inputSchema'] for t in all_tools if t['name'] == name))
+            schema = next(t['inputSchema'] for t in all_tools if t['name'] == name)
             props = schema.get('properties') or {}
-            extra_keys = sorted(set(args) - props.keys())
-            missing_keys = sorted(set(schema.get('required', ())) - args.keys())
-            if extra_keys or missing_keys:
-                parts = []
-                if missing_keys:
-                    parts.append(f"缺少必填参数 {missing_keys}")
-                if extra_keys:
-                    parts.append(f"存在不支持的参数 {extra_keys}")
+            extra, missing = sorted(set(args) - props.keys()), sorted(set(schema.get('required', ())) - args.keys())
+            if extra or missing:
+                parts = ([f'缺少必填参数 {missing}'] if missing else []) + ([f'存在不支持的参数 {extra}'] if extra else [])
                 raise HTTPException(422, f"工具 {name} 参数有误（{'；'.join(parts)}）；允许参数: {sorted(props.keys())}，请按 schema 修正后重试")
             principal.tool_drawer_ids = set(access.context.tool_drawer_ids[name])
             if name in ('access_request_decide', 'governance_decide_content'):
                 drawer_id = await _approval_drawer(db, principal, access, name, args)
-            elif not is_biz_tool and (args.get('drawer_id') is not None or name == 'file_upload_text_or_base64'):
+            elif not is_biz and (args.get('drawer_id') is not None or name == 'file_upload_text_or_base64'):
                 drawer_id = uuid.UUID(args['drawer_id'])
                 if drawer_id not in principal.tool_drawer_ids:
                     raise denied()
@@ -315,7 +283,7 @@ async def _mounted_call(db: AsyncSession, principal: AuthPrincipal, name: str, a
         if resolving:
             result = access.context
         elif name.startswith('schedule_'):
-            result = await schedule_tool(db, principal, access, request, name, args)
+            result = await schedule_tool(db, principal, access, req, name, args)
         elif name == 'drawer_recent_digest':
             result = await drawer_recent_digest(db, access, DrawerRecentDigestIn.model_validate(args))
         elif name == 'pending_approvals_list':
@@ -326,17 +294,22 @@ async def _mounted_call(db: AsyncSession, principal: AuthPrincipal, name: str, a
             drawer_id = uuid.UUID(result['drawer_id'])
             if drawer_id not in principal.tool_drawer_ids:
                 raise denied()
-        await touch_mount(db, request.target_mount_id); detail['grant_ids'] = list(map(str, grant_ids))
-        await record_audit(db, **audit, drawer_id=drawer_id, delegation_grant_id=grant_ids[0], detail_json=detail); await db.commit()
+        await touch_mount(db, req.target_mount_id)
+        detail['grant_ids'] = list(map(str, grant_ids))
+        await record_audit(db, **audit, drawer_id=drawer_id, delegation_grant_id=grant_ids[0], detail_json=detail)
+        await db.commit()
         return result
     except (HTTPException, ValueError, TypeError, AttributeError) as exc:
-        await db.rollback(); await record_audit(db, **audit, result='denied_delegation', detail_json=detail); await db.commit()
+        await db.rollback()
+        await record_audit(db, **audit, result='denied_delegation', detail_json=detail)
+        await db.commit()
         if isinstance(exc, HTTPException):
             raise
         raise HTTPException(422, f'工具 {name} 参数格式不合法（请检查 UUID、字段类型与必填项后重试）') from exc
 
+
 @router.post('/mcp')
-async def mcp_streamable_http_endpoint(request: Request, principal: AuthPrincipal=Depends(get_current_principal), db: AsyncSession=Depends(get_db)):
+async def mcp_streamable_http_endpoint(request: Request, principal: AuthPrincipal = Depends(get_current_principal), db: AsyncSession = Depends(get_db)):
     """MCP JSON-RPC 2.0 Streamable HTTP endpoint authenticated via Employee Agent Token."""
     try:
         payload = await request.json()
@@ -344,7 +317,7 @@ async def mcp_streamable_http_endpoint(request: Request, principal: AuthPrincipa
         return {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': 'Parse error'}}
     if not isinstance(payload, dict) or not isinstance(payload.get('params', {}), dict):
         return {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32600, 'message': 'Invalid request'}}
-    method = payload.get('method'); rpc_id = payload.get('id'); params = payload.get('params') or {}
+    method, rpc_id, params = payload.get('method'), payload.get('id'), payload.get('params') or {}
     if method == 'notifications/initialized' or rpc_id is None:
         return Response(status_code=status.HTTP_202_ACCEPTED)
     if method == 'initialize':
@@ -354,36 +327,26 @@ async def mcp_streamable_http_endpoint(request: Request, principal: AuthPrincipa
     if method == 'tools/list':
         all_tools = get_mcp_tools()
         if principal.mount_id:
-            allowed = {'steward_resolve_context'}; metadata = params.get('_meta')
-            if isinstance(metadata, dict) and 'steward' in metadata:
+            allowed, meta = {'steward_resolve_context'}, params.get('_meta')
+            if isinstance(meta, dict) and 'steward' in meta:
                 try:
-                    context = await _mounted_call(db, principal, 'steward_resolve_context', metadata['steward'], {})
-                    allowed.update(context.allowed_tools)
+                    allowed.update((await _mounted_call(db, principal, 'steward_resolve_context', meta['steward'], {})).allowed_tools)
                 except HTTPException:
                     pass
             tools = [t for t in all_tools if t['name'] in allowed]
         else:
             tools = [t for t in MCP_TOOLS if t['name'] not in MOUNT_ONLY]
-            biz_tools = all_biz_mcp_tools()
-            if biz_tools:
+            if (biz_tools := all_biz_mcp_tools()):
                 tenant = await db.scalar(select(Tenant).where(Tenant.id == principal.tenant_id))
                 user_perms = set(await resolve_user_permissions(db, principal.user))
-                for mod, spec in biz_tools:
-                    if not is_module_enabled_for_tenant(tenant, mod.id):
-                        continue
-                    if spec.required_permission and principal.user.global_role != 'super_admin' and spec.required_permission not in user_perms:
-                        continue
-                    tools.append({'name': spec.name, 'description': spec.description, 'inputSchema': spec.input_schema})
+                tools.extend({'name': s.name, 'description': s.description, 'inputSchema': s.input_schema} for m, s in biz_tools if is_module_enabled_for_tenant(tenant, m.id) and (not s.required_permission or principal.user.global_role == 'super_admin' or s.required_permission in user_perms))
         return {'jsonrpc': '2.0', 'id': rpc_id, 'result': {'tools': tools}}
     if method == 'tools/call':
-        tool_name = params.get('name', ''); arguments = params.get('arguments', {}); metadata = params.get('_meta', {})
+        tool_name, arguments, metadata = params.get('name', ''), params.get('arguments', {}), params.get('_meta', {})
         try:
-            if not isinstance(tool_name, str) or not isinstance(arguments, dict) or (not isinstance(metadata, dict)):
+            if not isinstance(tool_name, str) or not isinstance(arguments, dict) or not isinstance(metadata, dict):
                 raise HTTPException(422, '无效的工具参数')
-            if principal.mount_id or tool_name in MOUNT_ONLY or 'steward' in metadata:
-                res = await _mounted_call(db, principal, tool_name, arguments, metadata)
-            else:
-                res = await _dispatch_mcp_tool(tool_name, arguments, principal, db)
+            res = await (_mounted_call(db, principal, tool_name, arguments, metadata) if (principal.mount_id or tool_name in MOUNT_ONLY or 'steward' in metadata) else _dispatch_mcp_tool(tool_name, arguments, principal, db))
             return {'jsonrpc': '2.0', 'id': rpc_id, 'result': {'content': [{'type': 'text', 'text': json.dumps(jsonable_encoder(res), ensure_ascii=False, indent=2)}], 'isError': False}}
         except HTTPException as exc:
             return {'jsonrpc': '2.0', 'id': rpc_id, 'result': {'content': [{'type': 'text', 'text': f'[拒绝/错误 {exc.status_code}] {exc.detail}'}], 'isError': True}}

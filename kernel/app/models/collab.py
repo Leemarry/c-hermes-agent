@@ -7,7 +7,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -65,6 +65,8 @@ class CollabTask(TenantScopedMixin, Base):
     priority: Mapped[str] = mapped_column(String(16), nullable=False, default='medium')
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     kanban_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    canvas_x: Mapped[float | None] = mapped_column(Float, nullable=True)
+    canvas_y: Mapped[float | None] = mapped_column(Float, nullable=True)
     source_kind: Mapped[str] = mapped_column(String(24), nullable=False, default='manual')
     origin_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     parent_asset_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
@@ -73,6 +75,25 @@ class CollabTask(TenantScopedMixin, Base):
     created_by_agent_token_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class CollabTaskAssignee(TenantScopedMixin, Base):
+    """Multi-assignee join table for collab tasks (one row per task/user pair).
+
+    ``collab_tasks.assignee_user_id`` is kept as the primary (first) assignee for
+    backward compatibility; this table is the authoritative full assignee set.
+    """
+    __tablename__ = 'collab_task_assignees'
+    __table_args__ = (
+        UniqueConstraint('task_id', 'user_id', name='uq_collab_task_assignees_task_user'),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    drawer_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey('drawers.id', ondelete='CASCADE'), nullable=False, index=True)
+    task_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey('collab_tasks.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class CollabTaskEdge(TenantScopedMixin, Base):

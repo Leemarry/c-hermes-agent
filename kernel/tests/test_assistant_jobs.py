@@ -7,11 +7,11 @@ from redis.asyncio import Redis
 
 pytest_plugins = ('test_steward_security',)
 
-from app.core.config import get_settings
-from app.services.runtime_layers import RedisStreamsJobQueue
-from app.services.digest_service import cron_due
-from app.worker import _run_due_assistant_schedules
-from test_steward_security import call, delegate
+from app.core.config import get_settings  # noqa: E402
+from app.services.runtime_layers import RedisStreamsJobQueue  # noqa: E402
+from app.services.digest_service import cron_due  # noqa: E402
+from app.worker import _run_due_assistant_schedules  # noqa: E402
+from test_steward_security import call, delegate  # noqa: E402
 
 
 async def test_stream_idempotency_retry_and_ack():
