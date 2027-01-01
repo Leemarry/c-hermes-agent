@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://c-p.local/contracts/run-events.schema.json",
+  "title": "c-p Harness SSE run event envelope (AG-UI style waterfall)",
+  "type": "object",
+  "required": ["event_id", "run_id", "thread_id", "seq", "type", "ts", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": { "type": "string", "minLength": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "thread_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Thread identifier formatted as drawer:<id>:goal:<id>:room:<id>"
+    },
+    "seq": { "type": "integer", "minimum": 1 },
+    "type": { "$ref": "#/$defs/RunEventType" },
+    "ts": { "type": "string", "format": "date-time" },
+    "step_id": { "type": ["string", "null"] },
+    "step_label": { "type": ["string", "null"] },
+    "duration_ms": { "type": ["integer", "null"], "minimum": 0 },
+    "status": {
+      "oneOf": [
+        { "$ref": "#/$defs/RunStepStatus" },
+        { "type": "null" }
+      ]
+    },
+    "evidence_tier": {
+      "oneOf": [
+        { "$ref": "#/$defs/EvidenceTier" },
+        { "type": "null" }
+      ]
+    },
+    "payload": { "type": "object" }
+  },
+  "$defs": {
+    "EvidenceTier": {
+      "type": "string",
+      "enum": ["verified", "derived", "inferred", "unknown"]
+    },
+    "RunEventType": {
+      "type": "string",
+      "enum": [
+        "run_started",
+        "step_started",
+        "step_completed",
+        "tool_call",
+        "awaiting_approval",
+        "delivery_check",
+        "queue_updated",
+        "report_ready",
+        "run_finished",
+        "run_failed"
+      ]
+    },
+    "RunStepStatus": {
+      "type": "string",
+      "enum": ["running", "done", "waiting", "failed"]
+    }
+  }
+}
