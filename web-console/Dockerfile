@@ -23,5 +23,6 @@ ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
 COPY --from=builder /workspace/web-console/.next/standalone ./
 COPY --from=builder /workspace/web-console/.next/static ./.next/static
+COPY --from=builder /workspace/web-console/public ./public
 EXPOSE 3000
 CMD ["node", "server.js"]

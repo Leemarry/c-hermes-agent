@@ -51,6 +51,7 @@ test("登录与导航体验：生产包不含演示凭证、切换账号清空�
   const dockerfile = fs.readFileSync(path.join(srcRoot, "Dockerfile"), "utf8");
   assert.doesNotMatch(page, /DEMO_ACCOUNTS|SHOW_DEMO_ACCOUNTS|Admin@123456|SubAdmin@123|User@123456/);
   assert.doesNotMatch(dockerfile, /NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS/);
+  assert.match(dockerfile, /COPY --from=builder \/workspace\/web-console\/public \.\/public/);
   assert.match(page, /const \[username, setUsername\] = useState\(""\);/);
   assert.doesNotMatch(page, /placeholder="admin \/ subadmin \/ zhangsan"/);
   assert.match(page, /const handleLogout = \(\) => \{[\s\S]*setUsername\(""\);[\s\S]*setPassword\(""\);[\s\S]*setShowPassword\(false\);/);
