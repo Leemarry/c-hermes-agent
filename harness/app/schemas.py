@@ -26,6 +26,7 @@ class RunCreateRequest(BaseModel):
     drawer_id: str = Field(min_length=1, max_length=64)
     goal_id: str = Field(min_length=1, max_length=64)
     room_id: str | None = Field(default=None, max_length=64)
+    mode: Literal['breakdown', 'progress_report'] = 'breakdown'
     prompt: str = Field(
         default='',
         max_length=4000,

@@ -52,6 +52,10 @@ class FakeCollabKernel:
             return dict(self.users[token])
         raise KernelClientError('未登录', status_code=401)
 
+    async def list_drawers(self, token: str):
+        # Default fake caller is not a member of any drawer: cross-user access stays owner-only (404).
+        return {'accessible': [], 'discoverable': []}
+
     async def model_config(self, token: str):
         self.model_config_calls += 1
         if not self.configured:
@@ -186,6 +190,24 @@ def _mock_llm(monkeypatch, tasks_payload: dict, *, status_code: int = 200):
     return calls
 
 
+def test_completion_text_reports_reasoning_budget_truncation_truthfully():
+    from app.llm import _completion_text_or_error
+
+    text, error = _completion_text_or_error(
+        {'choices': [{'finish_reason': 'length', 'message': {
+            'content': '', 'reasoning_content': 'very long chain of thought'}}]},
+        max_tokens=1200,
+    )
+    assert text is None
+    assert 'max_tokens=1200' in error and '思维链' in error
+
+    text, error = _completion_text_or_error(
+        {'choices': [{'finish_reason': 'stop', 'message': {'content': '{"tasks": []}'}}]},
+        max_tokens=4096,
+    )
+    assert text == '{"tasks": []}' and error is None
+
+
 def _client(app):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test')
 
@@ -269,8 +291,9 @@ async def test_interrupt_resume_rebuilt_graph_does_not_repeat_writes(monkeypatch
         assert paused['status'] == 'awaiting_approval', paused
         assert paused['proposal_id'] == 'prop-1'
         assert kernel.proposal_calls == 1
-        assert kernel.decide_calls == 0 and kernel.upload_calls == 0
-        assert kernel.writes[0]['op'] == 'create_proposal'
+        assert kernel.decide_calls == 0 and kernel.upload_calls == 0 and kernel.chat_calls == 0
+        # 提案确认卡由 Kernel 在创建提案的同一事务里原子写回群聊；Harness 不得重复发卡
+        assert [w['op'] for w in kernel.writes] == ['create_proposal']
         assert kernel.writes[0]['idempotency_key'] == f'proposal:{run_id}'
 
         events_before = _parse_sse(
@@ -307,6 +330,9 @@ async def test_interrupt_resume_rebuilt_graph_does_not_repeat_writes(monkeypatch
         # LLM was called with the model-management config, never a hardcoded provider
         assert llm_calls and llm_calls[0]['url'] == 'https://model.example/v1/chat/completions'
         assert llm_calls[0]['json']['model'] == 'test-model'
+        # Reasoning models spend max_tokens on hidden reasoning_content before JSON;
+        # 1200 truncated them to an empty content body on long goals.
+        assert llm_calls[0]['json']['max_tokens'] >= 4096
 
     # Simulate a full service restart: new app + new RunManager + recompiled graph on same checkpointer.
     app2 = create_app(store=MemoryChatStore(), kernel=kernel, run_store=run_store, checkpointer=checkpointer)
@@ -459,6 +485,34 @@ async def test_resume_reject_and_counter_propose_finish_without_report(monkeypat
             body['counter_note'] = counter_note
         resp = await client.post(f'/api/harness/runs/{run_id}/resume', headers=headers, json=body)
         assert resp.status_code == 202, resp.text
+        if action == 'counter_propose':
+            # 多轮修订：counter_propose 记录意见后自动重新拆解并起草第 2 轮提案，等待再次确认（仍不产报告）。
+            second = await _wait_status(client, run_id, {'awaiting_approval', 'failed', 'completed'}, headers)
+            assert second['status'] == 'awaiting_approval', second
+            assert second['proposal_id'] == 'prop-2', second
+            assert kernel.upload_calls == 0 and kernel.chat_calls == 0
+            assert kernel.decide_calls == 1 and kernel.proposal_calls == 2
+            assert kernel.writes[1]['action'] == action and kernel.writes[1]['counter_note'] == counter_note
+            assert kernel.writes[2]['idempotency_key'] == f'proposal:{run_id}:r2'
+            events = _parse_sse(
+                (await client.get(f'/api/harness/runs/{run_id}/events?follow=false', headers=headers)).text)
+            awaiting = [e for e in events if e['type'] == 'awaiting_approval']
+            assert [e['payload']['proposal_round'] for e in awaiting] == [1, 2]
+            # 第 2 轮批准后正常应用并产出报告
+            resp2 = await client.post(
+                f'/api/harness/runs/{run_id}/resume', headers=headers,
+                json={'proposal_id': 'prop-2', 'action': 'approve'})
+            assert resp2.status_code == 202, resp2.text
+            finished = await _wait_status(client, run_id, {'completed', 'failed'}, headers)
+            assert finished['status'] == 'completed', finished
+            assert finished['decision'] == 'approve'
+            assert finished['report_asset_id'] == 'asset-report-1'
+            assert kernel.upload_calls == 1 and kernel.chat_calls == 1
+            assert kernel.decide_calls == 2
+            decide_writes = [w for w in kernel.writes if w['op'] == 'decide_proposal']
+            assert decide_writes[-1]['action'] == 'approve' and decide_writes[-1]['proposal_id'] == 'prop-2'
+            return
+
         finished = await _wait_status(client, run_id, {'completed', 'failed'}, headers)
         assert finished['status'] == 'completed', finished
         assert finished['decision'] == action
@@ -673,7 +727,8 @@ async def test_privacy_gate_blocks_llm_and_fails_run_closed(monkeypatch):
         assert research_done and research_done[0]['status'] == 'failed'
 
 
-async def test_breakdown_falls_back_when_model_unavailable(monkeypatch):
+async def test_breakdown_fails_truthfully_when_model_unavailable(monkeypatch):
+    """模型调用失败必须如实失败（不得静默改用确定性模板假装修好）。"""
     _mock_llm(monkeypatch, TASKS_PAYLOAD, status_code=502)
     kernel = FakeCollabKernel()
     from langgraph.checkpoint.memory import InMemorySaver
@@ -684,19 +739,70 @@ async def test_breakdown_falls_back_when_model_unavailable(monkeypatch):
     async with _client(app) as client:
         run = await _start_run(client)
         run_id = run['id']
-        paused = await _wait_status(client, run_id, {'awaiting_approval', 'failed'}, headers)
-        assert paused['status'] == 'awaiting_approval'
-        changes = kernel.writes[0]['payload']['changes_json']
-        assert [c['op'] for c in changes].count('create_task') == 3
-        assert [c['op'] for c in changes].count('add_edge') == 2
+        failed = await _wait_status(client, run_id, {'awaiting_approval', 'failed'}, headers)
+        assert failed['status'] == 'failed', failed
+        assert kernel.proposal_calls == 0
+        assert kernel.writes == []
         events = _parse_sse(
             (await client.get(f'/api/harness/runs/{run_id}/events?follow=false', headers=headers)).text)
-        breakdown_done = next(
-            e for e in events if e['type'] == 'step_completed' and e['step_id'] == 'step_breakdown')
-        assert breakdown_done['payload']['fallback'] is True
+        assert events[-1]['type'] == 'run_failed'
+        assert 'awaiting_approval' not in [e['type'] for e in events]
         llm_tool = next(
             e for e in events if e['type'] == 'tool_call' and e['payload'].get('tool') == 'llm.chat_completion')
         assert llm_tool['status'] == 'failed' and 'HTTP 502' in (llm_tool['payload'].get('error') or '')
+        assert '模型' in (failed.get('error') or '')
+
+
+async def test_breakdown_placeholder_output_fails_truthfully_without_template(monkeypatch):
+    """真实小模型常把提示词示例“任务标题/任务说明”原样吐回；必须判无效并如实失败，不得写占位任务或静默套模板。"""
+    _mock_llm(monkeypatch, {
+        'tasks': [
+            {'key': 't1', 'title': '任务标题', 'description': '任务说明', 'priority': 'medium'},
+            {'key': 't2', 'title': '任务2', 'description': '任务描述', 'priority': 'low'},
+        ],
+    })
+    kernel = FakeCollabKernel()
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    app = create_app(store=MemoryChatStore(), kernel=kernel, run_store=MemoryRunStore(),
+                     checkpointer=InMemorySaver())
+    headers = {'Authorization': 'Bearer good'}
+    async with _client(app) as client:
+        run = await _start_run(client)
+        run_id = run['id']
+        failed = await _wait_status(client, run_id, {'awaiting_approval', 'failed'}, headers)
+        assert failed['status'] == 'failed', failed
+        assert '占位任务标题' in (failed.get('error') or '')
+        events = _parse_sse(
+            (await client.get(f'/api/harness/runs/{run_id}/events?follow=false', headers=headers)).text)
+        assert events[-1]['type'] == 'run_failed'
+        llm_tool = next(
+            e for e in events if e['type'] == 'tool_call' and e['payload'].get('tool') == 'llm.chat_completion')
+        assert llm_tool['status'] == 'failed'
+        assert llm_tool['payload']['error'] == 'invalid_breakdown'
+        assert llm_tool['payload']['placeholder_dropped'] == 2
+        assert '占位' in llm_tool['payload']['summary']
+        # 不得写库、不得起草提案或套用模板
+        assert kernel.proposal_calls == 0
+        assert kernel.writes == []
+        assert 'awaiting_approval' not in [e['type'] for e in events]
+
+
+def test_placeholder_titles_are_rejected_before_normalization():
+    from app.collab_graph import _is_placeholder_description, _is_placeholder_title, _normalize_breakdown
+
+    for bad in ('任务标题', '任务名称', '任务1', '任务 2', 'Task Title', 'task 3', '子任务1', ''):
+        assert _is_placeholder_title(bad) is True, bad
+    for good in ('盘点十店现有物料库存并列出缺口', '发布新版协作空间'):
+        assert _is_placeholder_title(good) is False, good
+    assert _is_placeholder_description('任务说明') is True
+    assert _is_placeholder_description('逐店核对清单并汇总缺口表') is False
+    dropped: list[str] = []
+    tasks = _normalize_breakdown(
+        {'tasks': [{'key': 't1', 'title': '任务标题', 'description': '任务说明'}]},
+        max_tasks=5, dropped_placeholders=dropped,
+    )
+    assert tasks == [] and dropped == ['任务标题']
 
 
 async def test_collab_uses_only_model_management_config_not_env_fallback(monkeypatch):
@@ -721,17 +827,17 @@ async def test_collab_uses_only_model_management_config_not_env_fallback(monkeyp
         async with _client(app) as client:
             run = await _start_run(client)
             run_id = run['id']
-            paused = await _wait_status(client, run_id, {'awaiting_approval', 'failed'}, headers)
-            assert paused['status'] == 'awaiting_approval', paused
+            failed = await _wait_status(client, run_id, {'awaiting_approval', 'failed'}, headers)
+            assert failed['status'] == 'failed', failed
+            assert '模型管理台' in (failed.get('error') or '')
             events = _parse_sse(
                 (await client.get(f'/api/harness/runs/{run_id}/events?follow=false', headers=headers)).text)
             llm_tools = [e for e in events if e['type'] == 'tool_call'
                          and e['payload'].get('tool') == 'llm.chat_completion']
             assert llm_tools == []
-            breakdown_done = next(
-                e for e in events if e['type'] == 'step_completed' and e['step_id'] == 'step_breakdown')
-            assert breakdown_done['payload']['fallback'] is True
-            assert breakdown_done['payload']['model_used'] == 'unconfigured'
+            assert events[-1]['type'] == 'run_failed'
+            assert kernel.proposal_calls == 0 and kernel.writes == []
+            assert kernel.model_config_calls >= 1
     finally:
         get_harness_settings.cache_clear()
 
@@ -1242,3 +1348,172 @@ async def test_lifespan_checkpointer_fail_fast_and_explicit_memory_opt_in(monkey
             health = await client.get('/healthz')
             assert health.status_code == 200
             assert health.json()['checkpointer'] == 'memory'
+
+
+# ---------------------------------------------------------------------------
+# Round-2 hardening: cross-member collaboration, stale awaiting runs, inbox -> next prompt
+# ---------------------------------------------------------------------------
+
+class MemberAwareKernel(FakeCollabKernel):
+    """Fake kernel exposing per-token drawer capabilities (mirrors Kernel GET /api/v1/drawers)."""
+
+    def __init__(self, *, member_caps: dict[str, set[str]] | None = None, **kwargs):
+        super().__init__(**kwargs)
+        self.member_caps = dict(member_caps or {})
+
+    async def list_drawers(self, token: str):
+        caps = self.member_caps.get(token)
+        if caps is None:
+            return {'accessible': [], 'discoverable': []}
+        return {'accessible': [{'id': 'drawer-1', 'capabilities': sorted(caps)}], 'discoverable': []}
+
+    async def list_proposals(self, token: str, drawer_id: str, *, goal_id: str | None = None,
+                             status: str | None = None):
+        return [
+            dict(p) for p in self.proposals.values()
+            if (goal_id is None or p.get('goal_id') == goal_id)
+            and (status is None or p.get('status') == status)
+        ]
+
+
+async def test_drawer_member_with_edit_can_resume_and_follow_run_but_viewer_cannot(monkeypatch):
+    """Kernel decides proposals; any drawer member with real edit_own must be able to continue the
+    run (otherwise B approving A's proposal leaves the run stuck in awaiting_approval forever)."""
+    _mock_llm(monkeypatch, TASKS_PAYLOAD)
+    kernel = MemberAwareKernel(member_caps={
+        'other': {'view_meta', 'preview', 'download', 'upload', 'edit_own', 'manage_collection'},
+        'viewer': {'view_meta', 'preview'},
+    })
+    kernel.users['viewer'] = {'id': 'user-3', 'tenant_id': 'tenant-1'}
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    app = create_app(store=MemoryChatStore(), kernel=kernel, run_store=MemoryRunStore(),
+                     checkpointer=InMemorySaver())
+    owner = {'Authorization': 'Bearer good'}
+    member = {'Authorization': 'Bearer other'}
+    viewer = {'Authorization': 'Bearer viewer'}
+    async with _client(app) as client:
+        run = await _start_run(client, room_id=None, headers=owner)
+        run_id = run['id']
+        await _wait_status(client, run_id, {'awaiting_approval'}, owner)
+
+        # Viewer (drawer member without edit_own): may read run + follow events, may not resume or queue.
+        assert (await client.get(f'/api/harness/runs/{run_id}', headers=viewer)).status_code == 200
+        viewer_events = await client.get(f'/api/harness/runs/{run_id}/events?follow=false', headers=viewer)
+        assert viewer_events.status_code == 200 and 'awaiting_approval' in viewer_events.text
+        assert (await client.post(f'/api/harness/runs/{run_id}/resume', headers=viewer,
+                                  json={'proposal_id': 'prop-1', 'action': 'approve'})).status_code == 403
+        assert (await client.post(f'/api/harness/runs/{run_id}/inbox', headers=viewer,
+                                  json={'content': '不会生效'})).status_code == 403
+
+        # Another drawer editor (not the run initiator) continues the run after deciding the proposal.
+        resume = await client.post(f'/api/harness/runs/{run_id}/resume', headers=member,
+                                   json={'proposal_id': 'prop-1', 'action': 'approve'})
+        assert resume.status_code == 202, resume.text
+        finished = await _wait_status(client, run_id, {'completed', 'failed'}, member)
+        assert finished['status'] == 'completed', finished
+        assert kernel.proposal_calls == 1 and kernel.decide_calls == 1 and kernel.upload_calls == 1
+        member_events = await client.get(f'/api/harness/runs/{run_id}/events?follow=false', headers=member)
+        assert member_events.status_code == 200 and 'run_finished' in member_events.text
+        # Outsiders (not a drawer member at all) still get 404 with no existence leak.
+        assert (await client.get(f'/api/harness/runs/{run_id}', headers={'Authorization': 'Bearer stranger'})).status_code in (401, 404)
+
+
+async def test_awaiting_run_blocks_until_proposal_gone_then_is_retired_automatically(monkeypatch):
+    """An awaiting_approval run must not block the goal forever after its proposal expired or was decided."""
+    _mock_llm(monkeypatch, TASKS_PAYLOAD)
+    kernel = MemberAwareKernel()
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    app = create_app(store=MemoryChatStore(), kernel=kernel, run_store=MemoryRunStore(),
+                     checkpointer=InMemorySaver())
+    headers = {'Authorization': 'Bearer good'}
+    async with _client(app) as client:
+        first = await _start_run(client, room_id=None, headers=headers)
+        await _wait_status(client, first['id'], {'awaiting_approval'}, headers)
+
+        # Proposal still pending -> 409 with an actionable message, old run untouched.
+        blocked = await client.post('/api/harness/runs', headers=headers, json={
+            'drawer_id': 'drawer-1', 'goal_id': 'goal-1', 'room_id': None, 'prompt': '再来一次'})
+        assert blocked.status_code == 409
+        assert '等待确认' in blocked.json()['detail']
+        assert (await client.get(f'/api/harness/runs/{first["id"]}', headers=headers)).json()['status'] == 'awaiting_approval'
+
+        # Kernel lazy-expiry marked the proposal expired -> next start retires the stale run truthfully.
+        kernel.proposals['prop-1']['status'] = 'expired'
+        second = await _start_run(client, room_id=None, headers=headers)
+        assert second['id'] != first['id']
+        old = (await client.get(f'/api/harness/runs/{first["id"]}', headers=headers)).json()
+        assert old['status'] == 'failed' and '已过期或已被处理' in (old.get('error') or '')
+        old_events = _parse_sse((await client.get(
+            f'/api/harness/runs/{first["id"]}/events?follow=false', headers=headers)).text)
+        assert old_events[-1]['type'] == 'run_failed'
+        assert old_events[-1]['payload']['error_type'] == 'StaleAwaitingRunClosed'
+        second_paused = await _wait_status(client, second['id'], {'awaiting_approval'}, headers)
+        assert second_paused['proposal_id'] == 'prop-2'
+
+        # Defense in depth: even if Kernel still reports `pending`, an already-past expires_at retires it.
+        kernel.proposals['prop-2']['expires_at'] = '2000-01-01T00:00:00Z'
+        third = await _start_run(client, room_id=None, headers=headers)
+        assert third['id'] not in (first['id'], second['id'])
+        assert (await client.get(f'/api/harness/runs/{second["id"]}', headers=headers)).json()['status'] == 'failed'
+        third_paused = await _wait_status(client, third['id'], {'awaiting_approval'}, headers)
+        assert third_paused['proposal_id'] == 'prop-3'
+
+
+async def test_promoted_inbox_extra_instructions_feed_the_next_breakdown_prompt(monkeypatch):
+    """Inbox messages promoted with「追加到本次」while waiting must reach the re-draft prompt after counter_propose."""
+    llm_calls = _mock_llm(monkeypatch, TASKS_PAYLOAD)
+    kernel = MemberAwareKernel()
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    app = create_app(store=MemoryChatStore(), kernel=kernel, run_store=MemoryRunStore(),
+                     checkpointer=InMemorySaver())
+    headers = {'Authorization': 'Bearer good'}
+    async with _client(app) as client:
+        run = await _start_run(client, room_id=None, headers=headers)
+        run_id = run['id']
+        await _wait_status(client, run_id, {'awaiting_approval'}, headers)
+        item = (await client.post(f'/api/harness/runs/{run_id}/inbox', headers=headers,
+                                  json={'content': '把验收拆成两步'})).json()
+        promoted = await client.post(f'/api/harness/runs/{run_id}/inbox/{item["id"]}/promote', headers=headers)
+        assert promoted.status_code == 200, promoted.text
+        resp = await client.post(f'/api/harness/runs/{run_id}/resume', headers=headers, json={
+            'proposal_id': 'prop-1', 'action': 'counter_propose', 'counter_note': '先补安全评审'})
+        assert resp.status_code == 202, resp.text
+        paused = await _wait_status(client, run_id, {'awaiting_approval', 'failed'}, headers)
+        assert paused['status'] == 'awaiting_approval' and paused['proposal_id'] == 'prop-2', paused
+    assert len(llm_calls) >= 2
+    second_prompt = json.dumps(llm_calls[1]['json'], ensure_ascii=False)
+    assert '先补安全评审' in second_prompt
+    assert '补充要求：把验收拆成两步' in second_prompt
+
+
+async def test_progress_report_mode_runs_read_only_without_proposal(monkeypatch):
+    """/进度汇报 mode skips breakdown/proposal/interrupt and publishes a read-only HTML report."""
+    _mock_llm(monkeypatch, '本周已完成 1 项，阻塞 1 项，建议优先解除前置依赖。')
+    kernel = FakeCollabKernel()
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    app = create_app(store=MemoryChatStore(), kernel=kernel, run_store=MemoryRunStore(), checkpointer=InMemorySaver())
+    headers = {'Authorization': 'Bearer good'}
+    async with _client(app) as client:
+        resp = await client.post('/api/harness/runs', headers=headers, json={
+            'drawer_id': 'drawer-1', 'goal_id': 'goal-1', 'room_id': 'room-1',
+            'mode': 'progress_report', 'prompt': '汇报本周进度',
+        })
+        assert resp.status_code == 201, resp.text
+        run = resp.json()
+        finished = await _wait_status(client, run['id'], {'completed', 'failed'}, headers)
+        assert finished['status'] == 'completed', finished
+        assert finished['report_asset_id'] == 'asset-report-1'
+        assert finished['decision'] == 'progress_report'
+        assert finished['proposal_id'] is None
+    assert kernel.proposal_calls == 0
+    assert kernel.decide_calls == 0
+    assert kernel.upload_calls == 1
+    assert kernel.chat_calls == 1
+    assert 'AI 协作进度汇报' in kernel.writes[0]['html']
+    assert '只读进度汇总' in kernel.writes[0]['html']
+
+

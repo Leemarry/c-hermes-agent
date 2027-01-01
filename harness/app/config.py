@@ -12,14 +12,18 @@ class HarnessSettings(BaseSettings):
     harness_database_url: str = 'postgresql+asyncpg://drawer_hub:drawer_hub_secret@db:5432/drawer_hub_harness'
     kernel_base_url: str = 'http://api:8000'
     internal_service_token: str = 'dev-internal-service-token-change-me'
-    request_timeout_seconds: float = 30.0
+    # Kernel's privacy-gated search may synchronously call the default text_llm
+    # (45s timeout) and embedding model (30s timeout) before replying, so the
+    # Harness-side HTTP budget must exceed that worst case instead of aborting
+    # a still-healthy Kernel request at 30s.
+    request_timeout_seconds: float = 90.0
     max_search_hits: int = 8
 
     # 可选：本地/测试直连模型（不写入数据库，不落日志）。优先级低于 Kernel 模型配置台。
     llm_base_url: str = ''
     llm_api_key: str = ''
     llm_model_id: str = ''
-    llm_timeout_seconds: float = 45.0
+    llm_timeout_seconds: float = 90.0
 
     # Collaboration run orchestration (LangGraph + AsyncPostgresSaver).
     # The checkpointer may only connect to the Harness-owned database above, never Kernel DB.
@@ -29,6 +33,8 @@ class HarnessSettings(BaseSettings):
     harness_allow_inmemory_checkpointer: bool = False
     collab_proposal_ttl_minutes: int = 30
     collab_max_tasks: int = 12
+    # Max proposal rounds per run: round 1 drafts, each counter_propose re-drafts (1 -> 2 -> 3).
+    collab_max_proposal_rounds: int = 3
     # SSE live stream heartbeat / persisted-event poll interval (also the worst-case
     # cross-worker delivery latency when no in-process bus wake-up arrives).
     collab_sse_heartbeat_seconds: float = 15.0

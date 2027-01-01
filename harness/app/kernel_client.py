@@ -47,6 +47,10 @@ class KernelClient:
     async def me(self, token: str) -> dict[str, Any]:
         return await self._request('GET', '/api/v1/auth/me', token=token)
 
+    async def list_drawers(self, token: str) -> dict[str, Any]:
+        """List drawers visible to the caller with their real-time capabilities (used for ACL checks)."""
+        return await self._request('GET', '/api/v1/drawers', token=token)
+
     async def search(
         self,
         token: str,

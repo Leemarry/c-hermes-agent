@@ -372,15 +372,30 @@ def _http_client(app):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://harness')
 
 
+async def _fake_e2e_complete_text(config, *, system_prompt: str, user_prompt: str,
+                                  max_tokens: int = 1200, temperature: float = 0.2):
+    """E2E 图测试用：不发起外部 HTTP，返回一份可执行的真实任务 JSON。"""
+    import json as jsonlib  # noqa: PLC0415
+
+    return jsonlib.dumps({
+        'tasks': [
+            {'key': 't1', 'title': '梳理目标背景与验收标准', 'description': '整理目标约束与验收口径', 'priority': 'high'},
+            {'key': 't2', 'title': '起草计划变更提案', 'description': '按依赖生成可确认提案', 'priority': 'medium', 'depends_on': ['t1']},
+            {'key': 't3', 'title': '验收归档并发布', 'description': '核对交付自检后归档', 'priority': 'high', 'depends_on': ['t2']},
+        ],
+    }, ensure_ascii=False), None
+
+
 @pytest.mark.asyncio
-async def test_lane_b_graph_interrupt_resume_after_app_restart_writes_exactly_once():
+async def test_lane_b_graph_interrupt_resume_after_app_restart_writes_exactly_once(monkeypatch):
     """真实驱动 Lane B create_app + build_collab_graph：interrupt 暂停 → 销毁 app/graph 模拟重启 → resume → 每个写接口只调 1 次。"""
     _require_langgraph()
     from langgraph.checkpoint.memory import InMemorySaver  # noqa: PLC0415
 
     from app.run_store import MemoryRunStore  # noqa: PLC0415
 
-    kernel = _LaneEFakeKernel()
+    monkeypatch.setattr('app.collab_graph.complete_text', _fake_e2e_complete_text)
+    kernel = _LaneEFakeKernel(configured_model=True)
     run_store = MemoryRunStore()
     checkpointer = InMemorySaver()
     headers = {'Authorization': 'Bearer good-token'}
@@ -401,7 +416,8 @@ async def test_lane_b_graph_interrupt_resume_after_app_restart_writes_exactly_on
         paused = await _wait_run_status(client1, run_id, headers, {'awaiting_approval', 'failed'})
         assert paused['status'] == 'awaiting_approval', f'首次运行未在 interrupt() 暂停: {paused}'
         assert paused.get('proposal_id') == 'prop-e1', paused
-        # interrupt 之前：只允许起草提案这一笔写；批准/报告/群聊卡片一律不得提前发生
+        # interrupt 之前：只允许起草提案；批准/报告/群聊报告卡一律不得提前发生。
+        # 群聊 proposal_card 由 Kernel 在 create_proposal 同一事务原子写回，Harness 不重复发卡。
         assert kernel.create_proposal_calls == 1, f'起草提案调用次数异常: {kernel.create_proposal_calls}'
         assert kernel.decide_calls == 0 and kernel.upload_calls == 0 and kernel.chat_calls == 0
         assert [w['op'] for w in kernel.writes] == ['create_proposal'], kernel.writes
@@ -494,11 +510,12 @@ async def test_lane_b_graph_interrupt_resume_after_app_restart_writes_exactly_on
     assert kernel.create_proposal_calls == 1, f'恢复后重复起草提案: {kernel.create_proposal_calls}'
     assert kernel.decide_calls == 1, f'decide 应恰好 1 次，实际 {kernel.decide_calls}'
     assert kernel.upload_calls == 1, f'报告上传应恰好 1 次，实际 {kernel.upload_calls}'
-    assert kernel.chat_calls == 1, f'群聊卡片应恰好 1 次，实际 {kernel.chat_calls}'
+    assert kernel.chat_calls == 1, f'群聊报告卡应恰好 1 次，实际 {kernel.chat_calls}'
     assert [w['op'] for w in kernel.writes] == [
         'create_proposal', 'decide_proposal', 'upload_asset', 'post_chat_message'], kernel.writes
     assert kernel.writes[1]['idempotency_key'] == 'decide:prop-e1'
     assert kernel.writes[2]['idempotency_key'] == f'report:{run_id}'
+    assert kernel.writes[3]['idempotency_key'] == f'chat-report:{run_id}'
     # 单页 HTML 报告：自包含、无外部脚本/CDN、带血缘 origin 与证据分级
     html = kernel.writes[2]['html']
     assert html.lstrip().lower().startswith('<!doctype html>')
@@ -512,15 +529,16 @@ async def test_lane_b_graph_interrupt_resume_after_app_restart_writes_exactly_on
 
 
 @pytest.mark.asyncio
-async def test_lane_b_reject_and_counter_propose_finish_without_report_or_duplicate_writes():
-    """reject / counter_propose：原计划不变（不产出报告、不发卡片），且恢复后每个写接口仍只调 1 次。"""
+async def test_lane_b_reject_and_counter_propose_finish_without_report_or_duplicate_writes(monkeypatch):
+    """reject 直接结束；counter_propose 记录意见后重拆并起草第 2 轮提案等待再次确认；均不产报告且每个写接口只调 1 次/轮。"""
     _require_langgraph()
     from langgraph.checkpoint.memory import InMemorySaver  # noqa: PLC0415
 
     from app.run_store import MemoryRunStore  # noqa: PLC0415
 
+    monkeypatch.setattr('app.collab_graph.complete_text', _fake_e2e_complete_text)
     for action, counter_note in (('reject', None), ('counter_propose', '先补充安全评审任务后再执行')):
-        kernel = _LaneEFakeKernel()
+        kernel = _LaneEFakeKernel(configured_model=True)
         run_store = MemoryRunStore()
         checkpointer = InMemorySaver()
         headers = {'Authorization': 'Bearer good-token'}
@@ -547,6 +565,33 @@ async def test_lane_b_reject_and_counter_propose_finish_without_report_or_duplic
                 body['counter_note'] = counter_note
             resp = await client2.post(f'/api/harness/runs/{run_id}/resume', headers=headers, json=body)
             assert resp.status_code == 202, resp.text
+            if action == 'counter_propose':
+                second = await _wait_run_status(client2, run_id, headers, {'awaiting_approval', 'completed', 'failed'})
+                assert second['status'] == 'awaiting_approval', second
+                assert second.get('proposal_id') == 'prop-e2', second
+                assert kernel.create_proposal_calls == 2 and kernel.decide_calls == 1
+                assert kernel.upload_calls == 0 and kernel.chat_calls == 0
+                # 第 2 轮提案拒绝后结束（不产报告）
+                resp2 = await client2.post(
+                    f'/api/harness/runs/{run_id}/resume', headers=headers,
+                    json={'proposal_id': 'prop-e2', 'action': 'reject'})
+                assert resp2.status_code == 202, resp2.text
+                finished = await _wait_run_status(client2, run_id, headers, {'completed', 'failed'})
+                assert finished['status'] == 'completed', finished
+                assert finished.get('decision') == 'reject'
+                assert finished.get('report_asset_id') is None, f'counter_propose 不应产出报告资产: {finished}'
+                events = _parse_sse((await client2.get(
+                    f'/api/harness/runs/{run_id}/events?follow=false', headers=headers)).text)
+                _assert_sse_contract(events, run_id=run_id, thread_id=created.json()['thread_id'])
+                assert 'report_ready' not in [e['type'] for e in events]
+                assert [e['payload']['proposal_round'] for e in events if e['type'] == 'awaiting_approval'] == [1, 2]
+                assert kernel.create_proposal_calls == 2, kernel.create_proposal_calls
+                assert kernel.decide_calls == 2, kernel.decide_calls
+                assert kernel.upload_calls == 0 and kernel.chat_calls == 0
+                assert [w['op'] for w in kernel.writes] == [
+                    'create_proposal', 'decide_proposal', 'create_proposal', 'decide_proposal'], kernel.writes
+                continue
+
             finished = await _wait_run_status(client2, run_id, headers, {'completed', 'failed'})
             assert finished['status'] == 'completed', finished
             assert finished.get('decision') == action
@@ -558,7 +603,8 @@ async def test_lane_b_reject_and_counter_propose_finish_without_report_or_duplic
 
         assert kernel.create_proposal_calls == 1, f'{action}: 提案被重复起草 {kernel.create_proposal_calls} 次'
         assert kernel.decide_calls == 1, f'{action}: decide 应恰好 1 次，实际 {kernel.decide_calls}'
-        assert kernel.upload_calls == 0 and kernel.chat_calls == 0, f'{action}: 原计划不变却上传了报告/群聊卡片'
+        assert kernel.upload_calls == 0, f'{action}: 原计划不变却上传了报告资产'
+        assert kernel.chat_calls == 0, f'{action}: 原计划不变却发了群聊卡片，实际 {kernel.chat_calls}'
         assert [w['op'] for w in kernel.writes] == ['create_proposal', 'decide_proposal'], kernel.writes
 
 
@@ -619,7 +665,10 @@ def test_langgraph_postgres_checkpointer_resume_across_new_connection_writes_onc
         from app.run_store import MemoryRunStore  # noqa: PLC0415
 
         settings = HarnessSettings(collab_max_tasks=6, collab_proposal_ttl_minutes=30)
-        kernel = _LaneEFakeKernel()
+        kernel = _LaneEFakeKernel(configured_model=True)
+        import app.collab_graph as collab_graph_module  # noqa: PLC0415
+        original_complete = collab_graph_module.complete_text
+        collab_graph_module.complete_text = _fake_e2e_complete_text
         run_store = MemoryRunStore()
         run_id = f'run_{uuid.uuid4().hex[:20]}'
         thread_id = f'lane-e-thread-{uuid.uuid4().hex[:12]}'
@@ -661,6 +710,7 @@ def test_langgraph_postgres_checkpointer_resume_across_new_connection_writes_onc
         assert kernel.upload_calls == 1, f'报告上传应恰好 1 次，实际 {kernel.upload_calls}'
         assert [w['op'] for w in kernel.writes] == [
             'create_proposal', 'decide_proposal', 'upload_asset', 'post_chat_message'], kernel.writes
+        collab_graph_module.complete_text = original_complete
 
     # Windows 默认 ProactorEventLoop 与 psycopg 异步不兼容，本用例切 Selector 事件循环真实连接 PostgreSQL。
     previous_policy = None

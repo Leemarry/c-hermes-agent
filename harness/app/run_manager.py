@@ -5,10 +5,12 @@ import asyncio
 import logging
 import time
 import uuid
+from datetime import datetime, timezone
 from typing import Any, AsyncIterator
 
 from app.collab_graph import STEP_AWAIT_APPROVAL, RunContext, build_collab_graph
 from app.config import HarnessSettings, get_harness_settings
+from app.kernel_client import KernelClientError
 from app.run_events import RunEmitter, RunEventBus
 from app.run_store import ActiveRunConflictError
 
@@ -28,6 +30,29 @@ class RunConflictError(RuntimeError):
 
 class RunValidationError(ValueError):
     pass
+
+
+class RunPermissionError(PermissionError):
+    """Caller is a member of the run's drawer but lacks the capability this operation needs."""
+
+
+class RunUpstreamError(RuntimeError):
+    """Kernel could not answer an authorization / proposal-state probe; surfaced as 503, never masked."""
+
+
+def _parse_iso_utc(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            dt = datetime.fromisoformat(value.strip().replace('Z', '+00:00'))
+        except ValueError:
+            return None
+    else:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def build_thread_id(drawer_id: str, goal_id: str, room_id: str | None) -> str:
@@ -70,104 +95,115 @@ class RunManager:
     # ------------------------------------------------------------- run lifecycle
 
     async def start_run(
-        self,
-        *,
-        token: str,
-        user_id: str,
-        tenant_id: str,
-        drawer_id: str,
-        goal_id: str,
-        room_id: str | None,
-        prompt: str,
+        self, *, token: str, user_id: str, tenant_id: str, drawer_id: str,
+        goal_id: str, room_id: str | None, prompt: str, mode: str = 'breakdown',
     ) -> dict[str, Any]:
         thread_id = build_thread_id(drawer_id, goal_id, room_id)
         try:
-            run = await self.store.create_run(
-                thread_id=thread_id, user_id=user_id, tenant_id=tenant_id,
-                drawer_id=drawer_id, goal_id=goal_id, room_id=room_id, prompt=prompt,
-            )
-        except ActiveRunConflictError as exc:
-            raise RunConflictError('该目标已有进行中的协作运行，请先完成或等待其结束') from exc
+            run = await self.store.create_run(thread_id=thread_id, user_id=user_id, tenant_id=tenant_id,
+                                              drawer_id=drawer_id, goal_id=goal_id, room_id=room_id, prompt=prompt)
+        except ActiveRunConflictError:
+            await self._reconcile_blocking_run(token=token, drawer_id=drawer_id, goal_id=goal_id, thread_id=thread_id)
+            try:
+                run = await self.store.create_run(thread_id=thread_id, user_id=user_id, tenant_id=tenant_id,
+                                                  drawer_id=drawer_id, goal_id=goal_id, room_id=room_id, prompt=prompt)
+            except ActiveRunConflictError as exc2:
+                raise RunConflictError('该目标已有进行中的协作运行，请先完成或等待其结束') from exc2
         actual_run_id = str(run.get('id') or '')
-        task = asyncio.create_task(self._run_graph(
-            run=run,
-            token=token,
-            graph_input={
-                'run_id': actual_run_id,
-                'thread_id': thread_id,
-                'tenant_id': tenant_id,
-                'user_id': user_id,
-                'drawer_id': drawer_id,
-                'goal_id': goal_id,
-                'room_id': room_id,
-                'instruction': prompt,
-                'evidence': [],
-                # Every run-scoped key is reset explicitly: thread_id is shared by all runs of
-                # the same drawer/goal/room and LangGraph merges new input into the previous
-                # checkpoint state. Otherwise a later run (e.g. reject) could inherit a stale
-                # ``report`` / ``report_asset_id`` from an earlier approved run on this thread.
-                'goal': {},
-                'existing_tasks': [],
-                'existing_edges': [],
-                'research_hits': [],
-                'breakdown_tasks': [],
-                'breakdown_edges': [],
-                'breakdown_fallback': False,
-                'changes_json': [],
-                'summary': '',
-                'proposal_id': '',
-                'proposal_expires_at': '',
-                'decision': {},
-                'decision_applied': {},
-                'delivery_checks': [],
-                'delivery_passed': False,
-                'report': {},
-                'report_asset_id': '',
-                'extra_instructions': [],
-                'consumed_inbox_ids': [],
-                'model_used': '',
-            },
-            resume_value=None,
-            emit_started=True,
-        ))
-        self._track(actual_run_id, task)
+        graph_input = {
+            'run_id': actual_run_id, 'thread_id': thread_id, 'tenant_id': tenant_id, 'user_id': user_id,
+            'drawer_id': drawer_id, 'goal_id': goal_id, 'room_id': room_id, 'mode': mode, 'instruction': prompt,
+            'evidence': [], 'goal': {}, 'existing_tasks': [], 'existing_edges': [], 'research_hits': [],
+            'breakdown_tasks': [], 'breakdown_edges': [], 'changes_json': [], 'summary': '', 'proposal_id': '',
+            'proposal_expires_at': '', 'proposal_round': 1, 'max_proposal_rounds': max(1, int(self.settings.collab_max_proposal_rounds)),
+            'revision_notes': [], 'decision': {}, 'decision_applied': {}, 'delivery_checks': [], 'delivery_passed': False,
+            'report': {}, 'report_asset_id': '', 'extra_instructions': [], 'consumed_inbox_ids': [], 'model_used': '',
+        }
+        self._track(actual_run_id, asyncio.create_task(self._run_graph(run=run, token=token, graph_input=graph_input, resume_value=None, emit_started=True)))
         return run
 
-    async def recover_orphaned_runs(self) -> int:
-        """Fail closed runs left in ``running`` by a previous Harness process.
+    async def _drawer_capabilities(self, *, token: str, drawer_id: str) -> set[str] | None:
+        """Ask Kernel which capabilities the caller really holds on the run's drawer.
 
-        Runs stuck in ``awaiting_approval`` are NOT touched: their LangGraph checkpoint lives in
-        PostgreSQL and can be resumed after a restart. A ``running`` row has no in-flight task
-        anymore, so it is marked failed and a terminal ``run_failed`` event is appended so any
-        reconnecting SSE follower closes instead of waiting forever.
+        Returns None when the kernel adapter cannot answer (unit-test fakes): callers then keep the
+        strict owner-only rule so access never silently widens without a verified Kernel check."""
+        probe = getattr(self.kernel, 'list_drawers', None)
+        if probe is None:
+            return None
+        try:
+            payload = await probe(token)
+        except KernelClientError as exc:
+            if exc.status_code in (401, 403):
+                return set()
+            raise RunUpstreamError(f'无法向底座校验协作空间权限：{exc}') from exc
+        accessible = payload.get('accessible') if isinstance(payload, dict) else None
+        for item in accessible or []:
+            if isinstance(item, dict) and str(item.get('id') or '') == drawer_id:
+                return {str(cap) for cap in (item.get('capabilities') or [])}
+        return set()
+
+    async def _authorize_run(self, *, run: dict[str, Any], token: str, user_id: str, need: str) -> None:
+        """Allow the run initiator always; other callers must be verified drawer members via Kernel ACL."""
+        if str(run.get('user_id') or '') == user_id:
+            return
+        caps = await self._drawer_capabilities(token=token, drawer_id=str(run.get('drawer_id') or ''))
+        if not caps:
+            # Outsiders — and adapters that cannot verify membership — get the same 404 as an unknown
+            # run id, so run existence never leaks across drawers.
+            raise RunNotFoundError('运行不存在')
+        if need == 'edit' and 'edit_own' not in caps:
+            raise RunPermissionError('只有拥有该协作空间编辑权限的成员才能继续或控制这次 AI 运行')
+        if need != 'edit' and 'view_meta' not in caps:
+            raise RunPermissionError('没有查看该协作空间协作运行的权限')
+
+    async def _reconcile_blocking_run(self, *, token: str, drawer_id: str, goal_id: str, thread_id: str) -> None:
+        """Decide whether an active run on this thread must keep blocking a new AI run.
+
+        - ``running``: genuinely in flight -> keep the 409 conflict.
+        - ``awaiting_approval``: block only while its proposal is still pending and not expired. Once
+          the proposal expired or was decided (e.g. by another member whose resume failed), the old
+          run can never resume; retire it with a truthful ``run_failed`` event so the goal is not
+          blocked forever by an invisible proposal.
         """
+        getter = getattr(self.store, 'get_active_run_by_thread', None)
+        active = await getter(thread_id) if getter is not None else None
+        if active is None or active.get('status') != 'awaiting_approval':
+            return
+        list_proposals = getattr(self.kernel, 'list_proposals', None)
+        if list_proposals is None:
+            return  # adapter cannot verify proposal state -> keep the conservative conflict
+        try:
+            proposals = await list_proposals(token, drawer_id, goal_id=goal_id)
+        except KernelClientError as exc:
+            raise RunUpstreamError(f'无法确认上一轮 AI 提案的状态：{exc}') from exc
+        proposal_id = str(active.get('proposal_id') or '')
+        proposal = next((p for p in proposals if str(p.get('id')) == proposal_id), None) if proposal_id else None
+        still_pending = False
+        if proposal is not None and str(proposal.get('status') or '') == 'pending':
+            expires_at = _parse_iso_utc(proposal.get('expires_at'))
+            still_pending = expires_at is None or expires_at > datetime.now(timezone.utc)
+        if still_pending:
+            raise RunConflictError(
+                '该目标有一份 AI 提案正在等待确认：请先在待确认卡片里处理（同意 / 修改 / 拒绝），或等它过期后再发起新的拆解'
+            )
+        old_run_id = str(active['id'])
+        message = '上一轮 AI 提案已过期或已被处理，旧的协作运行已自动收尾，本次将重新发起拆解'
+        if not await self.store.transition_run_status(run_id=old_run_id, expected='awaiting_approval', new='failed', error=message):
+            raise RunConflictError('该目标已有进行中的协作运行，请先完成或等待其结束')
+        emitter = RunEmitter(run_id=old_run_id, thread_id=thread_id, store=self.store, bus=self.bus, start_seq=await self.store.max_event_seq(old_run_id))
+        await emitter.emit('run_failed', step_id='run', step_label='执行失败', duration_ms=0, status='failed', evidence_tier='derived',
+                           payload={'status': 'failed', 'run_id': old_run_id, 'error': message, 'error_type': 'StaleAwaitingRunClosed'})
+        self.bus.wake(old_run_id)
+
+    async def recover_orphaned_runs(self) -> int:
         recovered = 0
         for run in await self.store.list_runs_by_status(('running',)):
-            run_id = str(run['id'])
-            message = 'Harness 服务在运行完成前中断，本次运行已终止，请重新发起协作运行'
-            transitioned = await self.store.transition_run_status(
-                run_id=run_id, expected='running', new='failed', error=message,
-            )
-            if not transitioned:
+            run_id, message = str(run['id']), 'Harness 服务在运行完成前中断，本次运行已终止，请重新发起协作运行'
+            if not await self.store.transition_run_status(run_id=run_id, expected='running', new='failed', error=message):
                 continue
-            emitter = RunEmitter(
-                run_id=run_id, thread_id=str(run.get('thread_id') or ''), store=self.store, bus=self.bus,
-                start_seq=await self.store.max_event_seq(run_id),
-            )
-            await emitter.emit(
-                'run_failed',
-                step_id='run',
-                step_label='执行失败',
-                duration_ms=0,
-                status='failed',
-                evidence_tier='unknown',
-                payload={
-                    'status': 'failed',
-                    'run_id': run_id,
-                    'error': message,
-                    'error_type': 'OrphanedRunRecovered',
-                },
-            )
+            emitter = RunEmitter(run_id=run_id, thread_id=str(run.get('thread_id') or ''), store=self.store, bus=self.bus, start_seq=await self.store.max_event_seq(run_id))
+            await emitter.emit('run_failed', step_id='run', step_label='执行失败', duration_ms=0, status='failed', evidence_tier='unknown',
+                               payload={'status': 'failed', 'run_id': run_id, 'error': message, 'error_type': 'OrphanedRunRecovered'})
             recovered += 1
         if recovered:
             logger.warning('recovered %d orphaned collab run(s) left running by a previous process', recovered)
@@ -183,9 +219,7 @@ class RunManager:
         action: str,
         counter_note: str | None = None,
     ) -> dict[str, Any]:
-        run = await self.store.get_run(run_id=run_id, user_id=user_id)
-        if run is None:
-            raise RunNotFoundError('运行不存在')
+        run = await self._require_run(run_id=run_id, user_id=user_id, token=token, need='edit')
         if run['status'] != 'awaiting_approval':
             raise RunConflictError('当前运行不在等待确认状态')
         if not proposal_id or proposal_id != str(run.get('proposal_id') or ''):
@@ -196,23 +230,15 @@ class RunManager:
         if action == 'counter_propose' and not note:
             raise RunValidationError('counter_propose 需要填写修改意见')
         promoted = await self.store.list_inbox_items(run_id, status='promoted')
-        resume_value = {
-            'proposal_id': proposal_id,
-            'action': action,
-            'counter_note': note,
-            'extra_instructions': [str(item['content']) for item in promoted],
-            'inbox_item_ids': [str(item['id']) for item in promoted],
-        }
-        transitioned = await self.store.transition_run_status(
-            run_id=run_id, expected='awaiting_approval', new='running', decision=action,
-        )
-        if not transitioned:
+        resume_value = {'proposal_id': proposal_id, 'action': action, 'counter_note': note,
+                        'extra_instructions': [str(i['content']) for i in promoted], 'inbox_item_ids': [str(i['id']) for i in promoted]}
+        if not await self.store.transition_run_status(run_id=run_id, expected='awaiting_approval', new='running', decision=action):
             raise RunConflictError('当前运行已被其他请求恢复')
-        task = asyncio.create_task(self._run_graph(
-            run=run, token=token, graph_input=None, resume_value=resume_value, emit_started=False,
-        ))
-        self._track(run_id, task)
-        return await self.store.get_run(run_id=run_id, user_id=user_id) or run
+        self._track(run_id, asyncio.create_task(self._run_graph(run=run, token=token, graph_input=None, resume_value=resume_value, emit_started=False)))
+        return await self.store.get_run(run_id=run_id) or run
+
+    async def get_run(self, *, run_id: str, user_id: str, token: str) -> dict[str, Any]:
+        return await self._require_run(run_id=run_id, user_id=user_id, token=token, need='view')
 
     def _track(self, run_id: str, task: asyncio.Task[Any]) -> None:
         self._tasks[run_id] = task
@@ -244,167 +270,73 @@ class RunManager:
         started = time.perf_counter()
         try:
             if emit_started:
-                await emitter.emit(
-                    'run_started',
-                    step_id='run',
-                    step_label='开始执行',
-                    duration_ms=0,
-                    status='running',
-                    evidence_tier='derived',
-                    payload={
-                        'run_id': run_id,
-                        'thread_id': thread_id,
-                        'drawer_id': run.get('drawer_id'),
-                        'goal_id': run.get('goal_id'),
-                        'room_id': run.get('room_id'),
-                        'prompt_summary': str(run.get('prompt') or '')[:120],
-                    },
-                )
+                await emitter.emit('run_started', step_id='run', step_label='开始执行', duration_ms=0, status='running', evidence_tier='derived',
+                                   payload={'run_id': run_id, 'thread_id': thread_id, 'drawer_id': run.get('drawer_id'),
+                                            'goal_id': run.get('goal_id'), 'room_id': run.get('room_id'), 'prompt_summary': str(run.get('prompt') or '')[:120]})
             config = {'configurable': {'thread_id': thread_id}}
             if graph_input is not None:
                 result = await self.graph.ainvoke(graph_input, config=config, context=ctx)
             else:
                 from langgraph.types import Command
-
-                result = await self.graph.ainvoke(
-                    Command(resume=dict(resume_value or {})), config=config, context=ctx,
-                )
+                result = await self.graph.ainvoke(Command(resume=dict(resume_value or {})), config=config, context=ctx)
             values = result if isinstance(result, dict) else {}
-            interrupts = values.get('__interrupt__')
-            if interrupts:
+            if values.get('__interrupt__'):
                 proposal_id = str(values.get('proposal_id') or (run.get('proposal_id') or ''))
-                # Persist the status BEFORE announcing it: the frontend enables the approve
-                # button on this event, so /resume must already see awaiting_approval.
                 await self.store.update_run(run_id=run_id, status='awaiting_approval', proposal_id=proposal_id)
-                await emitter.emit(
-                    'awaiting_approval',
-                    step_id=STEP_AWAIT_APPROVAL,
-                    step_label='等待确认计划变更',
-                    duration_ms=0,
-                    status='waiting',
-                    evidence_tier='derived',
-                    payload={
-                        'proposal_id': proposal_id,
-                        'goal_id': run.get('goal_id'),
-                        'drawer_id': run.get('drawer_id'),
-                        'room_id': run.get('room_id'),
-                        'summary': str(values.get('summary') or ''),
-                        'change_count': len(values.get('changes_json') or []),
-                        'expires_at': values.get('proposal_expires_at'),
-                    },
-                )
+                await emitter.emit('awaiting_approval', step_id=STEP_AWAIT_APPROVAL, step_label='等待确认计划变更', duration_ms=0, status='waiting', evidence_tier='derived',
+                                   payload={'proposal_id': proposal_id, 'goal_id': run.get('goal_id'), 'drawer_id': run.get('drawer_id'),
+                                            'room_id': run.get('room_id'), 'summary': str(values.get('summary') or ''),
+                                            'change_count': len(values.get('changes_json') or []), 'expires_at': values.get('proposal_expires_at'),
+                                            'proposal_round': int(values.get('proposal_round') or 1),
+                                            'max_proposal_rounds': int(values.get('max_proposal_rounds') or self.settings.collab_max_proposal_rounds)})
                 return
-            applied = dict(values.get('decision_applied') or {})
-            report = dict(values.get('report') or {})
-            delivery_passed = bool(values.get('delivery_passed'))
+            applied, report, delivery_passed = dict(values.get('decision_applied') or {}), dict(values.get('report') or {}), bool(values.get('delivery_passed'))
             duration_ms = int((time.perf_counter() - started) * 1000)
             if delivery_passed:
-                await emitter.emit(
-                    'run_finished',
-                    step_id='run',
-                    step_label='执行完成',
-                    duration_ms=duration_ms,
-                    status='done',
-                    evidence_tier='derived',
-                    payload={
-                        'status': 'completed',
-                        'run_id': run_id,
-                        'action': applied.get('action'),
-                        'applied': bool(applied.get('applied')),
-                        'proposal_status': applied.get('proposal_status'),
-                        'report_asset_id': report.get('asset_id'),
-                        'delivery_passed': True,
-                        'evidence_tier_summary': report.get('evidence_tier_summary'),
-                    },
-                )
-                await self.store.update_run(
-                    run_id=run_id, status='completed', decision=applied.get('action'),
-                    report_asset_id=report.get('asset_id'), error=None,
-                )
-                self.bus.wake(run_id)
+                await emitter.emit('run_finished', step_id='run', step_label='执行完成', duration_ms=duration_ms, status='done', evidence_tier='derived',
+                                   payload={'status': 'completed', 'run_id': run_id, 'action': applied.get('action'), 'applied': bool(applied.get('applied')),
+                                            'proposal_status': applied.get('proposal_status'), 'report_asset_id': report.get('asset_id'),
+                                            'delivery_passed': True, 'evidence_tier_summary': report.get('evidence_tier_summary')})
+                await self.store.update_run(run_id=run_id, status='completed', decision=applied.get('action'), report_asset_id=report.get('asset_id'), error=None)
             else:
-                failed_checks = [
-                    f'{c.get("label")}: {c.get("detail")}'
-                    for c in (values.get('delivery_checks') or []) if not c.get('passed')
-                ]
-                reason = '；'.join(failed_checks) or str(applied.get('detail') or '交付自检未通过')
-                await emitter.emit(
-                    'run_failed',
-                    step_id='run',
-                    step_label='执行失败',
-                    duration_ms=duration_ms,
-                    status='failed',
-                    evidence_tier='derived',
-                    payload={
-                        'status': 'failed',
-                        'run_id': run_id,
-                        'error': reason[:500],
-                        'failed_checks': [c.get('id') for c in (values.get('delivery_checks') or []) if not c.get('passed')],
-                        'decision': applied,
-                    },
-                )
-                await self.store.update_run(
-                    run_id=run_id, status='failed', decision=applied.get('action'), error=reason[:1000],
-                )
-                self.bus.wake(run_id)
+                failed = [c for c in (values.get('delivery_checks') or []) if not c.get('passed')]
+                reason = '；'.join(f'{c.get("label")}: {c.get("detail")}' for c in failed) or str(applied.get('detail') or '交付自检未通过')
+                await emitter.emit('run_failed', step_id='run', step_label='执行失败', duration_ms=duration_ms, status='failed', evidence_tier='derived',
+                                   payload={'status': 'failed', 'run_id': run_id, 'error': reason[:500], 'failed_checks': [c.get('id') for c in failed], 'decision': applied})
+                await self.store.update_run(run_id=run_id, status='failed', decision=applied.get('action'), error=reason[:1000])
+            self.bus.wake(run_id)
         except asyncio.CancelledError:
-            # Graceful shutdown cancelled this in-flight task: persist a terminal state so
-            # status and SSE followers converge immediately (crash cases are covered by
-            # recover_orphaned_runs on the next startup).
             message = 'Harness 服务正在关闭，本次运行已中断，请重新发起协作运行'
             try:
-                transitioned = await self.store.transition_run_status(
-                    run_id=run_id, expected='running', new='failed', error=message,
-                )
-                if transitioned:
-                    await emitter.emit(
-                        'run_failed',
-                        step_id='run',
-                        step_label='执行失败',
-                        duration_ms=int((time.perf_counter() - started) * 1000),
-                        status='failed',
-                        evidence_tier='unknown',
-                        payload={
-                            'status': 'failed',
-                            'run_id': run_id,
-                            'error': message,
-                            'error_type': 'RunCancelledOnShutdown',
-                        },
-                    )
+                if await self.store.transition_run_status(run_id=run_id, expected='running', new='failed', error=message):
+                    await emitter.emit('run_failed', step_id='run', step_label='执行失败', duration_ms=int((time.perf_counter() - started) * 1000),
+                                       status='failed', evidence_tier='unknown', payload={'status': 'failed', 'run_id': run_id, 'error': message, 'error_type': 'RunCancelledOnShutdown'})
                     self.bus.wake(run_id)
-            except Exception:  # pragma: no cover - best effort during shutdown
+            except Exception:  # pragma: no cover
                 logger.exception('failed to persist cancellation for run %s', run_id)
             raise
         except Exception as exc:
-            duration_ms = int((time.perf_counter() - started) * 1000)
             message = (str(exc).strip() or type(exc).__name__)[:500]
             logger.warning('collab run %s failed: %s', run_id, type(exc).__name__)
             try:
-                await emitter.emit(
-                    'run_failed',
-                    step_id='run',
-                    step_label='执行失败',
-                    duration_ms=duration_ms,
-                    status='failed',
-                    evidence_tier='unknown',
-                    payload={
-                        'status': 'failed',
-                        'run_id': run_id,
-                        'error': message,
-                        'error_type': type(exc).__name__,
-                    },
-                )
+                await emitter.emit('run_failed', step_id='run', step_label='执行失败', duration_ms=int((time.perf_counter() - started) * 1000),
+                                   status='failed', evidence_tier='unknown', payload={'status': 'failed', 'run_id': run_id, 'error': message, 'error_type': type(exc).__name__})
                 await self.store.update_run(run_id=run_id, status='failed', error=message)
                 self.bus.wake(run_id)
-            except Exception:  # pragma: no cover - last-resort logging
+            except Exception:  # pragma: no cover
                 logger.exception('failed to persist run_failed for %s', run_id)
 
     # --------------------------------------------------------------------- inbox
 
-    async def _require_run(self, *, run_id: str, user_id: str) -> dict[str, Any]:
-        run = await self.store.get_run(run_id=run_id, user_id=user_id)
+    async def _require_run(self, *, run_id: str, user_id: str, token: str | None = None,
+                           need: str = 'view') -> dict[str, Any]:
+        run = await self.store.get_run(run_id=run_id)
         if run is None:
             raise RunNotFoundError('运行不存在')
+        if str(run.get('user_id') or '') != user_id:
+            if not token:
+                raise RunNotFoundError('运行不存在')
+            await self._authorize_run(run=run, token=token, user_id=user_id, need=need)
         return run
 
     async def _emit_queue_event(self, run: dict[str, Any], payload: dict[str, Any]) -> None:
@@ -422,16 +354,18 @@ class RunManager:
             payload=payload,
         )
 
-    async def list_inbox(self, *, run_id: str, user_id: str) -> list[dict[str, Any]]:
-        await self._require_run(run_id=run_id, user_id=user_id)
+    async def list_inbox(self, *, run_id: str, user_id: str, token: str | None = None) -> list[dict[str, Any]]:
+        await self._require_run(run_id=run_id, user_id=user_id, token=token, need='view')
         return await self.store.list_inbox_items(run_id)
 
     async def queue_inbox_item(
         self, *, run_id: str, user_id: str, tenant_id: str, content: str, mode: str = 'queue',
+        token: str | None = None,
     ) -> dict[str, Any]:
-        run = await self._require_run(run_id=run_id, user_id=user_id)
+        run = await self._require_run(run_id=run_id, user_id=user_id, token=token, need='edit')
         if run['status'] not in ACTIVE_RUN_STATUSES:
             raise RunConflictError('运行已结束，无法加入待发送队列')
+        # `user_id` only records who queued the item; it may be another drawer editor than the run initiator.
         item = await self.store.create_inbox_item(
             run_id=run_id, tenant_id=tenant_id, user_id=user_id, content=content, mode=mode,
         )
@@ -446,8 +380,9 @@ class RunManager:
         })
         return item
 
-    async def promote_inbox_item(self, *, run_id: str, user_id: str, item_id: str) -> dict[str, Any]:
-        run = await self._require_run(run_id=run_id, user_id=user_id)
+    async def promote_inbox_item(self, *, run_id: str, user_id: str, item_id: str,
+                                 token: str | None = None) -> dict[str, Any]:
+        run = await self._require_run(run_id=run_id, user_id=user_id, token=token, need='edit')
         if run['status'] not in ACTIVE_RUN_STATUSES:
             raise RunConflictError('运行已结束，无法追加到本次')
         item = await self.store.get_inbox_item(run_id=run_id, item_id=item_id)
@@ -466,8 +401,9 @@ class RunManager:
         })
         return updated
 
-    async def cancel_inbox_item(self, *, run_id: str, user_id: str, item_id: str) -> dict[str, Any]:
-        run = await self._require_run(run_id=run_id, user_id=user_id)
+    async def cancel_inbox_item(self, *, run_id: str, user_id: str, item_id: str,
+                                token: str | None = None) -> dict[str, Any]:
+        run = await self._require_run(run_id=run_id, user_id=user_id, token=token, need='edit')
         item = await self.store.get_inbox_item(run_id=run_id, item_id=item_id)
         if item is None:
             raise RunNotFoundError('待发送消息不存在')
@@ -488,6 +424,7 @@ class RunManager:
 
     async def iter_events(
         self, *, run_id: str, user_id: str, after_seq: int = 0, follow: bool = True,
+        token: str | None = None,
     ) -> AsyncIterator[dict[str, Any] | None]:
         """Replay persisted events then (optionally) follow live updates.
 
@@ -495,7 +432,7 @@ class RunManager:
         bus is only a low-latency wake-up signal, so events emitted by another worker (or missed
         while the bus was subscribed) are still delivered by polling on every wake-up / heartbeat.
         """
-        await self._require_run(run_id=run_id, user_id=user_id)
+        await self._require_run(run_id=run_id, user_id=user_id, token=token, need='view')
         queue = self.bus.subscribe(run_id)
         last_seq = int(after_seq or 0)
         heartbeat = max(0.01, float(getattr(self.settings, 'collab_sse_heartbeat_seconds', 15.0) or 15.0))
@@ -507,7 +444,7 @@ class RunManager:
                     if seq > last_seq:
                         last_seq = seq
                         yield envelope
-                current = await self.store.get_run(run_id=run_id, user_id=user_id)
+                current = await self.store.get_run(run_id=run_id)
                 status = current['status'] if current else None
                 if status is None or status in TERMINAL_RUN_STATUSES:
                     # Final drain after observing a terminal status so no trailing event is lost.

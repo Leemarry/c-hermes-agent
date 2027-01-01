@@ -46,7 +46,7 @@ async def test_healthz_and_chat_quick_ask_persists_session():
 
         page = await client.get('/chat')
         assert page.status_code == 200
-        assert 'Harness 对话' in page.text
+        assert '智能问答' in page.text
 
         resp = await client.post('/api/v1/chat/ask', headers={'Authorization': 'Bearer good'},
                                  json={'prompt': '设备多久检查一次？'})

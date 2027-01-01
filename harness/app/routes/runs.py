@@ -22,6 +22,8 @@ from app.run_manager import (
     RunConflictError,
     RunManager,
     RunNotFoundError,
+    RunPermissionError,
+    RunUpstreamError,
     RunValidationError,
 )
 from app.schemas import InboxCreateRequest, RunCreateRequest, RunResumeRequest
@@ -42,10 +44,14 @@ def _manager(request: Request) -> RunManager:
 def _translate_error(exc: Exception) -> HTTPException:
     if isinstance(exc, RunNotFoundError):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    if isinstance(exc, RunPermissionError):
+        return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
     if isinstance(exc, RunConflictError):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     if isinstance(exc, RunValidationError):
         return HTTPException(status_code=422, detail=str(exc))
+    if isinstance(exc, RunUpstreamError):
+        return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail='运行服务内部错误')
 
 
@@ -61,6 +67,7 @@ async def create_run(body: RunCreateRequest, request: Request, caller: Caller = 
             goal_id=body.goal_id,
             room_id=body.room_id,
             prompt=body.prompt,
+            mode=body.mode,
         )
     except Exception as exc:
         raise _translate_error(exc) from exc
@@ -70,10 +77,10 @@ async def create_run(body: RunCreateRequest, request: Request, caller: Caller = 
 @router.get('/runs/{run_id}')
 async def get_run(run_id: str, request: Request, caller: Caller = Depends(get_caller)):
     manager = _manager(request)
-    run = await manager.store.get_run(run_id=run_id, user_id=caller.user_id)
-    if run is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='运行不存在')
-    return run
+    try:
+        return await manager.get_run(run_id=run_id, user_id=caller.user_id, token=caller.token)
+    except Exception as exc:
+        raise _translate_error(exc) from exc
 
 
 @router.post('/runs/{run_id}/resume', status_code=status.HTTP_202_ACCEPTED)
@@ -105,7 +112,7 @@ async def stream_run_events(
 ):
     manager = _manager(request)
     try:
-        await manager._require_run(run_id=run_id, user_id=caller.user_id)
+        await manager._require_run(run_id=run_id, user_id=caller.user_id, token=caller.token, need='view')
     except Exception as exc:
         raise _translate_error(exc) from exc
 
@@ -120,6 +127,7 @@ async def stream_run_events(
     async def event_generator():
         async for envelope in manager.iter_events(
             run_id=run_id, user_id=caller.user_id, after_seq=effective_after, follow=follow,
+            token=caller.token,
         ):
             if envelope is None:
                 yield ': ping\n\n'
@@ -141,7 +149,7 @@ async def stream_run_events(
 async def list_inbox(run_id: str, request: Request, caller: Caller = Depends(get_caller)):
     manager = _manager(request)
     try:
-        items = await manager.list_inbox(run_id=run_id, user_id=caller.user_id)
+        items = await manager.list_inbox(run_id=run_id, user_id=caller.user_id, token=caller.token)
     except Exception as exc:
         raise _translate_error(exc) from exc
     return {'run_id': run_id, 'items': items}
@@ -158,6 +166,7 @@ async def queue_inbox_item(run_id: str, body: InboxCreateRequest, request: Reque
             tenant_id=caller.tenant_id,
             content=body.content,
             mode=body.mode,
+            token=caller.token,
         )
     except Exception as exc:
         raise _translate_error(exc) from exc
@@ -169,7 +178,7 @@ async def promote_inbox_item(run_id: str, item_id: str, request: Request,
                              caller: Caller = Depends(get_caller)):
     manager = _manager(request)
     try:
-        item = await manager.promote_inbox_item(run_id=run_id, user_id=caller.user_id, item_id=item_id)
+        item = await manager.promote_inbox_item(run_id=run_id, user_id=caller.user_id, item_id=item_id, token=caller.token)
     except Exception as exc:
         raise _translate_error(exc) from exc
     return item
@@ -180,7 +189,7 @@ async def cancel_inbox_item(run_id: str, item_id: str, request: Request,
                             caller: Caller = Depends(get_caller)):
     manager = _manager(request)
     try:
-        item = await manager.cancel_inbox_item(run_id=run_id, user_id=caller.user_id, item_id=item_id)
+        item = await manager.cancel_inbox_item(run_id=run_id, user_id=caller.user_id, item_id=item_id, token=caller.token)
     except Exception as exc:
         raise _translate_error(exc) from exc
     return {'cancelled': True, 'item': item}

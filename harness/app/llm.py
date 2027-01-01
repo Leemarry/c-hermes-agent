@@ -37,6 +37,26 @@ class ModelConfig:
     is_local_private: bool = False
 
 
+def _completion_text_or_error(data: Any, *, max_tokens: int) -> tuple[str | None, str | None]:
+    """Extract assistant text from an OpenAI-compatible response, with truthful errors."""
+    choices = data.get('choices') or []
+    if not choices:
+        return None, '模型响应为空'
+    choice = choices[0]
+    message = choice.get('message') or {}
+    content = message.get('content')
+    if isinstance(content, list):
+        content = ''.join(str(part.get('text') or '') for part in content if isinstance(part, dict))
+    text = str(content).strip() if content else ''
+    if text:
+        return text, None
+    finish_reason = str(choice.get('finish_reason') or '')
+    if finish_reason == 'length':
+        suffix = '（推理模型把输出预算耗在思维链上，未产出正文）' if message.get('reasoning_content') else ''
+        return None, f'模型输出被 max_tokens={max_tokens} 截断，未返回正文{suffix}'
+    return None, '模型没有返回正文'
+
+
 def chat_completions_url(base_url: str) -> str:
     """Normalize a user-supplied OpenAI-compatible base URL into a chat endpoint."""
     base = (base_url or '').strip().rstrip('/')
@@ -71,6 +91,26 @@ def build_citations(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
         }
         for hit in hits
     ]
+
+
+async def resolve_kernel_model_config(kernel: KernelClient, token: str) -> ModelConfig | None:
+    """Strict Kernel-only model config lookup used by collaboration runs.
+
+    Unlike ``resolve_model_config`` this never swallows Kernel errors as "unconfigured":
+    callers get a KernelClientError so a broken model console is reported truthfully
+    instead of being disguised as a missing model.
+    """
+    config = await kernel.model_config(token)
+    if config.get('configured') and config.get('base_url') and config.get('model_id'):
+        return ModelConfig(
+            base_url=str(config['base_url']),
+            api_key=str(config.get('api_key') or ''),
+            model_id=str(config['model_id']),
+            api_protocol=str(config.get('api_protocol') or 'openai_chat'),
+            source='kernel-provider',
+            is_local_private=bool(config.get('is_local_private', False)),
+        )
+    return None
 
 
 async def resolve_model_config(kernel: KernelClient, token: str, *, allow_environment: bool = True) -> ModelConfig | None:
@@ -140,14 +180,7 @@ async def _request_completion(config: ModelConfig, prompt: str, sources: str) ->
         data = resp.json()
     except ValueError:
         return None, '模型服务返回了非 JSON 响应'
-    choices = data.get('choices') or []
-    if not choices:
-        return None, '模型响应为空'
-    content = (choices[0].get('message') or {}).get('content')
-    if isinstance(content, list):
-        content = ''.join(str(part.get('text') or '') for part in content if isinstance(part, dict))
-    text = str(content).strip() if content else ''
-    return (text or None), (None if text else '模型没有返回正文')
+    return _completion_text_or_error(data, max_tokens=800)
 
 
 async def complete_text(
@@ -193,14 +226,7 @@ async def complete_text(
         data = resp.json()
     except ValueError:
         return None, '模型服务返回了非 JSON 响应'
-    choices = data.get('choices') or []
-    if not choices:
-        return None, '模型响应为空'
-    content = (choices[0].get('message') or {}).get('content')
-    if isinstance(content, list):
-        content = ''.join(str(part.get('text') or '') for part in content if isinstance(part, dict))
-    text = str(content).strip() if content else ''
-    return (text or None), (None if text else '模型没有返回正文')
+    return _completion_text_or_error(data, max_tokens=max_tokens)
 
 
 async def answer_question(

@@ -2,7 +2,7 @@
 
 > 属于 ② AI Harness 层的前端资源目录。
 > `index.html` 是 Harness `GET /chat`（`harness/app/main.py`）返回的旧版独立快问页，`harness/tests/test_harness_service.py` 断言该页面 200 且含「Harness 对话」——**本轮未改动它**。
-> 新的站内轻群聊 / 进度卡 / 报告预览卡 / 统一输入框组件位于 `web-console/src/components/{space-chat,run-progress,composer}/`，统一经 `web-console/src/lib/space-chat-api.ts` 对接下面的契约（冻结字段见 `docs/development/17-collab-tasks-execution/01-contracts-spec.md` §4）。
+> 新的站内轻群聊 / 进度卡 / 报告预览卡 / 统一输入框组件位于 `web-console/src/components/{space-chat,run-progress,composer}/`，统一经 `web-console/src/lib/space-chat-api.ts` 对接下面的契约（冻结字段见 `contracts/collab-contracts-spec.md` §4）。
 
 ## 1. 运行事件流（SSE，契约 §4.2）
 

@@ -99,8 +99,15 @@ class PgFakeKernel:
         raise KernelClientError('未登录', status_code=401)
 
     async def model_config(self, token: str):
-        # No model configured -> deterministic fallback breakdown, no external LLM call.
-        return {'configured': False, 'is_local_private': False}
+        # Model management console has a configured default model (fake LLM endpoint in tests).
+        return {
+            'configured': True,
+            'base_url': 'https://model.example/v1',
+            'api_key': 'test-key',
+            'model_id': 'test-model',
+            'api_protocol': 'openai_chat',
+            'is_local_private': False,
+        }
 
     async def search(self, token: str, query: str, *, limit: int = 8, drawer_id: str | None = None,
                      model_source: str = 'kernel_default'):
@@ -183,6 +190,40 @@ def _http(app):
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://harness')
 
 
+PG_TASKS_PAYLOAD = {
+    'tasks': [
+        {'key': 't1', 'title': '梳理需求与验收标准', 'description': '整理目标背景与验收标准', 'priority': 'high'},
+        {'key': 't2', 'title': '搭建任务看板', 'description': '实现看板与依赖连线', 'priority': 'medium', 'depends_on': ['t1']},
+        {'key': 't3', 'title': '验收与发布', 'description': '完成交付自检后发布', 'priority': 'high', 'depends_on': ['t2']},
+    ]
+}
+
+
+def _mock_llm(monkeypatch, tasks_payload: dict):
+    calls: list[dict] = []
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            import json as _json
+            calls.append({'url': url, 'json': json})
+            return httpx.Response(200, json={
+                'choices': [{'message': {'role': 'assistant',
+                                         'content': _json.dumps(tasks_payload, ensure_ascii=False)}}],
+            })
+
+    monkeypatch.setattr('app.llm._http_client', lambda timeout: FakeAsyncClient())
+    return calls
+
+
 async def _wait_status(client, run_id: str, headers: dict, wanted: set[str], timeout: float = 10.0) -> dict:
     deadline = asyncio.get_event_loop().time() + timeout
     last: dict | None = None
@@ -196,10 +237,11 @@ async def _wait_status(client, run_id: str, headers: dict, wanted: set[str], tim
     raise AssertionError(f'run {run_id} did not reach {wanted}, last={last}')
 
 
-async def test_postgres_lifespan_pause_restart_resume_persists_everything():
+async def test_postgres_lifespan_pause_restart_resume_persists_everything(monkeypatch):
     _require_harness_test_db()
     await _require_schema()
     await _clean_tables()
+    _mock_llm(monkeypatch, PG_TASKS_PAYLOAD)
 
     from app.db import AsyncSessionLocal
     from app.main import create_app
@@ -309,7 +351,8 @@ async def test_postgres_lifespan_pause_restart_resume_persists_everything():
             assert events_after[-1]['payload']['status'] == 'completed'
             assert events_after[-1]['payload']['report_asset_id'] == 'asset-pg-1'
 
-    # Writes across pause -> restart -> resume happen exactly once each.
+    # Writes across pause -> restart -> resume happen exactly once each (report card only;
+    # the chat proposal_card is written atomically by Kernel inside create_proposal).
     assert kernel.create_calls == 1
     assert kernel.decide_calls == 1
     assert kernel.upload_calls == 1

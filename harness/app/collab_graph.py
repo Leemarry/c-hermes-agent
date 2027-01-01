@@ -1,17 +1,17 @@
 """LangGraph collaboration run flow (Harness-only).
 
-Graph (AI work plan):
-    research -> breakdown -> draft proposal -> [PURE interrupt() wait] -> apply decision
-             -> delivery_check -> (approve only) report -> END
+Supports two explicit modes:
+- ``breakdown`` (default): research -> breakdown -> draft proposal -> [PURE interrupt()]
+  -> apply decision -> delivery_check -> report / revise / END
+- ``progress_report``: research -> read-only progress summary HTML report -> END (no proposal)
 
-Hard rule: the node containing ``interrupt()`` has ZERO side effects (no DB, no kernel
-HTTP, no SSE event persistence). LangGraph re-executes that node from the top on resume,
-so every write happens in upstream nodes (idempotent via ``idempotency_key``) or in the
-downstream node after the interrupt (also carrying ``idempotency_key``).
+No silent fallback: missing model config or failed/invalid model output raises ``CollabRunError``.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -19,13 +19,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, TypedDict
 
 from app.collab_report import build_report_html, summarize_evidence_tiers
-from app.config import HarnessSettings, get_harness_settings
+from app.config import HarnessSettings
 from app.kernel_client import KernelClientError
-from app.llm import complete_text, resolve_model_config
+from app.llm import ModelConfig, complete_text, resolve_kernel_model_config
 from app.run_events import RunEmitter
 
 STEP_RESEARCH = 'step_research'
 STEP_BREAKDOWN = 'step_breakdown'
+STEP_PROGRESS_REPORT = 'step_progress_report'
 STEP_DRAFT_PROPOSAL = 'step_draft_proposal'
 STEP_AWAIT_APPROVAL = 'step_await_approval'
 STEP_APPLY_DECISION = 'step_apply_decision'
@@ -34,11 +35,12 @@ STEP_REPORT = 'step_report'
 
 PRIORITIES = ('low', 'medium', 'high', 'urgent')
 DECISION_ACTIONS = ('approve', 'counter_propose', 'reject')
-EXPECTED_PROPOSAL_STATUS = {
-    'approve': 'approved',
-    'counter_propose': 'counter_proposed',
-    'reject': 'rejected',
-}
+_PLACEHOLDER_TITLE_RE = re.compile(
+    r'^(子?任务|待办任务?|事项|工作项|task|todo)\s*[-_#]?\s*\d*\s*(标题|名称|title|name)?$', re.IGNORECASE,
+)
+_PLACEHOLDER_DESCRIPTION_RE = re.compile(r'^(任务|子?任务|待办)?\s*(说明|描述|内容|description|desc)?$', re.IGNORECASE)
+EXPECTED_PROPOSAL_STATUS = {'approve': 'approved', 'counter_propose': 'counter_proposed', 'reject': 'rejected'}
+STATUS_CN = {'todo': '待办', 'in_progress': '进行中', 'waiting_approval': '待审批', 'done': '已完成', 'blocked': '已阻塞'}
 
 
 class CollabRunError(RuntimeError):
@@ -50,46 +52,21 @@ class PrivacyGateError(CollabRunError):
 
 
 class CollabRunState(TypedDict, total=False):
-    run_id: str
-    thread_id: str
-    tenant_id: str
-    user_id: str
-    drawer_id: str
-    goal_id: str
-    room_id: str | None
-    instruction: str
-    goal: dict[str, Any]
-    existing_tasks: list[dict[str, Any]]
-    existing_edges: list[dict[str, Any]]
-    research_hits: list[dict[str, Any]]
-    breakdown_tasks: list[dict[str, Any]]
-    breakdown_edges: list[dict[str, Any]]
-    breakdown_fallback: bool
-    changes_json: list[dict[str, Any]]
-    summary: str
-    proposal_id: str
-    proposal_expires_at: str
-    decision: dict[str, Any]
-    decision_applied: dict[str, Any]
-    delivery_checks: list[dict[str, Any]]
-    delivery_passed: bool
-    report: dict[str, Any]
-    report_asset_id: str
-    extra_instructions: list[str]
-    consumed_inbox_ids: list[str]
-    evidence: list[dict[str, Any]]
-    model_used: str
+    run_id: str; thread_id: str; tenant_id: str; user_id: str; drawer_id: str; goal_id: str
+    room_id: str | None; mode: str; instruction: str
+    goal: dict[str, Any]; existing_tasks: list[dict[str, Any]]; existing_edges: list[dict[str, Any]]
+    research_hits: list[dict[str, Any]]; breakdown_tasks: list[dict[str, Any]]; breakdown_edges: list[dict[str, Any]]
+    changes_json: list[dict[str, Any]]; summary: str; proposal_id: str; proposal_expires_at: str
+    proposal_round: int; max_proposal_rounds: int; revision_notes: list[str]
+    decision: dict[str, Any]; decision_applied: dict[str, Any]
+    delivery_checks: list[dict[str, Any]]; delivery_passed: bool
+    report: dict[str, Any]; report_asset_id: str
+    extra_instructions: list[str]; consumed_inbox_ids: list[str]; evidence: list[dict[str, Any]]; model_used: str
 
 
 @dataclass
 class RunContext:
-    """Runtime-only dependencies (never persisted into LangGraph checkpoints)."""
-
-    token: str
-    kernel: Any
-    emitter: RunEmitter
-    store: Any
-    settings: HarnessSettings
+    token: str; kernel: Any; emitter: RunEmitter; store: Any; settings: HarnessSettings
 
 
 def _iso_z(dt: datetime) -> str:
@@ -100,24 +77,32 @@ def _iso_now_z() -> str:
     return _iso_z(datetime.now(timezone.utc))
 
 
+def _ms(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)
+
+
+async def _emit_tool(emitter: RunEmitter, step_id: str, step_label: str, started: float, tool: str, summary: str,
+                     *, status: str = 'done', tier: str = 'verified', **extra: Any) -> None:
+    await emitter.emit(
+        'tool_call', step_id=step_id, step_label=step_label, duration_ms=_ms(started),
+        status=status, evidence_tier=tier, payload={'tool': tool, 'summary': summary, **extra},
+    )
+
+
 def is_acyclic(node_ids: set[str] | list[str], edges: list[dict[str, Any]]) -> bool:
-    """Kahn topological sort for {from_task_id -> to_task_id} edges."""
     nodes = set(node_ids)
     indegree = {n: 0 for n in nodes}
-    adjacency: dict[str, list[str]] = {n: [] for n in nodes}
+    adj: dict[str, list[str]] = {n: [] for n in nodes}
     for edge in edges:
-        src = str(edge.get('from_task_id') or '')
-        dst = str(edge.get('to_task_id') or '')
+        src, dst = str(edge.get('from_task_id') or ''), str(edge.get('to_task_id') or '')
         if src not in nodes or dst not in nodes or src == dst:
             return False
-        adjacency[src].append(dst)
-        indegree[dst] += 1
+        adj[src].append(dst); indegree[dst] += 1
     queue = [n for n, deg in indegree.items() if deg == 0]
     visited = 0
     while queue:
-        current = queue.pop()
-        visited += 1
-        for nxt in adjacency[current]:
+        cur = queue.pop(); visited += 1
+        for nxt in adj[cur]:
             indegree[nxt] -= 1
             if indegree[nxt] == 0:
                 queue.append(nxt)
@@ -125,20 +110,12 @@ def is_acyclic(node_ids: set[str] | list[str], edges: list[dict[str, Any]]) -> b
 
 
 def _filter_acyclic_edges(node_ids: set[str], edges: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    kept: list[dict[str, Any]] = []
-    dropped: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
+    kept, dropped, seen = [], [], set()
     for edge in edges:
-        src = str(edge.get('from_task_id') or '')
-        dst = str(edge.get('to_task_id') or '')
-        if src not in node_ids or dst not in node_ids or src == dst or (src, dst) in seen:
-            dropped.append(edge)
-            continue
-        if not is_acyclic(node_ids, kept + [edge]):
-            dropped.append(edge)
-            continue
-        seen.add((src, dst))
-        kept.append(edge)
+        src, dst = str(edge.get('from_task_id') or ''), str(edge.get('to_task_id') or '')
+        if src not in node_ids or dst not in node_ids or src == dst or (src, dst) in seen or not is_acyclic(node_ids, kept + [edge]):
+            dropped.append(edge); continue
+        seen.add((src, dst)); kept.append(edge)
     return kept, dropped
 
 
@@ -146,24 +123,19 @@ def _sanitize_hits(hits: list[dict[str, Any]], *, can_read_local: bool, limit: i
     sanitized: list[dict[str, Any]] = []
     for hit in hits:
         mode = hit.get('ai_privacy_mode')
-        if mode == 'disabled':
-            continue
-        if mode == 'local_only' and not can_read_local:
+        if mode == 'disabled' or (mode == 'local_only' and not can_read_local):
             continue
         snippet = str(hit.get('snippet') or hit.get('content') or hit.get('text') or '')
         sanitized.append({
             'title': str(hit.get('title') or hit.get('asset_name') or hit.get('name') or '来源')[:160],
             'asset_id': hit.get('asset_id') or hit.get('id'),
             'drawer_id': hit.get('drawer_id'),
-            'snippet': snippet[:300],
-            'evidence_tier': 'verified',
+            'snippet': snippet[:300], 'evidence_tier': 'verified',
         })
         if len(sanitized) >= max(1, int(limit)):
             break
     return sanitized
 
-
-# ---------------------------------------------------------------- pure helpers
 
 def _extract_json_payload(text: str) -> Any | None:
     stripped = (text or '').strip()
@@ -181,8 +153,7 @@ def _extract_json_payload(text: str) -> Any | None:
     except Exception:
         pass
     for open_ch, close_ch in (('{', '}'), ('[', ']')):
-        start = stripped.find(open_ch)
-        end = stripped.rfind(close_ch)
+        start, end = stripped.find(open_ch), stripped.rfind(close_ch)
         if start != -1 and end > start:
             try:
                 return json.loads(stripped[start:end + 1])
@@ -192,11 +163,8 @@ def _extract_json_payload(text: str) -> Any | None:
 
 
 def _clean_uuid_or_none(value: Any) -> str | None:
-    """Kernel's apply step parses UUID columns strictly; never let LLM output break apply."""
-    if value is None:
-        return None
     try:
-        return str(uuid.UUID(str(value).strip()))
+        return str(uuid.UUID(str(value).strip())) if value is not None else None
     except (ValueError, AttributeError, TypeError):
         return None
 
@@ -209,468 +177,424 @@ def _clean_iso_datetime_or_none(value: Any) -> str | None:
         return None
     try:
         datetime.fromisoformat(text_value.replace('Z', '+00:00'))
+        return text_value
     except ValueError:
         return None
-    return text_value
 
 
-def _normalize_breakdown(raw: Any, *, max_tasks: int) -> list[dict[str, Any]]:
-    items: list[Any]
-    if isinstance(raw, dict):
-        items = list(raw.get('tasks') or raw.get('steps') or raw.get('plan') or [])
-    elif isinstance(raw, list):
-        items = raw
-    else:
-        return []
-    items = items[:max(1, max_tasks)]
+def _norm_text(value: Any) -> str:
+    return ' '.join(str(value or '').strip().strip('：:。.!！?？"\'“”‘’').split())
+
+
+def _is_placeholder_title(value: Any) -> bool:
+    t = _norm_text(value)
+    return not t or bool(_PLACEHOLDER_TITLE_RE.match(t))
+
+
+def _is_placeholder_description(value: Any) -> bool:
+    t = _norm_text(value)
+    return bool(t) and bool(_PLACEHOLDER_DESCRIPTION_RE.match(t))
+
+
+def _normalize_breakdown(raw: Any, *, max_tasks: int, dropped_placeholders: list[str] | None = None) -> list[dict[str, Any]]:
+    items = list(raw.get('tasks') or raw.get('steps') or raw.get('plan') or []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
     normalized: list[dict[str, Any]] = []
     keys: list[str] = []
-    for idx, item in enumerate(items):
+    for idx, item in enumerate(items[:max(1, max_tasks)]):
         if not isinstance(item, dict):
             continue
         title = str(item.get('title') or '').strip()
-        if not title:
+        if _is_placeholder_title(title):
+            if dropped_placeholders is not None:
+                dropped_placeholders.append(title)
             continue
-        title = title[:240]
         key = str(item.get('key') or item.get('ref') or f't{idx + 1}').strip()[:40] or f't{idx + 1}'
         if key in keys:
             key = f'{key}_{idx + 1}'
         priority = str(item.get('priority') or 'medium').strip().lower()
-        if priority not in PRIORITIES:
-            priority = 'medium'
         deps_raw = item.get('depends_on') or item.get('depends') or []
-        if not isinstance(deps_raw, list):
-            deps_raw = [deps_raw]
+        desc = str(item.get('description') or '').strip()[:2000]
+        if _is_placeholder_description(desc):
+            desc = ''
         normalized.append({
-            'task_id': str(uuid.uuid4()),
-            'key': key,
-            'title': title,
-            'description': str(item.get('description') or '').strip()[:2000],
-            'priority': priority,
+            'task_id': str(uuid.uuid4()), 'key': key, 'title': title[:240], 'description': desc,
+            'priority': priority if priority in PRIORITIES else 'medium',
             'assignee_user_id': _clean_uuid_or_none(item.get('assignee_user_id')),
             'due_at': _clean_iso_datetime_or_none(item.get('due_at')),
-            '_deps_raw': deps_raw,
+            '_deps_raw': deps_raw if isinstance(deps_raw, list) else [deps_raw],
         })
         keys.append(key)
 
     key_to_id = {t['key']: t['task_id'] for t in normalized}
-    index_to_key = {str(i): keys[i] for i in range(len(keys))}
+    idx_to_key = {str(i): keys[i] for i in range(len(keys))}
     node_ids = {t['task_id'] for t in normalized}
     edges: list[dict[str, Any]] = []
     for task in normalized:
-        task_ids_dep: list[str] = []
+        deps: list[str] = []
         for dep in task.pop('_deps_raw', []):
             if isinstance(dep, dict):
-                dep_key = str(dep.get('key') or dep.get('id') or '')
-                dep_id = key_to_id.get(dep_key) or (str(dep.get('task_id')) if dep.get('task_id') in node_ids else None)
+                dep_id = key_to_id.get(str(dep.get('key') or dep.get('id') or '')) or (str(dep.get('task_id')) if dep.get('task_id') in node_ids else None)
             elif isinstance(dep, int):
-                dep_key = index_to_key.get(str(dep)) or index_to_key.get(str(dep - 1)) or str(dep)
-                dep_id = key_to_id.get(dep_key)
+                dep_id = key_to_id.get(idx_to_key.get(str(dep)) or idx_to_key.get(str(dep - 1)) or str(dep))
             else:
-                dep_key = str(dep)
-                dep_id = key_to_id.get(dep_key)
-            if not dep_id or dep_id == task['task_id'] or dep_id in task_ids_dep:
-                continue
-            task_ids_dep.append(dep_id)
-            edges.append({'from_task_id': dep_id, 'to_task_id': task['task_id']})
-        task['depends_on'] = task_ids_dep
-    kept_edges, _dropped = _filter_acyclic_edges(node_ids, edges)
+                dep_id = key_to_id.get(str(dep))
+            if dep_id and dep_id != task['task_id'] and dep_id not in deps:
+                deps.append(dep_id); edges.append({'from_task_id': dep_id, 'to_task_id': task['task_id']})
+        task['depends_on'] = deps
+    kept_edges, _ = _filter_acyclic_edges(node_ids, edges)
     kept_pairs = {(e['from_task_id'], e['to_task_id']) for e in kept_edges}
     for task in normalized:
         task['depends_on'] = [d for d in task.get('depends_on', []) if (d, task['task_id']) in kept_pairs]
     return normalized
 
 
-def fallback_breakdown(goal: dict[str, Any], *, max_tasks: int = 12) -> list[dict[str, Any]]:
-    title = str(goal.get('title') or '协作目标').strip()[:60] or '协作目标'
-    tasks = [
-        {
-            'task_id': str(uuid.uuid4()),
-            'key': 'fallback_1',
-            'title': f'梳理「{title}」现状与验收标准'[:240],
-            'description': '整理目标背景、已有资料与验收标准，明确范围边界与风险。',
-            'priority': 'high',
-            'assignee_user_id': None,
-            'due_at': None,
-            'depends_on': [],
-        },
-        {
-            'task_id': str(uuid.uuid4()),
-            'key': 'fallback_2',
-            'title': '制定执行方案',
-            'description': '基于现状梳理形成可执行方案，标注依赖关系与负责人建议。',
-            'priority': 'medium',
-            'assignee_user_id': None,
-            'due_at': None,
-            'depends_on': [],
-        },
-        {
-            'task_id': str(uuid.uuid4()),
-            'key': 'fallback_3',
-            'title': '执行与交付验收',
-            'description': '按方案推进执行，完成后对照验收标准开展交付自检。',
-            'priority': 'medium',
-            'assignee_user_id': None,
-            'due_at': None,
-            'depends_on': [],
-        },
-    ]
-    limit = max(1, int(max_tasks))
-    tasks = tasks[:limit]
-    for prev, cur in zip(tasks, tasks[1:]):
-        cur['depends_on'] = [prev['task_id']]
-    return tasks
-
-
 def _edges_from_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    edges: list[dict[str, Any]] = []
-    for task in tasks:
-        for dep in task.get('depends_on') or []:
-            edges.append({'from_task_id': str(dep), 'to_task_id': task['task_id']})
-    return edges
+    return [{'from_task_id': str(d), 'to_task_id': t['task_id']} for t in tasks for d in t.get('depends_on') or []]
 
 
-def _build_changes(tasks: list[dict[str, Any]], edges: list[dict[str, Any]],
-                   *, goal: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    changes: list[dict[str, Any]] = []
+def _build_changes(tasks: list[dict[str, Any]], edges: list[dict[str, Any]], *, goal: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     goal_origin_id = (goal or {}).get('origin_id')
+    changes = []
     for task in tasks:
         after: dict[str, Any] = {
-            'title': task['title'],
-            'description': task.get('description') or '',
+            'title': task['title'], 'description': task.get('description') or '',
             'priority': task.get('priority') or 'medium',
             'assignee_user_id': _clean_uuid_or_none(task.get('assignee_user_id')),
-            'due_at': _clean_iso_datetime_or_none(task.get('due_at')),
-            # Contract enum: AI breakdown tasks must be tagged so the task graph can show provenance.
-            'source_kind': 'ai_breakdown',
+            'due_at': _clean_iso_datetime_or_none(task.get('due_at')), 'source_kind': 'ai_breakdown',
         }
         if goal_origin_id:
-            # Lineage redline: derived collab tasks inherit the goal's immutable origin_id.
             after['origin_id'] = str(goal_origin_id)
-        changes.append({
-            'op': 'create_task',
-            'task_id': task['task_id'],
-            'before': None,
-            'after': after,
-        })
+        changes.append({'op': 'create_task', 'task_id': task['task_id'], 'before': None, 'after': after})
     for edge in edges:
-        changes.append({
-            'op': 'add_edge',
-            'task_id': None,
-            'before': None,
-            'after': {
-                'from_task_id': edge['from_task_id'],
-                'to_task_id': edge['to_task_id'],
-            },
-        })
+        changes.append({'op': 'add_edge', 'task_id': None, 'before': None,
+                        'after': {'from_task_id': edge['from_task_id'], 'to_task_id': edge['to_task_id']}})
     return changes
+
+
+async def _require_model_config(ctx: RunContext) -> ModelConfig:
+    try:
+        config = await resolve_kernel_model_config(ctx.kernel, ctx.token)
+    except KernelClientError as exc:
+        raise CollabRunError(f'读取模型管理台配置失败（HTTP {exc.status_code or "未知"}）：{str(exc)[:200]}。本次运行已中止，请稍后重试。') from exc
+    except Exception as exc:
+        raise CollabRunError(f'读取模型管理台配置失败：{str(exc)[:200] or type(exc).__name__}。本次运行已中止，请稍后重试。') from exc
+    if config is None:
+        raise CollabRunError('未在「模型管理台」配置可用的默认语言模型（text_llm），本次运行已中止。请管理员配置并启用默认模型后重试。')
+    return config
 
 
 def _breakdown_prompt(state: CollabRunState, max_tasks: int) -> str:
     goal = state.get('goal') or {}
-    existing = state.get('existing_tasks') or []
-    existing_lines = [
-        f"- {str(t.get('title') or '')[:80]}（状态 {t.get('status') or 'todo'}）"
-        for t in existing[:20]
-    ]
-    source_lines = [
-        f"- [{hit.get('title')}] {hit.get('snippet')}"
-        for hit in (state.get('research_hits') or [])[:8]
-    ]
-    instruction = (state.get('instruction') or '').strip()
+    existing_lines = [f"- {str(t.get('title') or '')[:80]}（状态 {t.get('status') or 'todo'}）" for t in (state.get('existing_tasks') or [])[:20]]
+    source_lines = [f"- [{h.get('title')}] {h.get('snippet')}" for h in (state.get('research_hits') or [])[:8]]
+    notes = [str(n).strip() for n in (state.get('revision_notes') or []) if str(n).strip()]
+    rev = ('用户对上一版提案的修改意见与补充要求（本次必须逐条吸收并按意见重新拆解）：\n' + '\n'.join(f'- {n[:500]}' for n in notes[-5:]) + '\n\n') if notes else ''
     return (
-        f'目标标题：{goal.get("title") or "未命名目标"}\n'
-        f'目标说明：{goal.get("description") or "（无）"}\n'
-        f'用户要求：{instruction or "把目标拆解为可执行任务并给出依赖"}\n'
+        f'目标标题：{goal.get("title") or "未命名目标"}\n目标说明：{goal.get("description") or "（无）"}\n'
+        f'用户要求：{(state.get("instruction") or "").strip() or "把目标拆解为可执行任务并给出依赖"}\n'
         f'已有任务：\n{chr(10).join(existing_lines) or "（无）"}\n'
-        f'已检索资料（已按权限与隐私闸门过滤）：\n{chr(10).join(source_lines) or "（无命中）"}\n\n'
+        f'已检索资料（已按权限与隐私闸门过滤）：\n{chr(10).join(source_lines) or "（无命中）"}\n\n{rev}'
         f'请输出 1 到 {max_tasks} 个新任务，只输出 JSON：'
-        '{"tasks":[{"key":"t1","title":"任务标题","description":"任务说明",'
+        '{"tasks":[{"key":"t1","title":"例如：盘点十店现有物料库存并列出缺口","description":"例如：逐店核对清单并汇总缺口表",'
         '"priority":"low|medium|high|urgent","depends_on":["t0"]}]}。'
-        '要求：任务标题简洁明确；depends_on 只能引用本次输出中的 key；依赖不得成环；'
-        '不要编造未提供的来源或数据。'
+        '要求：任务标题必须写清针对本目标的具体动作和对象，禁止照抄示例、禁止只写“任务标题/任务说明/任务1”这类占位词；'
+        'depends_on 只能引用本次输出中的 key；依赖不得成环；不要编造未提供的来源或数据。'
     )
 
 
-# ---------------------------------------------------------------------- nodes
+def _progress_stats(tasks: list[dict[str, Any]], edges: list[dict[str, Any]]) -> dict[str, Any]:
+    counts = {k: 0 for k in STATUS_CN}
+    overdue, unassigned = [], 0
+    now = datetime.now(timezone.utc)
+    for t in tasks:
+        st = str(t.get('status') or 'todo')
+        counts[st if st in counts else 'todo'] += 1
+        if not t.get('assignee_user_id') and not t.get('assignee_user_ids'):
+            unassigned += 1
+        due = _clean_iso_datetime_or_none(t.get('due_at'))
+        if due and st != 'done':
+            try:
+                if datetime.fromisoformat(due.replace('Z', '+00:00')) < now:
+                    overdue.append(str(t.get('title') or '')[:80])
+            except ValueError:
+                pass
+    total = len(tasks)
+    return {
+        'total': total, 'counts': counts, 'edge_count': len(edges), 'overdue': overdue,
+        'unassigned': unassigned, 'done_pct': round(counts['done'] * 100 / total) if total else 0,
+    }
+
+
+async def _publish_report(
+    ctx: RunContext, state: CollabRunState, *, step_id: str, step_label: str,
+    report_title: str, filename_prefix: str, html_text: str, evidence: list[dict[str, Any]],
+) -> dict[str, Any]:
+    emitter, kernel = ctx.emitter, ctx.kernel
+    goal = state.get('goal') or {}
+    content = html_text.encode('utf-8')
+    filename = f'{filename_prefix}-{state["goal_id"]}-{state["run_id"]}.html'[:180]
+    idem = f'report:{state["run_id"]}'[:160]
+    started = time.perf_counter()
+    resp = await kernel.upload_asset(
+        ctx.token, state['drawer_id'], filename=filename, content=content, mime_type='text/html',
+        commit_message=f'{report_title}（{state["run_id"]}）', tags=['ai-report', 'collab'], idempotency_key=idem,
+    )
+    asset_id = str(resp.get('id') or resp.get('asset_id') or '')
+    if not asset_id:
+        raise CollabRunError('Kernel 未返回报告资产 ID')
+    await _emit_tool(emitter, step_id, step_label, started, 'kernel.upload_asset',
+                     f'回存单页 HTML 报告：{filename}（{len(content)} bytes）',
+                     asset_id=asset_id, filename=filename, mime_type='text/html', size_bytes=len(content), idempotency_key=idem)
+    sha256 = hashlib.sha256(content).hexdigest()
+    tier_summary = summarize_evidence_tiers(evidence)
+    chat_message_id: str | None = None
+    if hasattr(kernel, 'post_chat_message'):
+        started = time.perf_counter()
+        try:
+            chat_resp = await kernel.post_chat_message(
+                ctx.token, state['drawer_id'], msg_type='report_card',
+                content_text=f'{report_title}：{str(goal.get("title") or "协作目标")[:120]}',
+                payload_json={
+                    'report_asset_id': asset_id, 'asset_id': asset_id, 'report_title': report_title,
+                    'origin_id': goal.get('origin_id'), 'run_id': state['run_id'], 'goal_id': state['goal_id'],
+                    'evidence_summary': tier_summary, 'evidence_tier_summary': tier_summary,
+                },
+                idempotency_key=f'chat-report:{state["run_id"]}'[:160],
+            )
+            chat_message_id = str(chat_resp.get('id') or chat_resp.get('message_id') or '') or None
+            await _emit_tool(emitter, step_id, step_label, started, 'kernel.post_chat_message',
+                             '已写回群聊报告卡片（report_card）', message_id=chat_message_id, msg_type='report_card')
+        except Exception as exc:
+            await _emit_tool(emitter, step_id, step_label, started, 'kernel.post_chat_message',
+                             '群聊报告卡片写回失败（不影响报告回存）', status='failed', tier='unknown', error=type(exc).__name__)
+    evidence.append({'key': 'report', 'tier': 'derived', 'source': f'kernel:asset:{asset_id}', 'detail': f'{len(content)} bytes, sha256={sha256[:12]}'})
+    return {'asset_id': asset_id, 'filename': filename, 'size_bytes': len(content), 'html_sha256': sha256,
+            'evidence_tier_summary': tier_summary, 'chat_message_id': chat_message_id, 'title': report_title}
+
+
+async def _emit_report_ready(emitter: RunEmitter, state: CollabRunState, step_id: str, step_label: str, report: dict[str, Any]) -> None:
+    await emitter.emit(
+        'report_ready', step_id=step_id, step_label=step_label, duration_ms=0, status='done', evidence_tier='derived',
+        payload={
+            'asset_id': report['asset_id'], 'report_asset_id': report['asset_id'], 'title': report['title'],
+            'filename': report['filename'], 'mime_type': 'text/html', 'size_bytes': report['size_bytes'],
+            'html_sha256': report['html_sha256'], 'run_id': state['run_id'], 'goal_id': state['goal_id'],
+            'origin_id': (state.get('goal') or {}).get('origin_id'),
+            'evidence_tier_summary': report['evidence_tier_summary'], 'chat_message_id': report['chat_message_id'],
+        },
+    )
+
 
 async def step_research(state: CollabRunState, runtime: Any) -> dict[str, Any]:
     ctx: RunContext = runtime.context
-    emitter = ctx.emitter
-    kernel = ctx.kernel
+    emitter, kernel = ctx.emitter, ctx.kernel
     async with emitter.step(STEP_RESEARCH, '调研与上下文收集', evidence_tier='unknown') as step:
-        config = await resolve_model_config(kernel, ctx.token, allow_environment=False)
-        model_source = 'kernel_default' if (config is not None and config.source == 'kernel-provider') else 'external'
-
+        config = await _require_model_config(ctx)
+        model_source = 'kernel_default'
         started = time.perf_counter()
         graph_payload = await kernel.get_collab_goal_graph(ctx.token, state['drawer_id'], state['goal_id'])
         goal = dict(graph_payload.get('goal') or {})
         existing_tasks = list(graph_payload.get('tasks') or [])
         existing_edges = list(graph_payload.get('edges') or [])
         pending_proposals = list(graph_payload.get('proposals_pending') or [])
-        await emitter.emit(
-            'tool_call',
-            step_id=STEP_RESEARCH,
-            step_label='调研与上下文收集',
-            duration_ms=int((time.perf_counter() - started) * 1000),
-            status='done',
-            evidence_tier='verified',
-            payload={
-                'tool': 'kernel.get_goal_graph',
-                'summary': f'读取目标图：{len(existing_tasks)} 个已有任务 / {len(existing_edges)} 条依赖',
-                'drawer_id': state['drawer_id'],
-                'goal_id': state['goal_id'],
-                'task_count': len(existing_tasks),
-                'edge_count': len(existing_edges),
-                'proposals_pending': len(pending_proposals),
-            },
-        )
-
+        await _emit_tool(emitter, STEP_RESEARCH, '调研与上下文收集', started, 'kernel.get_goal_graph',
+                         f'读取目标图：{len(existing_tasks)} 个已有任务 / {len(existing_edges)} 条依赖',
+                         drawer_id=state['drawer_id'], goal_id=state['goal_id'],
+                         task_count=len(existing_tasks), edge_count=len(existing_edges), proposals_pending=len(pending_proposals))
         query = (state.get('instruction') or goal.get('title') or '协作任务').strip()[:400]
         started = time.perf_counter()
-        search_payload = await kernel.search(
-            ctx.token, query, limit=ctx.settings.max_search_hits,
-            drawer_id=state['drawer_id'], model_source=model_source,
-        )
+        search_payload = await kernel.search(ctx.token, query, limit=ctx.settings.max_search_hits,
+                                             drawer_id=state['drawer_id'], model_source=model_source)
         if search_payload.get('privacy_blocked'):
-            reason = str(search_payload.get('blocked_reason') or '当前空间禁止 AI 读取。')
-            step['evidence_tier'] = 'verified'
-            step['status'] = 'failed'
-            step['payload'] = {'privacy_blocked': True}
-            raise PrivacyGateError(reason)
-
-        raw_hits = list(search_payload.get('hits') or [])
-        can_read_local = bool(
-            config and config.source == 'kernel-provider' and config.is_local_private
-            and search_payload.get('is_local_private', True)
-        )
-        hits = _sanitize_hits(raw_hits, can_read_local=can_read_local, limit=ctx.settings.max_search_hits)
-        await emitter.emit(
-            'tool_call',
-            step_id=STEP_RESEARCH,
-            step_label='调研与上下文收集',
-            duration_ms=int((time.perf_counter() - started) * 1000),
-            status='done',
-            evidence_tier='verified' if hits else 'unknown',
-            payload={'tool': 'kernel.search', 'summary': f'权限内检索命中 {len(hits)} 条资料',
-                     'query': query, 'hit_count': len(hits),
-                     'privacy_blocked': False, 'model_source': model_source},
-        )
-
+            step.update({'evidence_tier': 'verified', 'status': 'failed', 'payload': {'privacy_blocked': True}})
+            raise PrivacyGateError(str(search_payload.get('blocked_reason') or '当前空间禁止 AI 读取。'))
+        can_read_local = bool(config and config.source == 'kernel-provider' and config.is_local_private and search_payload.get('is_local_private', True))
+        hits = _sanitize_hits(list(search_payload.get('hits') or []), can_read_local=can_read_local, limit=ctx.settings.max_search_hits)
+        await _emit_tool(emitter, STEP_RESEARCH, '调研与上下文收集', started, 'kernel.search',
+                         f'权限内检索命中 {len(hits)} 条资料', tier='verified' if hits else 'unknown',
+                         query=query, hit_count=len(hits), privacy_blocked=False, model_source=model_source)
         evidence = list(state.get('evidence') or [])
-        evidence.append({
-            'key': 'goal_graph',
-            'tier': 'verified',
-            'source': f'kernel:goal:{state["goal_id"]}',
-            'detail': f'{len(existing_tasks)} 个已有任务 / {len(existing_edges)} 条依赖',
-        })
-        for hit in hits:
-            evidence.append({
-                'key': 'source',
-                'tier': 'verified',
-                'source': str(hit.get('asset_id') or hit.get('title') or ''),
-                'detail': str(hit.get('title') or '')[:120],
-            })
-        step['evidence_tier'] = 'verified' if hits else 'unknown'
-        step['payload'] = {
-            'task_count': len(existing_tasks),
-            'edge_count': len(existing_edges),
-            'hit_count': len(hits),
-            'proposals_pending': len(pending_proposals),
-            'model_source': model_source,
-        }
-        return {
-            'goal': goal,
-            'existing_tasks': existing_tasks,
-            'existing_edges': existing_edges,
-            'research_hits': hits,
-            'model_used': config.model_id if config else 'unconfigured',
-            'evidence': evidence,
-        }
+        evidence.append({'key': 'goal_graph', 'tier': 'verified', 'source': f'kernel:goal:{state["goal_id"]}',
+                         'detail': f'{len(existing_tasks)} 个已有任务 / {len(existing_edges)} 条依赖'})
+        evidence.extend({'key': 'source', 'tier': 'verified', 'source': str(h.get('asset_id') or h.get('title') or ''), 'detail': str(h.get('title') or '')[:120]} for h in hits)
+        step.update({'evidence_tier': 'verified' if hits else 'unknown',
+                     'payload': {'task_count': len(existing_tasks), 'edge_count': len(existing_edges), 'hit_count': len(hits),
+                                 'proposals_pending': len(pending_proposals), 'model_source': model_source}})
+        return {'goal': goal, 'existing_tasks': existing_tasks, 'existing_edges': existing_edges,
+                'research_hits': hits, 'model_used': config.model_id, 'evidence': evidence}
+
+
+async def step_progress_report(state: CollabRunState, runtime: Any) -> dict[str, Any]:
+    """Read-only progress summary branch: never drafts proposals or mutates the task graph."""
+    ctx: RunContext = runtime.context
+    emitter = ctx.emitter
+    label = '生成只读进度汇报'
+    report_payload: dict[str, Any] = {}
+    evidence = list(state.get('evidence') or [])
+    async with emitter.step(STEP_PROGRESS_REPORT, label, evidence_tier='derived') as step:
+        config = await _require_model_config(ctx)
+        goal = state.get('goal') or {}
+        tasks = list(state.get('existing_tasks') or [])
+        edges = list(state.get('existing_edges') or [])
+        stats = _progress_stats(tasks, edges)
+        counts = stats['counts']
+        stats_line = '；'.join(f'{STATUS_CN[k]} {counts[k]}' for k in STATUS_CN)
+        task_lines = [f"- [{STATUS_CN.get(str(t.get('status') or 'todo'), t.get('status'))}] {str(t.get('title') or '')[:100]}"
+                      + (f"（逾期/截止：{t.get('due_at')}）" if t.get('due_at') else '') for t in tasks[:40]]
+        started = time.perf_counter()
+        raw_text, llm_error = await complete_text(
+            config,
+            system_prompt='你是企业协作进度汇报助手。只能依据真实任务与资料做只读总结（完成情况、阻塞风险、逾期与下一步建议），严禁虚构数据或建议新建提案。输出简洁中文要点。',
+            user_prompt=(
+                f'目标：{goal.get("title") or "未命名目标"}\n统计（共 {stats["total"]} 项，完成率 {stats["done_pct"]}%）：{stats_line}；'
+                f'依赖 {stats["edge_count"]} 条；未指派 {stats["unassigned"]} 项；逾期 {len(stats["overdue"])} 项。\n'
+                f'任务明细：\n{chr(10).join(task_lines) or "（暂无任务）"}\n用户提问：{(state.get("instruction") or "生成当前进度汇报").strip()}'
+            ),
+            max_tokens=2048, temperature=0.2,
+        )
+        if raw_text is None or not raw_text.strip():
+            err = (llm_error or '模型未返回内容')[:300]
+            await _emit_tool(emitter, STEP_PROGRESS_REPORT, label, started, 'llm.chat_completion', f'模型 {config.model_id} 汇报失败：{err}',
+                             status='failed', tier='inferred', model_used=config.model_id, error=err)
+            raise CollabRunError(f'进度汇报失败：模型 {config.model_id} 调用失败（{err}）。')
+        summary_text = raw_text.strip()[:4000]
+        await _emit_tool(emitter, STEP_PROGRESS_REPORT, label, started, 'llm.chat_completion',
+                         f'调用模型 {config.model_id} 汇总 {stats["total"]} 个真实任务进度', tier='inferred', model_used=config.model_id)
+        evidence.append({'key': 'progress_stats', 'tier': 'verified', 'source': f'kernel:goal:{state["goal_id"]}',
+                         'detail': f'共 {stats["total"]} 项，完成率 {stats["done_pct"]}%（{stats_line}），逾期 {len(stats["overdue"])} 项'})
+        evidence.append({'key': 'progress_summary', 'tier': 'inferred', 'source': f'model:{config.model_id}', 'detail': f'已生成只读进度汇报（{len(summary_text)} 字）'})
+        checks = [
+            {'id': 'read_only_mode', 'label': '只读汇报模式（未创建变更提案、未改计划）', 'passed': True, 'evidence_tier': 'verified', 'detail': 'progress_report'},
+            {'id': 'real_task_stats', 'label': '进度统计来自底座真实任务图', 'passed': True, 'evidence_tier': 'verified', 'detail': stats_line},
+            {'id': 'overdue_check', 'label': '逾期任务提醒', 'passed': True, 'evidence_tier': 'derived',
+             'detail': f'逾期 {len(stats["overdue"])} 项' if stats['overdue'] else '无逾期任务', 'warning': bool(stats['overdue'])},
+        ]
+        report_title = f'AI 协作进度汇报 - {str(goal.get("title") or "协作目标")[:80]}'
+        html_text = build_report_html(
+            run_id=state['run_id'], goal=goal, summary=summary_text, tasks=tasks, edges=edges,
+            evidence=evidence, delivery_checks=checks, decision={'action': 'progress_report', 'applied': False},
+            generated_at=_iso_now_z(), report_title=report_title, task_section_title='当前任务快照',
+        )
+        report_payload = await _publish_report(ctx, state, step_id=STEP_PROGRESS_REPORT, step_label=label,
+                                               report_title=report_title, filename_prefix='ai-collab-progress',
+                                               html_text=html_text, evidence=evidence)
+        step.update({'evidence_tier': 'derived', 'payload': {'asset_id': report_payload['asset_id'], 'mode': 'progress_report', 'task_count': stats['total']}})
+    await _emit_report_ready(emitter, state, STEP_PROGRESS_REPORT, label, report_payload)
+    return {
+        'summary': summary_text, 'decision_applied': {'action': 'progress_report', 'ok': True, 'applied': False, 'proposal_status': 'not_applicable'},
+        'delivery_checks': checks, 'delivery_passed': True, 'report': report_payload,
+        'report_asset_id': report_payload['asset_id'], 'model_used': config.model_id, 'evidence': evidence,
+    }
 
 
 async def step_breakdown(state: CollabRunState, runtime: Any) -> dict[str, Any]:
     ctx: RunContext = runtime.context
     emitter = ctx.emitter
-    kernel = ctx.kernel
     max_tasks = max(1, int(ctx.settings.collab_max_tasks))
+    proposal_round = max(1, int(state.get('proposal_round') or 1))
     async with emitter.step(STEP_BREAKDOWN, '拆解任务依赖', evidence_tier='inferred') as step:
-        config = await resolve_model_config(kernel, ctx.token, allow_environment=False)
-        model_used = config.model_id if config else 'unconfigured'
-        raw_text: str | None = None
-        llm_error: str | None = None
-        if config is not None:
-            started = time.perf_counter()
-            raw_text, llm_error = await complete_text(
-                config,
-                system_prompt=(
-                    '你是企业协作任务规划助手。根据给定目标、已有任务和已过滤的资料，'
-                    '把目标拆解为可执行任务并给出有向无环依赖。只输出 JSON，不要输出解释文字。'
-                ),
-                user_prompt=_breakdown_prompt(state, max_tasks),
-                max_tokens=1200,
-                temperature=0.2,
-            )
-            await emitter.emit(
-                'tool_call',
-                step_id=STEP_BREAKDOWN,
-                step_label='拆解任务依赖',
-                duration_ms=int((time.perf_counter() - started) * 1000),
-                status='done' if raw_text else 'failed',
-                evidence_tier='inferred',
-                payload={
-                    'tool': 'llm.chat_completion',
-                    'summary': (f'调用模型 {config.model_id} 拆解任务' if raw_text
-                                else f'模型 {config.model_id} 调用失败，改用确定性模板拆解'),
-                    'model_used': config.model_id,
-                    'model_source': config.source,
-                    'error': llm_error,
-                },
-            )
-        tasks: list[dict[str, Any]] = []
-        parsed = _extract_json_payload(raw_text) if raw_text else None
-        if parsed is not None:
-            tasks = _normalize_breakdown(parsed, max_tasks=max_tasks)
-        fallback = not tasks
-        if fallback:
-            tasks = fallback_breakdown(state.get('goal') or {}, max_tasks=max_tasks)
-        edges = _edges_from_tasks(tasks)
+        config = await _require_model_config(ctx)
+        dropped_placeholders: list[str] = []
+        started = time.perf_counter()
+        raw_text, llm_error = await complete_text(
+            config,
+            system_prompt='你是企业协作任务规划助手。根据给定目标、已有任务和已过滤的资料，把目标拆解为可执行任务并给出有向无环依赖。只输出 JSON，不要输出解释文字。',
+            user_prompt=_breakdown_prompt(state, max_tasks),
+            # Reasoning models consume completion budget on hidden reasoning before JSON.
+            max_tokens=4096, temperature=0.2,
+        )
+        if raw_text is None:
+            err = (llm_error or '模型未返回内容')[:300]
+            await _emit_tool(emitter, STEP_BREAKDOWN, '拆解任务依赖', started, 'llm.chat_completion',
+                             f'模型 {config.model_id} 调用失败：{err}', status='failed', tier='inferred',
+                             model_used=config.model_id, model_source=config.source, error=err)
+            raise CollabRunError(f'AI 拆解失败：模型 {config.model_id} 调用失败（{err}）。本次运行已中止，请检查模型配置或稍后重试。')
+        parsed = _extract_json_payload(raw_text)
+        tasks = _normalize_breakdown(parsed, max_tasks=max_tasks, dropped_placeholders=dropped_placeholders) if parsed is not None else []
+        if not tasks:
+            reason = ('模型返回内容无法解析为有效 JSON' if parsed is None else
+                      (f'模型只输出了占位任务标题（{len(dropped_placeholders)} 个，如「{str(dropped_placeholders[0])[:30]}」），没有可执行任务'
+                       if dropped_placeholders else '模型未返回任何任务'))
+            await _emit_tool(emitter, STEP_BREAKDOWN, '拆解任务依赖', started, 'llm.chat_completion',
+                             f'模型 {config.model_id} 拆解失败：{reason}', status='failed', tier='inferred',
+                             model_used=config.model_id, model_source=config.source, error='invalid_breakdown', placeholder_dropped=len(dropped_placeholders))
+            raise CollabRunError(f'AI 拆解失败：{reason}。本次运行已中止，未生成任何计划变更提案，请调整目标描述或重试。')
+        suffix = f'（第 {proposal_round} 轮修订）' if proposal_round > 1 else ''
+        await _emit_tool(emitter, STEP_BREAKDOWN, '拆解任务依赖', started, 'llm.chat_completion',
+                         f'调用模型 {config.model_id} 拆解出 {len(tasks)} 个任务{suffix}', tier='inferred',
+                         model_used=config.model_id, model_source=config.source, placeholder_dropped=len(dropped_placeholders), proposal_round=proposal_round)
         node_ids = {t['task_id'] for t in tasks}
-        kept_edges, dropped = _filter_acyclic_edges(node_ids, edges)
+        kept_edges, dropped = _filter_acyclic_edges(node_ids, _edges_from_tasks(tasks))
         kept_pairs = {(e['from_task_id'], e['to_task_id']) for e in kept_edges}
         for task in tasks:
             task['depends_on'] = [d for d in task.get('depends_on', []) if (d, task['task_id']) in kept_pairs]
-
-        evidence = list(state.get('evidence') or [])
-        evidence.append({
-            'key': 'breakdown',
-            'tier': 'inferred',
-            'source': 'harness:fallback-template' if fallback else f'model:{model_used}',
-            'detail': f'{len(tasks)} 个任务 / {len(kept_edges)} 条依赖',
-        })
-        step['evidence_tier'] = 'inferred'
-        step['status'] = 'done'
-        step['payload'] = {
-            'task_count': len(tasks),
-            'edge_count': len(kept_edges),
-            'fallback': fallback,
-            'model_used': model_used,
-            'dropped_edges': len(dropped),
-        }
-        return {
-            'breakdown_tasks': tasks,
-            'breakdown_edges': kept_edges,
-            'breakdown_fallback': fallback,
-            'model_used': model_used,
-            'evidence': evidence,
-        }
+        evidence = [*list(state.get('evidence') or []), {'key': 'breakdown', 'tier': 'inferred', 'source': f'model:{config.model_id}',
+                                                          'detail': f'{len(tasks)} 个任务 / {len(kept_edges)} 条依赖（第 {proposal_round} 轮）'}]
+        step.update({'evidence_tier': 'inferred', 'status': 'done', 'payload': {
+            'task_count': len(tasks), 'edge_count': len(kept_edges), 'model_used': config.model_id,
+            'dropped_edges': len(dropped), 'placeholder_dropped': len(dropped_placeholders), 'proposal_round': proposal_round}})
+        return {'breakdown_tasks': tasks, 'breakdown_edges': kept_edges, 'model_used': config.model_id, 'evidence': evidence}
 
 
 async def step_draft_proposal(state: CollabRunState, runtime: Any) -> dict[str, Any]:
     ctx: RunContext = runtime.context
-    emitter = ctx.emitter
-    kernel = ctx.kernel
+    emitter, kernel = ctx.emitter, ctx.kernel
     async with emitter.step(STEP_DRAFT_PROPOSAL, '起草计划变更提案', evidence_tier='derived') as step:
-        tasks = list(state.get('breakdown_tasks') or [])
-        edges = list(state.get('breakdown_edges') or [])
-        goal = state.get('goal') or {}
+        tasks, edges, goal = list(state.get('breakdown_tasks') or []), list(state.get('breakdown_edges') or []), state.get('goal') or {}
+        proposal_round = max(1, int(state.get('proposal_round') or 1))
         changes = _build_changes(tasks, edges, goal=goal)
         instruction = (state.get('instruction') or '').strip()
         summary = f'为目标「{str(goal.get("title") or "协作目标")[:80]}」新增 {len(tasks)} 个任务、{len(edges)} 条依赖'
         if instruction:
             summary += f'（依据：{instruction[:80]}）'
+        if proposal_round > 1:
+            summary += f'（第 {proposal_round} 轮修订）'
         expires_at = _iso_z(datetime.now(timezone.utc) + timedelta(minutes=max(1, int(ctx.settings.collab_proposal_ttl_minutes))))
-        idempotency_key = f'proposal:{state["run_id"]}'[:160]
-        payload = {
-            'goal_id': state['goal_id'],
-            'run_id': state['run_id'],
-            'idempotency_key': idempotency_key,
-            'summary': summary,
-            'changes_json': changes,
-            'expires_at': expires_at,
-        }
+        idem = (f'proposal:{state["run_id"]}' if proposal_round <= 1 else f'proposal:{state["run_id"]}:r{proposal_round}')[:160]
         started = time.perf_counter()
-        response = await kernel.create_proposal(
-            ctx.token, state['drawer_id'], payload=payload, idempotency_key=idempotency_key,
-        )
+        response = await kernel.create_proposal(ctx.token, state['drawer_id'], payload={
+            'goal_id': state['goal_id'], 'run_id': state['run_id'], 'idempotency_key': idem,
+            'summary': summary, 'changes_json': changes, 'expires_at': expires_at,
+        }, idempotency_key=idem)
         proposal_id = str(response.get('id') or response.get('proposal_id') or '')
         if not proposal_id:
             raise CollabRunError('Kernel 未返回提案 ID')
         actual_expires = str(response.get('expires_at') or expires_at)
-        await emitter.emit(
-            'tool_call',
-            step_id=STEP_DRAFT_PROPOSAL,
-            step_label='起草计划变更提案',
-            duration_ms=int((time.perf_counter() - started) * 1000),
-            status='done',
-            evidence_tier='derived',
-            payload={
-                'tool': 'kernel.create_proposal',
-                'summary': f'起草计划变更提案 {proposal_id}：共 {len(changes)} 项变更',
-                'proposal_id': proposal_id,
-                'change_count': len(changes),
-                'idempotency_key': idempotency_key,
-                'expires_at': actual_expires,
-            },
-        )
-        # NOTE: the ``awaiting_approval`` event is emitted by RunManager AFTER it persists
-        # run.status='awaiting_approval'. Emitting it here would race with resume: frontends
-        # enable the approve button on that event and could call /resume before the status
-        # transition commits, getting a spurious 409.
-        evidence = list(state.get('evidence') or [])
-        evidence.append({
-            'key': 'proposal',
-            'tier': 'derived',
-            'source': f'kernel:proposal:{proposal_id}',
-            'detail': summary,
-        })
-        step['evidence_tier'] = 'derived'
-        step['payload'] = {
-            'proposal_id': proposal_id,
-            'change_count': len(changes),
-            'expires_at': actual_expires,
-        }
-        return {
-            'changes_json': changes,
-            'summary': summary,
-            'proposal_id': proposal_id,
-            'proposal_expires_at': actual_expires,
-            'evidence': evidence,
-        }
+        await _emit_tool(emitter, STEP_DRAFT_PROPOSAL, '起草计划变更提案', started, 'kernel.create_proposal',
+                         f'起草计划变更提案 {proposal_id}：共 {len(changes)} 项变更', tier='derived',
+                         proposal_id=proposal_id, change_count=len(changes), idempotency_key=idem,
+                         expires_at=actual_expires, proposal_round=proposal_round)
+        evidence = [*list(state.get('evidence') or []), {'key': 'proposal', 'tier': 'derived', 'source': f'kernel:proposal:{proposal_id}', 'detail': summary}]
+        step.update({'evidence_tier': 'derived', 'payload': {'proposal_id': proposal_id, 'change_count': len(changes),
+                                                             'expires_at': actual_expires, 'proposal_round': proposal_round}})
+        return {'changes_json': changes, 'summary': summary, 'proposal_id': proposal_id,
+                'proposal_expires_at': actual_expires, 'proposal_round': proposal_round, 'evidence': evidence}
 
 
 def step_await_approval(state: CollabRunState) -> dict[str, Any]:
-    """PURE interrupt node: no DB, no kernel HTTP, no event emission, no logging side effects.
-
-    LangGraph re-runs this node from the top when resuming, so it only calls ``interrupt()``
-    and normalizes the resume value in memory.
-    """
+    """PURE interrupt node: zero side effects (LangGraph re-runs from top on resume)."""
     from langgraph.types import interrupt
 
-    resume_value = interrupt({
-        'proposal_id': state.get('proposal_id'),
-        'goal_id': state.get('goal_id'),
-        'expires_at': state.get('proposal_expires_at'),
-        'summary': state.get('summary', ''),
+    rv = interrupt({
+        'proposal_id': state.get('proposal_id'), 'goal_id': state.get('goal_id'),
+        'expires_at': state.get('proposal_expires_at'), 'summary': state.get('summary', ''),
         'change_count': len(state.get('changes_json') or []),
+        'proposal_round': int(state.get('proposal_round') or 1),
+        'max_proposal_rounds': int(state.get('max_proposal_rounds') or 3),
     })
-    if not isinstance(resume_value, dict):
+    if not isinstance(rv, dict):
         return {'decision': {'action': '', 'counter_note': '', 'invalid': True, 'extra_instructions': [], 'inbox_item_ids': []}}
-    action = str(resume_value.get('action') or '').strip()
-    return {
-        'decision': {
-            'proposal_id': str(resume_value.get('proposal_id') or state.get('proposal_id') or ''),
-            'action': action if action in DECISION_ACTIONS else '',
-            'counter_note': str(resume_value.get('counter_note') or '').strip(),
-            'extra_instructions': [str(x) for x in (resume_value.get('extra_instructions') or [])],
-            'inbox_item_ids': [str(x) for x in (resume_value.get('inbox_item_ids') or [])],
-        }
-    }
+    action = str(rv.get('action') or '').strip()
+    return {'decision': {
+        'proposal_id': str(rv.get('proposal_id') or state.get('proposal_id') or ''),
+        'action': action if action in DECISION_ACTIONS else '',
+        'counter_note': str(rv.get('counter_note') or '').strip(),
+        'extra_instructions': [str(x) for x in (rv.get('extra_instructions') or [])],
+        'inbox_item_ids': [str(x) for x in (rv.get('inbox_item_ids') or [])],
+    }}
 
 
-async def _find_proposal(ctx: RunContext, *, drawer_id: str, goal_id: str,
-                         proposal_id: str) -> dict[str, Any] | None:
-    """Best-effort read-only lookup used only to disambiguate a decide 409 as idempotent replay."""
+async def _find_proposal(ctx: RunContext, *, drawer_id: str, goal_id: str, proposal_id: str) -> dict[str, Any] | None:
     list_fn = getattr(ctx.kernel, 'list_proposals', None)
     if list_fn is None:
         return None
@@ -678,125 +602,62 @@ async def _find_proposal(ctx: RunContext, *, drawer_id: str, goal_id: str,
         payload = await list_fn(ctx.token, drawer_id, goal_id=goal_id)
     except Exception:
         return None
-    items = payload if isinstance(payload, list) else (
-        payload.get('items') or payload.get('proposals') or [] if isinstance(payload, dict) else []
-    )
-    for item in items:
-        if isinstance(item, dict) and str(item.get('id')) == str(proposal_id):
-            return item
-    return None
+    items = payload if isinstance(payload, list) else (payload.get('items') or payload.get('proposals') or [] if isinstance(payload, dict) else [])
+    return next((it for it in items if isinstance(it, dict) and str(it.get('id')) == str(proposal_id)), None)
 
 
 async def step_apply_decision(state: CollabRunState, runtime: Any) -> dict[str, Any]:
     ctx: RunContext = runtime.context
-    emitter = ctx.emitter
-    kernel = ctx.kernel
+    emitter, kernel = ctx.emitter, ctx.kernel
     async with emitter.step(STEP_APPLY_DECISION, '应用确认结果', evidence_tier='verified') as step:
         decision = state.get('decision') or {}
-        action = str(decision.get('action') or '')
-        note = str(decision.get('counter_note') or '')
-        proposal_id = str(state.get('proposal_id') or '')
+        action, note, proposal_id = str(decision.get('action') or ''), str(decision.get('counter_note') or ''), str(state.get('proposal_id') or '')
         if action not in DECISION_ACTIONS:
             raise CollabRunError(f'无效的确认动作：{action or "空"}')
-        idempotency_key = f'decide:{proposal_id}'[:160]
-        started = time.perf_counter()
-        ok = True
-        conflict = False
-        detail = ''
-        replayed = False
-        response: dict[str, Any] = {}
+        idem = f'decide:{proposal_id}'[:160]
+        started, ok, conflict, detail, replayed, response = time.perf_counter(), True, False, '', False, {}
         try:
-            response = await kernel.decide_proposal(
-                ctx.token, state['drawer_id'], proposal_id,
-                action=action, counter_note=note or None, idempotency_key=idempotency_key,
-            )
+            response = await kernel.decide_proposal(ctx.token, state['drawer_id'], proposal_id,
+                                                    action=action, counter_note=note or None, idempotency_key=idem)
         except KernelClientError as exc:
-            if exc.status_code == 409:
-                detail = str(exc)
-                # Kernel returns 409 when the proposal is no longer pending. Distinguish a true
-                # expiry/conflict from an idempotent replay of an already-decided proposal.
-                existing = await _find_proposal(ctx, drawer_id=state['drawer_id'],
-                                                goal_id=state['goal_id'], proposal_id=proposal_id)
-                expected_status = EXPECTED_PROPOSAL_STATUS.get(action)
-                if existing is not None and str(existing.get('status') or '') == expected_status:
-                    ok = True
-                    replayed = True
-                    response = existing
-                    detail = '提案此前已确认，本次按幂等回放处理'
-                else:
-                    ok = False
-                    conflict = True
-                    response = {'status': 'conflict', 'detail': detail}
-            else:
+            if exc.status_code != 409:
                 raise
+            detail = str(exc)
+            existing = await _find_proposal(ctx, drawer_id=state['drawer_id'], goal_id=state['goal_id'], proposal_id=proposal_id)
+            if existing is not None and str(existing.get('status') or '') == EXPECTED_PROPOSAL_STATUS.get(action):
+                ok, replayed, response, detail = True, True, existing, '提案此前已确认，本次按幂等回放处理'
+            else:
+                ok, conflict, response = False, True, {'status': 'conflict', 'detail': detail}
         applied = bool(ok and action == 'approve')
         proposal_status = str(response.get('status') or ('conflict' if conflict else action))
-        await emitter.emit(
-            'tool_call',
-            step_id=STEP_APPLY_DECISION,
-            step_label='应用确认结果',
-            duration_ms=int((time.perf_counter() - started) * 1000),
-            status='done' if ok else 'failed',
-            evidence_tier='verified',
-            payload={
-                'tool': 'kernel.decide_proposal',
-                'summary': (f'确认动作 {action}：' + ('计划变更已应用' if applied else ('确认冲突：' + (detail or '未应用'))))[:160],
-                'proposal_id': proposal_id,
-                'action': action,
-                'ok': ok,
-                'conflict': conflict,
-                'replayed': replayed,
-                'applied': applied,
-                'idempotency_key': idempotency_key,
-                'detail': detail[:300],
-            },
-        )
+        current_round = max(1, int(state.get('proposal_round') or 1))
+        revision_notes = [str(x) for x in (state.get('revision_notes') or []) if str(x).strip()]
+        next_round = current_round
+        if ok and action == 'counter_propose':
+            next_round = current_round + 1
+            if note.strip():
+                revision_notes.append(note.strip())
+            revision_notes.extend(f'补充要求：{str(x).strip()}' for x in (decision.get('extra_instructions') or []) if str(x).strip())
+        await _emit_tool(emitter, STEP_APPLY_DECISION, '应用确认结果', started, 'kernel.decide_proposal',
+                         (f'确认动作 {action}：' + ('计划变更已应用' if applied else ('确认冲突：' + (detail or '未应用'))))[:160],
+                         status='done' if ok else 'failed', proposal_id=proposal_id, action=action, ok=ok, conflict=conflict,
+                         replayed=replayed, applied=applied, idempotency_key=idem, detail=detail[:300], proposal_round=current_round)
         inbox_item_ids = [str(x) for x in (decision.get('inbox_item_ids') or [])]
-        consumed_ids: list[str] = []
-        if ok and inbox_item_ids:
-            consumed_ids = await ctx.store.consume_inbox_items(run_id=state['run_id'], item_ids=inbox_item_ids)
-            if consumed_ids:
-                await emitter.emit(
-                    'queue_updated',
-                    step_id=STEP_APPLY_DECISION,
-                    step_label='应用确认结果',
-                    duration_ms=0,
-                    status='done',
-                    evidence_tier='verified',
-                    payload={'action': 'consumed', 'item_ids': consumed_ids, 'status': 'consumed',
-                             'run_id': state['run_id']},
-                )
-        evidence = list(state.get('evidence') or [])
-        evidence.append({
-            'key': 'decision',
-            'tier': 'verified',
-            'source': f'kernel:proposal:{proposal_id}:decide',
-            'detail': f'action={action}, ok={ok}, applied={applied}',
-        })
-        step['evidence_tier'] = 'verified'
-        step['status'] = 'done' if ok else 'failed'
-        step['payload'] = {
-            'action': action,
-            'ok': ok,
-            'applied': applied,
-            'replayed': replayed,
-            'proposal_status': proposal_status,
-            'extra_instructions_count': len(decision.get('extra_instructions') or []),
-            'consumed_inbox_count': len(consumed_ids),
-        }
+        consumed_ids = await ctx.store.consume_inbox_items(run_id=state['run_id'], item_ids=inbox_item_ids) if (ok and inbox_item_ids) else []
+        if consumed_ids:
+            await emitter.emit('queue_updated', step_id=STEP_APPLY_DECISION, step_label='应用确认结果', duration_ms=0, status='done',
+                               evidence_tier='verified', payload={'action': 'consumed', 'item_ids': consumed_ids, 'status': 'consumed', 'run_id': state['run_id']})
+        evidence = [*list(state.get('evidence') or []), {'key': 'decision', 'tier': 'verified', 'source': f'kernel:proposal:{proposal_id}:decide',
+                                                          'detail': f'action={action}, ok={ok}, applied={applied}'}]
+        step.update({'evidence_tier': 'verified', 'status': 'done' if ok else 'failed', 'payload': {
+            'action': action, 'ok': ok, 'applied': applied, 'replayed': replayed, 'proposal_status': proposal_status,
+            'extra_instructions_count': len(decision.get('extra_instructions') or []), 'consumed_inbox_count': len(consumed_ids),
+            'proposal_round': current_round, 'next_proposal_round': next_round}})
         return {
-            'decision_applied': {
-                'ok': ok,
-                'conflict': conflict,
-                'replayed': replayed,
-                'applied': applied,
-                'action': action,
-                'detail': detail[:500],
-                'proposal_status': proposal_status,
-            },
-            'consumed_inbox_ids': consumed_ids,
-            'extra_instructions': [str(x) for x in (decision.get('extra_instructions') or [])],
-            'evidence': evidence,
+            'decision_applied': {'ok': ok, 'conflict': conflict, 'replayed': replayed, 'applied': applied,
+                                 'action': action, 'detail': detail[:500], 'proposal_status': proposal_status, 'proposal_round': current_round},
+            'consumed_inbox_ids': consumed_ids, 'extra_instructions': [str(x) for x in (decision.get('extra_instructions') or [])],
+            'proposal_round': next_round, 'revision_notes': revision_notes, 'evidence': evidence,
         }
 
 
@@ -806,241 +667,90 @@ async def step_delivery_check(state: CollabRunState, runtime: Any) -> dict[str, 
     async with emitter.step(STEP_DELIVERY_CHECK, '交付自检', evidence_tier='derived') as step:
         applied_info = dict(state.get('decision_applied') or {})
         action = str(applied_info.get('action') or (state.get('decision') or {}).get('action') or '')
-        changes = list(state.get('changes_json') or [])
-        tasks = list(state.get('breakdown_tasks') or [])
-        edges = list(state.get('breakdown_edges') or [])
-        bad_titles = [t.get('title') for t in tasks
-                      if not str(t.get('title') or '').strip() or len(str(t.get('title') or '')) > 240]
+        changes, tasks, edges = list(state.get('changes_json') or []), list(state.get('breakdown_tasks') or []), list(state.get('breakdown_edges') or [])
+        bad_titles = [t.get('title') for t in tasks if len(str(t.get('title') or '')) > 240 or _is_placeholder_title(t.get('title'))]
         node_ids = {t['task_id'] for t in tasks}
-        dag_ok = bool(node_ids) and all(
-            e.get('from_task_id') in node_ids and e.get('to_task_id') in node_ids for e in edges
-        ) and is_acyclic(node_ids, edges)
+        dag_ok = bool(node_ids) and all(e.get('from_task_id') in node_ids and e.get('to_task_id') in node_ids for e in edges) and is_acyclic(node_ids, edges)
         if action == 'approve':
             decision_ok = bool(applied_info.get('ok') and applied_info.get('applied'))
             decision_label = '确认结果已应用到任务图'
-            decision_detail = ('计划变更已由底座单事务应用并写入审计' if decision_ok
-                               else (applied_info.get('detail') or '计划变更未应用'))
+            decision_detail = '计划变更已由底座单事务应用并写入审计' if decision_ok else (applied_info.get('detail') or '计划变更未应用')
         else:
             decision_ok = bool(applied_info.get('ok'))
             decision_label = '确认结果已记录（原计划未改动）'
-            decision_detail = (f'动作 {action} 已记录，原计划保持不变' if decision_ok
-                               else (applied_info.get('detail') or '确认结果未能记录'))
+            decision_detail = f'动作 {action} 已记录，原计划保持不变' if decision_ok else (applied_info.get('detail') or '确认结果未能记录')
         unassigned = sum(1 for t in tasks if not t.get('assignee_user_id'))
-
-        def _chk(cid: str, label: str, ok: bool, tier: str, detail: str, *, warning: bool = False) -> dict[str, Any]:
-            item: dict[str, Any] = {'id': cid, 'label': label, 'passed': ok, 'evidence_tier': tier, 'detail': detail}
-            if warning:
-                item['warning'] = True
-            return item
-
         checks = [
-            _chk('proposal_drafted', '计划变更提案已起草', bool(state.get('proposal_id')) and bool(changes), 'derived', f'共 {len(changes)} 项变更'),
-            _chk('task_titles_valid', '任务标题非空且不超过 240 字', bool(tasks) and not bad_titles, 'derived', f'{len(tasks)} 个任务' if not bad_titles else f'异常任务数 {len(bad_titles)}'),
-            _chk('plan_dag_acyclic', '任务依赖为有向无环图且引用有效', dag_ok, 'derived', f'{len(edges)} 条依赖'),
-            _chk('decision_recorded', decision_label, decision_ok, 'verified', decision_detail[:240]),
-            _chk('source_trace_attached', '来源与血缘已标注', bool(state.get('goal')), 'verified', f'goal_id={state.get("goal_id")}'),
-            _chk('assignee_note', '负责人指派检查', True, 'derived', f'{unassigned} 个任务未指定负责人，待成员认领' if unassigned else '全部任务已指定负责人', warning=bool(unassigned)),
+            {'id': 'proposal_drafted', 'label': '计划变更提案已起草', 'passed': bool(state.get('proposal_id')) and bool(changes), 'evidence_tier': 'derived', 'detail': f'共 {len(changes)} 项变更'},
+            {'id': 'task_titles_valid', 'label': '任务标题非空、非占位且不超过 240 字', 'passed': bool(tasks) and not bad_titles, 'evidence_tier': 'derived', 'detail': f'{len(tasks)} 个任务' if not bad_titles else f'异常/占位标题 {len(bad_titles)} 个'},
+            {'id': 'plan_dag_acyclic', 'label': '任务依赖为有向无环图且引用有效', 'passed': dag_ok, 'evidence_tier': 'derived', 'detail': f'{len(edges)} 条依赖'},
+            {'id': 'decision_recorded', 'label': decision_label, 'passed': decision_ok, 'evidence_tier': 'verified', 'detail': decision_detail[:240]},
+            {'id': 'source_trace_attached', 'label': '来源与血缘已标注', 'passed': bool(state.get('goal')), 'evidence_tier': 'verified', 'detail': f'goal_id={state.get("goal_id")}'},
+            {'id': 'assignee_note', 'label': '负责人指派检查', 'passed': True, 'evidence_tier': 'derived', 'detail': f'{unassigned} 个任务未指定负责人，待成员认领' if unassigned else '全部任务已指定负责人', **({'warning': True} if unassigned else {})},
         ]
         passed = all(c['passed'] for c in checks)
         tier_summary = summarize_evidence_tiers(state.get('evidence') or [])
-        await emitter.emit(
-            'delivery_check', step_id=STEP_DELIVERY_CHECK, step_label='交付自检',
-            duration_ms=0, status='done' if passed else 'failed', evidence_tier='derived',
-            payload={
-                'passed': passed, 'checks': checks, 'evidence_tier_summary': tier_summary,
-                'summary': {'total': len(checks), 'passed': sum(1 for c in checks if c['passed']), 'warning': sum(1 for c in checks if c.get('warning'))},
-            },
-        )
+        await emitter.emit('delivery_check', step_id=STEP_DELIVERY_CHECK, step_label='交付自检', duration_ms=0, status='done' if passed else 'failed',
+                           evidence_tier='derived', payload={'passed': passed, 'checks': checks, 'evidence_tier_summary': tier_summary,
+                                                             'summary': {'total': len(checks), 'passed': sum(1 for c in checks if c['passed']), 'warning': sum(1 for c in checks if c.get('warning'))}})
         evidence = [*list(state.get('evidence') or []), {'key': 'delivery_check', 'tier': 'derived', 'source': 'harness:delivery_check', 'detail': f'passed={passed}'}]
-        step['evidence_tier'] = 'derived'
-        step['status'] = 'done' if passed else 'failed'
-        step['payload'] = {'passed': passed, 'check_count': len(checks), 'failed_ids': [c['id'] for c in checks if not c['passed']], 'evidence_tier_summary': tier_summary}
+        step.update({'evidence_tier': 'derived', 'status': 'done' if passed else 'failed',
+                     'payload': {'passed': passed, 'check_count': len(checks), 'failed_ids': [c['id'] for c in checks if not c['passed']], 'evidence_tier_summary': tier_summary}})
         return {'delivery_checks': checks, 'delivery_passed': passed, 'evidence': evidence}
 
 
 async def step_report(state: CollabRunState, runtime: Any) -> dict[str, Any]:
     ctx: RunContext = runtime.context
     emitter = ctx.emitter
-    kernel = ctx.kernel
+    evidence = list(state.get('evidence') or [])
     report_payload: dict[str, Any] = {}
     async with emitter.step(STEP_REPORT, '生成单页 HTML 报告', evidence_tier='derived') as step:
         goal = state.get('goal') or {}
-        evidence = list(state.get('evidence') or [])
-        decision = state.get('decision_applied') or {}
-        decision_note = str((state.get('decision') or {}).get('counter_note') or '')
-        extra_instructions = list(state.get('extra_instructions') or [])
-        generated_at = _iso_now_z()
-        html_text = build_report_html(
-            run_id=state['run_id'],
-            goal=goal,
-            summary=str(state.get('summary') or ''),
-            tasks=list(state.get('breakdown_tasks') or []),
-            edges=list(state.get('breakdown_edges') or []),
-            evidence=evidence,
-            delivery_checks=list(state.get('delivery_checks') or []),
-            decision=decision,
-            decision_note=decision_note,
-            extra_instructions=extra_instructions,
-            generated_at=generated_at,
-        )
-        content = html_text.encode('utf-8')
-        filename = f'ai-collab-report-{state["goal_id"]}-{state["run_id"]}.html'[:180]
-        idempotency_key = f'report:{state["run_id"]}'[:160]
-        started = time.perf_counter()
-        response = await kernel.upload_asset(
-            ctx.token, state['drawer_id'],
-            filename=filename, content=content, mime_type='text/html',
-            commit_message=f'AI 协作执行报告（{state["run_id"]}）',
-            tags=['ai-report', 'collab'],
-            idempotency_key=idempotency_key,
-        )
-        asset_id = str(response.get('id') or response.get('asset_id') or '')
-        if not asset_id:
-            raise CollabRunError('Kernel 未返回报告资产 ID')
-        await emitter.emit(
-            'tool_call',
-            step_id=STEP_REPORT,
-            step_label='生成单页 HTML 报告',
-            duration_ms=int((time.perf_counter() - started) * 1000),
-            status='done',
-            evidence_tier='verified',
-            payload={
-                'tool': 'kernel.upload_asset',
-                'summary': f'回存单页 HTML 报告：{filename}（{len(content)} bytes）',
-                'asset_id': asset_id,
-                'filename': filename,
-                'mime_type': 'text/html',
-                'size_bytes': len(content),
-                'idempotency_key': idempotency_key,
-            },
-        )
-        import hashlib
-        sha256 = hashlib.sha256(content).hexdigest()
-        tier_summary = summarize_evidence_tiers(evidence)
-        chat_message_id: str | None = None
         report_title = f'AI 协作执行报告 - {str(goal.get("title") or "协作目标")[:80]}'
-        if state.get('room_id') and hasattr(kernel, 'post_chat_message'):
-            started = time.perf_counter()
-            try:
-                chat_resp = await kernel.post_chat_message(
-                    ctx.token, state['drawer_id'],
-                    msg_type='report_card',
-                    content_text=f'AI 协作报告已生成：{str(goal.get("title") or "协作目标")[:120]}',
-                    payload_json={
-                        'report_asset_id': asset_id,
-                        'asset_id': asset_id,
-                        'report_title': report_title,
-                        'origin_id': goal.get('origin_id'),
-                        'run_id': state['run_id'],
-                        'goal_id': state['goal_id'],
-                        'evidence_summary': tier_summary,
-                        'evidence_tier_summary': tier_summary,
-                    },
-                    idempotency_key=f'chat-report:{state["run_id"]}'[:160],
-                )
-                chat_message_id = str(chat_resp.get('id') or chat_resp.get('message_id') or '') or None
-                await emitter.emit(
-                    'tool_call',
-                    step_id=STEP_REPORT,
-                    step_label='生成单页 HTML 报告',
-                    duration_ms=int((time.perf_counter() - started) * 1000),
-                    status='done',
-                    evidence_tier='verified',
-                    payload={'tool': 'kernel.post_chat_message',
-                             'summary': '已写回群聊报告卡片（report_card）',
-                             'message_id': chat_message_id, 'msg_type': 'report_card'},
-                )
-            except Exception as exc:  # chat card is best-effort; report itself is already persisted
-                await emitter.emit(
-                    'tool_call',
-                    step_id=STEP_REPORT,
-                    step_label='生成单页 HTML 报告',
-                    duration_ms=int((time.perf_counter() - started) * 1000),
-                    status='failed',
-                    evidence_tier='unknown',
-                    payload={'tool': 'kernel.post_chat_message',
-                             'summary': '群聊报告卡片写回失败（不影响报告回存）',
-                             'error': type(exc).__name__},
-                )
-        evidence.append({
-            'key': 'report',
-            'tier': 'derived',
-            'source': f'kernel:asset:{asset_id}',
-            'detail': f'{len(content)} bytes, sha256={sha256[:12]}',
-        })
-        report_payload = {
-            'asset_id': asset_id,
-            'filename': filename,
-            'size_bytes': len(content),
-            'html_sha256': sha256,
-            'evidence_tier_summary': tier_summary,
-            'chat_message_id': chat_message_id,
-        }
-        step['evidence_tier'] = 'derived'
-        step['payload'] = {
-            'asset_id': asset_id,
-            'size_bytes': len(content),
-            'evidence_tier_summary': tier_summary,
-        }
+        html_text = build_report_html(
+            run_id=state['run_id'], goal=goal, summary=str(state.get('summary') or ''),
+            tasks=list(state.get('breakdown_tasks') or []), edges=list(state.get('breakdown_edges') or []),
+            evidence=evidence, delivery_checks=list(state.get('delivery_checks') or []),
+            decision=state.get('decision_applied') or {}, decision_note=str((state.get('decision') or {}).get('counter_note') or ''),
+            extra_instructions=list(state.get('extra_instructions') or []), generated_at=_iso_now_z(), report_title=report_title,
+        )
+        report_payload = await _publish_report(ctx, state, step_id=STEP_REPORT, step_label='生成单页 HTML 报告',
+                                               report_title=report_title, filename_prefix='ai-collab-report', html_text=html_text, evidence=evidence)
+        step.update({'evidence_tier': 'derived', 'payload': {'asset_id': report_payload['asset_id'], 'size_bytes': report_payload['size_bytes'],
+                                                             'evidence_tier_summary': report_payload['evidence_tier_summary']}})
+    await _emit_report_ready(emitter, state, STEP_REPORT, '生成单页 HTML 报告', report_payload)
+    return {'report': report_payload, 'report_asset_id': report_payload['asset_id'], 'evidence': evidence}
 
-    await emitter.emit(
-        'report_ready',
-        step_id=STEP_REPORT,
-        step_label='生成单页 HTML 报告',
-        duration_ms=0,
-        status='done',
-        evidence_tier='derived',
-        payload={
-            'asset_id': report_payload.get('asset_id'),
-            'report_asset_id': report_payload.get('asset_id'),
-            'title': report_title,
-            'filename': report_payload.get('filename'),
-            'mime_type': 'text/html',
-            'size_bytes': report_payload.get('size_bytes'),
-            'html_sha256': report_payload.get('html_sha256'),
-            'run_id': state['run_id'],
-            'goal_id': state['goal_id'],
-            'origin_id': (state.get('goal') or {}).get('origin_id'),
-            'evidence_tier_summary': report_payload.get('evidence_tier_summary'),
-            'chat_message_id': report_payload.get('chat_message_id'),
-        },
-    )
-    return {
-        'report': report_payload,
-        'report_asset_id': str(report_payload.get('asset_id') or ''),
-        'evidence': evidence,
-    }
+
+def route_after_research(state: CollabRunState) -> str:
+    return 'progress_report' if state.get('mode') == 'progress_report' else 'breakdown'
 
 
 def route_after_delivery_check(state: CollabRunState) -> str:
     applied = state.get('decision_applied') or {}
-    if state.get('delivery_passed') and applied.get('action') == 'approve' and applied.get('ok'):
-        return 'report'
+    if state.get('delivery_passed') and applied.get('ok'):
+        if applied.get('action') == 'approve':
+            return 'report'
+        if applied.get('action') == 'counter_propose' and int(state.get('proposal_round') or 1) <= int(state.get('max_proposal_rounds') or 3):
+            return 'revise'
     return 'end'
 
 
 def build_collab_graph(checkpointer: Any) -> Any:
-    """Compile the collaboration StateGraph bound to the given checkpointer."""
     from langgraph.graph import END, START, StateGraph
 
     graph = StateGraph(CollabRunState, context_schema=RunContext)
-    graph.add_node(STEP_RESEARCH, step_research)
-    graph.add_node(STEP_BREAKDOWN, step_breakdown)
-    graph.add_node(STEP_DRAFT_PROPOSAL, step_draft_proposal)
-    graph.add_node(STEP_AWAIT_APPROVAL, step_await_approval)
-    graph.add_node(STEP_APPLY_DECISION, step_apply_decision)
-    graph.add_node(STEP_DELIVERY_CHECK, step_delivery_check)
-    graph.add_node(STEP_REPORT, step_report)
+    for name, fn in ((STEP_RESEARCH, step_research), (STEP_PROGRESS_REPORT, step_progress_report), (STEP_BREAKDOWN, step_breakdown),
+                     (STEP_DRAFT_PROPOSAL, step_draft_proposal), (STEP_AWAIT_APPROVAL, step_await_approval),
+                     (STEP_APPLY_DECISION, step_apply_decision), (STEP_DELIVERY_CHECK, step_delivery_check), (STEP_REPORT, step_report)):
+        graph.add_node(name, fn)
     graph.add_edge(START, STEP_RESEARCH)
-    graph.add_edge(STEP_RESEARCH, STEP_BREAKDOWN)
+    graph.add_conditional_edges(STEP_RESEARCH, route_after_research, {'progress_report': STEP_PROGRESS_REPORT, 'breakdown': STEP_BREAKDOWN})
+    graph.add_edge(STEP_PROGRESS_REPORT, END)
     graph.add_edge(STEP_BREAKDOWN, STEP_DRAFT_PROPOSAL)
     graph.add_edge(STEP_DRAFT_PROPOSAL, STEP_AWAIT_APPROVAL)
     graph.add_edge(STEP_AWAIT_APPROVAL, STEP_APPLY_DECISION)
     graph.add_edge(STEP_APPLY_DECISION, STEP_DELIVERY_CHECK)
-    graph.add_conditional_edges(
-        STEP_DELIVERY_CHECK,
-        route_after_delivery_check,
-        {'report': STEP_REPORT, 'end': END},
-    )
+    graph.add_conditional_edges(STEP_DELIVERY_CHECK, route_after_delivery_check, {'report': STEP_REPORT, 'revise': STEP_BREAKDOWN, 'end': END})
     graph.add_edge(STEP_REPORT, END)
     return graph.compile(checkpointer=checkpointer)
