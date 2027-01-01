@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://c-p.local/contracts/space-chat.schema.json",
+  "title": "c-p in-app collaborative space light chat (6-boundary contract)",
+  "type": "object",
+  "required": [
+    "id",
+    "tenant_id",
+    "room_id",
+    "drawer_id",
+    "sender_type",
+    "msg_type",
+    "content_text",
+    "payload_json",
+    "created_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "format": "uuid" },
+    "tenant_id": { "type": "string", "format": "uuid" },
+    "room_id": { "type": "string", "format": "uuid" },
+    "drawer_id": { "type": "string", "format": "uuid" },
+    "sender_type": { "$ref": "#/$defs/SpaceChatSenderType" },
+    "sender_user_id": { "type": ["string", "null"], "format": "uuid" },
+    "sender_agent_token_id": { "type": ["string", "null"], "format": "uuid" },
+    "msg_type": { "$ref": "#/$defs/SpaceChatMsgType" },
+    "content_text": { "type": "string" },
+    "reply_to_message_id": { "type": ["string", "null"], "format": "uuid" },
+    "payload_json": { "$ref": "#/$defs/SpaceChatPayload" },
+    "created_at": { "type": "string", "format": "date-time" }
+  },
+  "$defs": {
+    "SpaceChatSenderType": {
+      "type": "string",
+      "enum": ["user", "agent", "system"]
+    },
+    "SpaceChatMsgType": {
+      "type": "string",
+      "enum": [
+        "text",
+        "asset_ref",
+        "ai_command",
+        "proposal_card",
+        "report_card",
+        "system_event"
+      ]
+    },
+    "SpaceChatPayload": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "asset_id": { "type": ["string", "null"], "format": "uuid" },
+        "proposal_id": { "type": ["string", "null"], "format": "uuid" },
+        "report_asset_id": { "type": ["string", "null"], "format": "uuid" },
+        "run_id": { "type": ["string", "null"], "maxLength": 128 },
+        "mentions_assistant": { "type": "boolean" }
+      }
+    },
+    "SpaceChatRoom": {
+      "type": "object",
+      "required": ["id", "tenant_id", "drawer_id", "created_at"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "tenant_id": { "type": "string", "format": "uuid" },
+        "drawer_id": { "type": "string", "format": "uuid" },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SpaceChatMessageCreateRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "msg_type": { "$ref": "#/$defs/SpaceChatMsgType", "default": "text" },
+        "content_text": { "type": "string", "default": "" },
+        "reply_to_message_id": { "type": ["string", "null"], "format": "uuid" },
+        "mentions_assistant": { "type": "boolean", "default": false },
+        "payload_json": { "$ref": "#/$defs/SpaceChatPayload" },
+        "sender_type": {
+          "oneOf": [
+            { "$ref": "#/$defs/SpaceChatSenderType" },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "SpaceChatMessageListResponse": {
+      "type": "object",
+      "required": ["room_id", "drawer_id", "messages", "next_cursor", "has_more"],
+      "additionalProperties": false,
+      "properties": {
+        "room_id": { "type": "string", "format": "uuid" },
+        "drawer_id": { "type": "string", "format": "uuid" },
+        "messages": {
+          "type": "array",
+          "items": { "$ref": "#" }
+        },
+        "next_cursor": { "type": ["string", "null"] },
+        "has_more": { "type": "boolean" }
+      }
+    }
+  }
+}

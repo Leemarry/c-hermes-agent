@@ -1,0 +1,64 @@
+/* 协作任务三视图：只给 React Flow 画布套上设计系统 v4 的中性 Token（黑白灰 + 唯一品牌蓝），不引入装饰性效果。 */
+.collab-flow {
+  --xy-background-color: var(--surface);
+  --xy-background-pattern-color: var(--line);
+  --xy-edge-stroke: var(--ink-quaternary);
+  --xy-edge-stroke-selected: var(--brand);
+  --xy-edge-stroke-width: 1.25;
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: var(--fill-hover);
+  --xy-controls-button-border-color: var(--line-soft);
+  --xy-controls-button-color: var(--ink-secondary);
+  --xy-controls-button-color-hover: var(--ink-primary);
+  --xy-controls-box-shadow: var(--shadow-pill);
+  --xy-attribution-background-color: transparent;
+  --xy-handle-background-color: var(--surface);
+  --xy-handle-border-color: var(--ink-tertiary);
+}
+.collab-flow .react-flow__controls {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--shadow-pill);
+}
+.collab-flow .react-flow__controls-button {
+  width: 28px;
+  height: 28px;
+  border-bottom: 1px solid var(--line-soft);
+  transition: background-color var(--dur-quick) var(--ease-in-out);
+}
+.collab-flow .react-flow__attribution {
+  font-size: 10px;
+  color: var(--ink-quaternary);
+}
+.collab-flow .react-flow__attribution a {
+  color: var(--ink-tertiary);
+}
+.collab-task-node {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  transition: border-color var(--dur-quick) var(--ease-in-out), box-shadow var(--dur-quick) var(--ease-in-out);
+}
+.collab-task-node:hover {
+  border-color: var(--ink-tertiary);
+}
+.collab-task-node-unlocked {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--brand-soft);
+}
+.collab-task-node-done {
+  background: var(--fill-subtle);
+}
+.collab-task-handle {
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--ink-tertiary);
+  background: var(--surface);
+}

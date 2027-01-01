@@ -1,0 +1,581 @@
+"use client";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ArrowUp, Check, ChevronDown, Cloud, Cpu, FolderOpen, Loader2, Mic, Paperclip, ShieldCheck, Wrench, X } from "lucide-react";
+import { InfoTip, MenuSelect, cn } from "@/components/ui";
+import { cancelInboxItem, enqueueInboxItem, listInbox, promoteInboxItem, type InboxItem } from "@/lib/space-chat-api";
+import {
+  DEFAULT_PERMISSION_TIER,
+  DEFAULT_RUNTIME_ENV,
+  PERMISSION_TIERS,
+  RUNTIME_ENVS,
+  buildComposerSendPayload,
+  formatConsumptionLine,
+  makeLocalQueueItem,
+  permissionTierOption,
+  promoteQueuedItem,
+  queueCountLabel,
+  removeQueuedItem,
+  resolveOptionId,
+  runtimeEnvOption,
+  toggleSkill,
+  visibleQueue,
+  type ComposerConsumption,
+  type ComposerSendPayload,
+  type PermissionTierId,
+  type RuntimeEnvId,
+} from "./composerLogic";
+
+export interface ComposerSpaceOption {
+  id: string;
+  name: string;
+  hint?: string;
+}
+export interface ComposerModelOption {
+  id: string;
+  label: string;
+  hint?: string;
+}
+export interface ComposerSkillOption {
+  id: string;
+  name: string;
+  hint?: string;
+}
+
+export interface UnifiedComposerProps {
+  /** 空间选择（协作空间 / 自己的空间）。 */
+  spaces: ComposerSpaceOption[];
+  spaceId?: string;
+  onSpaceChange?: (id: string) => void;
+  runtimeEnv?: RuntimeEnvId;
+  permissionTier?: PermissionTierId;
+  onPermissionChange?: (id: PermissionTierId) => void;
+  skills?: ComposerSkillOption[];
+  selectedSkillIds?: string[];
+  onSkillsChange?: (ids: string[]) => void;
+  models: ComposerModelOption[];
+  modelId?: string;
+  onModelChange?: (id: string) => void;
+  /** 顶部消耗显示：tokens 与预估费用。 */
+  consumption?: ComposerConsumption | null;
+  listening?: boolean;
+  onToggleVoice?: () => void;
+  speechSupported?: boolean;
+  value?: string;
+  onChange?: (value: string) => void;
+  /** 当前是否有运行中的任务：为 true 时发送默认进入待发送队列（排队）。 */
+  running?: boolean;
+  sending?: boolean;
+  placeholder?: string;
+  /** 受控待发送队列（来自 harness run_inbox）；不传时组件内部维护。 */
+  queue?: InboxItem[];
+  runId?: string | null;
+  token?: string;
+  harnessBase?: string;
+  onEnqueue?: (content: string) => Promise<InboxItem | null | void> | InboxItem | null | void;
+  onCancelQueued?: (id: string) => Promise<void> | void;
+  onPromoteQueued?: (id: string) => Promise<void> | void;
+  onSend?: (payload: ComposerSendPayload) => Promise<void> | void;
+  onAttachFile?: () => void;
+  className?: string;
+}
+
+type SpeechRec = {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  start: () => void;
+  stop: () => void;
+  onresult: (event: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+  onerror: () => void;
+  onend: () => void;
+};
+function speechCtor() {
+  if (typeof window === "undefined") return null;
+  const browser = window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec };
+  return browser.SpeechRecognition || browser.webkitSpeechRecognition || null;
+}
+
+/**
+ * Web 版统一超级输入框：空间选择 · 运行环境（默认云电脑，本地电脑为桌面端只读禁用说明位）·
+ * 权限档位 · 技能多选 · 模型选择 · 语音按钮 · 顶部消耗显示 · 待发送队列（默认排队，可 × 撤回 / 追加到本次）。
+ */
+export function UnifiedComposer({
+  spaces,
+  spaceId,
+  onSpaceChange,
+  runtimeEnv,
+  permissionTier,
+  onPermissionChange,
+  skills,
+  selectedSkillIds,
+  onSkillsChange,
+  models,
+  modelId,
+  onModelChange,
+  consumption,
+  listening,
+  onToggleVoice,
+  speechSupported,
+  value,
+  onChange,
+  running = false,
+  sending = false,
+  placeholder = "说说你想让 AI 做什么…",
+  queue,
+  runId,
+  token,
+  harnessBase = "",
+  onEnqueue,
+  onCancelQueued,
+  onPromoteQueued,
+  onSend,
+  onAttachFile,
+  className,
+}: UnifiedComposerProps) {
+  const [innerSpaceId, setInnerSpaceId] = useState(spaceId ?? spaces[0]?.id ?? "");
+  const [innerModelId, setInnerModelId] = useState(modelId ?? models[0]?.id ?? "");
+  const [innerTier, setInnerTier] = useState<PermissionTierId>(permissionTier ?? DEFAULT_PERMISSION_TIER);
+  const [innerSkills, setInnerSkills] = useState<string[]>(selectedSkillIds ?? []);
+  const [innerDraft, setInnerDraft] = useState("");
+  const [innerQueue, setInnerQueue] = useState<InboxItem[]>(() => queue || []);
+  const [innerListening, setInnerListening] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+  const [skillMenuPos, setSkillMenuPos] = useState<{ left: number; top: number } | null>(null);
+  const [mounted, setMounted] = useState(false);
+  const skillBtnRef = useRef<HTMLButtonElement | null>(null);
+  const skillPopRef = useRef<HTMLDivElement | null>(null);
+  const speechRef = useRef<SpeechRec | null>(null);
+  const queueSeqRef = useRef(0);
+
+  const activeSpaceId = resolveOptionId(spaceId, innerSpaceId, spaces);
+  const activeModelId = resolveOptionId(modelId, innerModelId, models);
+  const activeTier = permissionTier ?? innerTier;
+  const activeSkills = selectedSkillIds ?? innerSkills;
+  const draft = value ?? innerDraft;
+  // 语音听写异步回调里要读最新草稿，避免闭包拿到旧值把用户刚打的字覆盖掉。
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const nextLocalQueueItem = (content: string) => {
+    queueSeqRef.current += 1;
+    return makeLocalQueueItem(content, queueSeqRef.current, Date.now()) as InboxItem;
+  };
+  const items = queue ?? innerQueue;
+  const isListening = listening ?? innerListening;
+  const queuedItems = visibleQueue(items);
+  const envOption = runtimeEnvOption(runtimeEnv ?? DEFAULT_RUNTIME_ENV);
+  const consumptionLine = formatConsumptionLine(consumption);
+  const working = Boolean(sending) || busyKey !== null;
+
+  const setDraft = useCallback(
+    (next: string) => {
+      if (value === undefined) setInnerDraft(next);
+      onChange?.(next);
+    },
+    [value, onChange],
+  );
+
+  const changeSkills = (next: string[]) => {
+    if (selectedSkillIds === undefined) setInnerSkills(next);
+    onSkillsChange?.(next);
+  };
+
+  useEffect(() => setMounted(true), []);
+  useEffect(() => () => { speechRef.current?.stop(); speechRef.current = null; }, []);
+
+  // 未受控且带 token / runId 时：挂载或切换 run 后从 Harness 拉回已有待发送队列（页面刷新不丢队列）。
+  useEffect(() => {
+    if (queue !== undefined || !token || !runId) return;
+    let cancelled = false;
+    listInbox(token, runId, harnessBase)
+      .then((items) => {
+        if (cancelled) return;
+        setInnerQueue((prev) => {
+          const serverIds = new Set(items.map((item) => item.id));
+          return [...items, ...prev.filter((item) => !serverIds.has(item.id))];
+        });
+      })
+      .catch(() => {
+        /* 拉取队列失败不打断输入，继续用本地已有队列；后续操作仍会走接口报错提示 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [queue, token, runId, harnessBase]);
+
+  useEffect(() => {
+    if (!skillMenuOpen) return;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (skillBtnRef.current?.contains(target) || skillPopRef.current?.contains(target)) return;
+      setSkillMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSkillMenuOpen(false);
+    };
+    // 技能浮层是 fixed 定位的 portal：页面滚动或窗口缩放后坐标会错位，直接收起更稳。
+    const onViewportChange = () => setSkillMenuOpen(false);
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onViewportChange);
+    window.addEventListener("scroll", onViewportChange, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onViewportChange);
+      window.removeEventListener("scroll", onViewportChange, true);
+    };
+  }, [skillMenuOpen]);
+
+  const updateLocalQueue = (updater: (prev: InboxItem[]) => InboxItem[]) => {
+    if (queue === undefined) setInnerQueue(updater);
+  };
+
+  const handleEnqueue = async (content: string): Promise<boolean> => {
+    setBusyKey("queue");
+    setNotice(null);
+    if (!onEnqueue && !(token && runId)) {
+      setBusyKey(null);
+      setNotice("尚未连接服务，无法加入待发送队列");
+      return false;
+    }
+    try {
+      let created: InboxItem | null | void = null;
+      if (onEnqueue) created = await onEnqueue(content);
+      else created = await enqueueInboxItem(token as string, runId as string, content, harnessBase);
+      const item = created && typeof created === "object" && typeof created.id === "string" ? created : nextLocalQueueItem(content);
+      updateLocalQueue((prev) => [...prev, item]);
+      return true;
+    } catch (err) {
+      setNotice((err as Error)?.message || "加入待发送失败，请稍后重试");
+      return false;
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCancelQueued = async (id: string) => {
+    setBusyKey(`cancel:${id}`);
+    setNotice(null);
+    if (!onCancelQueued && !(token && runId)) {
+      setBusyKey(null);
+      setNotice("尚未连接服务，撤回未提交");
+      return;
+    }
+    try {
+      if (onCancelQueued) await onCancelQueued(id);
+      else await cancelInboxItem(token as string, runId as string, id, harnessBase);
+      updateLocalQueue((prev) => removeQueuedItem(prev, id));
+    } catch (err) {
+      setNotice((err as Error)?.message || "撤回失败，请稍后重试");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handlePromoteQueued = async (id: string) => {
+    setBusyKey(`promote:${id}`);
+    setNotice(null);
+    if (!onPromoteQueued && !(token && runId)) {
+      setBusyKey(null);
+      setNotice("尚未连接服务，追加未提交");
+      return;
+    }
+    try {
+      if (onPromoteQueued) await onPromoteQueued(id);
+      else await promoteInboxItem(token as string, runId as string, id, harnessBase);
+      updateLocalQueue((prev) => promoteQueuedItem(prev, id));
+    } catch (err) {
+      setNotice((err as Error)?.message || "追加到本次失败，请稍后重试");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSubmit = async () => {
+    const text = draft.trim();
+    if (!text || working) return;
+    setNotice(null);
+    if (running) {
+      // 默认排队「待发送」：不打断当前运行，运行结束后依次处理。
+      const ok = await handleEnqueue(text);
+      if (ok) setDraft("");
+      return;
+    }
+    if (!onSend) {
+      setNotice("尚未接入发送服务，草稿已保留");
+      return;
+    }
+    if (!activeSpaceId) {
+      setNotice("请先选择空间再发送");
+      return;
+    }
+    const payload = buildComposerSendPayload({
+      text,
+      spaceId: activeSpaceId,
+      runtimeEnv: runtimeEnv ?? DEFAULT_RUNTIME_ENV,
+      permissionTier: activeTier,
+      skillIds: activeSkills,
+      modelId: activeModelId,
+    });
+    if (!payload) return;
+    setBusyKey("send");
+    try {
+      await onSend(payload);
+      setDraft("");
+    } catch (err) {
+      setNotice((err as Error)?.message || "发送失败，请稍后重试");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const stopDictation = () => {
+    speechRef.current?.stop();
+    speechRef.current = null;
+  };
+
+  const toggleVoice = () => {
+    if (onToggleVoice) {
+      onToggleVoice();
+      return;
+    }
+    if (isListening) {
+      stopDictation();
+      setInnerListening(false);
+      return;
+    }
+    const Ctor = speechCtor();
+    if (!Ctor) {
+      setNotice("当前浏览器不支持语音输入，可以直接打字。");
+      return;
+    }
+    const rec = new Ctor();
+    rec.lang = "zh-CN";
+    rec.interimResults = false;
+    rec.continuous = false;
+    rec.onresult = (event) => {
+      let spoken = "";
+      for (let i = event.resultIndex; i < event.results.length; i += 1) spoken += event.results[i][0]?.transcript || "";
+      const clean = spoken.trim();
+      if (!clean) return;
+      const base = draftRef.current;
+      setDraft(`${base}${base && !/\s$/.test(base) ? " " : ""}${clean}`);
+    };
+    rec.onerror = () => setInnerListening(false);
+    rec.onend = () => {
+      speechRef.current = null;
+      setInnerListening(false);
+    };
+    speechRef.current = rec;
+    setInnerListening(true);
+    setNotice(null);
+    try {
+      rec.start();
+    } catch {
+      // start() 可能同步抛错（权限已拒 / 识别已在运行），不能把按钮卡在「停止语音输入」。
+      speechRef.current = null;
+      setInnerListening(false);
+      setNotice("语音输入启动失败，可以直接打字。");
+    }
+  };
+
+  const toggleSkillMenu = () => {
+    if (!skillMenuOpen && skillBtnRef.current) {
+      const rect = skillBtnRef.current.getBoundingClientRect();
+      const width = Math.min(260, window.innerWidth - 16);
+      const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.left));
+      const estHeight = Math.min(320, (skills?.length || 0) * 44 + 12);
+      const top = window.innerHeight - rect.bottom < estHeight + 12 ? Math.max(8, rect.top - estHeight - 6) : rect.bottom + 6;
+      setSkillMenuPos({ left, top });
+    }
+    setSkillMenuOpen((open) => !open);
+  };
+
+  const spaceOptions = spaces.map((space) => ({ value: space.id, label: space.name, hint: space.hint }));
+  const modelOptions = models.map((model) => ({ value: model.id, label: model.label, hint: model.hint }));
+  const tierOptions = PERMISSION_TIERS.map((tier) => ({ value: tier.id, label: tier.label, hint: tier.hint }));
+  const runtimeOptions = RUNTIME_ENVS.map((env) => ({ value: env.id, label: env.label, hint: env.hint, disabled: !env.available }));
+  const skillCount = activeSkills.length;
+  const hasSkills = Boolean(skills && skills.length > 0);
+
+  return (
+    <form
+      className={cn("w-full", className)}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void handleSubmit();
+      }}
+    >
+      {queuedItems.length > 0 && (
+        <section className="mb-2 rounded-2xl border border-[var(--line-soft)] bg-white p-2.5" aria-label="待发送队列">
+          <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1">
+            <span className="text-xs font-semibold text-[var(--ink-secondary)]">{queueCountLabel(queuedItems.length)}</span>
+            <span className="text-[11px] text-[var(--ink-tertiary)]">默认排队发送，当前运行结束后依次处理；也可以追加到本次一起执行</span>
+          </div>
+          <ul className="space-y-1">
+            {queuedItems.map((item) => (
+              <li key={item.id} className="flex items-center gap-2 rounded-xl bg-black/[0.03] px-2.5 py-1.5">
+                <span className="min-w-0 flex-1 truncate text-xs text-[var(--ink-primary)]" title={item.content}>
+                  {item.content}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handlePromoteQueued(item.id)}
+                  disabled={working}
+                  className="ui-press shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium text-[#0062c4] hover:bg-[#0071e3]/10 disabled:opacity-40"
+                >
+                  追加到本次
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCancelQueued(item.id)}
+                  disabled={working}
+                  aria-label={`撤回待发送消息：${item.content}`}
+                  title="撤回（×）"
+                  className="ui-press inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-tertiary)] hover:bg-black/[0.06] hover:text-[var(--ink-primary)] disabled:opacity-40"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <div className="ui-composer overflow-hidden">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--line-soft)] px-4 py-1.5">
+          <span className="text-[11px] tabular-nums text-[var(--ink-tertiary)]" aria-label="本次消耗">
+            {consumptionLine}
+          </span>
+          <span className="text-[11px] text-[var(--ink-tertiary)]">{envOption.label}</span>
+        </div>
+
+        <div className="px-4 pt-2.5">
+          <textarea
+            rows={2}
+            value={draft}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              if (notice) setNotice(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void handleSubmit();
+              }
+            }}
+            placeholder={placeholder}
+            aria-label="输入消息"
+            title="Enter 发送，Shift + Enter 换行"
+            className="ui-composer-input max-h-40 min-h-[44px] w-full resize-none text-sm leading-6 text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)]"
+          />
+        </div>
+
+        {notice && (
+          <p role="alert" className="mx-4 mt-1.5 rounded-xl bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+            {notice}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2.5 pt-2">
+          <MenuSelect value={activeSpaceId} onChange={(id) => { if (spaceId === undefined) setInnerSpaceId(id); onSpaceChange?.(id); }} options={spaceOptions} label="选择空间" icon={FolderOpen} menuWidth={240} placeholder="选择空间" />
+          <MenuSelect value={runtimeEnv ?? DEFAULT_RUNTIME_ENV} onChange={() => {}} options={runtimeOptions} label="运行环境" icon={Cloud} menuWidth={260} />
+          <InfoTip label="运行环境说明">本轮默认在云电脑中运行，关掉页面任务也会继续；本地电脑为桌面端预留，本版本暂未开放。</InfoTip>
+          <MenuSelect
+            value={activeTier}
+            onChange={(id) => {
+              const next = permissionTierOption(id).id;
+              if (permissionTier === undefined) setInnerTier(next);
+              onPermissionChange?.(next);
+            }}
+            options={tierOptions}
+            label="权限档位"
+            icon={ShieldCheck}
+            menuWidth={300}
+          />
+          <button
+            ref={skillBtnRef}
+            type="button"
+            aria-haspopup="listbox"
+            aria-expanded={skillMenuOpen}
+            aria-label="选择技能"
+            title={hasSkills ? "选择技能" : "当前没有可用技能"}
+            disabled={!hasSkills}
+            onClick={toggleSkillMenu}
+            className={cn("ui-pill", skillMenuOpen && "ui-pill-active", !hasSkills && "cursor-not-allowed opacity-45")}
+          >
+            <Wrench className="h-4 w-4 shrink-0 opacity-60" strokeWidth={1.75} aria-hidden="true" />
+            <span className="min-w-0 truncate">{skillCount > 0 ? `技能 ${skillCount}` : "技能"}</span>
+            <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 opacity-45", skillMenuOpen && "rotate-180")} aria-hidden="true" />
+          </button>
+          <MenuSelect value={activeModelId} onChange={(id) => { if (modelId === undefined) setInnerModelId(id); onModelChange?.(id); }} options={modelOptions} label="选择模型" icon={Cpu} menuWidth={260} align="right" placeholder="选择模型" />
+          <span className="min-w-0 flex-1" />
+          {onAttachFile && (
+            <button type="button" onClick={onAttachFile} aria-label="引用文件" title="引用文件" className="ui-icon-btn h-8 w-8">
+              <Paperclip className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={toggleVoice}
+            disabled={speechSupported === false}
+            aria-label={isListening ? "停止语音输入" : "语音输入"}
+            title={isListening ? "停止语音输入" : "语音输入"}
+            className={cn("ui-icon-btn h-8 w-8 disabled:cursor-not-allowed disabled:opacity-40", isListening && "bg-rose-50 text-rose-600")}
+          >
+            {isListening ? <span className="h-2.5 w-2.5 rounded-[3px] bg-rose-500" aria-hidden="true" /> : <Mic className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />}
+          </button>
+          <button
+            type="submit"
+            aria-label={running ? "加入待发送队列" : "发送"}
+            title={running ? "当前有任务在运行：发送会进入待发送队列，可撤回或追加到本次" : "发送（Enter）"}
+            disabled={working || !draft.trim()}
+            className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--brand)] text-white hover:opacity-90 disabled:cursor-not-allowed disabled:bg-black/[0.06] disabled:text-[var(--ink-quaternary)]"
+          >
+            {busyKey === "send" || sending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />}
+          </button>
+        </div>
+      </div>
+
+      {mounted &&
+        skillMenuOpen &&
+        skillMenuPos &&
+        hasSkills &&
+        createPortal(
+          <div
+            ref={skillPopRef}
+            role="listbox"
+            aria-multiselectable="true"
+            aria-label="选择技能"
+            className="ui-menu ui-enter-scale fixed z-[70] max-h-[min(60vh,320px)] overflow-y-auto"
+            style={{ left: skillMenuPos.left, top: skillMenuPos.top, width: Math.min(260, typeof window !== "undefined" ? window.innerWidth - 16 : 260) }}
+          >
+            {(skills || []).map((skill) => {
+              const active = activeSkills.includes(skill.id);
+              return (
+                <button key={skill.id} type="button" role="option" aria-selected={active} onClick={() => changeSkills(toggleSkill(activeSkills, skill.id))} className="ui-menu-item">
+                  <span
+                    className={cn(
+                      "flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border",
+                      active ? "border-[#0071e3] bg-[#0071e3] text-white" : "border-black/15 bg-white text-transparent",
+                    )}
+                  >
+                    <Check className="h-3 w-3" strokeWidth={2.4} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{skill.name}</span>
+                    {skill.hint && <span className="block truncate text-[11px] font-normal text-[var(--ink-tertiary)]">{skill.hint}</span>}
+                  </span>
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
+    </form>
+  );
+}
