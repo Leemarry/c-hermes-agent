@@ -1101,9 +1101,18 @@ async def step_task_execute(state: CollabRunState, runtime: Any) -> dict[str, An
             else '请直接给出可直接验收的清晰成品正文，不要空喊口号。'
         )
         svg_rule = '若需示意图，可直接输出简洁清晰的要点列表（系统会渲染成矢量信息图）或合法自包含 <svg> 标签（禁止 script）。' if output_format == 'svg' else ''
+        html_rule = (
+            '请输出结构清晰、可直接阅读的中文 Markdown 报告正文（使用 #/## 小标题、要点列表和 Markdown 表格）；'
+            '不要手写 <!DOCTYPE html>、<style> 或 ```html 代码块，系统会自动排版为精美 HTML 网页报告。'
+            if output_format == 'html'
+            else ''
+        )
         sys_prompt = (
             '你是企业协作空间里的专业 AI 执行伙伴。请严格基于给定任务说明、验收标准与空间参考资料产出交付物，'
-            '不得编造未提供的企业机密数据。' + assist_rule + (' ' + svg_rule if svg_rule else '')
+            '不得编造未提供的企业机密数据。'
+            + assist_rule
+            + (' ' + svg_rule if svg_rule else '')
+            + (' ' + html_rule if html_rule else '')
         )
         user_parts = [
             f'【目标】{goal.get("title", "")}\n{goal.get("description", "")}',
@@ -1129,7 +1138,14 @@ async def step_task_execute(state: CollabRunState, runtime: Any) -> dict[str, An
         if err or not (text or '').strip():
             raise CollabRunError(err or '模型未返回有效任务成品内容')
         clean_text = str(text).strip()
-        first_line = next((ln.strip('#>* -') for ln in clean_text.splitlines() if ln.strip()), clean_text[:120])
+        first_line = next(
+            (
+                re.sub(r'<[^>]+>', '', ln).strip('#>* -')
+                for ln in clean_text.splitlines()
+                if ln.strip() and not ln.strip().startswith('```') and not ln.strip().lower().startswith(('<!doctype', '<html', '<head', '<meta', '<style'))
+            ),
+            target.get('title') or clean_text[:120],
+        )
         summary = (f'[半成品·待人收尾] {first_line}' if executor_kind == 'ai_assist' else first_line)[:220]
         tokens_in = int(state.get('tokens_in') or 0) + int(usage.get('tokens_in') or 0)
         tokens_out = int(state.get('tokens_out') or 0) + int(usage.get('tokens_out') or 0)

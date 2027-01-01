@@ -17,6 +17,13 @@ _DANGEROUS_SVG_TAG_RE = re.compile(r'<\s*(script|foreignObject|iframe|object|emb
 _DANGEROUS_SVG_SELF_RE = re.compile(r'<\s*(script|foreignObject|iframe|object|embed)\b[^>]*/\s*>', re.IGNORECASE)
 _SVG_EVENT_ATTR_RE = re.compile(r'\s+on[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)', re.IGNORECASE)
 _SVG_JS_URI_RE = re.compile(r'(href|xlink:href)\s*=\s*("|\')\s*(javascript:|data:text/html|https?://)[^"\']*\2', re.IGNORECASE)
+_DANGEROUS_HTML_TAG_RE = re.compile(r'<\s*(script|iframe|object|embed|base)\b[^>]*>.*?<\s*/\s*\1\s*>', re.IGNORECASE | re.DOTALL)
+_DANGEROUS_HTML_SELF_RE = re.compile(r'<\s*(script|iframe|object|embed|base)\b[^>]*/?\s*>', re.IGNORECASE)
+_META_REFRESH_RE = re.compile(r'<\s*meta\b[^>]*http-equiv\s*=\s*["\']?refresh["\']?[^>]*>', re.IGNORECASE)
+_EXTERNAL_RES_TAG_RE = re.compile(r'<\s*(link|img)\b[^>]*(href|src)\s*=\s*("|\')\s*https?://[^"\']*\3[^>]*/?\s*>', re.IGNORECASE)
+_HTML_JS_URI_RE = re.compile(r'(href|src|action)\s*=\s*("|\')\s*(javascript:|data:text/html)[^"\']*\2', re.IGNORECASE)
+_FENCED_HTML_RE = re.compile(r'```(?:html|htm)\s*\n?(.*?)```', re.IGNORECASE | re.DOTALL)
+_RAW_HTML_DOC_RE = re.compile(r'(<!doctype\s+html\b.*?</html\s*>|<html\b[^>]*>.*?</html\s*>)', re.IGNORECASE | re.DOTALL)
 
 
 def _slug(title: str, fallback: str = 'task-deliverable') -> str:
@@ -35,6 +42,137 @@ def sanitize_svg(raw_svg: str) -> str:
     s = _SVG_EVENT_ATTR_RE.sub('', s)
     s = _SVG_JS_URI_RE.sub('', s)
     return s.strip()
+
+
+def sanitize_html_document(raw_html: str) -> str:
+    """Strip active script/embed tags, inline handlers, javascript: URIs, and external CDN links."""
+    s = _DANGEROUS_HTML_TAG_RE.sub('', raw_html or '')
+    s = _DANGEROUS_HTML_SELF_RE.sub('', s)
+    s = _META_REFRESH_RE.sub('', s)
+    s = _EXTERNAL_RES_TAG_RE.sub('', s)
+    s = _SVG_EVENT_ATTR_RE.sub('', s)
+    s = _HTML_JS_URI_RE.sub('', s)
+    return s.strip()
+
+
+def _extract_embedded_html(content_text: str) -> str | None:
+    """Extract and sanitize a full HTML document if the LLM already returned raw or fenced HTML."""
+    raw = (content_text or '').strip()
+    if not raw:
+        return None
+    fenced = _FENCED_HTML_RE.search(raw)
+    if fenced:
+        inner = fenced.group(1).strip()
+        if re.search(r'<(!doctype\s+html|html|body|div|section|article|table|h1|h2)\b', inner, re.IGNORECASE):
+            cleaned = sanitize_html_document(inner)
+            if not re.search(r'<\s*html\b', cleaned, re.IGNORECASE):
+                cleaned = (
+                    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/>'
+                    '<meta name="viewport" content="width=device-width,initial-scale=1"/></head>'
+                    f'<body>{cleaned}</body></html>'
+                )
+            return cleaned
+    doc_match = _RAW_HTML_DOC_RE.search(raw)
+    if doc_match:
+        return sanitize_html_document(doc_match.group(1))
+    return None
+
+
+def _render_inline_md(text: str) -> str:
+    escaped = html.escape(text)
+    escaped = re.sub(r'`([^`]+)`', r'<code>\1</code>', escaped)
+    escaped = re.sub(r'\*\*([^*]+)\*\*', r'<strong>\1</strong>', escaped)
+    return escaped
+
+
+def _render_markdown_body(content_text: str, fallback: str) -> str:
+    lines = (content_text or '').splitlines()
+    out: list[str] = []
+    idx = 0
+    in_ul = False
+    in_ol = False
+
+    def close_lists() -> None:
+        nonlocal in_ul, in_ol
+        if in_ul:
+            out.append('</ul>')
+            in_ul = False
+        if in_ol:
+            out.append('</ol>')
+            in_ol = False
+
+    while idx < len(lines):
+        raw = lines[idx]
+        s = raw.strip()
+        if not s:
+            close_lists()
+            idx += 1
+            continue
+        if s.startswith('```'):
+            close_lists()
+            code_lines: list[str] = []
+            idx += 1
+            while idx < len(lines) and not lines[idx].strip().startswith('```'):
+                code_lines.append(lines[idx])
+                idx += 1
+            idx += 1
+            out.append(f'<pre><code>{html.escape(chr(10).join(code_lines))}</code></pre>')
+            continue
+        # Pipe table block
+        if '|' in s and idx + 1 < len(lines) and re.match(r'^\|?[\s:\-]+\|[\s:\-\|]+$', lines[idx + 1].strip()):
+            close_lists()
+            headers = [c.strip() for c in s.strip('|').split('|')]
+            idx += 2
+            body_rows: list[list[str]] = []
+            while idx < len(lines) and '|' in lines[idx] and lines[idx].strip():
+                body_rows.append([c.strip() for c in lines[idx].strip().strip('|').split('|')])
+                idx += 1
+            th_html = ''.join(f'<th>{_render_inline_md(h)}</th>' for h in headers)
+            tr_html = ''.join(
+                '<tr>' + ''.join(f'<td>{_render_inline_md(c)}</td>' for c in row) + '</tr>'
+                for row in body_rows
+            )
+            out.append(f'<div class="tbl-wrap"><table><thead><tr>{th_html}</tr></thead><tbody>{tr_html}</tbody></table></div>')
+            continue
+        heading = re.match(r'^(#{1,4})\s+(.+)$', s)
+        if heading:
+            close_lists()
+            lvl = min(4, max(2, len(heading.group(1)) + 1))
+            out.append(f'<h{lvl}>{_render_inline_md(heading.group(2).strip())}</h{lvl}>')
+            idx += 1
+            continue
+        if re.match(r'^[\-\*•]\s+', s):
+            if in_ol:
+                out.append('</ol>')
+                in_ol = False
+            if not in_ul:
+                out.append('<ul>')
+                in_ul = True
+            item_txt = re.sub(r'^[\-\*•]\s+', '', s)
+            out.append(f'<li>{_render_inline_md(item_txt)}</li>')
+            idx += 1
+            continue
+        if re.match(r'^\d+[\.\)、]\s+', s):
+            if in_ul:
+                out.append('</ul>')
+                in_ul = False
+            if not in_ol:
+                out.append('<ol>')
+                in_ol = True
+            item_txt = re.sub(r'^\d+[\.\)、]\s+', '', s)
+            out.append(f'<li>{_render_inline_md(item_txt)}</li>')
+            idx += 1
+            continue
+        if s.startswith('>'):
+            close_lists()
+            out.append(f'<blockquote>{_render_inline_md(s.lstrip("> ").strip())}</blockquote>')
+            idx += 1
+            continue
+        close_lists()
+        out.append(f'<p>{_render_inline_md(s)}</p>')
+        idx += 1
+    close_lists()
+    return ''.join(out) or f'<p>{html.escape(fallback or "已完成任务交付。")}</p>'
 
 
 def _extract_bullets(content_text: str, summary: str) -> list[str]:
@@ -126,21 +264,23 @@ def _render_task_html(
         f'{html.escape(str(e.get("source") or ""))}：{html.escape(str(e.get("detail") or ""))}</li>'
         for e in evidence[:12]
     )
-    paragraphs = ''.join(
-        f'<p>{html.escape(line)}</p>' for line in (content_text or '').splitlines() if line.strip()
-    ) or f'<p>{html.escape(summary or "已完成任务交付。")}</p>'
+    body_html = _render_markdown_body(content_text, summary)
     return (
         '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/>'
         '<meta name="viewport" content="width=device-width,initial-scale=1"/>'
         f'<title>{html.escape(task_title)}</title>'
         '<style>'
-        'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:24px;line-height:1.65;}'
-        '.card{max-width:860px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:24px 28px;}'
+        'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:24px;line-height:1.7;}'
+        '.card{max-width:860px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:24px 28px;box-shadow:0 1px 2px rgba(15,23,42,.04);}'
         'h1{margin:0 0 6px;font-size:22px;} .meta{color:#475569;font-size:13px;margin-bottom:18px;}'
         '.summary{background:#eff6ff;border-left:4px solid #2563eb;padding:12px 14px;border-radius:8px;margin-bottom:18px;font-size:14px;}'
         '.banner{background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:10px 14px;border-radius:8px;margin-bottom:16px;font-size:13px;}'
-        'h2{font-size:15px;margin:20px 0 8px;border-bottom:1px solid #f1f5f9;padding-bottom:6px;}'
-        'p{margin:8px 0;font-size:14px;white-space:pre-wrap;} ul{padding-left:18px;margin:6px 0;} li{margin:6px 0;font-size:13px;}'
+        'h2{font-size:16px;margin:22px 0 8px;border-bottom:1px solid #f1f5f9;padding-bottom:6px;color:#0f172a;}'
+        'h3{font-size:14px;margin:16px 0 6px;color:#1e293b;} h4{font-size:13px;margin:12px 0 4px;color:#334155;}'
+        'p{margin:8px 0;font-size:14px;} ul,ol{padding-left:20px;margin:8px 0;} li{margin:5px 0;font-size:14px;}'
+        'blockquote{margin:10px 0;padding:8px 12px;border-left:3px solid #94a3b8;background:#f8fafc;color:#334155;font-size:13px;}'
+        'code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:12px;} pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow:auto;font-size:12px;} pre code{background:transparent;padding:0;color:inherit;}'
+        '.tbl-wrap{overflow-x:auto;margin:12px 0;} table{width:100%;border-collapse:collapse;font-size:13px;} th,td{border:1px solid #e2e8f0;padding:8px 10px;text-align:left;} th{background:#f8fafc;font-weight:600;}'
         '.tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;margin-right:8px;}'
         '.tag.ok{background:#dcfce7;color:#166534;} .tag.warn{background:#fef3c7;color:#92400e;}'
         '</style></head><body><main class="card">'
@@ -148,7 +288,7 @@ def _render_task_html(
         f'<div class="meta">所属目标：{html.escape(goal_title)} · 生成时间：{_stamp()} UTC</div>'
         f'{assist_banner}'
         f'<section class="summary"><strong>交付摘要：</strong>{html.escape(summary)}</section>'
-        f'<section><h2>任务成品正文</h2>{paragraphs}</section>'
+        f'<section><h2>任务成品正文</h2>{body_html}</section>'
         + (f'<section><h2>验收自检</h2><ul>{check_items}</ul></section>' if check_items else '')
         + (f'<section><h2>参考依据</h2><ul>{ev_items}</ul></section>' if ev_items else '')
         + '</main></body></html>'
@@ -221,7 +361,8 @@ def build_task_artifact(
         png_bytes = raw_png_bytes if (raw_png_bytes and raw_png_bytes.startswith(b'\x89PNG\r\n\x1a\n')) else _render_lightweight_png()
         return f'{base}.png', png_bytes, 'image/png'
 
-    html_doc = _render_task_html(
+    embedded_html = _extract_embedded_html(content_text)
+    html_doc = embedded_html or _render_task_html(
         task_title=task_title,
         goal_title=goal_title,
         summary=summary,

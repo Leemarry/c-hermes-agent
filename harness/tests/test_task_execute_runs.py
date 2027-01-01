@@ -116,6 +116,31 @@ def test_task_artifacts_supports_light_formats_and_sanitizes_svg():
     assert fname_png.endswith('.png') and mime_png == 'image/png'
     assert bytes_png.startswith(b'\x89PNG\r\n\x1a\n')
 
+    # HTML mode: fenced raw HTML from LLM is extracted & sanitized (never escaped into <p> text)
+    fenced_html = (
+        '这是说明\n```html\n<!DOCTYPE html><html lang="zh-CN"><head>'
+        '<script>alert(1)</script><link rel="stylesheet" href="https://evil.example/a.css"/>'
+        '</head><body onload="bad()"><h1>经营报告</h1><p>核心结论</p></body></html>\n```'
+    )
+    fname_h1, bytes_h1, mime_h1 = build_task_artifact(
+        task_title='HTML 报告', goal_title='目标', output_format='html',
+        content_text=fenced_html, summary='摘要',
+    )
+    html1 = bytes_h1.decode('utf-8')
+    assert fname_h1.endswith('.html') and 'text/html' in mime_h1
+    assert '<h1>经营报告</h1>' in html1
+    assert '&lt;!DOCTYPE' not in html1 and '```html' not in html1
+    assert '<script' not in html1.lower() and 'onload=' not in html1.lower() and 'evil.example' not in html1
+
+    # HTML mode: structured Markdown renders semantic headings, bold, list, and table
+    md_src = '## 核心指标\n- **营收**：环比增长 12%\n\n| 指标 | 数值 |\n| --- | --- |\n| 营收 | 100万 |'
+    _, bytes_h2, _ = build_task_artifact(
+        task_title='MD 转 HTML', goal_title='目标', output_format='html',
+        content_text=md_src, summary='摘要',
+    )
+    html2 = bytes_h2.decode('utf-8')
+    assert '<h3>核心指标</h3>' in html2 and '<strong>营收</strong>' in html2 and '<table>' in html2 and '<td>100万</td>' in html2
+
 
 @pytest.mark.asyncio
 async def test_task_execute_cloud_ai_and_ai_assist_deliverables(monkeypatch):
