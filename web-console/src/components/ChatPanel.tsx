@@ -1,7 +1,7 @@
 "use client";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, BookOpen, ChevronDown, FileText, FolderOpen, Link2, Loader2, MessagesSquare, Mic, Plus, Settings2, Square, SquarePen } from "lucide-react";
+import { ArrowUp, BookOpen, ChevronDown, FileText, FolderOpen, Link2, Loader2, MessagesSquare, Mic, Plus, Square, SquarePen } from "lucide-react";
 import { AiMark, Button, Card, EmptyState, MenuSelect, SessionItem, Skeleton, cn, useToast } from "@/components/ui";
 import { ChatAssistantModelModal } from "@/components/ChatAssistantModelModal";
 import { ChatHistoryPanel } from "@/components/chat/ChatHistoryPanel";
@@ -481,7 +481,10 @@ export function ChatPanel({
     </div>
   );
   const modelControl = selectedAssistant.manageable && token && (
-    <button type="button" aria-label="调整当前助手模型" title={`调整模型 · ${modelTitle}`} onClick={() => setModelModalOpen(true)} className="ui-icon-btn h-8 w-8"><Settings2 className="h-4 w-4" strokeWidth={1.75} /></button>
+    <button type="button" aria-label="调整当前助手模型" title={`调整模型 · ${modelTitle}`} onClick={() => setModelModalOpen(true)} className="inline-flex h-8 max-w-[230px] min-w-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-[12.5px] font-medium text-[#3a3a3c] transition hover:bg-black/[0.055] hover:text-[#111112]">
+      <span className="min-w-0 truncate">{selectedAssistant.model_label || "选择模型"}</span>
+      <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-45" strokeWidth={1.75} aria-hidden="true" />
+    </button>
   );
   const srSummary = <span className="sr-only">{selectedAssistant.name} · {modelTitle}</span>;
   const sessionControl = selectedScopeId && (
@@ -523,7 +526,6 @@ export function ChatPanel({
           <ChevronDown className={cn("h-3 w-3 opacity-45 transition-transform duration-150", historyOpen && "rotate-180")} strokeWidth={1.75} aria-hidden="true" />
         </button>
       )}
-      {modelControl}
       {srSummary}
     </>
   );
@@ -548,9 +550,10 @@ export function ChatPanel({
   const showSlashCompactHint = /^\/\S*$/.test(draft.trim()) && "/compact".startsWith(draft.trim().toLowerCase());
   const busy = sending || Boolean(streaming) || compacting;
   const hasThread = messages.length > 0 || Boolean(pendingUserText) || Boolean(streaming);
+  const showSendButton = Boolean(draft.trim()) || sending || Boolean(streaming);
   const voiceBtn = (
-    <button type="button" onClick={toggleVoice} disabled={!hasScope || !token || busy} aria-label={listening ? "停止语音输入" : "开始语音输入"} title={listening ? "停止语音输入" : "语音输入"} className={cn("ui-icon-btn h-8 w-8 disabled:cursor-not-allowed disabled:opacity-40", listening && "bg-rose-50 text-rose-600")}>
-      {listening ? <span className="h-2.5 w-2.5 rounded-[3px] bg-rose-500" /> : <Mic className="h-4 w-4" strokeWidth={1.75} />}
+    <button type="button" onClick={toggleVoice} disabled={!hasScope || !token || busy} aria-label={listening ? "停止语音输入" : "开始语音输入"} title={listening ? "停止语音输入" : "语音输入"} className={cn(page ? "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#2b2b2d] text-white shadow-[0_2px_6px_rgba(17,17,18,0.16)] transition hover:bg-black disabled:cursor-not-allowed disabled:bg-black/[0.07] disabled:text-[var(--ink-tertiary)] disabled:shadow-none" : "ui-icon-btn h-8 w-8 disabled:cursor-not-allowed disabled:opacity-40", listening && "bg-rose-500 text-white hover:bg-rose-600")}>
+      {listening ? <span className="h-2.5 w-2.5 rounded-[3px] bg-white" /> : <Mic className="h-4 w-4" strokeWidth={1.9} />}
     </button>
   );
   const sendOrStopBtn = streaming ? (
@@ -679,7 +682,7 @@ export function ChatPanel({
         )}
         {composerNotice && <p className="mx-auto mb-2 w-full max-w-2xl rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{composerNotice}</p>}
         {page ? (
-          <div className="relative mx-auto w-full max-w-2xl sm:max-w-[820px]">
+          <div className="relative mx-auto w-full max-w-2xl sm:max-w-[1320px]">
             {token && selectedScopeId && (
               <ChatHistoryPanel
                 token={token}
@@ -695,7 +698,7 @@ export function ChatPanel({
                 onDeleteActive={activeSession ? () => void handleDeleteSession(activeSession.id) : undefined}
               />
             )}
-            <div className={cn("ui-composer flex flex-col rounded-[28px] border border-black/[0.12] bg-white px-2.5 pb-2 pt-1 shadow-[0_1px_2px_rgba(17,17,18,0.04),0_20px_48px_-28px_rgba(17,17,18,0.28)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand)] focus-within:[box-shadow:0_0_0_3px_rgba(0,113,227,0.12),0_18px_44px_-30px_rgba(17,17,18,0.25)]", historyOpen && "border-[var(--brand)] [box-shadow:0_0_0_3px_rgba(0,113,227,0.12),0_18px_44px_-30px_rgba(17,17,18,0.25)]")}>
+            <div className={cn("ui-composer flex flex-col rounded-[28px] border border-black/[0.12] bg-white px-3 pb-2.5 pt-2 shadow-[0_1px_2px_rgba(17,17,18,0.04),0_20px_48px_-28px_rgba(17,17,18,0.28)] transition-[border-color,box-shadow] duration-200 focus-within:border-black/20 focus-within:[box-shadow:0_2px_10px_rgba(17,17,18,0.07),0_18px_44px_-30px_rgba(17,17,18,0.22)]", historyOpen && "border-[var(--brand)] [box-shadow:0_0_0_3px_rgba(0,113,227,0.12),0_18px_44px_-30px_rgba(17,17,18,0.25)]")}>
               {showSlashCompactHint && (
                 <div className="mx-1.5 mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-blue-100 bg-blue-50/70 px-3 py-1.5 text-xs text-blue-800">
                   <button type="button" onClick={() => { setDraft(""); void handleCompact(); }} className="flex min-w-0 flex-1 items-center gap-2 text-left hover:underline">
@@ -708,15 +711,15 @@ export function ChatPanel({
                 onChange={(e) => { setDraft(e.target.value); if (composerNotice) setComposerNotice(null); }}
                 onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void handleSend(); } }}
                 placeholder={hasScope ? `给「${selectedAssistant.name}」发消息…` : "暂无可访问的知识库"} aria-label="输入问题" title={hasScope ? "Enter 发送，Shift + Enter 换行，输入 /compact 压缩上下文" : undefined}
-                className="ui-composer-input max-h-40 min-h-[50px] w-full flex-1 resize-none px-3 pb-1 pt-3 text-[15px] leading-6 text-[var(--ink-primary)] placeholder:text-[var(--ink-quaternary)] disabled:cursor-not-allowed" />
-              <div className="flex flex-wrap items-center gap-0.5 px-0.5 pt-0.5">
+                className="ui-composer-input max-h-40 min-h-[62px] w-full flex-1 resize-none px-2 pb-1.5 pt-2 text-[15px] leading-6 text-[var(--ink-primary)] placeholder:text-[var(--ink-quaternary)] disabled:cursor-not-allowed" />
+              <div className="flex flex-wrap items-center gap-0.5 px-0.5 pt-1">
                 <button type="button" onClick={startNewChat} aria-label="新对话" title="新对话" className="ui-icon-btn h-8 w-8 shrink-0 text-[#515154] disabled:opacity-40">
                   <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                 </button>
                 <span className="mx-0.5 h-4 w-px shrink-0 bg-black/[0.08]" aria-hidden="true" />
                 {pageControls}
                 <ContextRingGauge usage={effectiveUsage} compacting={compacting} disabled={!activeSessionId || !token || sending || Boolean(streaming)} onCompact={() => void handleCompact()} />
-                <div className="ml-auto flex shrink-0 items-center gap-1">{voiceBtn}{sendOrStopBtn}</div>
+                <div className="ml-auto flex shrink-0 items-center gap-1">{modelControl}{voiceBtn}{showSendButton ? sendOrStopBtn : null}</div>
               </div>
             </div>
           </div>
