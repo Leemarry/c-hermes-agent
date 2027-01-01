@@ -4,13 +4,16 @@
 
 这份文档只做交接：当前做到哪、下一步是什么、怎么跑、哪里有坑。需求与实现细节看同目录 01–08，大方向看白皮书。
 
+> [!IMPORTANT]
+> **2027-01-01 最新全量核销总汇总**：已完成 A–E 核销、右侧多标签预览工作台、`/进度汇报` 只读汇总分支、`/技能` 真实技能库、`@成员` 严格空间 ACL、`@文件` 自动 `asset_ref`、画布坐标落库、安全修复与三层代码 ≥15% 精简；过期过程文档与 `.tmp`（2.83 GB）已清理；白皮书 02/03/06/07 已按用户确认更新。详见 **[开发 24 · 全量核销总汇总](./24-collab-full-closure-audit-2027-01-01.md)**（契约见 [`../../contracts/collab-contracts-spec.md`](../../contracts/collab-contracts-spec.md)）。
+
 ## 0. 2026-12-31 第二轮增量（提交 `4d24e67` 之后）
 
 - **Docker 旧数据已清理**：新增 `scripts/cleanup-legacy-docker.ps1`（默认预演，白名单，卷默认保留）。已执行删除 8 个旧容器（`c-p-*` 6 个 + `program-v2-*` 2 个）、17 个旧镜像（`c-p-*`、`massage-v2-*`、`flexiv_massage:candidate-*`）、悬空镜像与 11.47GB build cache；`docker system df` 镜像由 11.99GB 降至 7.192GB，Build Cache 0B。QA 栈 `cplead1218-*`、其他运行中项目栈与 `c-p_*` 命名卷均保留。
 - **Harness 重构**：`harness/app/main.py` 拆为 `schemas.py` + `dependencies.py` + `routes/chat.py` + 装配入口；`llm.py` 增加模型配置解析、URL 归一化、环境变量兜底（`LLM_BASE_URL / LLM_API_KEY / LLM_MODEL_ID`，仅联调用）与 `model_error` 降级提示；`kernel_client.py` 统一转换网络异常。Harness 单测 7 passed（用 `pytest -p no:cacheprovider`）。
 - **模型测试**：新增 `scripts/test-model-connection.ps1`。实测用户提供端点 `https://ai.muxllm.com/v1` 与 Key 可用，但模型 `deepseek-v4.1-flash-1214` 不在该 Key 分组可用列表（列表为 12 个 gpt-5.6/6.x 模型），调用返回 404 `model_not_found`；同一 Key 用 `gpt-6.3-astra` 通过 `/chat/completions` 与 Harness `_request_completion` 真实调用。密钥未入库、未打印。
 - **UI 设计系统 v2**：`web-console/src/app/globals.css` 追加通透玻璃态视觉覆盖层（不破坏旧别名类）；`components/ui.tsx` 重写格式化并升级按钮/徽章/弹层/Toast；`harness/web-chat/index.html` 与 `business-services/massage_store/web/{app.css,ui.tsx,main.tsx}` 同步改版。`web-console` tsc/114 组件测试/`next build` 通过；业务前端 `tsc + vite build` 通过。
-- **AI 代码地图**：新增 [开发 11 · AI 代码地图](./11-ai-code-map.md) 与 [开发 12 · 代码审查记录](./12-code-review-2026-12-31.md)，所有遗留问题已在 12 第 4 节列明。
+- **AI 代码地图**：新增 [开发 11 · AI 代码地图](./11-ai-code-map.md)（历史审查记录 12 号已清理）。
 - **未变红线**：白皮书未改；未 push；未部署远端；P1 旧 Kernel 过渡代码与旧 `ChatPanel` 仍保留（见 12 §4）。
 
 ## 0.1 2026-12-31 第三轮：UI 设计系统 v4、极端减法与代码减量
@@ -20,7 +23,7 @@
 - **前端**：`globals.css` 重写为品牌中立 Token 与统一动效曲线/时长（press / quick / enter / panel / exit，尊重 `prefers-reduced-motion`）；`ui.tsx` 新增复用件 `Icon` / `InfoTip` / `SessionItem`，Toast 加无 Provider 兜底；`ChatPanel` 会话支持新建 / 重命名 / 归档 / 恢复 / 删除 + rAF 丝滑吐字 + 停止生成；桌面 ≥1280 点击条目「聊一聊」以 `ui-split-pane` 动画展开左排（非抽屉），<1280 全屏滑入；删除所有常驻折叠手柄与「旁聊」概念；窄屏改为顶部仅当前项胶囊 + 底部 5 项胶囊主导航；响应式 Web + PWA（`manifest.ts` / `icon-*.png` / `sw.js`）。
 - **后端**：`WebChatSession.archived_at` + `PATCH /api/v1/chat/sessions/{id}`（`title` / `archived`），`GET /api/v1/chat/sessions?include_archived=true`；迁移 `20261231_chat_session_archive`（head），基线测试修订列表与 head 同步；`test_web_chat.py` 12 + `test_unified_chat_unit.py` 4 = **16 passed**，`test_v3_database_baseline.py` **5 passed**（QA 专用库 `cp_regression_test`）。
 - **代码量**：`web-console/src` 非测试 `.ts/.tsx/.css` 由 **19,033 → 15,772 行（−17.1%）**，低于目标上限 16,178。
-- **验证**：`tsc --noEmit` 通过；组件测试 **127 pass / 0 fail**；`npm run build` 与 `verify:build` 通过；CDP 五断点验收 **138 / 138**（见 [`14-ui-layout-handoff/proof/README.md`](./14-ui-layout-handoff/proof/README.md)）。未 push、未部署远端、未跑 Kernel 全量回归。
+- **验收**：工作台 v5 多断点基准截图见 [`14-ui-layout-handoff/proof/round-workbench-v5/README.md`](./14-ui-layout-handoff/proof/round-workbench-v5/README.md)（旧 v4 散落截图已清理）。
 
 ## 0.2 2026-12-31 第四轮：隐私出口闸门、飞书 / 个人微信 E2E 收口与 `hermes-agent` 统一命名
 

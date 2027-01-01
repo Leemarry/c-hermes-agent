@@ -89,8 +89,9 @@
 - **先读后改**：先看要改的代码、调用方、测试与配置；`git status` 确认未提交改动；**严禁 `git reset --hard`** 覆盖现有改动。
 - **AI 可读命名铁律（永久，所有后续 AI 必须遵守）**：新增或重命名的目录、文件、文档一律按「角色 + 内容」命名，让 AI 不看内容也知道是什么——禁止 `backend` / `frontend` / `services` / `common` / `utils` / `misc` / `temp` 这类方位词与泛词；顶层服务目录固定用 `kernel/`、`harness/`、`web-console/`、`business-services/<id>/`；业务服务目录名 = `module.yaml` 的 `id`，内部固定八件套（`module.yaml` / `compose.yaml` / `Dockerfile` / `api/` / `migrations/` / `web/` / `agent/` / `tests/`）；行业词只允许出现在 `business-services/<id>/`；文件名用能力名（`privacy_gate.py`、`biz_registry.py`），测试名 `test_<能力>_<场景>.py`；每个顶层目录必须有 `README.md` 写明是什么 / 属于哪层 / 怎么跑 / 删除影响；白皮书按书分章放 `docs/whitepaper/NN-主题.md`，开发文档按章节放 `docs/development/NN-主题.md`，一个主题只维护对应一份 md。完整细则见 [开发 01](docs/development/01-directory-and-naming.md)，不得以「历史习惯」为由破坏。
 - **配置驱动与模型解耦**：模型提供方走 OpenAI 兼容模型管理台配置（`provider` / `base_url` / `api_key` / 模型 ID / 连通性检测），禁止硬编码单一厂商；模型调用按白皮书第 03 章 3.4 归属，底座进度内不得新增长期模型型 Agent 循环。
-- **测试门禁**：权限隔离（子分类覆盖、踢除瞬时失效、总监管隐私锁定）、配额防超卖、AI 委托未勾选拦截、最源头血缘继承、**隐私出口闸门（disabled / local_only / 混合最严）**、**三层边界（底座无 Harness 静态依赖 / 无业务词 / 删 `biz/` 与 `harness/` 后底座全过）**、**业务服务契约测试（REST / MCP / 事件）** 必须有自动化测试。集成测试只连库名含 `test` 的专用测试库。
-- **前端验证**（`frontend/` 下）：`npx tsc --noEmit` → `node --test src/components/__tests__/*.test.mjs` → `npm run build`；新页面按 App Router 写，不再往 `page.tsx` 堆。
+- **测试门禁与功能锁（硬规则）**：权限隔离（子分类覆盖、踢除瞬时失效、总监管隐私锁定）、配额防超卖、AI 委托未勾选拦截、最源头血缘继承、**隐私出口闸门（disabled / local_only / 混合最严）**、**三层边界（底座无 Harness 静态依赖 / 无业务词 / 删 `biz/` 与 `harness/` 后底座全过）**、**业务服务契约测试（REST / MCP / 事件）** 必须有自动化测试。集成测试只连库名以 `_test` 或 `-test` 结尾的专用测试库与独立测试 Redis（`>= 5.0`）。
+  - **功能锁与重构/压缩全档硬门禁**：每个核心功能验收后必须用最小、面向行为的脚本锁住并登记到 [25-feature-locks.md](docs/development/25-feature-locks.md)；后续做代码压缩、精简或重构前后，**必须运行 `scripts/verify-all.ps1` 全档回归（含 Kernel `ruff` / 全量真 PG + Redis、Harness 真 PG 迁移与检查点、业务服务与 `web-console` 构建及 `verify:build`）至 `exit 0`（0 FAIL、0 SKIP）**；遇 `INCOMPLETE`（exit `2`）或 `FAIL`（exit `1`）严禁宣称完成，禁止靠删改断言或放宽 `SKIP` 让结果变绿。
+- **前端验证**（`web-console/` 下）：`npx tsc --noEmit` → `node --test src/components/__tests__/*.test.mjs` → `npm run build` → `npm run verify:build`；新页面按 App Router 写，不再往 `page.tsx` 堆。
 - **经验沉淀（为后续技能积累）**：每次需求 / 开发 / 返工收尾，把可跨项目复用的做法、踩坑与检查清单按模板追加到 [docs/experience/experience-log.md](docs/experience/experience-log.md)；只写通用经验，不记项目流水账；等用户明确要求时再据此制作技能，不提前创建。
 - **交卷格式**：
   ```markdown
@@ -145,6 +146,7 @@
 | [08-biz-massage-store.md](docs/development/08-biz-massage-store.md) | 按摩门店业务详规（P2 前实现基线） |
 | [09-handover.md](docs/development/09-handover.md) | 交接文档：当前状态、待办、命令、坑 |
 | [10-three-layer-independence-cleanup-plan.md](docs/development/10-three-layer-independence-cleanup-plan.md) | 已确认执行计划：三层独立化与代码清理整理（分阶段） |
+| [25-feature-locks.md](docs/development/25-feature-locks.md) | 代码正确性门禁与核心「功能 → 最小验证脚本」台账 |
 
 ### 7.3 经验库 `docs/experience/`（为后续技能积累素材）
 

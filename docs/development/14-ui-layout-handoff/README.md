@@ -15,5 +15,4 @@
 
 ## 验收证据
 
-- 多断点截图与断言：见 [`proof/README.md`](./proof/README.md)（v4 轮次 138 / 138 通过，原始数据 `proof/audit-results.json`）。每轮界面改动后需重新采集并更新该目录。
-- 旧轮次原始审计数据留档：`proof/audit-results.prev.json`。
+- 工作台 v5 多断点基准截图：见 [`proof/round-workbench-v5/README.md`](./proof/round-workbench-v5/README.md)（旧 v4 散落截图与历史审计 JSON 已于 2027-01-01 清理）。

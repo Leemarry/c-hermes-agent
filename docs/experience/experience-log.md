@@ -235,4 +235,45 @@
   5) **信息图加自动门禁**：重写 `build-diagrams.mjs` 为图标优先，逐个用 `Range.getClientRects()` 检测多行文本、检测元素是否超出 1600×900 舞台、校验每个 lucide 图标存在；任一失败直接抛错。5 张 3200×1800 PNG 全部 `wraps=[] / outOfStage=[]`。
   6) **返修后全链重跑**：tsc → 127 测试 → build → verify:build → 17 张主截图 → 后台 12 页 844/844 审计 → 3 个 e2e → 5 图门禁；改完最后统一停本地 server、删日志。
 - 可复用原则：界面“说明”应是按需浮层而不是页面正文；图标优先要配 `aria-label`/`title` 保可访问与可测试；防折行优先单行省略+完整 tooltip；信息图把“不折行/不出界/图标存在”写成自动门禁而不是靠目检。
-- 边界 / 反例：后端动态正文（如活动简报）仍自然折行并 `line-clamp-2`；`truncate` 不得用在唯一可读的关键数据上而不给 `title`；InfoTip 默认不可见，验收时要点击确认浮层内容，不能只看 SSR 文案；不要用整屏白底大弹窗掩盖移动端保存按钮不可见的问题。
+- 边界 / 反例：后端动态正文（如活动简报）仍自然折行并 `line-clamp-2`；`truncate` 不得用在唯一可读的关键数据而不给 `title`；InfoTip 默认不可见，验收时要点击确认浮层内容，不能只看 SSR 文案；不要用整屏白底大弹窗掩盖移动端保存按钮不可见的问题。
+
+## 2027-01-01 · 切 tab / 步骤弹窗稳定高度：固定外壳 + 只挂当前面板 + 量外框
+
+- 来源：开发 / 返工 / UI 验收
+- 场景：用户反馈同一个弹窗切换 tab 时一会大一会小、弹窗在动；范围不只是设置弹窗，很多 tab 切换都一样；并明确不能为解决高度跳动导致内存/常驻 DOM 大增。
+- 做法：
+  1) **固定外壳块高，不按内容收缩**：设置弹窗桌面 `h-[min(600px,86dvh)]`、手机 `h-[min(620px,88dvh)]`；新建助手 `h-[min(780px,92dvh)]`；内部用 `min-h-0 flex-1 overflow-y-auto overscroll-contain` 只滚内容区。注意 `h-[600px]` 加 `.ui-modal-panel` 的 1px 边框，实测外框是 602，不要按 600 写死断言。
+  2) **稳定高度不靠隐藏面板**：保留 `{active === "..." && ...}` / `{step === n && ...}` 条件渲染，绝不为了撑高把全部 tab 常驻挂 `hidden`；这样外框稳定且 DOM/内存不增加。用脚本同时记录各 tab DOM 节点数证明（设置 86/187/68，向导 83/239）。
+  3) **区分「弹窗/覆盖层」与「页面壳」**：`AdminShell` 100dvh 与 `AgentHubPanel` 固定高度的页面级 tab 本来外壳不变，只需实测确认；唯一会缩的后台卡片区（角色/用户组）加固定 `calc(100dvh-220px)` 切换区和内部滚动，卡片本身仍按内容高度，避免拉成大白板。
+  4) **验收必须量 `.ui-modal-panel`，不是 `role=dialog` 外层遮罩**：脚本 `verify-stable-tabs.mjs` 对设置桌面/手机、助手三 tab、新建助手 1→2 步、角色/用户组逐项取 rect 高度与节点数，断言高度相等后仍逐张看截图；只到第 2 步不点提交，避免向只读线上账号写数据。
+- 可复用原则：解决 tab 切换抖动优先用布局预留（固定壳 + 当前面板内部滚动），不要用隐藏常驻 DOM 或强制最小高度堆假内容；先用 DOM 节点数/结构证明内存代价，不把它说成正式 JS 堆 profile。
+- 边界 / 反例：固定高度会让稀疏 tab（如外观只有一项）下方留白，这是取舍；若以后外观内容增多无需再调高度；若某步骤内容极长（新建助手第 2 步滚动 1854/638），下一步应拆步骤或重排而不是继续加高弹窗；不要为了统一把所有确认类小弹窗也改成固定大壳。
+
+## 2027-01-01 · 任务依赖画布真交互改造：受控节点 + 真接口边 + 真实浏览器联网验收
+
+- 来源：开发 / 返工 / UI 验收
+- 场景：任务连线图原先是只读装饰（不能拖、不能连线），需要升级成生产级可交互画布并给出真实浏览器多尺寸截图，不允许假动画壳子。
+- 做法：
+  1) **React Flow 受控节点用「派生节点 + useEffect 同步」**：`useNodesState` 接收 `useMemo` 派生节点（layout + 本地坐标合并 + 链上角色 + 筛选 hidden），依赖变化才同步；拖拽中依赖不变不打断手势，`onNodeDragStop` 才写 `localStorage`（按 goalId:direction 分键），自动排版清键复位。
+  2) **建边 / 删边走真接口**：工作区实现 `handleAddEdge` → `client.addEdge(goalId, {from_task_id,to_task_id})`、`handleDeleteEdge` → `client.deleteEdge(edgeId)`，成功后乐观更新再 `refreshGraph()`，失败按后端报错 toast（409/404 触发重拉）；访问权限从 `drawer.capabilities.includes("edit_own")` 透传，独立路由用 `listDrawers` 解析，后端 ACL 兜底。
+  3) **前端预检不等于后端校验**：拖线前用 `checkDependency` 拦截自环 / 重复 / 成环并给中文提示；删除必须在 HUD 二次确认（也支持 Delete/Backspace/Escape），避免误删。
+  4) **真实浏览器联网验收不部署远端**：本地 `next start` 设 `INTERNAL_API_BASE_URL=https://测试服`（Node 临时 `NODE_TLS_REJECT_UNAUTHORIZED=0`），利用已有 `/api/v1/[...path]` 代理；用无头 Edge CDP 登录拿 token 注入 `localStorage.dh_jwt`，用真实 demo 空间 8 任务/8 依赖跑：拖节点刷新仍保留 → 拖源/目标 handle 建边断言 POST 201 → 重复/成环断言 0 新请求 → 点边中点删除断言 DELETE 204 并核对 graph 恢复原边数；测试数据用“新增后再删除同一组边”保证净零改动。
+  5) **fitView padding 要给底部浮层留空间，并接受对象形式**：`padding: { top: 28, right: 36, bottom: 48, left: 36 }`，否则纵向布局最后一排节点会被底部 HUD 遮住；窄屏首次进入默认 TB（`useEffect` 检测 `innerWidth < 768`，不要用 useState 初值避免 hydration mismatch），截图脚本在 390 宽重挂页面才模拟真实首次进入。
+  6) **连线选中时压暗其他边**：selectedEdgeId 存在时给其余边加 `collab-wire-muted`（opacity .26），选中边加粗到 2.8 并配 HUD，比单靠加粗更容易辨认；圆角正交折线用 `getSmoothStepPath` + `BaseEdge`。
+  7) **旧只读断言按新交互改写、不删测试**：把 `nodesDraggable={false}` 改为可交互正断言，布局数值断言按 280×124 + 96 列距更新为 <1100，新增预检/坐标清洗/搜索筛选/真接口接线 4 个用例，216/216 全过。
+- 可复用原则：受控画布组件要让外部 props 派生与内部拖拽状态解耦；UI 有悬浮层时用 fitView padding 让位而不是挪浮层；验证“真接后端”要记录网络方法/状态码与落库结果，并清理测试写入恢复原状。
+- 边界 / 反例：节点位置只存浏览器本地、不写库（后端无坐标字段）；React Flow 隐藏节点时连线也必须一起 hidden，否则边指向隐藏节点；`getComputedStyle` / `innerText` 不含 placeholder，验收脚本查 placeholder 要读属性。
+
+## 2027-01-01 · 画布第二轮产品化：图标自表意、视野自适应与无头浏览器验收坑
+
+- 来源：开发 / 返工 / UI 验收
+- 场景：用户嫌画布页“仍像 demo”，要求图标去掉文字也能表意、头部简化、细节质感与多尺寸体感交互达标，并在生产构建上重拍多尺寸真实浏览器截图。
+- 做法：
+  1) **图标独立表意 + 头部减法**：状态用 Circle / CircleDot / Clock / CheckCircle2 / CircleAlert 语义图标加色；已解锁 LockOpen 改低饱和绿轻底、优先级 Flag 仅非 low 显示、未指派 UserRound 虚线圆、截止 Calendar + “M月D日”；页头取消重型 PageHeader，改单行 `collab-headrow`（899px 以下折两行让目标上下文整行），视图栏只在 `proposals.length > 0` 时显示待确认 chip，内嵌壳独立 `collab-contextbar`。
+  2) **筛选自动适配视野**：`previousFilterKeyRef` 比较“筛选态 + 排序命中 id”，清空或命中全部 80ms 后回 smartFit，命中部分 160ms 防抖后 `fitView({nodes: matchIds, padding:{top:72,right:64,bottom:108,left:64}})`；无匹配不 fitView，画布中央给 SearchX 空态与“清空筛选”。
+  3) **视野策略与首帧方向**：`SMART_FIT_MIN_ZOOM=0.48` 让 1024 桌面宽仍完整显示全部 5 列；低于阈值改用可读缩放（桌面/平板 0.78、手机 0.88）只按是否够高居中、不再按高度夹逼越缩越小；窄屏初始方向改为 render 期首次确定的 lazy ref（`initialDirectionRef`）+ useState 初值，手机首帧直接 TB 挂载，避免先 LR 再切 TB 的节点二次测量闪烁（仅适用于挂载在客户端数据加载后的画布组件；若会 SSR 出节点仍需改回 effect）。
+  4) **画布操作坞与 HUD**：左下视图坞（缩小 / 缩放百分比点击重置 100% / 放大 / 适应画布 / 缩略图开关 / 帮助气泡）；选中边 HUD 用图标删依赖并二次确认，选中节点 HUD 显示状态图标 + 上下游计数 + 查看详情；只读账号不渲染连接点且帮助文案改为浏览说明。
+  5) **生产模式验收**：`next build` + `next start` 隔离端口跑 `ux-proof.mjs`（独立页 98 项）与 `embed-proof.mjs`（工作台内嵌 22 项，1024/768/390 关掉二级导航后量画布与底部移动导航间距），报告与截图落 `docs/development/19-task-graph-canvas/proof/round2/`；E2E 增删依赖后核对 graph 净零回到 10 条边。
+- 可复用原则：画布空间问题先改 fit 策略（阈值/可读回退/筛选自动 fit）再改节点设计；悬浮 HUD、视图坞与底部导航都要用实测 rect 断言不重叠；生产截图才能去掉 dev 指示器。
+- 边界 / 反例：**无头 Edge 多标签页时测试页会变 `visibilityState=hidden`**，Chromium 暂停渲染帧导致 React Flow 的 ResizeObserver 不回调、节点保持 `visibility:hidden` 且 `innerText` 为空（并非产品崩溃）；CDP `navigate()` 前必须 `Page.bringToFront`，验收等到 `.collab-task-node` 真实可见且有文本再量指标，不能只等节点 DOM 出现。Windows 上 `next build` 前要确保旧 `next start` 进程已退出，否则 `.next/trace` EPERM 或生成 `page.js.nft.json` ENOENT，需清 `.next` 重来；并行其他 lane 的构建也会加剧该问题。
+

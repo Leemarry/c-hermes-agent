@@ -1,0 +1,950 @@
+{
+  "at": "2026-12-31T14:40:53.022Z",
+  "total": 125,
+  "pass": 125,
+  "fail": 0,
+  "results": [
+    {
+      "tag": "390",
+      "name": "overview loads",
+      "ok": true
+    },
+    {
+      "tag": "390",
+      "name": "overview no horizontal overflow",
+      "ok": true,
+      "detail": "390/390"
+    },
+    {
+      "tag": "390",
+      "name": "overview no visible big h1",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "tag": "390",
+      "name": "old masthead text removed",
+      "ok": true
+    },
+    {
+      "tag": "390",
+      "name": "header 新建抽屉 removed",
+      "ok": true
+    },
+    {
+      "tag": "390",
+      "name": "no 工作台 heading",
+      "ok": true
+    },
+    {
+      "tag": "390",
+      "name": "overview search capsule visible",
+      "ok": true,
+      "detail": {
+        "x": 110,
+        "y": 101,
+        "w": 177,
+        "h": 32,
+        "cy": 117,
+        "visible": true
+      }
+    },
+    {
+      "tag": "390",
+      "name": "overview ask button visible",
+      "ok": true,
+      "detail": {
+        "x": 294,
+        "y": 101,
+        "w": 84,
+        "h": 32,
+        "cy": 117,
+        "visible": true
+      }
+    },
+    {
+      "tag": "390",
+      "name": "overview quota visible",
+      "ok": true,
+      "detail": {
+        "x": 137,
+        "y": 141,
+        "w": 241,
+        "h": 16,
+        "cy": 149,
+        "visible": true
+      }
+    },
+    {
+      "tag": "390",
+      "name": "ask opens in-page chat pane (no page jump)",
+      "ok": true,
+      "detail": {
+        "paneVisible": false,
+        "dialogVisible": true,
+        "chatInput": true,
+        "activeRail": [
+          "文件"
+        ],
+        "paneTitle": "问助手 在线快问 快问 全部文件 全部文件 林知远的个人抽屉 华东交付小组 方案",
+        "collapse": true,
+        "stillOverview": true,
+        "pathname": "/"
+      }
+    },
+    {
+      "tag": "390",
+      "name": "ask keeps overview content mounted",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "tag": "390",
+      "name": "ask does not switch to 对话 section",
+      "ok": true,
+      "detail": [
+        "文件"
+      ]
+    },
+    {
+      "tag": "390",
+      "name": "ask chat composer present",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "tag": "390",
+      "name": "ask pane titled 问助手",
+      "ok": true,
+      "detail": "问助手 在线快问 快问 全部文件 全部文件 林知远的个人抽屉 华东交付小组 方案"
+    },
+    {
+      "tag": "390",
+      "name": "ask pane collapses back",
+      "ok": true
+    },
+    {
+      "tag": "390",
+      "name": "search view opens from toolbar capsule",
+      "ok": true
+    },
+    {
+      "tag": "390",
+      "name": "search page jargon title/copy removed",
+      "ok": true,
+      "detail": {
+        "noJargon": true,
+        "hasExample": true
+      }
+    },
+    {
+      "tag": "390",
+      "name": "search submits and shows hits",
+      "ok": true
+    },
+    {
+      "tag": "390",
+      "name": "search view no horizontal overflow",
+      "ok": true
+    },
+    {
+      "tag": "390",
+      "name": "drawer view opens from overview card",
+      "ok": true
+    },
+    {
+      "tag": "390",
+      "name": "drawer view has no 工作台 header / tabs",
+      "ok": true,
+      "detail": {
+        "noWorkbenchTitle": true,
+        "noViewTabs": true,
+        "drawerTitleSize": "20px",
+        "noBigTitle": true,
+        "overflow": true
+      }
+    },
+    {
+      "tag": "390",
+      "name": "drawer view no horizontal overflow",
+      "ok": true
+    },
+    {
+      "tag": "768",
+      "name": "overview loads",
+      "ok": true
+    },
+    {
+      "tag": "768",
+      "name": "overview no horizontal overflow",
+      "ok": true,
+      "detail": "768/768"
+    },
+    {
+      "tag": "768",
+      "name": "overview no visible big h1",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "tag": "768",
+      "name": "old masthead text removed",
+      "ok": true
+    },
+    {
+      "tag": "768",
+      "name": "header 新建抽屉 removed",
+      "ok": true
+    },
+    {
+      "tag": "768",
+      "name": "no 工作台 heading",
+      "ok": true
+    },
+    {
+      "tag": "768",
+      "name": "overview search capsule visible",
+      "ok": true,
+      "detail": {
+        "x": 238,
+        "y": 101,
+        "w": 177,
+        "h": 32,
+        "cy": 117,
+        "visible": true
+      }
+    },
+    {
+      "tag": "768",
+      "name": "overview ask button visible",
+      "ok": true,
+      "detail": {
+        "x": 423,
+        "y": 101,
+        "w": 84,
+        "h": 32,
+        "cy": 117,
+        "visible": true
+      }
+    },
+    {
+      "tag": "768",
+      "name": "overview quota visible",
+      "ok": true,
+      "detail": {
+        "x": 515,
+        "y": 109,
+        "w": 241,
+        "h": 16,
+        "cy": 117,
+        "visible": true
+      }
+    },
+    {
+      "tag": "768",
+      "name": "ask opens in-page chat pane (no page jump)",
+      "ok": true,
+      "detail": {
+        "paneVisible": false,
+        "dialogVisible": true,
+        "chatInput": true,
+        "activeRail": [
+          "文件"
+        ],
+        "paneTitle": "问助手 在线快问 快问 全部文件 全部文件 林知远的个人抽屉 华东交付小组 方案",
+        "collapse": true,
+        "stillOverview": true,
+        "pathname": "/"
+      }
+    },
+    {
+      "tag": "768",
+      "name": "ask keeps overview content mounted",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "tag": "768",
+      "name": "ask does not switch to 对话 section",
+      "ok": true,
+      "detail": [
+        "文件"
+      ]
+    },
+    {
+      "tag": "768",
+      "name": "ask chat composer present",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "tag": "768",
+      "name": "ask pane titled 问助手",
+      "ok": true,
+      "detail": "问助手 在线快问 快问 全部文件 全部文件 林知远的个人抽屉 华东交付小组 方案"
+    },
+    {
+      "tag": "768",
+      "name": "ask pane collapses back",
+      "ok": true
+    },
+    {
+      "tag": "768",
+      "name": "search view opens from toolbar capsule",
+      "ok": true
+    },
+    {
+      "tag": "768",
+      "name": "search page jargon title/copy removed",
+      "ok": true,
+      "detail": {
+        "noJargon": true,
+        "hasExample": true
+      }
+    },
+    {
+      "tag": "768",
+      "name": "search submits and shows hits",
+      "ok": true
+    },
+    {
+      "tag": "768",
+      "name": "search view no horizontal overflow",
+      "ok": true
+    },
+    {
+      "tag": "768",
+      "name": "drawer view opens from overview card",
+      "ok": true
+    },
+    {
+      "tag": "768",
+      "name": "drawer view has no 工作台 header / tabs",
+      "ok": true,
+      "detail": {
+        "noWorkbenchTitle": true,
+        "noViewTabs": true,
+        "drawerTitleSize": "20px",
+        "noBigTitle": true,
+        "overflow": true
+      }
+    },
+    {
+      "tag": "768",
+      "name": "drawer view no horizontal overflow",
+      "ok": true
+    },
+    {
+      "tag": "1024",
+      "name": "overview loads",
+      "ok": true
+    },
+    {
+      "tag": "1024",
+      "name": "overview no horizontal overflow",
+      "ok": true,
+      "detail": "1024/1024"
+    },
+    {
+      "tag": "1024",
+      "name": "overview no visible big h1",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "tag": "1024",
+      "name": "old masthead text removed",
+      "ok": true
+    },
+    {
+      "tag": "1024",
+      "name": "header 新建抽屉 removed",
+      "ok": true
+    },
+    {
+      "tag": "1024",
+      "name": "no 工作台 heading",
+      "ok": true
+    },
+    {
+      "tag": "1024",
+      "name": "overview search capsule visible",
+      "ok": true,
+      "detail": {
+        "x": 490,
+        "y": 52,
+        "w": 177,
+        "h": 32,
+        "cy": 68,
+        "visible": true
+      }
+    },
+    {
+      "tag": "1024",
+      "name": "overview ask button visible",
+      "ok": true,
+      "detail": {
+        "x": 675,
+        "y": 52,
+        "w": 84,
+        "h": 32,
+        "cy": 68,
+        "visible": true
+      }
+    },
+    {
+      "tag": "1024",
+      "name": "overview quota visible",
+      "ok": true,
+      "detail": {
+        "x": 767,
+        "y": 60,
+        "w": 241,
+        "h": 16,
+        "cy": 68,
+        "visible": true
+      }
+    },
+    {
+      "tag": "1024",
+      "name": "L2 visible with 首页 house icon (not search)",
+      "ok": true,
+      "detail": {
+        "aside": true,
+        "house": true,
+        "search": false
+      }
+    },
+    {
+      "tag": "1024",
+      "name": "L2 has no search capsule",
+      "ok": true
+    },
+    {
+      "tag": "1024",
+      "name": "L2 has visible 新建 buttons",
+      "ok": true,
+      "detail": 2
+    },
+    {
+      "tag": "1024",
+      "name": "ask opens in-page chat pane (no page jump)",
+      "ok": true,
+      "detail": {
+        "paneVisible": false,
+        "dialogVisible": true,
+        "chatInput": true,
+        "activeRail": [
+          "文件"
+        ],
+        "paneTitle": "问助手 在线快问 快问 全部文件 全部文件 林知远的个人抽屉 华东交付小组 方案",
+        "collapse": true,
+        "stillOverview": true,
+        "pathname": "/"
+      }
+    },
+    {
+      "tag": "1024",
+      "name": "ask keeps overview content mounted",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "tag": "1024",
+      "name": "ask does not switch to 对话 section",
+      "ok": true,
+      "detail": [
+        "文件"
+      ]
+    },
+    {
+      "tag": "1024",
+      "name": "ask chat composer present",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "tag": "1024",
+      "name": "ask pane titled 问助手",
+      "ok": true,
+      "detail": "问助手 在线快问 快问 全部文件 全部文件 林知远的个人抽屉 华东交付小组 方案"
+    },
+    {
+      "tag": "1024",
+      "name": "ask pane collapses back",
+      "ok": true
+    },
+    {
+      "tag": "1024",
+      "name": "search view opens from toolbar capsule",
+      "ok": true
+    },
+    {
+      "tag": "1024",
+      "name": "search page jargon title/copy removed",
+      "ok": true,
+      "detail": {
+        "noJargon": true,
+        "hasExample": true
+      }
+    },
+    {
+      "tag": "1024",
+      "name": "search submits and shows hits",
+      "ok": true
+    },
+    {
+      "tag": "1024",
+      "name": "search view no horizontal overflow",
+      "ok": true
+    },
+    {
+      "tag": "1024",
+      "name": "drawer view opens from overview card",
+      "ok": true
+    },
+    {
+      "tag": "1024",
+      "name": "drawer view has no 工作台 header / tabs",
+      "ok": true,
+      "detail": {
+        "noWorkbenchTitle": true,
+        "noViewTabs": true,
+        "drawerTitleSize": "20px",
+        "noBigTitle": true,
+        "overflow": true
+      }
+    },
+    {
+      "tag": "1024",
+      "name": "drawer view no horizontal overflow",
+      "ok": true
+    },
+    {
+      "tag": "1366",
+      "name": "overview loads",
+      "ok": true
+    },
+    {
+      "tag": "1366",
+      "name": "overview no horizontal overflow",
+      "ok": true,
+      "detail": "1366/1366"
+    },
+    {
+      "tag": "1366",
+      "name": "overview no visible big h1",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "tag": "1366",
+      "name": "old masthead text removed",
+      "ok": true
+    },
+    {
+      "tag": "1366",
+      "name": "header 新建抽屉 removed",
+      "ok": true
+    },
+    {
+      "tag": "1366",
+      "name": "no 工作台 heading",
+      "ok": true
+    },
+    {
+      "tag": "1366",
+      "name": "overview search capsule visible",
+      "ok": true,
+      "detail": {
+        "x": 828,
+        "y": 20,
+        "w": 177,
+        "h": 32,
+        "cy": 36,
+        "visible": true
+      }
+    },
+    {
+      "tag": "1366",
+      "name": "overview ask button visible",
+      "ok": true,
+      "detail": {
+        "x": 1013,
+        "y": 20,
+        "w": 84,
+        "h": 32,
+        "cy": 36,
+        "visible": true
+      }
+    },
+    {
+      "tag": "1366",
+      "name": "overview quota visible",
+      "ok": true,
+      "detail": {
+        "x": 1105,
+        "y": 28,
+        "w": 241,
+        "h": 16,
+        "cy": 36,
+        "visible": true
+      }
+    },
+    {
+      "tag": "1366",
+      "name": "search + ask + quota + filters share one row",
+      "ok": true,
+      "detail": {
+        "s": 36,
+        "a": 36,
+        "q": 36,
+        "f": 36
+      }
+    },
+    {
+      "tag": "1366",
+      "name": "order: search → ask → quota",
+      "ok": true,
+      "detail": {
+        "s": 828,
+        "a": 1013,
+        "q": 1105
+      }
+    },
+    {
+      "tag": "1366",
+      "name": "L2 visible with 首页 house icon (not search)",
+      "ok": true,
+      "detail": {
+        "aside": true,
+        "house": true,
+        "search": false
+      }
+    },
+    {
+      "tag": "1366",
+      "name": "L2 has no search capsule",
+      "ok": true
+    },
+    {
+      "tag": "1366",
+      "name": "L2 has visible 新建 buttons",
+      "ok": true,
+      "detail": 2
+    },
+    {
+      "tag": "1366",
+      "name": "ask opens in-page chat pane (no page jump)",
+      "ok": true,
+      "detail": {
+        "paneVisible": true,
+        "dialogVisible": false,
+        "chatInput": true,
+        "activeRail": [
+          "文件"
+        ],
+        "paneTitle": "问助手 在线快问 快问 全部文件 全部文件 林知远的个人抽屉 华东交付小组 方案",
+        "collapse": true,
+        "stillOverview": true,
+        "pathname": "/"
+      }
+    },
+    {
+      "tag": "1366",
+      "name": "ask keeps overview content mounted",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "tag": "1366",
+      "name": "ask does not switch to 对话 section",
+      "ok": true,
+      "detail": [
+        "文件"
+      ]
+    },
+    {
+      "tag": "1366",
+      "name": "ask chat composer present",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "tag": "1366",
+      "name": "ask pane titled 问助手",
+      "ok": true,
+      "detail": "问助手 在线快问 快问 全部文件 全部文件 林知远的个人抽屉 华东交付小组 方案"
+    },
+    {
+      "tag": "1366",
+      "name": "ask pane collapses back",
+      "ok": true
+    },
+    {
+      "tag": "1366",
+      "name": "search view opens from toolbar capsule",
+      "ok": true
+    },
+    {
+      "tag": "1366",
+      "name": "search page jargon title/copy removed",
+      "ok": true,
+      "detail": {
+        "noJargon": true,
+        "hasExample": true
+      }
+    },
+    {
+      "tag": "1366",
+      "name": "search submits and shows hits",
+      "ok": true
+    },
+    {
+      "tag": "1366",
+      "name": "search view no horizontal overflow",
+      "ok": true
+    },
+    {
+      "tag": "1366",
+      "name": "drawer view opens from overview card",
+      "ok": true
+    },
+    {
+      "tag": "1366",
+      "name": "drawer view has no 工作台 header / tabs",
+      "ok": true,
+      "detail": {
+        "noWorkbenchTitle": true,
+        "noViewTabs": true,
+        "drawerTitleSize": "20px",
+        "noBigTitle": true,
+        "overflow": true
+      }
+    },
+    {
+      "tag": "1366",
+      "name": "drawer view no horizontal overflow",
+      "ok": true
+    },
+    {
+      "tag": "1920",
+      "name": "overview loads",
+      "ok": true
+    },
+    {
+      "tag": "1920",
+      "name": "overview no horizontal overflow",
+      "ok": true,
+      "detail": "1920/1920"
+    },
+    {
+      "tag": "1920",
+      "name": "overview no visible big h1",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "tag": "1920",
+      "name": "old masthead text removed",
+      "ok": true
+    },
+    {
+      "tag": "1920",
+      "name": "header 新建抽屉 removed",
+      "ok": true
+    },
+    {
+      "tag": "1920",
+      "name": "no 工作台 heading",
+      "ok": true
+    },
+    {
+      "tag": "1920",
+      "name": "overview search capsule visible",
+      "ok": true,
+      "detail": {
+        "x": 1382,
+        "y": 20,
+        "w": 177,
+        "h": 32,
+        "cy": 36,
+        "visible": true
+      }
+    },
+    {
+      "tag": "1920",
+      "name": "overview ask button visible",
+      "ok": true,
+      "detail": {
+        "x": 1567,
+        "y": 20,
+        "w": 84,
+        "h": 32,
+        "cy": 36,
+        "visible": true
+      }
+    },
+    {
+      "tag": "1920",
+      "name": "overview quota visible",
+      "ok": true,
+      "detail": {
+        "x": 1659,
+        "y": 28,
+        "w": 241,
+        "h": 16,
+        "cy": 36,
+        "visible": true
+      }
+    },
+    {
+      "tag": "1920",
+      "name": "search + ask + quota + filters share one row",
+      "ok": true,
+      "detail": {
+        "s": 36,
+        "a": 36,
+        "q": 36,
+        "f": 36
+      }
+    },
+    {
+      "tag": "1920",
+      "name": "order: search → ask → quota",
+      "ok": true,
+      "detail": {
+        "s": 1382,
+        "a": 1567,
+        "q": 1659
+      }
+    },
+    {
+      "tag": "1920",
+      "name": "L2 visible with 首页 house icon (not search)",
+      "ok": true,
+      "detail": {
+        "aside": true,
+        "house": true,
+        "search": false
+      }
+    },
+    {
+      "tag": "1920",
+      "name": "L2 has no search capsule",
+      "ok": true
+    },
+    {
+      "tag": "1920",
+      "name": "L2 has visible 新建 buttons",
+      "ok": true,
+      "detail": 2
+    },
+    {
+      "tag": "1920",
+      "name": "ask opens in-page chat pane (no page jump)",
+      "ok": true,
+      "detail": {
+        "paneVisible": true,
+        "dialogVisible": false,
+        "chatInput": true,
+        "activeRail": [
+          "文件"
+        ],
+        "paneTitle": "问助手 在线快问 快问 全部文件 全部文件 林知远的个人抽屉 华东交付小组 方案",
+        "collapse": true,
+        "stillOverview": true,
+        "pathname": "/"
+      }
+    },
+    {
+      "tag": "1920",
+      "name": "ask keeps overview content mounted",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "tag": "1920",
+      "name": "ask does not switch to 对话 section",
+      "ok": true,
+      "detail": [
+        "文件"
+      ]
+    },
+    {
+      "tag": "1920",
+      "name": "ask chat composer present",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "tag": "1920",
+      "name": "ask pane titled 问助手",
+      "ok": true,
+      "detail": "问助手 在线快问 快问 全部文件 全部文件 林知远的个人抽屉 华东交付小组 方案"
+    },
+    {
+      "tag": "1920",
+      "name": "ask pane collapses back",
+      "ok": true
+    },
+    {
+      "tag": "1920",
+      "name": "search view opens from toolbar capsule",
+      "ok": true
+    },
+    {
+      "tag": "1920",
+      "name": "search page jargon title/copy removed",
+      "ok": true,
+      "detail": {
+        "noJargon": true,
+        "hasExample": true
+      }
+    },
+    {
+      "tag": "1920",
+      "name": "search submits and shows hits",
+      "ok": true
+    },
+    {
+      "tag": "1920",
+      "name": "search view no horizontal overflow",
+      "ok": true
+    },
+    {
+      "tag": "1920",
+      "name": "drawer view opens from overview card",
+      "ok": true
+    },
+    {
+      "tag": "1920",
+      "name": "drawer view has no 工作台 header / tabs",
+      "ok": true,
+      "detail": {
+        "noWorkbenchTitle": true,
+        "noViewTabs": true,
+        "drawerTitleSize": "20px",
+        "noBigTitle": true,
+        "overflow": true
+      }
+    },
+    {
+      "tag": "1920",
+      "name": "drawer view no horizontal overflow",
+      "ok": true
+    },
+    {
+      "tag": "1366",
+      "name": "ideas page title unified at 21.6px",
+      "ok": true,
+      "detail": "21.6px"
+    },
+    {
+      "tag": "1366",
+      "name": "approvals PageHeader title matches (21.6px)",
+      "ok": true,
+      "detail": "21.6px"
+    }
+  ]
+}
