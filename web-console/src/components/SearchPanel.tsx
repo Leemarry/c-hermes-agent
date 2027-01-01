@@ -51,8 +51,8 @@ export function SearchPanel({ token, accessibleDrawers, onOpenDrawer, focusNonce
               </button>
             )}
           </div>
-          <Select value={drawerFilter} onChange={(e) => setDrawerFilter(e.target.value)} aria-label="限定抽屉范围" disabled={loading} className="w-auto max-w-[240px] rounded-xl py-2.5">
-            <option value="">全部有权限抽屉</option>
+          <Select value={drawerFilter} onChange={(e) => setDrawerFilter(e.target.value)} aria-label="限定空间范围" disabled={loading} className="w-auto max-w-[240px] rounded-xl py-2.5">
+            <option value="">全部有权限空间</option>
             {accessibleDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </Select>
           <Button type="submit" size="lg" loading={loading} disabled={!query.trim()} className="rounded-xl px-6 font-semibold">{loading ? "搜索中…" : "搜索"}</Button>
@@ -95,7 +95,7 @@ export function SearchPanel({ token, accessibleDrawers, onOpenDrawer, focusNonce
         <Card className="ui-fade-in p-5">
           <div className="mb-2 text-sm font-medium text-[#666668]">共命中 {hits.length} 条结果<span className="ml-2 text-xs font-normal text-[#8e8e93]">仅展示你在当前权限边界内可访问的内容</span></div>
           {hits.length === 0 ? (
-            <EmptyState icon={Search}>未找到匹配结果（请确认对应抽屉文件已上传并触发编译索引）。</EmptyState>
+            <EmptyState icon={Search}>未找到匹配结果（请确认对应空间文件已上传并触发编译索引）。</EmptyState>
           ) : (
             <div className="divide-y divide-black/[0.05]">
               {hits.map((h, i) => (
@@ -117,7 +117,7 @@ export function SearchPanel({ token, accessibleDrawers, onOpenDrawer, focusNonce
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <Button variant="outline" icon={<ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />} onClick={() => onOpenDrawer(h.drawer_id)}>进入抽屉</Button>
+                    <Button variant="outline" icon={<ExternalLink className="h-3.5 w-3.5" strokeWidth={1.75} />} onClick={() => onOpenDrawer(h.drawer_id)}>进入空间</Button>
                     {h.asset_id && h.can_download && (
                       <a href={api.assetDownloadUrl(h) || undefined} target="_blank" rel="noreferrer" className={btnClass("primary-soft", "sm")}>
                         <Download className="h-3.5 w-3.5" strokeWidth={1.75} /> 下载原件

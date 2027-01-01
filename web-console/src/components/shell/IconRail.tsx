@@ -206,10 +206,10 @@ export function IconRail({
             setOpenPopover(null);
             onToggleInbox();
           }}
-          aria-label={`实时通知 · ${sseStatusText}`}
-          title="通知中心"
+          aria-label={`消息中心 · ${sseStatusText}`}
+          title="消息中心"
           aria-expanded={inboxOpen}
-          {...tipHandlers("通知中心")}
+          {...tipHandlers("消息中心")}
           className={cn(
             "app-nav-btn ui-press relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors",
             inboxOpen ? "bg-black/[0.06] text-[#1d1d1f]" : "text-[#6e6e73] hover:bg-black/[0.04] hover:text-[#1d1d1f]",

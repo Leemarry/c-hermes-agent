@@ -1,233 +1,253 @@
-/* 协作任务三视图与无限画布连线图：只使用设计系统 v4 Token 与 color-mix()，零裸 hex，兼顾柔光层次与流动光影。 */
+/* 协作任务三视图与任务依赖画布：仅用设计系统 v4 Token 与 color-mix()，零裸 hex、无毛玻璃与持续流光。 */
+
+.collab-tasks-page, .collab-tasks-embedded { display: flex; flex-direction: column; gap: 12px; }
+.collab-headrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "title context actions"; align-items: center; gap: 8px 14px; min-height: 36px; }
+.collab-headrow-title { grid-area: title; display: flex; min-width: 0; align-items: center; gap: 4px; }
+.collab-page-title { margin: 0; font-size: 22px; line-height: 28px; font-weight: 700; letter-spacing: -0.02em; color: var(--ink-primary); white-space: nowrap; }
+.collab-page-drawer { display: none; max-width: 190px; align-items: center; height: 24px; margin-left: 6px; padding: 0 9px; border-radius: 999px; background: var(--fill-subtle); font-size: 11.5px; font-weight: 500; color: var(--ink-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.collab-headrow-context { grid-area: context; display: flex; min-width: 0; align-items: center; gap: 8px; }
+.collab-headrow-actions { grid-area: actions; display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.collab-headrow-actions > .ui-btn, .collab-contextbar-actions > .ui-btn { margin-left: 4px; }
+.collab-goal-context { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.collab-goal-context .collab-goal-switch { max-width: 320px; height: 32px; padding: 0 9px; gap: 5px; border-color: transparent; background: transparent; box-shadow: none; font-size: 13px; font-weight: 600; color: var(--ink-primary); }
+.collab-goal-context .collab-goal-switch:hover { background: var(--fill-hover); border-color: transparent; }
+.collab-goal-context .collab-goal-switch.ui-pill-active { background: var(--fill-subtle); }
+.collab-goal-context .collab-goal-switch svg { opacity: 0.55; }
+
+.collab-ai-btn {
+  display: inline-flex; height: 36px; align-items: center; justify-content: center; gap: 6px; padding: 0 11px;
+  border-radius: 999px; border: 1px solid color-mix(in srgb, var(--brand) 20%, var(--line-soft));
+  background: color-mix(in srgb, var(--brand) 6%, var(--surface)); font-size: 12.5px; font-weight: 600; line-height: 1;
+  color: color-mix(in srgb, var(--brand) 82%, var(--ink-primary)); white-space: nowrap;
+  transition: background-color var(--dur-quick) var(--ease-in-out), border-color var(--dur-quick) var(--ease-in-out), transform var(--dur-press) var(--ease-out);
+}
+.collab-ai-btn svg { flex-shrink: 0; color: var(--brand); }
+.collab-ai-btn:hover { background: color-mix(in srgb, var(--brand) 11%, var(--surface)); border-color: color-mix(in srgb, var(--brand) 32%, var(--line)); }
+.collab-ai-btn:active { transform: scale(0.97); }
+.collab-ai-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+.collab-viewbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.collab-viewbar-meta { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.collab-graph-stats { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 1; color: var(--ink-tertiary); white-space: nowrap; }
+.collab-meta-dot { display: inline-block; height: 3px; width: 3px; border-radius: 999px; background: var(--ink-quaternary); }
+.collab-pending-chip {
+  display: inline-flex; height: 24px; align-items: center; gap: 4px; padding: 0 8px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--warning) 26%, var(--line-soft)); background: color-mix(in srgb, var(--warning) 9%, var(--surface));
+  font-size: 11.5px; font-weight: 600; line-height: 1; color: color-mix(in srgb, var(--warning) 58%, var(--ink-primary)); white-space: nowrap;
+}
+.collab-pending-chip svg { color: color-mix(in srgb, var(--warning) 72%, var(--ink-primary)); }
+.collab-hub-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line-soft); }
+.collab-contextbar { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.collab-contextbar .collab-goal-context { flex: 1 1 220px; }
+.collab-contextbar-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.collab-spin { animation: collab-spin 0.9s linear infinite; }
+@keyframes collab-spin { to { transform: rotate(360deg); } }
+
+.collab-menu-pop, .collab-filter-menu { padding: 5px; animation: collab-pop-in var(--dur-quick) var(--ease-out) both; }
+.collab-menu-item, .collab-filter-item { gap: 8px; padding: 7px 8px; border-radius: 10px; font-size: 12.5px; }
+.collab-menu-item-icon { display: inline-flex; height: 16px; width: 16px; flex-shrink: 0; align-items: center; justify-content: center; color: var(--ink-tertiary); }
+.collab-menu-item:hover .collab-menu-item-icon { color: var(--ink-secondary); }
+
+/* ---------- 画布外框与工具栏 ---------- */
 .collab-flow {
-  --xy-background-color: color-mix(in srgb, var(--fill-subtle) 58%, var(--surface));
-  --xy-background-pattern-color: color-mix(in srgb, var(--ink-tertiary) 32%, transparent);
-  --xy-edge-stroke: color-mix(in srgb, var(--ink-quaternary) 82%, var(--brand) 18%);
+  --xy-background-color: var(--surface);
+  --xy-background-pattern-color: color-mix(in srgb, var(--ink-quaternary) 68%, transparent);
+  --xy-edge-stroke: color-mix(in srgb, var(--ink-tertiary) 52%, var(--line));
   --xy-edge-stroke-selected: var(--brand);
-  --xy-edge-stroke-width: 1.75;
-  --xy-controls-button-background-color: color-mix(in srgb, var(--surface) 88%, transparent);
-  --xy-controls-button-background-color-hover: var(--fill-hover);
-  --xy-controls-button-border-color: var(--line-soft);
-  --xy-controls-button-color: var(--ink-secondary);
-  --xy-controls-button-color-hover: var(--ink-primary);
-  --xy-controls-box-shadow: var(--shadow-pill);
-  --xy-minimap-background-color: color-mix(in srgb, var(--surface) 84%, transparent);
-  --xy-minimap-mask-background-color: color-mix(in srgb, var(--brand) 7%, transparent);
+  --xy-edge-stroke-width: 1.6;
   --xy-attribution-background-color: transparent;
   --xy-handle-background-color: var(--surface);
-  --xy-handle-border-color: color-mix(in srgb, var(--brand) 48%, var(--ink-tertiary));
-  position: relative;
-  background:
-    radial-gradient(circle at 18% 12%, color-mix(in srgb, var(--brand) 6%, transparent), transparent 44%),
-    radial-gradient(circle at 86% 88%, color-mix(in srgb, var(--success) 5%, transparent), transparent 42%),
-    color-mix(in srgb, var(--fill-subtle) 52%, var(--surface));
+  --xy-handle-border-color: var(--brand);
+  --xy-minimap-background-color: var(--surface);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--ink-primary) 5%, transparent);
+  position: relative; display: flex; height: clamp(480px, calc(100dvh - 140px), 920px); flex-direction: column;
+  overflow: hidden; border-radius: 18px; border: 1px solid var(--line-soft); background: var(--surface); box-shadow: var(--shadow-card);
 }
+.collab-tasks-embedded .collab-flow { height: clamp(460px, calc(100dvh - 208px), 860px); }
+.collab-flow-stage { position: relative; flex: 1 1 0; min-height: 0; }
+.collab-flow-stage > .react-flow { position: absolute; inset: 0; }
+.collab-flow .react-flow__pane { cursor: grab; }
+.collab-flow .react-flow__pane.dragging { cursor: grabbing; }
 
-.collab-flow .react-flow__controls {
-  border-radius: 14px;
-  overflow: hidden;
-  border: 1px solid var(--line-soft);
-  box-shadow: var(--shadow-pill);
-  backdrop-filter: blur(10px);
+.collab-canvas-toolbar { display: flex; flex-shrink: 0; align-items: center; gap: 4px 6px; height: 46px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); background: var(--surface); }
+.collab-toolbar-cluster { display: inline-flex; align-items: center; gap: 2px; }
+.collab-toolbar-spacer { flex: 1 1 0; }
+.collab-toolbar-divider { height: 16px; width: 1px; margin: 0 4px; background: var(--line); }
+.collab-segmented { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: 10px; background: var(--fill-subtle); }
+
+.collab-tool-icon, .collab-dock-btn {
+  position: relative; display: inline-flex; height: 30px; width: 30px; flex-shrink: 0; align-items: center; justify-content: center;
+  border-radius: 9px; color: var(--ink-secondary);
+  transition: background-color var(--dur-quick) var(--ease-in-out), color var(--dur-quick) var(--ease-in-out), transform var(--dur-press) var(--ease-out);
 }
+.collab-tool-icon:hover, .collab-dock-btn:hover { background: var(--fill-hover); color: var(--ink-primary); }
+.collab-tool-icon:active, .collab-dock-btn:active { transform: scale(0.94); }
+.collab-tool-icon:focus-visible, .collab-dock-btn:focus-visible, .collab-dock-zoom:focus-visible,
+.collab-hud-close:focus-visible, .collab-hud-icon-btn:focus-visible, .collab-filter-summary:focus-visible,
+.collab-search-clear:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.collab-segmented .collab-tool-icon { height: 26px; width: 26px; border-radius: 8px; }
+.collab-segmented .collab-tool-icon:hover { background: color-mix(in srgb, var(--ink-primary) 5%, transparent); }
+.collab-segmented .collab-tool-icon-active, .collab-segmented .collab-tool-icon-active:hover { background: var(--surface); color: var(--ink-primary); box-shadow: var(--shadow-card); }
+.collab-filter-trigger.is-active { background: var(--brand-soft); color: var(--brand); }
+.collab-filter-trigger.is-active:hover { background: color-mix(in srgb, var(--brand) 14%, transparent); color: var(--brand); }
+.collab-filter-active-dot { position: absolute; top: 5px; right: 5px; height: 6px; width: 6px; border-radius: 999px; background: var(--brand); box-shadow: 0 0 0 2px var(--surface); }
 
-.collab-flow .react-flow__controls-button {
-  width: 30px;
-  height: 30px;
-  border-bottom: 1px solid var(--line-soft);
+.collab-canvas-search {
+  display: inline-flex; flex: 0 1 196px; min-width: 104px; height: 30px; align-items: center; gap: 6px;
+  padding: 0 5px 0 9px; border-radius: 9px; border: 1px solid transparent; background: var(--fill-subtle); color: var(--ink-tertiary);
+  transition: background-color var(--dur-quick) var(--ease-in-out), border-color var(--dur-quick) var(--ease-in-out), box-shadow var(--dur-quick) var(--ease-in-out);
+}
+.collab-canvas-search:hover { background: var(--fill-hover); }
+.collab-canvas-search:focus-within { background: var(--surface); border-color: color-mix(in srgb, var(--brand) 48%, var(--line)); box-shadow: 0 0 0 3px var(--brand-soft); color: var(--ink-secondary); }
+.collab-canvas-search input { min-width: 0; flex: 1 1 0; border: 0; background: transparent; padding: 0; font-size: 12.5px; line-height: 1; color: var(--ink-primary); outline: none; }
+.collab-canvas-search input:focus-visible { outline: none; box-shadow: none; }
+.collab-canvas-search input::placeholder { color: var(--ink-tertiary); }
+.collab-search-clear { display: inline-flex; height: 20px; width: 20px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 6px; color: var(--ink-tertiary); transition: background-color var(--dur-quick) var(--ease-in-out), color var(--dur-quick) var(--ease-in-out); }
+.collab-search-clear:hover { background: var(--fill-hover); color: var(--ink-primary); }
+.collab-filter-summary {
+  display: inline-flex; height: 26px; flex-shrink: 0; align-items: center; gap: 4px; padding: 0 7px 0 9px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--brand) 22%, var(--line-soft)); background: color-mix(in srgb, var(--brand) 7%, var(--surface));
+  font-size: 11.5px; font-weight: 500; line-height: 1; color: var(--ink-secondary); white-space: nowrap;
   transition: background-color var(--dur-quick) var(--ease-in-out), color var(--dur-quick) var(--ease-in-out);
 }
+.collab-filter-summary:hover { background: color-mix(in srgb, var(--brand) 12%, var(--surface)); color: var(--ink-primary); }
+.collab-toolbar-status { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--ink-tertiary); white-space: nowrap; }
+.collab-filter-item.is-active { background: var(--fill-hover); font-weight: 600; }
+.collab-filter-option-icon { height: 15px; width: 15px; flex-shrink: 0; color: var(--ink-tertiary); }
+.collab-filter-option-icon[data-status="in_progress"], .collab-node-status[data-status="in_progress"] .collab-node-status-icon { color: var(--brand); }
+.collab-filter-option-icon[data-status="waiting_approval"], .collab-node-status[data-status="waiting_approval"] .collab-node-status-icon { color: color-mix(in srgb, var(--warning) 70%, var(--ink-primary)); }
+.collab-filter-option-icon[data-status="done"], .collab-node-status[data-status="done"] .collab-node-status-icon { color: color-mix(in srgb, var(--success) 76%, var(--ink-primary)); }
+.collab-filter-option-icon[data-status="blocked"], .collab-node-status[data-status="blocked"] .collab-node-status-icon { color: var(--danger); }
+.collab-filter-count { min-width: 16px; flex-shrink: 0; text-align: right; font-size: 11.5px; font-weight: 500; color: var(--ink-tertiary); }
 
-.collab-flow .react-flow__minimap {
-  border-radius: 14px;
-  overflow: hidden;
-  border: 1px solid var(--line-soft);
-  box-shadow: var(--shadow-pill);
-  backdrop-filter: blur(10px);
-}
-
-.collab-flow .react-flow__attribution {
-  font-size: 11px;
-  color: var(--ink-quaternary);
-}
-
-.collab-flow .react-flow__attribution a {
-  color: var(--ink-tertiary);
-}
-
-/* ---------- 无限画布光影流动连线 ---------- */
-@keyframes collab-wire-flow {
-  from {
-    stroke-dashoffset: 64;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-@keyframes collab-node-beacon {
-  0%, 100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--beacon-color, var(--brand)) 34%, transparent);
-  }
-  50% {
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--beacon-color, var(--brand)) 0%, transparent);
-  }
-}
-
-.collab-wire-track {
-  fill: none;
-  stroke-linecap: round;
-  transition: stroke var(--dur-quick) var(--ease-in-out), opacity var(--dur-quick) var(--ease-in-out), stroke-width var(--dur-quick) var(--ease-in-out);
-}
-
-.collab-wire-aura {
-  fill: none;
-  stroke-linecap: round;
-  pointer-events: none;
-  transition: opacity var(--dur-quick) var(--ease-in-out);
-}
-
-.collab-wire-stream {
-  fill: none;
-  stroke-linecap: round;
-  pointer-events: none;
-  stroke-dasharray: 12 52;
-  animation: collab-wire-flow 2.8s linear infinite;
-  transition: opacity var(--dur-quick) var(--ease-in-out);
-}
-
-.collab-wire-stream-bright {
-  stroke-dasharray: 18 46;
-  animation-duration: 1.75s;
-}
-
-.collab-wire-stream-dim {
-  opacity: 0.12;
-  animation: none;
-}
-
-.collab-wire-hit {
-  cursor: pointer;
-}
-
-/* ---------- 任务节点卡片 ---------- */
+/* ---------- 节点卡片 ---------- */
+.collab-flow .react-flow__node-task { cursor: grab; border-radius: 14px; }
+.collab-flow .react-flow__node-task:focus-visible { outline: none; }
+.collab-flow .react-flow__node-task.dragging { cursor: grabbing; z-index: 2; }
 .collab-task-node {
-  --node-accent: var(--ink-quaternary);
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 13px 14px 11px;
-  border-radius: 16px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 97%, transparent);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink-primary) 4%, transparent), 0 10px 26px -18px color-mix(in srgb, var(--ink-primary) 20%, transparent);
-  cursor: pointer;
-  overflow: visible;
-  transition:
-    transform var(--dur-quick) var(--ease-out),
-    border-color var(--dur-quick) var(--ease-in-out),
-    box-shadow var(--dur-quick) var(--ease-in-out),
-    opacity var(--dur-quick) var(--ease-in-out);
+  position: relative; display: flex; height: 100%; width: 100%; flex-direction: column; gap: 7px; padding: 11px 13px 10px;
+  border-radius: 14px; border: 1px solid var(--line-soft); background: var(--surface); box-shadow: var(--shadow-card);
+  transition: border-color var(--dur-quick) var(--ease-in-out), box-shadow var(--dur-quick) var(--ease-in-out), opacity var(--dur-quick) var(--ease-in-out), background-color var(--dur-quick) var(--ease-in-out);
 }
+.collab-task-node:hover { border-color: color-mix(in srgb, var(--ink-tertiary) 42%, var(--line-soft)); box-shadow: var(--shadow-pill); }
+.collab-task-node-dragging { border-color: color-mix(in srgb, var(--brand) 42%, var(--line)); box-shadow: var(--shadow-float); }
+.collab-task-node-focused { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft), var(--shadow-pill); }
+.collab-task-node-upstream { border-color: color-mix(in srgb, var(--success) 62%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent), var(--shadow-card); }
+.collab-task-node-downstream { border-color: color-mix(in srgb, var(--brand) 62%, var(--line)); box-shadow: 0 0 0 3px var(--brand-soft), var(--shadow-card); }
+.collab-task-node-dimmed { opacity: 0.28; }
+.collab-task-node-dimmed:hover { opacity: 0.82; }
+.collab-task-node[data-status="done"] .collab-node-title { color: var(--ink-secondary); }
 
-.collab-task-node::before {
-  content: "";
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  top: 0;
-  height: 3px;
-  border-radius: 0 0 999px 999px;
-  background: var(--node-accent);
-  opacity: 0.9;
+.collab-node-head { display: flex; height: 18px; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; }
+.collab-node-status { display: inline-flex; min-width: 0; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 500; line-height: 1; color: var(--ink-secondary); white-space: nowrap; }
+.collab-node-status-icon { height: 14px; width: 14px; flex-shrink: 0; color: var(--ink-tertiary); }
+.collab-node-marks { display: inline-flex; flex-shrink: 0; align-items: center; gap: 5px; }
+.collab-node-unlocked, .collab-node-priority { display: inline-flex; height: 18px; width: 18px; align-items: center; justify-content: center; border-radius: 6px; color: var(--ink-tertiary); }
+.collab-node-unlocked { background: color-mix(in srgb, var(--success) 10%, var(--surface)); color: color-mix(in srgb, var(--success) 68%, var(--ink-primary)); }
+.collab-node-priority-high { background: color-mix(in srgb, var(--warning) 13%, var(--surface)); color: color-mix(in srgb, var(--warning) 62%, var(--ink-primary)); }
+.collab-node-priority-urgent { background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--danger); }
+.collab-node-title { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; font-weight: 600; line-height: 19px; letter-spacing: -0.01em; color: var(--ink-primary); word-break: break-word; }
+.collab-node-foot { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
+.collab-node-assignee { display: inline-flex; min-width: 0; align-items: center; gap: 5px; }
+.collab-node-avatar { display: inline-flex; height: 18px; width: 18px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 999px; background: var(--fill-subtle); font-size: 10px; font-weight: 600; line-height: 1; color: var(--ink-secondary); }
+.collab-node-avatar-empty { border: 1px dashed var(--line); background: transparent; color: var(--ink-quaternary); }
+.collab-node-assignee-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; font-weight: 500; line-height: 1; color: var(--ink-secondary); }
+.collab-node-assignee-name.is-empty { font-weight: 400; color: var(--ink-tertiary); }
+.collab-node-due { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 500; line-height: 1; color: var(--ink-tertiary); white-space: nowrap; }
+.collab-node-due-overdue { color: var(--danger); }
+.collab-node-due-today { color: color-mix(in srgb, var(--warning) 62%, var(--ink-primary)); }
+
+.collab-task-handle { height: 14px; width: 14px; border: 2px solid var(--brand); background: var(--surface); box-shadow: 0 0 0 2px var(--surface); opacity: 0; transition: opacity var(--dur-quick) var(--ease-in-out), background-color var(--dur-quick) var(--ease-in-out); }
+.collab-task-handle::after { content: ""; position: absolute; inset: -7px; }
+.collab-task-node:hover .collab-task-handle, .collab-task-node-focused .collab-task-handle,
+.collab-task-node-downstream .collab-task-handle, .collab-task-node-dragging .collab-task-handle { opacity: 1; }
+.collab-task-handle:hover { opacity: 1; background: var(--brand); }
+@media (hover: none) { .collab-task-handle { opacity: 0.85; } }
+
+/* ---------- 连线与缩略图 ---------- */
+.collab-flow .react-flow__edge { cursor: pointer; }
+.collab-flow .react-flow__edge-path { transition: stroke var(--dur-quick) var(--ease-in-out), stroke-width var(--dur-quick) var(--ease-in-out), opacity var(--dur-quick) var(--ease-in-out); }
+.collab-flow .collab-wire { stroke: color-mix(in srgb, var(--ink-tertiary) 62%, var(--line)); stroke-width: 1.7; }
+.collab-flow .react-flow__edge:hover .collab-wire:not(.collab-wire-muted):not(.collab-wire-selected) { stroke: color-mix(in srgb, var(--brand) 38%, var(--ink-tertiary)); stroke-width: 2.1; }
+.collab-flow .collab-wire-unlocked, .collab-flow .collab-wire-downstream { stroke: var(--brand); stroke-width: 2; }
+.collab-flow .collab-wire-upstream { stroke: color-mix(in srgb, var(--success) 78%, var(--ink-primary)); stroke-width: 2; }
+.collab-flow .collab-wire-dimmed { opacity: 0.22; }
+.collab-flow .collab-wire-muted { opacity: 0.24; }
+.collab-flow .collab-wire-emphasized { stroke-width: 2.2; }
+.collab-flow .react-flow__edge.selected .collab-wire-selected { stroke: var(--brand); stroke-width: 2.8; opacity: 1; }
+.collab-flow .react-flow__connection-path { stroke: var(--brand); stroke-width: 1.75; }
+.collab-flow .react-flow__background { opacity: 1; }
+.collab-flow .react-flow__minimap { margin: 12px; border-radius: 12px; border: 1px solid var(--line-soft); overflow: hidden; background: var(--surface); box-shadow: var(--shadow-pill); }
+.collab-flow .react-flow__minimap svg { display: block; }
+.collab-minimap, .collab-flow .react-flow__attribution, .collab-dock-map-btn { display: none; }
+
+/* ---------- 左下角视图坞 / 帮助 / 状态浮层 / HUD ---------- */
+.collab-canvas-dock { position: absolute; left: 12px; bottom: 12px; z-index: 12; display: flex; align-items: center; gap: 1px; padding: 3px; border-radius: 12px; border: 1px solid var(--line-soft); background: var(--surface); box-shadow: var(--shadow-pill); }
+.collab-dock-btn[aria-pressed="true"] { background: var(--fill-subtle); color: var(--ink-primary); }
+.collab-dock-zoom { display: inline-flex; min-width: 42px; height: 30px; align-items: center; justify-content: center; padding: 0 3px; border-radius: 9px; font-size: 11px; font-weight: 600; line-height: 1; color: var(--ink-secondary); transition: background-color var(--dur-quick) var(--ease-in-out), color var(--dur-quick) var(--ease-in-out); }
+.collab-dock-zoom:hover { background: var(--fill-hover); color: var(--ink-primary); }
+.collab-dock-divider { height: 18px; width: 1px; margin: 0 3px; background: var(--line-soft); }
+.collab-help { position: relative; display: inline-flex; }
+.collab-help-pop { position: absolute; left: -184px; bottom: calc(100% + 10px); z-index: 20; width: min(268px, calc(100vw - 40px)); padding: 11px 12px; border-radius: 14px; border: 1px solid var(--line-soft); background: var(--surface); box-shadow: var(--shadow-pill); transform-origin: bottom right; animation: collab-pop-in var(--dur-quick) var(--ease-out) both; }
+.collab-help-title { margin: 0 0 8px; font-size: 12px; font-weight: 600; line-height: 1; color: var(--ink-primary); }
+.collab-help-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.collab-help-list li { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 17px; color: var(--ink-secondary); }
+.collab-help-list svg { margin-top: 2px; height: 14px; width: 14px; flex-shrink: 0; color: var(--ink-tertiary); }
+.collab-canvas-saving { position: absolute; top: 12px; left: 50%; z-index: 12; display: inline-flex; height: 30px; align-items: center; gap: 6px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line-soft); background: var(--surface); box-shadow: var(--shadow-pill); font-size: 12px; font-weight: 500; color: var(--ink-secondary); white-space: nowrap; transform: translateX(-50%); }
+.collab-canvas-empty { position: absolute; inset: 0; z-index: 9; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 24px; text-align: center; pointer-events: none; }
+.collab-canvas-empty-icon { height: 26px; width: 26px; margin-bottom: 3px; color: var(--ink-quaternary); }
+.collab-canvas-empty-title { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink-primary); }
+.collab-canvas-empty-desc { margin: 0; font-size: 12px; color: var(--ink-tertiary); }
+.collab-canvas-empty .ui-btn { margin-top: 6px; pointer-events: auto; }
+.collab-canvas-hud-wrap { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 11; display: flex; justify-content: center; pointer-events: none; }
+.collab-canvas-hud { pointer-events: auto; display: flex; min-height: 38px; max-width: min(560px, calc(100% - 456px)); align-items: center; gap: 8px; padding: 4px 6px 4px 12px; border-radius: 12px; border: 1px solid var(--line-soft); background: var(--surface); box-shadow: var(--shadow-pill); font-size: 12px; line-height: 1; animation: collab-pop-in var(--dur-quick) var(--ease-out) both; }
+.collab-canvas-hud .collab-node-status, .collab-hud-text, .collab-hud-sep, .collab-hud-meta { flex-shrink: 0; }
+.collab-hud-kicker { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--ink-tertiary); }
+.collab-hud-text { color: var(--ink-secondary); white-space: nowrap; }
+.collab-hud-title { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-primary); }
+.collab-hud-sep { height: 14px; width: 1px; background: var(--line); }
+.collab-hud-meta { font-size: 11.5px; color: var(--ink-secondary); white-space: nowrap; }
+.collab-hud-close, .collab-hud-icon-btn { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; color: var(--ink-tertiary); transition: background-color var(--dur-quick) var(--ease-in-out), color var(--dur-quick) var(--ease-in-out); }
+.collab-hud-close { height: 26px; width: 26px; border-radius: 999px; }
+.collab-hud-close:hover { background: var(--fill-hover); color: var(--ink-primary); }
+.collab-hud-icon-btn { height: 28px; width: 28px; border-radius: 8px; }
+.collab-hud-danger:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
+
+@keyframes collab-pop-in { from { opacity: 0; transform: translateY(4px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+
+/* ---------- 响应式与动效降级 ---------- */
+@media (min-width: 640px) { .collab-page-drawer { display: inline-flex; } }
+@media (max-width: 639px) {
+  .collab-refresh-btn, .collab-toolbar-status { display: none; }
+  .collab-goal-context .collab-goal-switch { max-width: 220px; }
+  .collab-canvas-search { flex: 1 1 120px; min-width: 96px; }
 }
-
-.collab-task-node:hover {
-  transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--node-accent) 55%, var(--line));
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--ink-primary) 6%, transparent), 0 18px 34px -20px color-mix(in srgb, var(--node-accent) 32%, var(--ink-primary));
+@media (max-width: 899px) {
+  .collab-headrow { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title actions" "context context"; gap: 6px 8px; }
+  .collab-headrow-context { width: 100%; }
+  .collab-headrow-context .collab-goal-context { flex-wrap: nowrap; }
 }
-
-.collab-task-node[data-status="in_progress"] {
-  --node-accent: var(--brand);
+@media (min-width: 768px) and (max-width: 899px) { .collab-flow { height: clamp(460px, calc(100dvh - 172px), 860px); } }
+@media (min-width: 768px) and (max-width: 1023px) { .collab-tasks-embedded .collab-flow { height: clamp(420px, calc(100dvh - 342px), 760px); } }
+@media (min-width: 1024px) {
+  .collab-flow .react-flow__minimap.collab-minimap { display: block; }
+  .collab-dock-map-btn { display: inline-flex; }
 }
-
-.collab-task-node[data-status="done"] {
-  --node-accent: var(--success);
-  background: color-mix(in srgb, var(--success) 3%, var(--surface));
+@media (max-width: 767px) {
+  .collab-flow { height: clamp(460px, calc(100dvh - 172px), 760px); border-radius: 16px; }
+  .collab-tasks-embedded .collab-flow { height: clamp(440px, calc(100dvh - 372px), 720px); border-radius: 16px; }
+  .collab-canvas-toolbar { padding: 0 8px; }
+  .collab-hud-title { max-width: 130px; }
 }
-
-.collab-task-node[data-status="waiting_approval"] {
-  --node-accent: var(--warning);
+@media (max-width: 1023px) {
+  .collab-canvas-hud-wrap { bottom: 60px; }
+  .collab-canvas-hud { max-width: calc(100% - 8px); flex-wrap: wrap; row-gap: 6px; border-radius: 14px; }
+  .collab-help-pop { left: -156px; }
 }
-
-.collab-task-node[data-status="blocked"] {
-  --node-accent: var(--danger);
-}
-
-.collab-task-node-unlocked {
-  --node-accent: var(--brand);
-  border-color: color-mix(in srgb, var(--brand) 65%, var(--line));
-  box-shadow: 0 0 0 3px var(--brand-soft), 0 16px 32px -18px color-mix(in srgb, var(--brand) 42%, transparent);
-}
-
-.collab-task-node-focused {
-  border-color: var(--brand);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand) 20%, transparent), 0 20px 38px -18px color-mix(in srgb, var(--brand) 50%, transparent);
-  transform: translateY(-2px);
-}
-
-.collab-task-node-upstream {
-  border-color: color-mix(in srgb, var(--success) 58%, var(--line));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 14%, transparent), 0 12px 26px -18px color-mix(in srgb, var(--success) 35%, transparent);
-}
-
-.collab-task-node-downstream {
-  border-color: color-mix(in srgb, var(--brand) 58%, var(--line));
-  box-shadow: 0 0 0 3px var(--brand-soft), 0 12px 26px -18px color-mix(in srgb, var(--brand) 38%, transparent);
-}
-
-.collab-task-node-dimmed {
-  opacity: 0.28;
-  filter: saturate(0.45);
-}
-
-.collab-task-node-dimmed:hover {
-  opacity: 0.85;
-  filter: none;
-}
-
-.collab-status-dot-pulse {
-  --beacon-color: var(--brand);
-  animation: collab-node-beacon 2s ease-in-out infinite;
-}
-
-.collab-task-handle {
-  width: 8px;
-  height: 8px;
-  border: 2px solid color-mix(in srgb, var(--node-accent) 70%, var(--surface));
-  background: var(--surface);
-  transition: transform var(--dur-quick) var(--ease-out), border-color var(--dur-quick) var(--ease-in-out);
-}
-
-.collab-task-node:hover .collab-task-handle,
-.collab-task-node-focused .collab-task-handle {
-  transform: scale(1.25);
-  border-color: var(--brand);
-}
-
-/* ---------- 画布浮层胶囊 ---------- */
-.collab-canvas-hud {
-  backdrop-filter: blur(12px);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-pill);
-}
-
+@media (max-width: 480px) { .collab-goal-context .collab-goal-switch { max-width: 200px; } }
 @media (prefers-reduced-motion: reduce) {
-  .collab-wire-stream,
-  .collab-status-dot-pulse {
-    animation: none;
-  }
+  .collab-task-node, .collab-task-handle, .collab-flow .react-flow__edge-path, .collab-tool-icon,
+  .collab-dock-btn, .collab-dock-zoom, .collab-ai-btn, .collab-hud-close, .collab-hud-icon-btn,
+  .collab-filter-summary, .collab-search-clear { transition: none; }
+  .collab-spin, .collab-menu-pop, .collab-filter-menu, .collab-help-pop, .collab-canvas-hud { animation: none; }
 }

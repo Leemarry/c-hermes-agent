@@ -25,7 +25,7 @@ export function confirmedGrants(scopes: AgentScope[], previous: AgentTokenInfo["
       const ids = limits[scope_key];
       if (Object.hasOwn(limits, scope_key)) {
         if (ids === undefined) delete constraint_json.drawer_ids;
-        else if (ids.length === 0) throw new Error("请为「" + label + "」选择至少一个抽屉");
+        else if (ids.length === 0) throw new Error("请为「" + label + "」选择至少一个空间");
         else constraint_json.drawer_ids = ids;
       }
     }

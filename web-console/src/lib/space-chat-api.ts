@@ -208,6 +208,21 @@ export async function listChatMessages(
   return normalizeChatMessagePage(raw);
 }
 
+/** 读取空间内最近的计划变更提案：群聊提案卡落库后不可改写，用它同步真实状态（已同意/已改/已拒绝/已过期）。 */
+export async function listSpaceProposals(
+  token: string,
+  drawerId: string,
+): Promise<Array<{ id: string; status: string }>> {
+  const raw = await request<unknown>(`${API_BASE}/drawers/${enc(drawerId)}/collab/proposals?limit=100`, token, { method: "GET" });
+  const list: unknown[] = Array.isArray(raw) ? raw : [];
+  return list
+    .map((item) => {
+      const obj = asRecord(item);
+      return { id: typeof obj.id === "string" ? obj.id : "", status: typeof obj.status === "string" ? obj.status : "" };
+    })
+    .filter((item) => Boolean(item.id) && Boolean(item.status));
+}
+
 export async function sendChatMessage(
   token: string,
   drawerId: string,
@@ -288,6 +303,7 @@ export interface StartHarnessRunBody {
   drawer_id: string;
   goal_id: string;
   room_id?: string | null;
+  mode?: "breakdown" | "progress_report";
   prompt: string;
 }
 

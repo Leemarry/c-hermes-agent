@@ -42,8 +42,8 @@ test("展示文案映射：角色、权限、状态与事件类型均转为中�
   assert.equal(labels.statusLabel("mystery"), "mystery");
 
   assert.equal(labels.eventTypeLabel("access.request_created"), "新的访问申请");
-  assert.equal(labels.eventTypeLabel("drawer.member_revoked"), "抽屉成员已移除");
-  assert.equal(labels.eventTypeLabel("unknown.event"), "unknown.event");
+  assert.equal(labels.eventTypeLabel("drawer.member_revoked"), "空间成员已移除");
+  assert.equal(labels.eventTypeLabel("unknown.event"), "新动态");
 });
 
 test("登录与导航体验：生产包不含演示凭证、切换账号清空表单、角色徽标中文化", () => {

@@ -62,7 +62,7 @@ export function SplitWorkspaceShell({ split, onSplitChange, left, right, rightLa
     ) : null;
   return (
     <div className={cn("flex min-h-[560px] w-full flex-col overflow-hidden lg:h-[calc(100vh-2rem)] xl:h-[calc(100vh-2.5rem)] xl:flex-row")}>
-      {/* ≥1280px：点击条目「聊一聊」以布局动画展开双栏（非遮罩抽屉）；不占位、无常驻折叠图标 */}
+      {/* ≥1280px：点击条目「聊一聊」以布局动画展开双栏（非遮罩空间）；不占位、无常驻折叠图标 */}
       {split && !narrow && (
         <div className="ui-split-pane hidden w-[clamp(380px,38%,460px)] shrink-0 border-r border-black/[0.06] bg-white xl:block"> {left} </div>
       )}

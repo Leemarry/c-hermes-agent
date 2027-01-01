@@ -37,7 +37,7 @@ export function IdentityLinkPanel({
         <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 px-3 py-2 text-sm text-red-700">
           <span className="flex items-center gap-2">
             <ShieldAlert className={ICON} strokeWidth={1.75} />
-            <span>{denied ? `权限不足：${error}（仅员工本人登录工作台会话可管理身份绑定，AI Agent 凭证无权修改。）` : error}</span>
+            <span>{denied ? `权限不足：${error}（仅员工本人登录工作台会话可管理身份绑定，助手的连接密钥无权修改。）` : error}</span>
           </span>
           <Button variant="outline" size="xs" icon={<RefreshCw className={ICON} strokeWidth={1.75} />} onClick={onRefresh}>重试</Button>
         </div>

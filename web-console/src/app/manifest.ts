@@ -1,8 +1,8 @@
 import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "知识抽屉 · 团队工作台",
-    short_name: "知识抽屉",
+    name: "知识空间 · 团队工作台",
+    short_name: "知识空间",
     description: "整理团队资料，查找文件和历史版本，与同事协作。",
     start_url: "/",
     display: "standalone",

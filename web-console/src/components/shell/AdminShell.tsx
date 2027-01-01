@@ -48,7 +48,7 @@ export function AdminShell({
         <div className="admin-brand">
           <span className="admin-brand-logo"><ShieldCheck className="h-4 w-4" strokeWidth={1.9} /></span>
           <div>
-            <strong>知识抽屉</strong>
+            <strong>知识空间</strong>
             <span>管理后台</span>
           </div>
         </div>

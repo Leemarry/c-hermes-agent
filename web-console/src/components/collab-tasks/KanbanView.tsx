@@ -6,9 +6,11 @@ import type { CollabTask, CollabUserOption, TaskStatus } from "@/lib/collab-task
 import {
   TASK_STATUS_ORDER,
   computeKanbanDropIndex,
+  formatAssigneeNames,
   formatMonthDay,
   groupTasksByStatus,
   isTaskOverdue,
+  taskAssigneeIds,
   taskPriorityBadgeTone,
   taskPriorityLabel,
   taskStatusDotClass,
@@ -28,6 +30,7 @@ export function KanbanView({
   onMove,
   onOpenTask,
   now,
+  readOnly = false,
 }: {
   tasks: CollabTask[];
   users: CollabUserOption[];
@@ -37,13 +40,15 @@ export function KanbanView({
   onOpenTask: (taskId: string) => void;
   /** 单测用：固定“当前时间”以稳定逾期判断。 */
   now?: number;
+  /** 目标已归档或当前账号无编辑权限时整板只读：禁止拖拽、改状态与上下移。 */
+  readOnly?: boolean;
 }) {
   const columns = useMemo(() => groupTasksByStatus(tasks), [tasks]);
   const unlocked = useMemo(() => new Set(unlockedIds), [unlockedIds]);
   const userById = useMemo(() => new Map(users.map((user) => [user.id, user])), [users]);
   const currentNow = now ?? Date.now();
-  // 任一任务正在落盘时锁定整块看板的拖拽 / 下拉 / 上下移，避免外层 movingTaskId 守卫把并发操作悄悄吞掉
-  const boardBusy = Boolean(movingTaskId);
+  // 任一任务正在落盘（或只读）时锁定整块看板的拖拽 / 下拉 / 上下移，避免外层 movingTaskId 守卫把并发操作悄悄吞掉
+  const boardBusy = Boolean(movingTaskId) || readOnly;
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<TaskStatus | null>(null);
 
@@ -112,7 +117,7 @@ export function KanbanView({
               {list.map((task, index) => {
                 const busy = movingTaskId === task.id;
                 const dragging = draggingId === task.id;
-                const assignee = task.assignee_user_id ? userById.get(task.assignee_user_id) : undefined;
+                const assigneeText = formatAssigneeNames(taskAssigneeIds(task), userById, 2);
                 const overdue = isTaskOverdue(task, currentNow);
                 const isUnlocked = unlocked.has(task.id);
                 return (
@@ -154,7 +159,7 @@ export function KanbanView({
                       {task.source_kind === "ai_breakdown" && <span className="text-[11px] text-[var(--ink-tertiary)]">AI 拆解</span>}
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[var(--ink-secondary)]">
-                      <span>{assignee ? assignee.display_name : "未指派"}</span>
+                      <span>{assigneeText}</span>
                       {task.due_at && (
                         <span className={cn("inline-flex items-center gap-1 tabular-nums", overdue && "text-[var(--danger)]")}>
                           <Clock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />

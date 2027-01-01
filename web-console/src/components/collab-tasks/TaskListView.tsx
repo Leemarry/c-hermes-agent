@@ -7,10 +7,12 @@ import {
   DEFAULT_TASK_FILTERS,
   TASK_STATUS_ORDER,
   filterTasks,
+  formatAssigneeNames,
   formatDateTime,
   isFilterActive,
   isTaskOverdue,
   sortTasksForList,
+  taskAssigneeIds,
   taskPriorityBadgeTone,
   taskPriorityLabel,
   taskStatusBadgeTone,
@@ -129,7 +131,7 @@ export function TaskListView({
             </thead>
             <tbody>
               {rows.map((task) => {
-                const assignee = task.assignee_user_id ? userById.get(task.assignee_user_id) : undefined;
+                const assigneeText = formatAssigneeNames(taskAssigneeIds(task), userById, 3);
                 const overdue = isTaskOverdue(task, currentNow);
                 const isUnlocked = unlocked.has(task.id);
                 return (
@@ -152,7 +154,7 @@ export function TaskListView({
                         {task.source_kind === "ai_breakdown" && <span className="text-[11px] text-[var(--ink-tertiary)]">AI 拆解</span>}
                       </div>
                     </td>
-                    <td className="whitespace-nowrap text-[var(--ink-secondary)]">{assignee ? assignee.display_name : "未指派"}</td>
+                    <td className="whitespace-nowrap text-[var(--ink-secondary)]" title={assigneeText}>{assigneeText}</td>
                     <td className={cn("whitespace-nowrap tabular-nums", overdue ? "text-[var(--danger)]" : "text-[var(--ink-secondary)]")}>
                       {formatDateTime(task.due_at)}
                       {overdue ? " · 已逾期" : ""}

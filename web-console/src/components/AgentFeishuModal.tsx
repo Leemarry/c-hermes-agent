@@ -204,7 +204,7 @@ export function AgentFeishuModal({ token, agent, platform = "feishu", initialMod
         </>
       ) : isWeixin ? (
         <div className="space-y-3">
-          <p className="text-sm leading-relaxed text-[#3a3a3c]">已成功绑定个人微信！现在可以直接在微信里给这个助手发消息，它会按你当前的抽屉权限检索并回复。</p>
+          <p className="text-sm leading-relaxed text-[#3a3a3c]">已成功绑定个人微信！现在可以直接在微信里给这个助手发消息，它会按你当前的空间权限检索并回复。</p>
           <Button variant="danger-outline" size="xs" disabled={!!busy} onClick={() => setUnlink(true)}>解除关联</Button>
         </div>
       ) : (
@@ -215,7 +215,7 @@ export function AgentFeishuModal({ token, agent, platform = "feishu", initialMod
                 <h4 className="flex items-center gap-1.5 text-sm font-semibold text-[#111112]">
                   <KeyRound className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 飞书私聊认领（6 位配对码）
                 </h4>
-                <p className="mt-0.5 text-xs text-[#666668]">不用配 OAuth、不用新建 Token：生成配对码后发给机器人一次，就能直接用大模型私聊。</p>
+                <p className="mt-0.5 text-xs text-[#666668]">不用配置额外授权，也不用新建密钥：生成配对码后发给机器人一次，就能直接用大模型私聊。</p>
               </div>
               <Button size="xs" loading={pairBusy} onClick={() => void generatePairCode()}>{pairCode ? "重新生成" : "生成 6 位配对码"}</Button>
             </div>
@@ -236,7 +236,7 @@ export function AgentFeishuModal({ token, agent, platform = "feishu", initialMod
             <h4 className="text-sm font-semibold text-[#111112]">机器人已加入的群</h4>            <Button variant="outline" size="xs" loading={!!busy} icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />} onClick={() => void run({ action: "chats" })}> 刷新群列表 </Button>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#666668]">
-            <span>其他员工私聊或群聊回复需先在「管理后台 → 通道配置」配置授权与抽屉白名单；群聊绝不会读取任何人的个人私有抽屉。</span>
+            <span>其他员工私聊或群聊回复需先在「管理后台 → 通道配置」配置授权与空间白名单；群聊绝不会读取任何人的个人私有空间。</span>
             {onOpenChannelsAdmin && (
               <Button size="xs" variant="outline" onClick={() => { onOpenChannelsAdmin(); close(); }}>
                 前往通道配置 <ArrowRight className="h-3 w-3" strokeWidth={1.75} />

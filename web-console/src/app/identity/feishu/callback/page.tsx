@@ -87,7 +87,7 @@ export default function FeishuIdentityCallbackPage() {
               <Badge tone="green">已验证</Badge>
               <span className="text-[11px] text-slate-500">{formatVerifiedAt(link.verified_at)}</span>
             </div>
-            <p className="mt-2 text-sm text-slate-600"> 返回工作台后可在「AI Agent 开放连接与 Web 显式授权台 → 我的通道身份绑定」查看或解除绑定；外部身份 ID 已脱敏展示。 </p>
+            <p className="mt-2 text-sm text-slate-600"> 返回工作台后可在「外部工具接入与授权 → 我的通道身份绑定」查看或解除绑定；外部账号已按隐私规则隐藏部分字符。 </p>
             <div className="mt-4">
               <a href="/" className={btnClass("primary", "md")}> 返回工作台 </a>
             </div>
@@ -107,7 +107,7 @@ export default function FeishuIdentityCallbackPage() {
           </div>
         )}
         <p className="mt-2 text-xs text-slate-500">
-          回调地址：<code className="font-medium">/identity/feishu/callback</code>；页面不会展示或保存授权码 code 与 state。
+          回调地址：<code className="font-medium">/identity/feishu/callback</code>；授权信息仅使用一次，不会在此页面展示或保存。
         </p>
       </Card>
     </main>

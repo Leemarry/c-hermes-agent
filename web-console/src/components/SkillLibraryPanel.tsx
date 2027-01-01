@@ -138,7 +138,7 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
     try {
       const res = await api.cloneSkillPackage(token, cloneTarget.id, cloneName.trim());
       setCloneResult(res);
-      toast.success(`已克隆生成【${res.assistant_name}】，权限/抽屉/委托从零开始`);
+      toast.success(`已克隆生成【${res.assistant_name}】，权限/空间/委托从零开始`);
       onCloned?.(res);
       await load(true);
     } catch (err) {
@@ -183,7 +183,7 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <h3 className="ui-title flex items-center gap-1.5 whitespace-nowrap"><Library className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 技能与模板库</h3>
-          <InfoTip label="一键把岗位助手脱敏蒸馏为可复用模板；克隆出的新助手权限、抽屉、委托与飞书凭证全部从零开始。">一键把岗位助手脱敏蒸馏为可复用模板；克隆出的新助手权限、抽屉、委托与飞书凭证全部从零开始。</InfoTip>
+          <InfoTip label="一键把岗位助手脱敏蒸馏为可复用模板；克隆出的新助手权限、空间、委托与飞书连接全部从零开始。">一键把岗位助手脱敏蒸馏为可复用模板；克隆出的新助手权限、空间、委托与飞书连接全部从零开始。</InfoTip>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button variant="outline" size="xs" icon={<RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} strokeWidth={1.75} />} onClick={() => void load()}>刷新</Button>
@@ -289,7 +289,7 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
             <div className="flex items-start justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5">
                 <h3 className="ui-title flex items-center gap-1.5 whitespace-nowrap"><FlaskConical className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 蒸馏为岗位模板</h3>
-                <InfoTip label="只保留角色提示词、技能、快捷语与巡检模板；私密抽屉、模型密钥、Token、飞书凭证和记忆本永不进入模板。">只保留角色提示词、技能、快捷语与巡检模板；私密抽屉、模型密钥、Token、飞书凭证和记忆本永不进入模板。</InfoTip>
+                <InfoTip label="只保留角色提示词、技能、快捷语与巡检模板；私密空间、模型密钥、连接密钥、飞书连接和记忆本永不进入模板。">只保留角色提示词、技能、快捷语与巡检模板；私密空间、模型密钥、连接密钥、飞书连接和记忆本永不进入模板。</InfoTip>
               </div>
               <Button size="xs" variant="outline" onClick={() => setDistillOpen(false)} disabled={saving || distillBusy}>关闭</Button>
             </div>
@@ -348,11 +348,11 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
                 <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-black/[0.05] pt-3 text-[11px] text-[#666668]">
                   <span>技能：{(draft.skills_json || []).map((s) => s.title).join("、") || "无"}</span>
                   <span>快捷语：{(draft.quick_prompts_json || []).length} 条</span>
-                  <span>巡检模板：{(draft.patrol_templates_json || []).length} 个（克隆后默认停用，需自行绑定抽屉）</span>
+                  <span>巡检模板：{(draft.patrol_templates_json || []).length} 个（克隆后默认停用，需自行绑定空间）</span>
                 </div>
                 <label className="flex items-start gap-2 rounded-xl border border-black/[0.06] p-3 text-xs text-[#333336]">
                   <input type="checkbox" className="mt-0.5 accent-[#0071e3]" checked={confirmRedacted} onChange={(e) => setConfirmRedacted(e.target.checked)} />
-                  <span>我已核对以上脱敏结果，确认不含公司私有资料、个人隐私或密钥，并同意提交公司技能库审核（克隆者权限/抽屉/委托均从零开始）。</span>
+                  <span>我已核对以上脱敏结果，确认不含公司私有资料、个人隐私或密钥，并同意提交公司技能库审核（克隆者权限/空间/委托均从零开始）。</span>
                 </label>
                 <div className="flex flex-wrap justify-end gap-2">
                   <Button variant="outline" loading={saving} onClick={() => void submitPackage(false)} disabled={saving}>保存草稿</Button>
@@ -369,7 +369,7 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
             <div>
               <div className="flex items-center gap-1.5">
                 <h3 className="ui-title whitespace-nowrap">一键克隆【{cloneTarget.name}】</h3>
-                <InfoTip label="将创建一个属于你的全新个人助手：零抽屉授权、零委托授权、零飞书凭证、独立新 Token；巡检模板为草稿状态，需你手动绑定抽屉并启用。">新建个人助手 · 零授权 · 草稿巡检</InfoTip>
+                <InfoTip label="将创建一个属于你的全新个人助手：零空间授权、零委托授权、零飞书连接、独立新密钥；巡检模板为草稿状态，需你手动绑定空间并启用。">新建个人助手 · 零授权 · 草稿巡检</InfoTip>
               </div>
             </div>
             {cloneResult ? (

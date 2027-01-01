@@ -52,6 +52,8 @@ export function PlanChangeProposalCard({
   onDecide,
   fixedNow,
   decision,
+  readOnly = false,
+  readOnlyText,
 }: {
   proposal: PlanChangeProposal;
   tasks: CollabTask[];
@@ -63,6 +65,10 @@ export function PlanChangeProposalCard({
   fixedNow?: number;
   /** 本次会话刚做出的决定：传了就渲染成只读回执卡（保留差异与意见，不再有按钮/倒计时），避免提交后卡片无声消失。 */
   decision?: { action: ProposalDecisionAction; note?: string } | null;
+  /** 当前账号不可操作这条提案（目标已归档 / 没有编辑权限）：保留展示但灰化锁定，不能同意 / 修改 / 拒绝。 */
+  readOnly?: boolean;
+  /** 只读原因文案；不传时沿用「目标已归档，恢复后才能处理这条提案。」。 */
+  readOnlyText?: string;
 }) {
   const [now, setNow] = useState<number>(() => (fixedNow !== undefined ? fixedNow : Date.now()));
   useEffect(() => {
@@ -82,8 +88,8 @@ export function PlanChangeProposalCard({
 
   const decided = decision != null;
   const expired = decided ? false : isProposalExpired(proposal, now);
-  const pending = !decided && proposal.status === "pending" && !expired;
-  const locked = !pending && !decided;
+  const pending = !decided && !readOnly && proposal.status === "pending" && !expired;
+  const locked = !decided && !pending;
   const countdown = proposalCountdown(proposal.expires_at, now);
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
   const changeContext = useMemo<ProposalChangeContext>(() => {
@@ -190,7 +196,7 @@ export function PlanChangeProposalCard({
       ) : locked ? (
         <p role="status" className="mt-3 flex items-start gap-1.5 text-xs leading-5 text-[var(--ink-secondary)]">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span>{expired ? "已作废，原计划不变" : decisionNote(proposal)}</span>
+          <span>{readOnly ? (readOnlyText || "目标已归档，恢复后才能处理这条提案。") : expired ? "已作废，原计划不变" : decisionNote(proposal)}</span>
         </p>
       ) : counterOpen ? (
         <div className="mt-3 space-y-2">

@@ -6,6 +6,13 @@ import type {
   NotificationSubscriptionItem,
 } from "@/lib/types";
 import { errorStatus, isForbiddenError, validateQuietHours } from "./stewardCenterLogic";
+export const DIGEST_CRON_PRESETS = [
+  { value: "", label: "不定时（有新消息仍会提醒）" },
+  { value: "0 9 * * *", label: "每天 9:00" },
+  { value: "0 9 * * 1-5", label: "工作日 9:00" },
+  { value: "0 9 * * 1", label: "每周一 9:00" },
+  { value: "0 18 * * 1-5", label: "工作日 18:00" },
+] as const;
 const CRON_BOUNDS: Array<[number, number]> = [ [0, 59], [0, 23], [1, 31], [1, 12], [0, 7], ];
 function isCronFieldValid(token: string, lo: number, hi: number): boolean {
   if (!token) return false;
@@ -72,7 +79,7 @@ export function validateSubscriptionDraft(draft: SubscriptionDraft): DraftValida
   if (keywordError) return { ok: false, error: keywordError };
   const cron = (draft.digestCron || "").trim();
   if (cron && (cron.length > 64 || !isValidCronExpression(cron))) {
-    return { ok: false, error: "定时 Cron 须为五段格式（分 时 日 月 周，上海时间），例如 0 9 * * 1-5", };
+    return { ok: false, error: "定时格式不对：请按「分 时 日 月 周」填写（上海时间），例如工作日 9 点：0 9 * * 1-5", };
   }
   return { ok: true, error: null };
 }
@@ -239,7 +246,7 @@ export function maskEmail(raw: unknown): string {
   return `${trimmed.slice(0, 1)}***@${trimmed.slice(at + 1)}`;
 }
 export function endpointChannelLabel(channelType: string): string {
-  if (channelType === "webhook") return "自定义 Webhook";
+  if (channelType === "webhook") return "自定义接收地址";
   if (channelType === "feishu_bot") return "飞书机器人";
   if (channelType === "email") return "企业邮箱";
   return channelType;
@@ -254,7 +261,7 @@ export function endpointSummary(endpoint: NotificationEndpoint): string {
     return `${endpointChannelLabel(endpoint.channel_type)} · ${maskEndpointUrl(cfg.webhook_url ?? cfg.url)}`;
   }
   if (endpoint.channel_type === "email") {
-    const host = typeof cfg.smtp_host === "string" && cfg.smtp_host.trim() ? cfg.smtp_host.trim() : "未填 SMTP";
+    const host = typeof cfg.smtp_host === "string" && cfg.smtp_host.trim() ? cfg.smtp_host.trim() : "未填发件服务器";
     const port = typeof cfg.smtp_port === "number" && Number.isFinite(cfg.smtp_port) ? `:${cfg.smtp_port}` : "";
     return `${endpointChannelLabel(endpoint.channel_type)} · ${host}${port} → ${maskEmail(cfg.to_email)}`;
   }
@@ -272,15 +279,15 @@ export function deliveryStatusTone(status: string): "green" | "red" | "amber" | 
   return "gray";
 }
 export function notificationChannelLabel(channel: string): string {
-  const labels: Record<string, string> = { sse: "站内 SSE", webhook: "Webhook", feishu_bot: "飞书机器人", email: "邮箱", };
+  const labels: Record<string, string> = { sse: "站内消息", webhook: "自定义接收地址", feishu_bot: "飞书机器人", email: "邮箱", };
   return labels[channel] || channel;
 }
 export function subscriptionScopeLabel(
   subscription: Pick<NotificationSubscriptionItem, "drawer_id" | "drawer_name">,
 ): string {
   if (subscription.drawer_name && subscription.drawer_name.trim()) return subscription.drawer_name.trim();
-  if (subscription.drawer_id) return `抽屉 ${subscription.drawer_id.slice(0, 8)}…`;
-  return "全部我有权访问的抽屉";
+  if (subscription.drawer_id) return `空间 ${subscription.drawer_id.slice(0, 8)}…`;
+  return "全部我有权访问的空间";
 }
 export function subscriptionKeywordsLabel(keywords: string[] | null | undefined): string {
   const list = normalizeKeywords(keywords || []);
@@ -288,11 +295,12 @@ export function subscriptionKeywordsLabel(keywords: string[] | null | undefined)
 }
 export function subscriptionChannelsLabel(channels: string[] | null | undefined): string {
   const list = Array.isArray(channels) ? channels.filter(Boolean) : [];
-  if (list.length === 0) return "站内 SSE";
+  if (list.length === 0) return "站内消息";
   return list.map(notificationChannelLabel).join("、");
 }
 export function subscriptionCronLabel(expr: string | null | undefined): string {
   const trimmed = (expr || "").trim();
-  if (!trimmed) return "未设置定时（仅手动/实时）";
-  return `定时 ${trimmed}（上海时间）`;
+  if (!trimmed) return "不定时";
+  const preset = DIGEST_CRON_PRESETS.find((item) => item.value === trimmed);
+  return preset ? `定时 · ${preset.label}` : "自定义定时（上海时间）";
 }

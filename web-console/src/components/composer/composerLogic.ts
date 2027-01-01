@@ -2,6 +2,7 @@
  * Web 版统一超级输入框纯逻辑：运行环境、权限档位、技能多选、消耗文案、
  * 待发送队列（默认排队：撤回 × 与 追加到本次）与发送负载构造。
  */
+import type { ComposerInputValue } from "./structuredComposerLogic";
 
 export type RuntimeEnvId = "cloud" | "local";
 export interface RuntimeEnvOption {
@@ -131,6 +132,12 @@ export interface ComposerSendPayload {
   permission_tier: PermissionTierId;
   skill_ids: string[];
   model_id: string;
+  /** 结构化输入才带：是否选中 @助手 Token（不代表斜杠命令）。 */
+  mentions_assistant?: boolean;
+  mentions?: Array<{ id: string; kind: string; label: string; trigger: string }>;
+  commands?: Array<{ id: string; kind: string; label: string; trigger: string; invokes_assistant: boolean }>;
+  /** 是否因结构化 @助手 或默认唤起 AI 的斜杠命令/技能而进入 AI 流程。 */
+  invokes_assistant?: boolean;
 }
 
 export function buildComposerSendPayload(input: {
@@ -140,11 +147,12 @@ export function buildComposerSendPayload(input: {
   permissionTier?: PermissionTierId;
   skillIds?: readonly string[];
   modelId: string;
+  structured?: ComposerInputValue | null;
 }): ComposerSendPayload | null {
   const text = (input.text || "").trim();
   const spaceId = (input.spaceId || "").trim();
   if (!text || !spaceId) return null;
-  return {
+  const payload: ComposerSendPayload = {
     content_text: text,
     space_id: spaceId,
     runtime_env: input.runtimeEnv ?? DEFAULT_RUNTIME_ENV,
@@ -152,4 +160,27 @@ export function buildComposerSendPayload(input: {
     skill_ids: [...(input.skillIds || [])],
     model_id: input.modelId,
   };
+  const structured = input.structured;
+  if (structured) {
+    const mentions = (structured.mentions || []).map((token) => ({
+      id: token.id,
+      kind: token.kind,
+      label: token.label,
+      trigger: token.trigger,
+    }));
+    const commands = (structured.commands || []).map((token) => ({
+      id: token.id,
+      kind: token.kind,
+      label: token.label,
+      trigger: token.trigger,
+      invokes_assistant: token.invokesAssistant !== false,
+    }));
+    if (mentions.length > 0) {
+      payload.mentions = mentions;
+      payload.mentions_assistant = Boolean(structured.assistantMentioned);
+    }
+    if (commands.length > 0) payload.commands = commands;
+    if (mentions.length > 0 || commands.length > 0) payload.invokes_assistant = Boolean(structured.invokesAssistant);
+  }
+  return payload;
 }

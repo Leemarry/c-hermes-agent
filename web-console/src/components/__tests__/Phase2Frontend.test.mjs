@@ -826,13 +826,13 @@ test("身份绑定卡片与回调页：脱敏展示、未登录/错误态与源�
     forbidden: true,
   });
   assert.match(forbiddenHtml, /权限不足/);
-  assert.match(forbiddenHtml, /AI Agent 凭证无权修改/);
+  assert.match(forbiddenHtml, /助手的连接密钥无权修改/);
   assert.match(forbiddenHtml, /disabled=""[^>]*title="当前登录会话无权管理身份绑定/);
   assert.doesNotMatch(forbiddenHtml, /尚未绑定任何外部身份/);
 
   const callbackHtml = render(callbackPageModule.default, {});
   assert.match(callbackHtml, /正在校验飞书授权并绑定身份/);
-  assert.match(callbackHtml, /不会展示或保存授权码/);
+  assert.match(callbackHtml, /不会在此页面展示或保存/);
 
   const callbackSource = fs.readFileSync(
     path.join(srcRoot, "app", "identity", "feishu", "callback", "page.tsx"),

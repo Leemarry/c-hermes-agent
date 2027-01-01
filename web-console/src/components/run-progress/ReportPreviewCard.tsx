@@ -27,7 +27,7 @@ export interface ReportPreviewCardProps {
   onLoad?: () => void | Promise<void>;
   onSaveToSpace?: () => void | Promise<void>;
   onOpenAsset?: (assetId: string) => void;
-  /** 打开完整报告视图（由上层决定是弹层还是路由）。 */
+  /** 打开完整报告视图（传给右侧多标签预览工作台时，卡片收起为摘要入口）。 */
   onOpenReport?: (assetId: string) => void;
 }
 
@@ -56,6 +56,7 @@ export function ReportPreviewCard({
   const [notice, setNotice] = useState<string | null>(null);
   const trimmed = (html || "").trim();
   const hasHtml = trimmed.length > 0;
+  const opensSidePane = Boolean(assetId && onOpenReport);
   const summaryRows = evidenceSummary
     ? TIER_ORDER.map((tier) => ({ tier, count: Math.max(0, Number(evidenceSummary[tier] || 0)) })).filter((row) => row.count > 0)
     : [];
@@ -102,9 +103,15 @@ export function ReportPreviewCard({
       )}
 
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-        <Button variant="soft" size="xs" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-          {open ? "收起预览" : "预览"}
-        </Button>
+        {opensSidePane ? (
+          <Button variant="primary-soft" size="xs" onClick={() => onOpenReport?.(assetId as string)}>
+            右侧预览
+          </Button>
+        ) : (
+          <Button variant="soft" size="xs" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+            {open ? "收起预览" : "预览"}
+          </Button>
+        )}
         <Button variant="soft" size="xs" icon={<Download className="h-3.5 w-3.5" />} disabled={!hasHtml && !loading} onClick={handleDownload}>
           下载
         </Button>
@@ -120,11 +127,6 @@ export function ReportPreviewCard({
             {saved ? "已回存空间" : "回存空间"}
           </Button>
         )}
-        {assetId && onOpenReport && (
-          <Button variant="soft" size="xs" onClick={() => onOpenReport(assetId)}>
-            查看报告
-          </Button>
-        )}
         {assetId && onOpenAsset && (
           <Button variant="ghost" size="xs" onClick={() => onOpenAsset(assetId)}>
             在空间中查看
@@ -138,7 +140,7 @@ export function ReportPreviewCard({
         </p>
       )}
 
-      {open && (
+      {!opensSidePane && open && (
         <div className="mt-2.5">
           {hasHtml ? (
             <iframe
@@ -167,7 +169,7 @@ export function ReportPreviewCard({
       )}
 
       <p className="mt-2 text-[11px] leading-4 text-[var(--ink-tertiary)]">
-        报告在受限沙箱中渲染：只允许下载，不执行脚本，也不能访问宿主页面。
+        报告在安全预览中打开：只允许下载，不执行脚本，也不会访问当前页面。
       </p>
     </section>
   );

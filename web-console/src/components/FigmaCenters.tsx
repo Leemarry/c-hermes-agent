@@ -15,19 +15,19 @@ export function LocalDocumentsPanel({ token, drawers, selectedDrawerId, eventTic
   if (session.token !== token) setSession({ token, revision: session.revision + 1 });
   return (
     <div className="space-y-5">
-      <PageHeader icon={Database} title="文件柜" description="查看抽屉里已发布文档，可下载到本机编辑；抽屉列表见左侧导航。">
+      <PageHeader icon={Database} title="文件柜" description="查看空间里已发布文档，可下载到本机编辑；空间列表见左侧导航。">
         <Button size="sm" variant="outline" icon={<GitBranch className="h-4 w-4" strokeWidth={1.75} />} onClick={onOpenGit}>配置本地同步</Button>
       </PageHeader>
       <Card className="p-5">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-sm font-semibold text-[#111112]">已发布文档</h2>
-          {drawers.length > 1 && <select aria-label="文档抽屉" className="ui-input ui-input-sm w-auto max-w-[220px]" value={drawer?.id ?? ""} onChange={(e) => onSelectDrawer(e.target.value)}>{drawers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}
+          {drawers.length > 1 && <select aria-label="文档空间" className="ui-input ui-input-sm w-auto max-w-[220px]" value={drawer?.id ?? ""} onChange={(e) => onSelectDrawer(e.target.value)}>{drawers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}
           <label className="relative min-w-48 flex-1">
             <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-[#8e8e93]" strokeWidth={1.75} />
             <input aria-label="搜索文档" className="ui-input-sm w-full pl-8" value={query} disabled={!drawer} onChange={(e) => setQuery(e.target.value)} placeholder="搜索文件名" />
           </label>
         </div>
-        {drawer ? <PublishedDocuments key={JSON.stringify([session.revision, drawer.id, query.trim(), eventTick])} token={token} drawer={drawer} query={query.trim()} onOpenAsset={onOpenAsset} /> : <p className="mt-5 text-sm text-[#8e8e93]">当前没有可访问的抽屉。</p>}
+        {drawer ? <PublishedDocuments key={JSON.stringify([session.revision, drawer.id, query.trim(), eventTick])} token={token} drawer={drawer} query={query.trim()} onOpenAsset={onOpenAsset} /> : <p className="mt-5 text-sm text-[#8e8e93]">当前没有可访问的空间。</p>}
       </Card>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#0071e3]/[0.06] px-4 py-3 text-sm text-[#111112]">
         <p><span className="font-semibold">本地同步</span> · 同步工具只处理你配置的目录。此页面只显示云端已发布文件。</p>
@@ -47,7 +47,7 @@ function PublishedDocuments({ token, drawer, query, onOpenAsset }: { token: stri
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let current = true;
-    loadPublishedDocuments(token, drawer.id, query).then((result) => { if (current) setAssets(result); }, () => { if (current) setListError("无法读取文档，请确认仍有此抽屉的访问权限。"); });
+    loadPublishedDocuments(token, drawer.id, query).then((result) => { if (current) setAssets(result); }, () => { if (current) setListError("无法读取文档，请确认仍有此空间的访问权限。"); });
     return () => { current = false; };
   }, [token, drawer.id, query, retry]);
   async function download(asset: Asset) {
@@ -55,7 +55,7 @@ function PublishedDocuments({ token, drawer, query, onOpenAsset }: { token: stri
   }
   if (listError) return <div className="mt-4 flex flex-wrap items-center gap-3"><p role="alert" className="text-sm text-red-700">{listError}</p><Button size="sm" variant="outline" onClick={() => { setListError(null); setRetry((value) => value + 1); }}>重新读取</Button></div>;
   if (!assets) return <p role="status" className="mt-4 text-sm text-[#8e8e93]">正在读取已发布文档…</p>;
-  if (!assets.length) return <p className="mt-4 text-sm text-[#8e8e93]">此抽屉没有匹配的已发布文档。</p>;
+  if (!assets.length) return <p className="mt-4 text-sm text-[#8e8e93]">此空间没有匹配的已发布文档。</p>;
   return (<div className="mt-4 space-y-2">
       <p className="text-xs text-[#8e8e93]">{assets.length} 个文件</p>
       {downloadError && <p role="alert" className="rounded-lg bg-red-50 p-2 text-sm text-red-700">{downloadError}</p>}
@@ -96,52 +96,52 @@ export function GitSyncPanel({ drawers, selectedDrawerId, onSelectDrawer, onOpen
   }
   return (
     <div className="space-y-5">
-      <PageHeader icon={Download} title="本地同步" description="把一个知识抽屉与这台电脑上的专用文件夹配对，方便在本地编辑文件。" />
+      <PageHeader icon={Download} title="本地同步" description="把一个知识空间与这台电脑上的专用文件夹配对，方便在本地编辑文件。" />
       <Card className="space-y-3 p-5">
-        <label className="block text-sm font-semibold text-[#111112]" htmlFor="sync-drawer">选择要同步的抽屉</label>
+        <label className="block text-sm font-semibold text-[#111112]" htmlFor="sync-drawer">选择要同步的空间</label>
         <div className="flex flex-wrap items-center gap-3">
-          <select id="sync-drawer" aria-label="同步抽屉" className="ui-input max-w-md" disabled={!drawer} value={drawer?.id ?? ""} onChange={(e) => { setNotice(""); onSelectDrawer(e.target.value); }}>
-            {!drawer && <option>暂无可选抽屉</option>}
+          <select id="sync-drawer" aria-label="同步空间" className="ui-input max-w-md" disabled={!drawer} value={drawer?.id ?? ""} onChange={(e) => { setNotice(""); onSelectDrawer(e.target.value); }}>
+            {!drawer && <option>暂无可选空间</option>}
             {drawers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
           <Button disabled={!drawer} onClick={() => void copySetup()} icon={<Copy className="h-4 w-4" strokeWidth={1.75} />}>复制同步配置</Button>
         </div>
-        {drawer && <p className="text-sm text-[#666668]">抽屉容量 {formatBytes(drawer.quota.quota_limit_bytes)} · 已用 {formatBytes(drawer.quota.used_bytes)} · {drawer.publish_policy === "pre_audit" ? "提交后需审核" : drawer.publish_policy === "post_audit" ? "发布后复核" : "直接发布"}</p>}
-        <p role="status" className="rounded-xl bg-[#0071e3]/[0.06] px-3 py-2 text-sm text-[#0062c4]">{notice || "配置不包含密码或授权凭证。请在桌面端粘贴后核对抽屉名称。"}</p>
+        {drawer && <p className="text-sm text-[#666668]">空间容量 {formatBytes(drawer.quota.quota_limit_bytes)} · 已用 {formatBytes(drawer.quota.used_bytes)} · {drawer.publish_policy === "pre_audit" ? "提交后需审核" : drawer.publish_policy === "post_audit" ? "发布后复核" : "直接发布"}</p>}
+        <p role="status" className="rounded-xl bg-[#0071e3]/[0.06] px-3 py-2 text-sm text-[#0062c4]">{notice || "配置不包含密码或授权密钥。请在桌面端粘贴后核对空间名称。"}</p>
         <div className="space-y-1 border-t border-black/[0.06] pt-3 text-sm leading-6 text-[#666668]">
           <h2 className="font-semibold text-[#111112]">下载 vs 本地同步 & 第一次使用</h2>
-          <p>「下载」只保存一份静态文件副本；「本地同步」会把整个抽屉与这台电脑的专用文件夹持续双向同步，修改会按抽屉规则提交或审核。</p>
-          <p>首次使用请先在授权台为该抽屉单独开启读取、下载和上传权限并取得同步凭证，再在桌面端粘贴上方配置。撤销授权后，已下载的文件仍会保留在本机。</p>
-          <Button className="mt-2" variant="outline" onClick={onOpenAssistants}>前往授权台</Button>
+          <p>「下载」只保存一份静态文件副本；「本地同步」会把整个空间与这台电脑的专用文件夹持续双向同步，修改会按空间规则提交或审核。</p>
+          <p>首次使用请先在授权页为该空间单独开启读取、下载和上传权限并取得同步密钥，再在桌面端粘贴上方配置。吊销授权后，已下载的文件仍会保留在本机。</p>
+          <Button className="mt-2" variant="outline" onClick={onOpenAssistants}>前往授权页</Button>
         </div>
       </Card>
       <details><summary className="cursor-pointer text-sm text-[#666668]">高级选项 · Git 命令行</summary>
         <Card className="mt-3 space-y-3 p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div><h2 className="text-sm font-semibold text-[#111112]">初始化命令</h2><p className="mt-0.5 text-xs text-[#8e8e93]">先在本机密钥管理器设置 DRAWER_TOKEN，再运行命令。程序从进程环境读取凭证。</p></div>
+            <div><h2 className="text-sm font-semibold text-[#111112]">初始化命令</h2><p className="mt-0.5 text-xs text-[#8e8e93]">先在本机密钥管理器设置 DRAWER_TOKEN，再运行命令。程序从系统环境读取密钥。</p></div>
             <Button size="sm" variant="outline" disabled={!drawer} onClick={() => void copyCommands()} icon={copied ? <Check className="h-4 w-4" strokeWidth={1.75} /> : <Copy className="h-4 w-4" strokeWidth={1.75} />}>{copied ? "已复制" : "复制命令"}</Button>
           </div>
           {drawer ? <>
             <div className="grid gap-3 rounded-xl border border-black/[0.06] p-3 sm:grid-cols-3">
-              {([["抽屉容量", formatBytes(drawer.quota.quota_limit_bytes)], ["当前已用", formatBytes(drawer.quota.used_bytes)], ["发布策略与分支", policyLabel]] as const).map(([label, value]) => (
+              {([["空间容量", formatBytes(drawer.quota.quota_limit_bytes)], ["当前已用", formatBytes(drawer.quota.used_bytes)], ["发布策略与分支", policyLabel]] as const).map(([label, value]) => (
                 <div key={label}><p className="text-xs text-[#8e8e93]">{label}</p><p className="mt-0.5 text-sm font-semibold text-[#111112]">{value}</p></div>
               ))}
             </div>
             <pre className="overflow-x-auto rounded-xl bg-[#111112] p-4 text-xs leading-6 text-[#f5f5f7]">{commands}</pre>
-          </> : <p className="text-sm text-[#8e8e93]">当前没有可同步的抽屉。</p>}
-          <p className="text-xs leading-5 text-[#8e8e93]">预审抽屉使用 submissions/my-device 分支。发生冲突后查看同步输出，再运行 <code>python packages/drawer-git-sync/sync.py --root ./drawer-sync resolve 文件名 local|remote|merge</code>。merge 需要先把人工合并结果保存回原文件。</p>
-          <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">同步状态由本机 Git CLI 显示。当前 Web 接口不采集目录绑定、最后同步时间或运行心跳，因此命令生成不代表本机已连接。</p>
+          </> : <p className="text-sm text-[#8e8e93]">当前没有可同步的空间。</p>}
+          <p className="text-xs leading-5 text-[#8e8e93]">预审空间使用 submissions/my-device 分支。发生冲突后查看同步输出，再运行 <code>python packages/drawer-git-sync/sync.py --root ./drawer-sync resolve 文件名 local|remote|merge</code>。merge 需要先把人工合并结果保存回原文件。</p>
+          <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">同步状态由本机同步工具显示。页面无法读取目录绑定、最后同步时间或运行状态，因此生成命令不代表本机已连接。</p>
         </Card>
       </details>
     </div>
   );
 }
 const integrations = [
-  { key: "hermes", name: "Hermes + 飞书", tag: "全能助手", description: "在 Web 显式授权后连接飞书私聊或群聊，使用提醒、技能、个人记忆和文档版本能力。", action: "配置助手", icon: AiMark },
-  { key: "byo-hermes", name: "自备 Hermes Agent", tag: "MCP + SSE", description: "个人服务器主动连接中枢，不开放入站端口，并使用独立的助手状态目录。", action: "查看接入方式", icon: AiMark },
-  { key: "workbuddy", name: "WorkBuddy", tag: "MCP", description: "通过 MCP 连接知识任务工具。每个凭证限制在指定抽屉并由服务端重新检查权限。", action: "查看连接方式", icon: Plug },
-  { key: "muse", name: "通用 MCP 客户端", tag: "MCP + SSE", description: "使用通用 MCP 与事件流接入。自行部署的客户端需在 Web 授权台绑定独立凭证。", action: "查看连接方式", icon: Sparkles },
-  { key: "doubao", name: "豆包", tag: "手动导出", description: "仅接收你主动导出的 Markdown 或文本文件，不读取会话、浏览器 Cookie 或账号凭证。", action: "查看连接方式", icon: Download },
+  { key: "hermes", name: "平台助手 + 飞书", tag: "全能助手", description: "在你明确授权后连接飞书私聊或群聊，使用提醒、技能、个人记忆和文档版本能力。", action: "配置助手", icon: AiMark },
+  { key: "byo-hermes", name: "自备外部助手", tag: "MCP + SSE", description: "个人服务器主动连接，不开放入站端口，并使用独立的助手状态目录。", action: "查看接入方式", icon: AiMark },
+  { key: "workbuddy", name: "WorkBuddy", tag: "MCP", description: "通过 MCP 连接知识任务工具。每个连接密钥限制在指定空间，并在访问时重新核对权限。", action: "查看连接方式", icon: Plug },
+  { key: "muse", name: "通用 MCP 客户端", tag: "MCP + SSE", description: "使用通用 MCP 与消息推送接入。自行部署的客户端需在授权页绑定独立密钥。", action: "查看连接方式", icon: Sparkles },
+  { key: "doubao", name: "豆包", tag: "手动导出", description: "仅接收你主动导出的 Markdown 或文本文件，不读取会话、浏览器 Cookie 或账号信息。", action: "查看连接方式", icon: Download },
 ] as const;
 export function EcosystemPanel({ capabilities, onOpenAssistants }: { capabilities: SystemCapabilities | null; onOpenAssistants: () => void; }) {
   const [copied, setCopied] = useState(false);
@@ -153,15 +153,15 @@ export function EcosystemPanel({ capabilities, onOpenAssistants }: { capabilitie
     window.setTimeout(() => setCopied(false), 1800);
   };
   const guide = guideKey ? integrations.find((item) => item.key === guideKey)! : null;
-  const guideBody = guideKey === "workbuddy" ? `MCP 地址\n${endpoint}\n\n授权范围\nharness:run\nkb:search\n\n环境变量请保存在本机密钥管理器\nDRAWER_HUB_URL=<中枢根地址>\nDRAWER_AGENT_TOKEN=<该客户端的独立凭证>\nDRAWER_ID=<授权抽屉 UUID>\n\n本机命令\npython plugins/workbuddy-connector/workbuddy.py`
-    : guideKey === "muse" ? `MCP 地址\n${endpoint}\n事件流\n${stream}\n\n为该客户端创建独立凭证，并在授权台勾选需要的抽屉和能力。`
-      : guideKey === "byo-hermes" ? `MCP 地址\n${endpoint}\n\n事件流\n${stream}\n\n个人服务器设置 DRAWER_AGENT_TOKEN、DRAWER_HUB_URL 和 DRAWER_ID。凭证只保存在本机密钥管理器，并在 Web 授权台限定到目标抽屉。Hermes 通过 HTTPS 主动出站连接。每个租户和助手使用独立状态目录。`
-        : `中转目录只接收你主动导出的 Markdown 或纯文本。\n\n启动监听\npython agent-kit/doubao-sync/inbox.py <专用目录>\n\n上传范围由该凭证的抽屉白名单和上传权限决定。`;
+  const guideBody = guideKey === "workbuddy" ? `MCP 地址\n${endpoint}\n\n授权范围\nharness:run\nkb:search\n\n环境变量请保存在本机密钥管理器\nDRAWER_HUB_URL=<服务根地址>\nDRAWER_AGENT_TOKEN=<该客户端的独立密钥>\nDRAWER_ID=<授权空间 ID>\n\n本机命令\npython plugins/workbuddy-connector/workbuddy.py`
+    : guideKey === "muse" ? `MCP 地址\n${endpoint}\n消息推送地址\n${stream}\n\n为该客户端创建独立密钥，并在授权页勾选需要的空间和能力。`
+      : guideKey === "byo-hermes" ? `MCP 地址\n${endpoint}\n\n消息推送地址\n${stream}\n\n个人服务器设置 DRAWER_AGENT_TOKEN、DRAWER_HUB_URL 和 DRAWER_ID。密钥只保存在本机密钥管理器，并在授权页限定到目标空间。外部助手通过 HTTPS 主动出站连接。每个企业和助手使用独立状态目录。`
+        : `中转目录只接收你主动导出的 Markdown 或纯文本。\n\n启动监听\npython agent-kit/doubao-sync/inbox.py <专用目录>\n\n上传范围由该密钥的空间白名单和上传权限决定。`;
   return (
     <div className="space-y-5">
-      <PageHeader icon={Plug} title="生态连接中心" description="按客户端查看能做什么、适合谁以及如何连接。连接外部工具与授权资料范围是两步操作，未勾选授权的一律拦截。" />
+      <PageHeader icon={Plug} title="生态连接中心" description="按客户端查看能做什么、适合谁以及如何连接。连接外部工具与授权资料范围是两步操作，未勾选授权的一律无法访问。" />
       <div className="rounded-2xl border border-black/[0.06] bg-[#f7f7f8] px-4 py-3 text-xs leading-6 text-[#666668]">
-        <span className="font-semibold text-[#111112]">接入顺序（3 步）：</span>1. 选择下方你要用的客户端 → 2. 在「授权台」为该客户端单独生成凭证，并勾选允许访问的抽屉与能力 → 3. 在客户端填入接入地址。<span className="font-medium text-[#0062c4]"> 注意：客户端连上不等于自动获得资料或代办权限，随时可在授权台关闭或吊销。</span>
+        <span className="font-semibold text-[#111112]">接入顺序（3 步）：</span>1. 选择下方你要用的客户端 → 2. 在「授权页」为该客户端单独生成密钥，并勾选允许访问的空间与能力 → 3. 在客户端填入接入地址。<span className="font-medium text-[#0062c4]"> 注意：客户端连上不等于自动获得资料或代办权限，随时可在授权页关闭或吊销。</span>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {integrations.map(({ key, name, tag, description, action, icon: Icon }) => (
@@ -175,10 +175,10 @@ export function EcosystemPanel({ capabilities, onOpenAssistants }: { capabilitie
         ))}
       </div>
       <details className="rounded-2xl border border-black/[0.06] bg-white px-4 py-3">
-        <summary className="cursor-pointer text-sm font-semibold text-[#111112]">专业人员接入参数 · MCP 服务地址与实时事件流</summary>
+        <summary className="cursor-pointer text-sm font-semibold text-[#111112]">开发者接入参数 · MCP 服务地址与消息推送地址</summary>
         <div className={capabilities?.channel_runtime_enabled ? "mt-3 border-t border-emerald-200 pt-3" : "mt-3 border-t border-black/[0.06] pt-3"}>
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div><h2 className="text-sm font-semibold text-[#111112]">MCP 服务地址</h2><p className="mt-0.5 text-xs text-[#8e8e93]">连接前先创建独立凭证，并在授权台逐项勾选能力和抽屉范围。</p></div>
+            <div><h2 className="text-sm font-semibold text-[#111112]">MCP 服务地址</h2><p className="mt-0.5 text-xs text-[#8e8e93]">连接前先创建独立密钥，并在授权页逐项勾选能力和空间范围。</p></div>
             <Button size="sm" variant="outline" onClick={() => void copyEndpoint()} icon={copied ? <Check className="h-4 w-4" strokeWidth={1.75} /> : <Copy className="h-4 w-4" strokeWidth={1.75} />}>{copied ? "已复制" : "复制地址"}</Button>
           </div>
           <code className="mt-3 block overflow-x-auto rounded-lg bg-[#f7f7f8] px-3 py-2 text-xs text-[#515154]">{endpoint}</code>
@@ -187,7 +187,7 @@ export function EcosystemPanel({ capabilities, onOpenAssistants }: { capabilitie
       </details>
       {guide && <Modal label={`${guide.name}连接方式`} onClose={() => setGuideKey(null)} className="max-w-2xl p-5">
         <div className="flex items-start justify-between gap-3">
-          <div><h2 className="text-base font-semibold text-[#111112]">{guide.name}连接方式</h2><p className="mt-0.5 text-xs text-[#8e8e93]">只使用独立凭证，服务端会再次校验抽屉 ACL。</p></div>
+          <div><h2 className="text-base font-semibold text-[#111112]">{guide.name}连接方式</h2><p className="mt-0.5 text-xs text-[#8e8e93]">只使用独立密钥，每次访问都会重新核对空间权限。</p></div>
           <CloseButton onClick={() => setGuideKey(null)} />
         </div>
         <pre className="mt-4 whitespace-pre-wrap rounded-xl bg-[#111112] p-4 text-xs leading-6 text-[#f5f5f7]">{guideBody}</pre>

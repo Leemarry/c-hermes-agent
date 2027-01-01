@@ -16,7 +16,7 @@ export function AdminStorage({ token, user, drawers, onRefresh, onOpenGit, onOpe
   const percent = quota?.quota_limit_bytes ? Math.min(100, Math.round((used / quota.quota_limit_bytes) * 100)) : 0;
   const resize = async (drawer: Drawer, draft: string) => {
     const target = Number(draft);
-    if (!Number.isInteger(target) || target < 10) { setError("协同抽屉上限至少为 10 MB。"); return; }
+    if (!Number.isInteger(target) || target < 10) { setError("协同空间上限至少为 10 MB。"); return; }
     setSavingDrawerId(drawer.id); setError(null);
     try { await api.updateDrawer(token, drawer.id, { resize_quota_mb: target }); await onRefresh(); }
     catch (saveError) { setError((saveError as Error).message || "配额调整失败。"); } finally { setSavingDrawerId(null); }
@@ -36,8 +36,8 @@ export function AdminStorage({ token, user, drawers, onRefresh, onOpenGit, onOpe
           <Button size="sm" variant="outline" onClick={onOpenAssistants} icon={<ShieldCheck className="h-4 w-4" strokeWidth={1.75} />}>管理助手授权与状态<ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} /></Button>
         </Card>
         <Card className="space-y-3 p-5">
-          <CardHead title="可访问抽屉配额" hint="容量来自抽屉账本。公共或部门池不计入个人可用余额。"><Database className="h-5 w-5 text-[#0071e3]" strokeWidth={1.75} aria-hidden="true" /></CardHead>
-          {drawers.length === 0 ? <p className="rounded-xl bg-[#f7f7f8] p-3 text-sm text-[#8e8e93]">当前没有可显示配额的抽屉。</p> : (
+          <CardHead title="可访问空间配额" hint="容量来自空间账本。公共或部门池不计入个人可用余额。"><Database className="h-5 w-5 text-[#0071e3]" strokeWidth={1.75} aria-hidden="true" /></CardHead>
+          {drawers.length === 0 ? <p className="rounded-xl bg-[#f7f7f8] p-3 text-sm text-[#8e8e93]">当前没有可显示配额的空间。</p> : (
             <ul className="divide-y divide-black/[0.05]">{drawers.map((drawer) => {
               const canResize = drawer.drawer_type === "collab" && (drawer.owner_user_id === user.id || drawer.capabilities.includes("manage_quota"));
               const drawerUsed = drawer.quota.used_bytes + drawer.quota.allocated_to_children_bytes; const drawerPercent = drawer.quota.quota_limit_bytes > 0 ? Math.min(100, Math.round(drawerUsed / drawer.quota.quota_limit_bytes * 100)) : 0;
@@ -58,7 +58,7 @@ export function AdminStorage({ token, user, drawers, onRefresh, onOpenGit, onOpe
           {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
         </Card>
         <Card className="space-y-3 p-5">
-          <CardHead title="文件同步" hint="文件夹 Git 中枢提供云端同步、变更预审和冲突处理。同步内容按当前账户可访问的抽屉范围管理。大文件使用对象存储，预审内容先提交到待审目录。本页不展示本机磁盘、助手家目录或尚未接入的计算节点指标。"><GitBranch className="h-5 w-5 text-[#0071e3]" strokeWidth={1.75} /></CardHead>
+          <CardHead title="文件同步" hint="文件夹 Git 中枢提供云端同步、变更预审和冲突处理。同步内容按当前账户可访问的空间范围管理。大文件使用对象存储，预审内容先提交到待审目录。本页不展示本机磁盘、助手家目录或尚未接入的计算节点指标。"><GitBranch className="h-5 w-5 text-[#0071e3]" strokeWidth={1.75} /></CardHead>
           <Button size="sm" variant="outline" onClick={onOpenGit}>打开文件同步中心<ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} /></Button>
         </Card>
       </div>

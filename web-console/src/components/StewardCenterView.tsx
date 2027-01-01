@@ -9,7 +9,7 @@ import {
   responderNames, rolePresetLabel, runtimeLabel, scopeLabel, tokenName, type CenterTab, type ExportSummary, type PersonaDraft,
   type StewardData,
 } from "./stewardCenterLogic";
-const TABS: Array<{ key: CenterTab; label: string }> = [ { key: "roles_mounts", label: "组织角色与助手挂载" }, { key: "bindings", label: "群 ↔ 抽屉白名单矩阵" } ];
+const TABS: Array<{ key: CenterTab; label: string }> = [ { key: "roles_mounts", label: "组织角色与助手挂载" }, { key: "bindings", label: "群 ↔ 空间白名单矩阵" } ];
 const REFRESH_ICON = <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />;
 const TRASH_ICON = <Trash2 className="h-3 w-3" strokeWidth={1.75} />;
 export function StewardStatusNotice({ kind, message, onRetry }: {
@@ -75,12 +75,12 @@ export function StewardTabs({ tab, onTabChange }: { tab: CenterTab; onTabChange:
 }
 export function BindingMatrix({ bindings, drawers, mounts }: { bindings: ChannelBinding[]; drawers: Drawer[]; mounts: StewardMount[] }) {
   if (bindings.length === 0) {
-    return <EmptyState icon={Link2}><p className="text-sm">暂无群绑定，新增后在此查看群 ↔ 抽屉白名单矩阵。</p></EmptyState>;
+    return <EmptyState icon={Link2}><p className="text-sm">暂无群绑定，新增后在此查看群 ↔ 空间白名单矩阵。</p></EmptyState>;
   }
   return (
     <div className="mt-3 overflow-auto">
       <table className="ui-table">
-        <caption className="sr-only">群与抽屉白名单矩阵</caption>
+        <caption className="sr-only">群与空间白名单矩阵</caption>
         <thead>
           <tr>
             <th>群 / 通道</th>
@@ -150,7 +150,7 @@ function PersonaItem({ persona, busy, onEditPersona, onTogglePersona, onRequestD
         </div>
       </div>
       <div className="mt-1 text-xs text-slate-500">{persona.system_prompt ? persona.system_prompt : "未填写人设 Prompt"}</div>
-      {disabled && <p className="mt-1 text-xs text-amber-700">已停用：绑定该角色的挂载已 Fail-Closed；启用后恢复。可先启用再编辑。</p>}
+      {disabled && <p className="mt-1 text-xs text-amber-700">已停用：绑定该角色的助手已暂停使用；启用后恢复。可先启用再编辑。</p>}
     </div>
   );
 }
@@ -185,10 +185,10 @@ function MountItem({ mount, personas, tokens, scopes, busy, onFeishu, onEdit, on
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
         <span>绑定角色：{personaName(personas, mount.persona_id)}</span>
-        {personaWarning === "disabled" && <Badge tone="red">角色已停用 · 挂载 Fail-Closed</Badge>}
-        {personaWarning === "unknown" && <Badge tone="red">未知角色 · 挂载 Fail-Closed</Badge>}
+        {personaWarning === "disabled" && <Badge tone="red">角色已停用 · 助手已暂停</Badge>}
+        {personaWarning === "unknown" && <Badge tone="red">未知角色 · 助手已暂停</Badge>}
         <span>·</span>
-        <span>授权凭证：{tokenName(tokens, mount.service_agent_token_id)}（密钥已隐藏）</span>
+        <span>授权密钥：{tokenName(tokens, mount.service_agent_token_id)}（密钥已隐藏）</span>
         <span>·</span>
         <span className="flex items-center gap-1"><Activity className="h-3 w-3 text-slate-500" strokeWidth={1.75} /> 最近心跳：{formatHeartbeat(mount.last_heartbeat_at)}</span>
       </div>
@@ -224,10 +224,10 @@ function BindingItem({ binding, drawers, mounts, busy, onEdit, onDisable }: {
         </div>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1 text-xs">
-        <span className="text-slate-500">抽屉白名单：</span>
-        {binding.bound_drawer_ids_json.length === 0 ? <Badge tone="gray">未绑定抽屉</Badge> : binding.bound_drawer_ids_json.map((drawerId) => {
+        <span className="text-slate-500">空间白名单：</span>
+        {binding.bound_drawer_ids_json.length === 0 ? <Badge tone="gray">未绑定空间</Badge> : binding.bound_drawer_ids_json.map((drawerId) => {
           const drawer = drawers.find((item) => item.id === drawerId);
-          return <Badge key={drawerId} tone={drawer?.drawer_type === "collab" ? "purple" : "blue"}>{drawer ? drawer.name : "未知/不可绑定抽屉"}</Badge>;
+          return <Badge key={drawerId} tone={drawer?.drawer_type === "collab" ? "purple" : "blue"}>{drawer ? drawer.name : "未知/不可绑定空间"}</Badge>;
         })}
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
@@ -265,10 +265,10 @@ export function StewardCenterView({
   const personaSaving = busy === "persona" || Boolean(editingPersona && busy === `persona-${editingPersona.id}`);
   return (
     <>
-      <PageHeader icon={Plug} title="管家挂载与通道中心" description="这里只管理公司公用机器人 / 群机器人（非个人助手）；个人助手请在左侧「我的助手」里配置。新增挂载默认停用，实际权限需在授权台逐项勾选确认后才生效。">
+      <PageHeader icon={Plug} title="公司公用助手与通道" description="这里只管理公司公用机器人与通道（非个人助手）；个人助手请在左侧「我的助手」里配置。新增配置默认停用，实际权限需在授权页逐项勾选确认后才生效。">
         <div className="flex flex-wrap items-center gap-2">
           {onOpenAuthorization && (
-            <Button variant="primary" size="md" icon={<KeyRound className="h-4 w-4" strokeWidth={1.75} />} onClick={onOpenAuthorization}>前往 Web 授权台</Button>
+            <Button variant="primary" size="md" icon={<KeyRound className="h-4 w-4" strokeWidth={1.75} />} onClick={onOpenAuthorization}>前往授权页</Button>
           )}
           <Button variant="outline" size="md" icon={<RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} strokeWidth={1.75} />} onClick={onRefresh} disabled={refreshing}>刷新</Button>
         </div>
@@ -282,7 +282,7 @@ export function StewardCenterView({
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 font-semibold"><ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} /> 飞书机器人通道待开通 <InfoTip label="请在部署目录 .env 配置 32 位以上 HERMES_FEISHU_KEY 并启动 docker compose --profile hermes-feishu up -d，刷新后即可在「我的助手」扫码或关联机器人。">请在部署目录 .env 配置 32 位以上 HERMES_FEISHU_KEY 并启动 docker compose --profile hermes-feishu up -d，刷新后即可在「我的助手」扫码或关联机器人。</InfoTip></span>
+              <span className="flex items-center gap-1.5 font-semibold"><ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} /> 飞书机器人通道待开通 <InfoTip label="飞书机器人通道尚未开通：请联系平台管理员完成开通，刷新后即可在「我的助手」扫码或关联机器人。">请联系平台管理员完成开通，刷新后即可在「我的助手」扫码或关联机器人。</InfoTip></span>
               {onOpenAssistants && <Button variant="outline" size="xs" onClick={onOpenAssistants}>返回我的助手</Button>}
             </div>
           )}
@@ -314,7 +314,7 @@ export function StewardCenterView({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <h4 className="text-sm font-semibold text-slate-900">{editingPersona ? "编辑组织角色" : "登记组织角色"}</h4>
-                      {editingPersona && <InfoTip label={`正在编辑【${editingPersona.name}】：PUT 全量替换会保留未在本表单展示的模型、技能与抽屉等既有字段。`}>{`正在编辑【${editingPersona.name}】：PUT 全量替换会保留未在本表单展示的模型、技能与抽屉等既有字段。`}</InfoTip>}
+                      {editingPersona && <InfoTip label={`正在编辑【${editingPersona.name}】：保存时会保留未在本表单展示的模型、技能与空间等已有设置。`}>正在编辑【{editingPersona.name}】：保存时会保留未在本表单展示的模型、技能与空间等已有设置。</InfoTip>}
                     </div>
                     {editingPersona && <Button type="button" variant="outline" size="xs" onClick={onCancelPersonaEdit} disabled={busy !== null}>取消编辑</Button>}
                   </div>
@@ -337,7 +337,7 @@ export function StewardCenterView({
             </details>
           </Card>
           <Card className="p-5">
-            <SectionHead icon={AiMark} title="已添加的助手" desc="当前管理公司共用助手。导出包会引用对应的授权凭证，密钥原文不会保存在此页面。">
+            <SectionHead icon={AiMark} title="已添加的助手" desc="当前管理公司共用助手。导出配置会引用对应的授权密钥，密钥原文不会保存在此页面。">
               <Button variant="primary" icon={<Plus className="h-4 w-4" strokeWidth={1.75} />} onClick={onOpenCreateMount} disabled={busy !== null}>新增助手挂载</Button>
             </SectionHead>
             {mounts.length === 0 ? (
@@ -349,7 +349,7 @@ export function StewardCenterView({
                 ))}
               </div>
             )}
-            <div className="mt-3 flex items-center gap-1.5 text-xs text-amber-800"><ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} /><span>谨防凭证泄露</span><InfoTip label="请仅在你控制的安全环境中使用导出的连接配置。凭证可随时撤销，撤销后助手访问立即失效。">请仅在你控制的安全环境中使用导出的连接配置。凭证可随时撤销，撤销后助手访问立即失效。</InfoTip></div>
+            <div className="mt-3 flex items-center gap-1.5 text-xs text-amber-800"><ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} /><span>谨防密钥泄露</span><InfoTip label="请仅在你控制的安全环境中使用导出的连接配置。密钥可随时吊销，吊销后助手访问立即失效。">请仅在你控制的安全环境中使用导出的连接配置。密钥可随时吊销，吊销后助手访问立即失效。</InfoTip></div>
           </Card>
           {lastExport && (
             <Card className="ui-fade-in p-4" role="status">
@@ -366,12 +366,12 @@ export function StewardCenterView({
       {tab === "bindings" && (
         <div id="steward-panel-bindings" role="tabpanel" aria-labelledby="steward-tab-bindings" className="space-y-5">
           <Card className="p-5">
-            <SectionHead icon={Link2} title="群 ↔ 抽屉白名单矩阵"
-              desc={`每个群严格限定可访问抽屉白名单；主动播报只由唯一主播报者发送，响应角色可多个，接力上限 ${DEFAULT_MAX_AGENT_HOPS}（1–8 可调）。`}>
+            <SectionHead icon={Link2} title="群 ↔ 空间白名单矩阵"
+              desc={`每个群严格限定可访问空间白名单；主动播报只由唯一主播报者发送，响应角色可多个，接力上限 ${DEFAULT_MAX_AGENT_HOPS}（1–8 可调）。`}>
               <Button variant="primary" icon={<Plus className="h-4 w-4" strokeWidth={1.75} />} onClick={onOpenCreateBinding} disabled={busy !== null}>新增群绑定</Button>
             </SectionHead>
             {drawers.length === 0 && bindings.length > 0 && (
-              <p className="mt-2 text-xs text-slate-500">当前没有可绑定抽屉（个人、仅可发现及无权授权的协同抽屉已排除）。</p>
+              <p className="mt-2 text-xs text-slate-500">当前没有可绑定空间（个人、仅可发现及无权授权的协同空间已排除）。</p>
             )}
             <BindingMatrix bindings={bindings} drawers={drawers} mounts={mounts} />
           </Card>

@@ -8,8 +8,8 @@ const STATUS_META: Record<string, { label: string; tone: string; hint: string }>
   silent: { label: "静默 · 无异常", tone: "gray", hint: "未命中关键词或 AI 判断无异常，未打扰你" },
   alerted: { label: "已提醒", tone: "red", hint: "发现需要关注的问题，已通过站内/飞书提醒" },
   budget_capped: { label: "预算已满", tone: "amber", hint: "今日洞察预算已满，已自动暂停防爆量" },
-  acl_denied: { label: "无权限跳过", tone: "amber", hint: "规则主人已失去抽屉访问权限，已自动停止" },
-  skipped_privacy: { label: "隐私跳过", tone: "gray", hint: "抽屉关闭 AI 调用且未命中关键词，未外发模型" },
+  acl_denied: { label: "无权限跳过", tone: "amber", hint: "规则主人已失去空间访问权限，已自动停止" },
+  skipped_privacy: { label: "隐私跳过", tone: "gray", hint: "空间关闭 AI 调用且未命中关键词，未外发模型" },
   error: { label: "运行异常", tone: "amber", hint: "助手停用或模型异常" },
   never: { label: "尚未运行", tone: "gray", hint: "尚未执行过" },
 };
@@ -100,9 +100,9 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
     if (saving) return;
     if (!effectiveMountId) return toast.error("请先选择一个负责核查的助手");
     if (!wizard.name.trim()) return toast.error("请给规则起个名字");
-    if (wizard.drawerIds.length === 0) return toast.error("请至少选择一个监控抽屉");
+    if (wizard.drawerIds.length === 0) return toast.error("请至少选择一个监控空间");
     if (wizard.triggerType === "cron" && !wizard.cronExpr.trim()) return toast.error("请填写五段式 Cron 表达式");
-    if (wizard.groupBindingId && personalSelected) return toast.error("个人私有抽屉严禁绑定任何飞书群");
+    if (wizard.groupBindingId && personalSelected) return toast.error("个人私有空间严禁绑定任何飞书群");
     if (!wizard.prompt.trim()) return toast.error("请告诉助手要核查什么");
     setSaving(true);
     try {
@@ -187,7 +187,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <h3 className="ui-title flex items-center gap-1.5 whitespace-nowrap"><Activity className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 洞察与巡检规则</h3>
-          <InfoTip label="AI 内容核查 + 异常才提醒（无事不吵）+ 每日预算熔断；个人私有抽屉永不推送任何群聊。">AI 内容核查 + 异常才提醒（无事不吵）+ 每日预算熔断；个人私有抽屉永不推送任何群聊。</InfoTip>
+          <InfoTip label="AI 内容核查 + 异常才提醒（无事不吵）+ 每日预算熔断；个人私有空间永不推送任何群聊。">AI 内容核查 + 异常才提醒（无事不吵）+ 每日预算熔断；个人私有空间永不推送任何群聊。</InfoTip>
         </div>
         <div className="flex items-center gap-1.5">
           <Button variant="outline" size="xs" icon={<RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} strokeWidth={1.75} />} onClick={() => void load()}>刷新</Button>
@@ -209,7 +209,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
         <p className="p-3 text-xs text-[#8e8e93]">加载规则中…</p>
       ) : rules.length === 0 ? (
         <Card className="p-5 text-center">
-          <p className="flex items-center justify-center gap-1.5 text-sm font-semibold text-[#333336]">还没有洞察规则 <InfoTip label="用 4 句大白话创建第一条：什么时候触发 → 盯哪个抽屉 → 查什么/阈值 → 怎么通知你。">用 4 句大白话创建第一条：什么时候触发 → 盯哪个抽屉 → 查什么/阈值 → 怎么通知你。</InfoTip></p>
+          <p className="flex items-center justify-center gap-1.5 text-sm font-semibold text-[#333336]">还没有洞察规则 <InfoTip label="用 4 句大白话创建第一条：什么时候触发 → 盯哪个空间 → 查什么/阈值 → 怎么通知你。">用 4 句大白话创建第一条：什么时候触发 → 盯哪个空间 → 查什么/阈值 → 怎么通知你。</InfoTip></p>
           {!readOnly && (
             <Button className="mt-2" size="xs" icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />} onClick={() => setWizardOpen(true)}>新建洞察规则</Button>
           )}
@@ -302,7 +302,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
               </Field>
               <Tabs items={[{ key: "event", label: "即时洞察" }, { key: "cron", label: "定时巡检" }]} value={wizard.triggerType} onChange={(k) => patchWizard({ triggerType: k })} label="触发方式" />
               {wizard.triggerType === "event" ? (
-                <div className="flex flex-wrap gap-3">
+                <div className="flex min-h-[36px] flex-wrap items-center gap-3">
                   {EVENT_TYPES.map((item) => (
                     <label key={item.id} className="flex items-center gap-1.5 text-xs text-[#666668]">
                       <input type="checkbox" className="accent-[#0071e3]" checked={wizard.eventTypes.includes(item.id)} onChange={() => toggleWizardValue("eventTypes", item.id)} /> {item.label}
@@ -310,7 +310,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
                   ))}
                 </div>
               ) : (
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="grid min-h-[36px] gap-2 sm:grid-cols-2">
                   <Select className="ui-input-sm" value={wizard.cronPreset} onChange={(e) => { const preset = CRON_PRESETS.find((p) => p.id === e.target.value); setWizard((prev) => ({ ...prev, cronPreset: e.target.value, cronExpr: preset?.expr || prev.cronExpr })); }}>
                     {CRON_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}
                   </Select>
@@ -319,7 +319,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
               )}
             </section>
             <section className="space-y-3 border-t border-black/[0.05] pt-3">
-              <p className="ui-group-label">② 盯着哪个抽屉？</p>
+              <p className="ui-group-label">② 盯着哪个空间？</p>
               <div className="grid max-h-32 gap-1 overflow-y-auto sm:grid-cols-2">
                 {drawers.map((drawer) => (
                   <label key={drawer.id} className="ui-row flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-[#333336]">
@@ -331,7 +331,7 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
               </div>
               {personalSelected && (
                 <p className="flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
-                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} /> 已选个人私有抽屉：仅支持站内铃铛/飞书私聊，严禁且不会开启任何群播报。
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} /> 已选个人私有空间：仅支持站内铃铛/飞书私聊，严禁且不会开启任何群播报。
                 </p>
               )}
             </section>
@@ -368,14 +368,14 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
                 </label>
               </div>
               {canManageGroupBroadcast && !personalSelected && groupCandidates.length > 0 ? (
-                <Field label="授权群播报（仅非个人抽屉可选）">
+                <Field label="授权群播报（仅非个人空间可选）">
                   <Select className="ui-input-sm" value={wizard.groupBindingId} onChange={(e) => { const nextBinding = e.target.value; setWizard((prev) => { const base = prev.channels.filter((c) => c !== "group"); return { ...prev, groupBindingId: nextBinding, channels: nextBinding ? [...base, "group"] : base }; }); }}>
                     <option value="">不推送到群</option>
                     {groupCandidates.map((binding) => <option key={binding.id} value={binding.id}>{binding.display_name}</option>)}
                   </Select>
                 </Field>
               ) : canManageGroupBroadcast ? (
-                <p className="text-[11px] text-[#8e8e93]">{personalSelected ? "个人私有抽屉不能选择群播报。" : "暂无可用的授权群（管理员可在「管理后台 → 通道配置」开启群主动播报白名单）。"}</p>
+                <p className="text-[11px] text-[#8e8e93]">{personalSelected ? "个人私有空间不能选择群播报。" : "暂无可用的授权群（管理员可在「管理后台 → 通道配置」开启群主动播报白名单）。"}</p>
               ) : null}
               <Field label="单规则每日上限（次）">
                 <Input className="ui-input-sm" type="number" min={1} max={500} value={wizard.dailyMax} onChange={(e) => patchWizard({ dailyMax: Number(e.target.value) })} />

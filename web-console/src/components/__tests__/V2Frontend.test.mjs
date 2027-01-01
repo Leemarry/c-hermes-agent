@@ -118,7 +118,7 @@ const agentFixture = (overrides = {}) => ({
   ...overrides,
 });
 
-test("跨抽屉移动权限：仅能移动有编辑权的非待审文件", () => {
+test("跨空间移动权限：仅能移动有编辑权的非待审文件", () => {
   const ownAsset = { created_by: "u-1", publish_status: "published" };
   const anotherAsset = { created_by: "u-2", publish_status: "published" };
   const pendingAsset = { created_by: "u-1", publish_status: "pending_stage1" };
@@ -130,7 +130,7 @@ test("跨抽屉移动权限：仅能移动有编辑权的非待审文件", () =>
   assert.equal(canMoveAsset(ownAsset, { capabilities: ["view_meta"] }, "u-1"), false);
 });
 
-test("跨抽屉移动 API：使用编码后的资产路径和目标抽屉请求体", async () => {
+test("跨空间移动 API：使用编码后的资产路径和目标空间请求体", async () => {
   const originalFetch = globalThis.fetch;
   let request;
   try {
@@ -192,7 +192,7 @@ test("角色预设：7 张卡片、默认值与自定义空白预设", () => {
 test("白话授权：场景卡映射独立操作权限，生成/合并 AgentDelegationGrant", () => {
   assert.deepEqual(
     logic.SCENARIO_CARDS.map((card) => card.title),
-    ["查资料", "读知识库", "申请加入抽屉", "建协同空间", "代审批", "定时提醒", "私人记忆", "管理技能", "编辑个人及协同文件", "投递公共文件"]
+    ["查资料", "读知识库", "申请加入空间", "建协同空间", "代审批", "定时提醒", "私人记忆", "管理技能", "编辑个人及协同文件", "投递公共文件"]
   );
   assert.deepEqual(logic.scenarioScopes(["lookup", "knowledge"]), ["file:read", "kb:search"]);
   assert.deepEqual(logic.scenarioScopes(["request"]), ["access:request_join"]);
@@ -711,7 +711,7 @@ test("通道灰态与模型来源、MCP 同源片段、授权管理判定", () =
     channel_accounts: [{ platform: "feishu_bot", account_label: "备用机器人" }],
   })));
 
-  assert.equal(logic.modelSourceLabel("tenant_default"), "继承租户默认");
+  assert.equal(logic.modelSourceLabel("tenant_default"), "沿用公司默认");
   assert.equal(logic.modelSourceLabel("mount_override"), "独立自定义 Key");
   assert.equal(logic.modelSourceLabel("unknown"), "尚未配置");
 
@@ -1043,10 +1043,10 @@ test("快问页与新建向导：只读检索、来源跳转与真实成功门�
   for (const label of ["默认助手", "产品经理", "程序员", "设计师", "行业分析师", "投研助理", "自定义"]) {
     assert.match(wizardHtml, new RegExp(label));
   }
-  assert.match(wizardHtml, /下一步：模型、抽屉与授权/);
+  assert.match(wizardHtml, /下一步：模型、空间与授权/);
   assert.match(wizardHtml, /助手名称/);
 
-  assert.deepEqual(logic.WIZARD_PROGRESS_STEPS, ["选择角色并命名", "模型、抽屉与授权", "创建结果"]);
+  assert.deepEqual(logic.WIZARD_PROGRESS_STEPS, ["选择角色并命名", "模型、空间与授权", "创建结果"]);
 });
 
 test("助手权限撤回后只显示有权分区，中文输入法组合输入不误发快问", () => {
@@ -1091,7 +1091,7 @@ test("我的助手面板：源码覆盖模型切换、通道灰态、白话授�
   assert.match(panelSource, /未配置飞书/);
   assert.match(panelSource, /选择通道平台/);
   assert.match(panelSource, /后续规划（敬请期待）/);
-  assert.match(panelSource, /个人微信（官方 weixin 插件/);
+  assert.match(panelSource, /个人微信：由公司统一托管/);
   assert.match(panelSource, /把【\{selectedAgent\.name\}】接到你自己的外部 AI 工具或程序/);
   assert.match(panelSource, /role="tablist"/);
   assert.match(panelSource, /【\{selectedAgent\.name\}】可以做什么/);
@@ -1164,7 +1164,7 @@ test("我的助手面板：源码覆盖模型切换、通道灰态、白话授�
   };
   const pendingFeishuHtml = render(StewardCenterView, { ...baseStewardProps, feishuBotQrEnabled: false });
   assert.match(pendingFeishuHtml, /飞书机器人通道待开通/);
-  assert.match(pendingFeishuHtml, /HERMES_FEISHU_KEY/);
+  assert.match(pendingFeishuHtml, /飞书机器人通道尚未开通/);
   const readyFeishuHtml = render(StewardCenterView, { ...baseStewardProps, feishuBotQrEnabled: true });
   assert.match(readyFeishuHtml, /飞书机器人接入服务已就绪/);
 });
@@ -1217,7 +1217,7 @@ test("授权台保留既有白名单、精确配额和二次确认，拒绝空�
   assert.deepEqual(build({})[0].constraint_json.drawer_ids, ["old"]);
 });
 
-test("傻瓜式直达按钮与可申请抽屉隔离回归", () => {
+test("傻瓜式直达按钮与可申请空间隔离回归", () => {
   const pageSource = sourceOf("app", "page.tsx");
   assert.doesNotMatch(pageSource, /accessibleDrawers=\{\[\.\.\.accessibleDrawers,\s*\.\.\.discoverableDrawers\]\}/);
   assert.match(pageSource, /discoverableDrawers=\{discoverableDrawers\}/);
@@ -1225,12 +1225,12 @@ test("傻瓜式直达按钮与可申请抽屉隔离回归", () => {
   assert.match(pageSource, /onOpenAssistants=\{\(\) => setSection\("assistants"\)\}/);
 
   const wizardSource = sourceOf("components", "AgentWizardModal.tsx");
-  assert.match(wizardSource, /未加入的抽屉（申请通过后才可授权给助手）/);
+  assert.match(wizardSource, /未加入的空间（申请通过后才可授权给助手）/);
   assert.match(wizardSource, /drawerTypeLabel\(drawer\.drawer_type\)/);
-  assert.match(wizardSource, /当前租户尚未配置默认文本模型/);
+  assert.match(wizardSource, /当前企业尚未配置默认文本模型/);
 
   const hubSource = sourceOf("components", "AgentHubPanel.tsx");
-  assert.match(hubSource, /未加入的抽屉（申请通过后才会出现在可选列表）/);
+  assert.match(hubSource, /未加入的空间（申请通过后才会出现在可选列表）/);
   assert.match(hubSource, /公司模型池暂未配置默认文本模型/);
 
   const chatSource = sourceOf("components", "ChatPanel.tsx");
@@ -1253,15 +1253,15 @@ test("傻瓜式直达按钮与可申请抽屉隔离回归", () => {
   const emptyChatHtml = render(ChatPanel, {
     token: "tk",
     accessibleDrawers: [],
-    discoverableDrawers: [{ ...drawerFixture, id: "disc-1", name: "核心客户资源大抽屉" }],
+    discoverableDrawers: [{ ...drawerFixture, id: "disc-1", name: "核心客户资源空间" }],
     onApplyDrawer: () => {},
     onCreateDrawer: () => {},
   });
-  assert.match(emptyChatHtml, /申请加入「核心客户资源大抽屉」/);
-  assert.match(emptyChatHtml, /新建协同抽屉/);
+  assert.match(emptyChatHtml, /申请加入「核心客户资源空间」/);
+  assert.match(emptyChatHtml, /新建协同空间/);
 });
 
-test("模块化弹窗复用与工位抽屉范围回归", () => {
+test("模块化弹窗复用与工位空间范围回归", () => {
   const pageSource = sourceOf("app", "page.tsx");
   assert.doesNotMatch(pageSource, /NotificationPrefsModal/);
   assert.match(pageSource, /openSettings\("notifications"\)/);

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { SpaceChatWorkspace } from "@/components/space-chat/SpaceChatWorkspace";
 
 export const metadata: Metadata = {
-  title: "空间轻群聊 · 知识抽屉",
+  title: "空间轻群聊 · 知识空间",
   description: "绑定协作空间的轻量群聊，支持文字、文件引用、回复、@助手、计划确认卡与报告预览卡。",
 };
 

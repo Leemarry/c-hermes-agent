@@ -81,3 +81,31 @@ test("弹层宽度与内边距：所有 <Modal> 都有最大宽度，修复过�
     assert.match(source, pattern, `${rel} 的弹层内边距/宽度基线被改掉`);
   }
 });
+
+test("切换不跳高：弹窗与分区用固定外壳 + 内部滚动，只渲染当前面板，不靠隐藏常驻换稳定", () => {
+  const read = (rel) => fs.readFileSync(path.join(srcRoot, rel), "utf8");
+  const settings = read("src/components/shell/SettingsModal.tsx");
+  assert.match(settings, /flex h-\[min\(620px,88dvh\)\] w-full flex-col sm:h-\[min\(600px,86dvh\)\] sm:flex-row/);
+  assert.match(settings, /min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5/);
+  assert.match(settings, /\{active === "account" && \(/);
+  assert.match(settings, /\{active === "notifications" && <NotificationPreferencesCard token=\{token\} \/>\}/);
+  assert.match(settings, /\{active === "appearance" && \(/);
+  assert.doesNotMatch(settings, /hidden[^>]*aria-hidden/, "设置分区不能靠隐藏常驻面板来撑高度");
+
+  const wizard = read("src/components/AgentWizardModal.tsx");
+  assert.match(wizard, /label="新建助手" className="flex h-\[min\(780px,92dvh\)\] max-w-5xl flex-col overflow-hidden p-0"/);
+  assert.match(wizard, /min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6/);
+  assert.match(wizard, /\{step === 1 && \(/);
+  assert.match(wizard, /\{step === 2 && \(/);
+  assert.match(wizard, /\{step === 3 && \(/);
+  assert.doesNotMatch(wizard, /step === 1[^}]*hidden/, "新建助手各步骤不能隐藏常驻");
+
+  const rbac = read("src/components/RbacPermissionsCard.tsx");
+  assert.match(rbac, /ui-tab-stage h-\[calc\(100dvh-220px\)\] min-h-\[320px\] overflow-y-auto overscroll-contain/);
+  assert.match(rbac, /view === "roles" \? \(\s*<Card className="p-4">/);
+  assert.match(rbac, /: \(\s*<Card className="p-4">/);
+
+  const insight = read("src/components/InsightRulesPanel.tsx");
+  assert.match(insight, /flex min-h-\[36px\] flex-wrap items-center gap-3/);
+  assert.match(insight, /grid min-h-\[36px\] gap-2 sm:grid-cols-2/);
+});

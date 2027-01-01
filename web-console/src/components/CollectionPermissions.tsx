@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Badge, Button, Card, Field, InfoTip, Input, Select } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { Collection, CollectionGrant, Department, User, UserGroup } from "@/lib/types";
-const roles = { owner: "抽屉主", viewer_preview: "仅在线预览", viewer_download: "只读可下载", editor: "协作者", maintainer: "协管员", collection_scoped: "仅限授权目录" };
+const roles = { owner: "空间主", viewer_preview: "仅在线预览", viewer_download: "只读可下载", editor: "协作者", maintainer: "协管员", collection_scoped: "仅限授权目录" };
 const capabilities: Record<string, string> = { view_meta: "查看目录", preview: "在线预览", download: "下载原件", upload: "上传文件", edit_own: "编辑本人文件", edit_any: "编辑他人文件", manage_collection: "管理分类", invite_member: "邀请成员", kick_member: "移除成员", approve_access: "审批申请", manage_quota: "管理配额" };
 const subjectLabels = { user: "员工", department: "部门", group: "用户组" };
 const roleLabel = (role: string) => roles[role as keyof typeof roles] ?? "受限角色";
@@ -31,7 +31,7 @@ export function CollectionPermissions({ token, collections, selectedCollectionId
     <Card className="min-w-0 p-5 lg:col-span-3" aria-label="子分类独立权限">
       <div className="flex items-center gap-1.5">
         <h3 className="ui-title whitespace-nowrap">子分类独立权限</h3>
-        <InfoTip label="分类默认继承抽屉权限。放行可新增访问能力，阻止优先生效，抽屉创建者始终可访问。">分类默认继承抽屉权限。放行可新增访问能力，阻止优先生效，抽屉创建者始终可访问。</InfoTip>
+        <InfoTip label="分类默认继承空间权限。放行可新增访问能力，阻止优先生效，空间创建者始终可访问。">分类默认继承空间权限。放行可新增访问能力，阻止优先生效，空间创建者始终可访问。</InfoTip>
       </div>
       {chosen ? (<>
         <SelectField label="选择子分类" className="mt-4 max-w-sm" value={chosen.id} onChange={setSelection}>{visible.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}</SelectField>

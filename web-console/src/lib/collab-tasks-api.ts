@@ -1,11 +1,8 @@
 /**
- * 协作目标 / 任务依赖图 / 计划变更提案 的数据层（对齐 docs/development/17-collab-tasks-execution/01-contracts-spec.md 第 1、2 节）。
- * 所有接口前缀：/api/v1/drawers/{drawer_id}/collab。
- * 离线验收：在地址后加 ?mock=1，或在控制台执行 localStorage.setItem("dh_collab_mock", "1")，
- * 或构建时设置 NEXT_PUBLIC_COLLAB_TASKS_MOCK=1，即可切换到内存 Mock 数据。
+ * 协作目标 / 任务依赖图 / 计划变更提案 的数据层（对齐 contracts/collab-contracts-spec.md 第 1、2 节）。
+ * 所有接口前缀：/api/v1/drawers/{drawer_id}/collab；全部走真实 Kernel 接口，不再提供离线 Mock 开关。
  */
 import { ApiError } from "./api";
-import { getCollabMockClient, resetCollabMockStore, getCollabMockUsers } from "../components/collab-tasks/collabTasksMock";
 
 const API_BASE = "/api/v1";
 const enc = encodeURIComponent;
@@ -41,11 +38,16 @@ export interface CollabTask {
   goal_id: string;
   title: string;
   description: string;
+  /** 首位负责人（兼容旧字段；等于 assignee_user_ids 的第一位，没有负责人时为 null）。 */
   assignee_user_id: string | null;
+  /** 全部负责人（按指派顺序；旧数据可能缺省，展示与编辑统一走 taskAssigneeIds 兜底）。 */
+  assignee_user_ids?: string[];
   status: TaskStatus;
   priority: TaskPriority;
   due_at: string | null;
   kanban_order: number;
+  canvas_x?: number | null;
+  canvas_y?: number | null;
   source_kind: TaskSourceKind;
   origin_id: string | null;
   parent_asset_id: string | null;
@@ -120,6 +122,7 @@ export interface GoalCreatePayload {
 export interface GoalUpdatePayload {
   title?: string;
   description?: string;
+  owner_user_id?: string;
   due_at?: string | null;
   status?: GoalStatus;
 }
@@ -127,7 +130,10 @@ export interface GoalUpdatePayload {
 export interface TaskCreatePayload {
   title: string;
   description?: string;
+  /** 兼容字段：首位负责人；新代码请传 assignee_user_ids。 */
   assignee_user_id?: string | null;
+  /** 多负责人（按顺序，首位同步为 assignee_user_id；最多 20 人，由 Kernel 校验）。 */
+  assignee_user_ids?: string[];
   status?: TaskStatus;
   priority?: TaskPriority;
   due_at?: string | null;
@@ -140,11 +146,15 @@ export interface TaskCreatePayload {
 export interface TaskUpdatePayload {
   title?: string;
   description?: string;
+  /** 兼容字段：单个负责人；新代码请传 assignee_user_ids（空数组表示清空负责人）。 */
   assignee_user_id?: string | null;
+  assignee_user_ids?: string[];
   status?: TaskStatus;
   priority?: TaskPriority;
   due_at?: string | null;
   kanban_order?: number;
+  canvas_x?: number | null;
+  canvas_y?: number | null;
   expected_version?: number;
 }
 
@@ -171,10 +181,12 @@ export interface CollabUserOption {
   id: string;
   display_name: string;
   username?: string;
+  department_id?: string | null;
 }
 
 /* ---------- 客户端接口 ---------- */
 export interface CollabTasksClient {
+  listMembers(): Promise<CollabUserOption[]>;
   listGoals(): Promise<CollabGoal[]>;
   createGoal(payload: GoalCreatePayload): Promise<CollabGoal>;
   updateGoal(goalId: string, payload: GoalUpdatePayload): Promise<CollabGoal>;
@@ -192,23 +204,26 @@ export interface CollabTasksClient {
 export interface CollabTasksClientOptions {
   token: string | null;
   drawerId: string;
-  /** 不传时按 URL 参数 ?mock=1 / localStorage / 构建环境变量自动判断。 */
-  mock?: boolean;
   fetchImpl?: typeof fetch;
   baseUrl?: string;
 }
 
-/** Mock 开关：?mock=1、localStorage.dh_collab_mock=1 或 NEXT_PUBLIC_COLLAB_TASKS_MOCK=1。 */
-export function isCollabMockEnabled(search?: string): boolean {
-  if (process.env.NEXT_PUBLIC_COLLAB_TASKS_MOCK === "1") return true;
-  const query = search !== undefined ? search : (typeof window !== "undefined" ? window.location.search : "");
-  if (/(?:^|[?&])mock=1(?:&|$)/.test(query)) return true;
-  if (typeof window === "undefined") return false;
-  try {
-    return window.localStorage.getItem("dh_collab_mock") === "1";
-  } catch {
-    return false;
+const MAX_TASK_ASSIGNEES = 20;
+
+/** 提交前把负责人列表去重、去空并限制在 Kernel 允许的上限内（保持顺序，首位即主负责人）。 */
+export function normalizeAssigneeIds(ids: ReadonlyArray<string | null | undefined> | null | undefined): string[] {
+  if (!Array.isArray(ids)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of ids) {
+    if (typeof raw !== "string") continue;
+    const id = raw.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= MAX_TASK_ASSIGNEES) break;
   }
+  return out;
 }
 
 async function httpRequest<T>(
@@ -243,7 +258,7 @@ async function httpRequest<T>(
             item?.type === "uuid_parsing" && Array.isArray(item?.loc) && item.loc.includes("drawer_id"),
         );
         msg = badDrawer
-          ? "无效的协作空间 ID：请从工作台左侧「协作办公」进入，或在地址末尾加上 ?mock=1 查看演示数据。"
+          ? "无效的协作空间 ID：请从工作台左侧「协作办公」进入对应协作空间。"
           : JSON.stringify(err.detail);
       } else if (err?.detail) {
         msg = JSON.stringify(err.detail);
@@ -254,23 +269,31 @@ async function httpRequest<T>(
     throw new ApiError(resp.status, msg);
   }
   if (resp.status === 204) return undefined as T;
-  return (await resp.json()) as T;
+  const text = await resp.text();
+  if (!text.trim()) return undefined as T;
+  return JSON.parse(text) as T;
+}
+
+function withNormalizedAssignees<T extends { assignee_user_ids?: string[]; assignee_user_id?: string | null }>(payload: T): T {
+  if (!payload || payload.assignee_user_ids === undefined) return payload;
+  const ids = normalizeAssigneeIds(payload.assignee_user_ids);
+  // 首位负责人同步回兼容字段，避免调用方传了 assignee_user_ids 却残留旧 assignee_user_id 造成歧义。
+  return { ...payload, assignee_user_ids: ids, assignee_user_id: ids[0] ?? null };
 }
 
 export function createCollabTasksApi(options: CollabTasksClientOptions): CollabTasksClient {
-  const useMock = options.mock ?? isCollabMockEnabled();
-  if (useMock) return getCollabMockClient();
   const base = `${options.baseUrl ?? API_BASE}/drawers/${enc(options.drawerId)}/collab`;
   const request = <T>(method: string, path: string, body?: unknown): Promise<T> =>
     httpRequest<T>(options.fetchImpl ?? fetch, options.token, `${base}${path}`, method, body);
 
   return {
+    listMembers: () => request<CollabUserOption[]>("GET", "/members"),
     listGoals: () => request<CollabGoal[]>("GET", "/goals"),
     createGoal: (payload) => request<CollabGoal>("POST", "/goals", payload),
     updateGoal: (goalId, payload) => request<CollabGoal>("PATCH", `/goals/${enc(goalId)}`, payload),
     getGraph: (goalId) => request<GoalGraph>("GET", `/goals/${enc(goalId)}/graph`),
-    createTask: (goalId, payload) => request<CollabTask>("POST", `/goals/${enc(goalId)}/tasks`, payload),
-    updateTask: (taskId, payload) => request<CollabTask>("PATCH", `/tasks/${enc(taskId)}`, payload),
+    createTask: (goalId, payload) => request<CollabTask>("POST", `/goals/${enc(goalId)}/tasks`, withNormalizedAssignees(payload)),
+    updateTask: (taskId, payload) => request<CollabTask>("PATCH", `/tasks/${enc(taskId)}`, withNormalizedAssignees(payload)),
     deleteTask: (taskId) => request<void>("DELETE", `/tasks/${enc(taskId)}`),
     addEdge: (goalId, payload) => request<TaskEdge>("POST", `/goals/${enc(goalId)}/edges`, payload),
     deleteEdge: (edgeId) => request<void>("DELETE", `/edges/${enc(edgeId)}`),
@@ -280,5 +303,3 @@ export function createCollabTasksApi(options: CollabTasksClientOptions): CollabT
       request<PlanChangeProposal>("POST", `/proposals/${enc(proposalId)}/decide`, payload),
   };
 }
-
-export { resetCollabMockStore, getCollabMockUsers };

@@ -7,7 +7,7 @@ import { roleLabel } from "@/lib/displayLabels";
 import type { RbacConfig, User, UserGroup } from "@/lib/types";
 interface Props { token: string; users: User[]; groups: UserGroup[]; onRefreshAll?: () => Promise<void>; }
 const EDITABLE_ROLES = ["tenant_admin", "sub_admin", "auditor", "employee"] as const;
-const GROUP_LABEL: Record<string, string> = { admin: "底座通用 · 管理后台与组织", skill: "底座通用 · 技能与配方库", relay: "底座通用 · 跨部门接力" };
+const GROUP_LABEL: Record<string, string> = { admin: "通用能力 · 管理后台与组织", skill: "通用能力 · 技能与配方库", relay: "通用能力 · 跨部门接力" };
 const chipClass = (checked: boolean, locked = false) =>
   cn(
     "flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors",
@@ -16,7 +16,7 @@ const chipClass = (checked: boolean, locked = false) =>
   );
 function groupMeta(group: string): { title: string; isBiz: boolean } {
   if (group.startsWith("biz:")) return { title: `已启用业务模块 · ${group.slice(4)}`, isBiz: true };
-  return { title: GROUP_LABEL[group] || "底座通用权限", isBiz: false };
+  return { title: GROUP_LABEL[group] || "通用能力", isBiz: false };
 }
 export function RbacPermissionsCard({ token, users, groups, onRefreshAll }: Props) {
   const toast = useToast();
@@ -85,7 +85,7 @@ export function RbacPermissionsCard({ token, users, groups, onRefreshAll }: Prop
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-1.5">
           <h2 className="whitespace-nowrap text-[18px] font-semibold tracking-tight text-[#111112]">角色与菜单权限</h2>
-          <InfoTip label="只控制后台菜单与功能入口（租户级），不替代文件 ACL；总监管恒有全部权限，红线项不可下放。改动后写入审计日志。">只控制后台菜单与功能入口（租户级），不替代文件 ACL；总监管恒有全部权限，红线项不可下放。改动后写入审计日志。</InfoTip>
+          <InfoTip label="只控制后台菜单与功能入口（全公司范围），不替代文件权限；总监管恒有全部权限，红线项不可下放。改动后写入操作记录。">只控制后台菜单与功能入口（全公司范围），不替代文件权限；总监管恒有全部权限，红线项不可下放。改动后写入操作记录。</InfoTip>
         </div>
         <div className="flex items-center gap-1 rounded-lg border border-[#e5e7eb] bg-[#f6f7f9] p-0.5" role="tablist" aria-label="权限配置视图">
           <button type="button" role="tab" aria-selected={view === "roles"} onClick={() => setView("roles")}
@@ -95,6 +95,7 @@ export function RbacPermissionsCard({ token, users, groups, onRefreshAll }: Prop
         </div>
       </div>
 
+      <div className="ui-tab-stage h-[calc(100dvh-220px)] min-h-[320px] overflow-y-auto overscroll-contain pr-1">
       {view === "roles" ? (
         <Card className="p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
@@ -125,7 +126,7 @@ export function RbacPermissionsCard({ token, users, groups, onRefreshAll }: Prop
                   <React.Fragment key={section.group}>
                     <tr>
                       <td colSpan={EDITABLE_ROLES.length + 1} className="bg-[#f7f7f8] py-0.5 text-[11px] font-semibold text-[#111112]">
-                        <span className="inline-flex items-center gap-2">{section.title}<Badge tone={section.isBiz ? "indigo" : "gray"}>{section.isBiz ? "业务模块" : "通用底座"}</Badge></span>
+                        <span className="inline-flex items-center gap-2">{section.title}<Badge tone={section.isBiz ? "indigo" : "gray"}>{section.isBiz ? "业务模块" : "通用能力"}</Badge></span>
                       </td>
                     </tr>
                     {section.items.map((perm) => (
@@ -167,7 +168,7 @@ export function RbacPermissionsCard({ token, users, groups, onRefreshAll }: Prop
           {groups.length === 0 ? (
             <p className="mt-4 rounded-lg bg-[#f7f8fa] px-3 py-6 text-center text-sm text-[#8e8e93]">暂无用户组</p>
           ) : (
-            <div className="mt-3 max-h-[calc(100dvh-290px)] divide-y divide-black/[0.05] overflow-y-auto pr-1">
+            <div className="mt-3 divide-y divide-black/[0.05]">
               {groups.map((group) => (
                 <div key={group.id} className="space-y-3 py-3 first:pt-1 last:pb-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -216,6 +217,7 @@ export function RbacPermissionsCard({ token, users, groups, onRefreshAll }: Prop
           )}
         </Card>
       )}
+      </div>
     </div>
   );
 }

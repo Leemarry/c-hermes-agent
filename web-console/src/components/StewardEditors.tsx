@@ -73,8 +73,8 @@ export function MountEditorModal({
     }),
   ];
   const tokenOptions: Opt[] = [
-    { value: "", label: tokens.length === 0 ? "暂无可用凭证" : "请选择本人有效的助手凭证" },
-    ...(tokenMissingFromUsable ? [{ value: draft.service_agent_token_id, label: "当前凭证已停用或过期，无法更换" }] : []),
+    { value: "", label: tokens.length === 0 ? "暂无可用密钥" : "请选择本人有效的助手密钥" },
+    ...(tokenMissingFromUsable ? [{ value: draft.service_agent_token_id, label: "当前密钥已停用或过期，无法更换" }] : []),
     ...tokens.map((token) => ({ value: token.id, label: `${token.name}（${token.agent_type}）` })),
   ];
   return (
@@ -97,21 +97,21 @@ export function MountEditorModal({
               {personaOptions.map((option) => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
             </Select>
             {selectedPersonaDisabled && (
-              <p className="mt-1 text-xs text-red-600" role="alert">当前绑定角色已停用，挂载将 Fail-Closed 且无法保存；请改选启用中的组织共享角色。</p>
+              <p className="mt-1 text-xs text-red-600" role="alert">当前绑定角色已停用，助手将暂停使用且无法保存；请改选启用中的组织共享角色。</p>
             )}
           </Field>
-          <SelectBox label="助手授权凭证" ariaLabel="助手授权凭证" value={draft.service_agent_token_id} onChange={(v) => onChange({ service_agent_token_id: v })} options={tokenOptions} disabled={busy || Boolean(editingId)} />
+          <SelectBox label="助手授权密钥" ariaLabel="助手授权密钥" value={draft.service_agent_token_id} onChange={(v) => onChange({ service_agent_token_id: v })} options={tokenOptions} disabled={busy || Boolean(editingId)} />
         </div>
-        {editingId && <p className="text-xs text-slate-500">PUT 全量替换时不会更换专用 Token，仅提交可写字段。</p>}
+        {editingId && <p className="text-xs text-slate-500">保存时不会更换原有连接密钥，仅更新可修改的配置项。</p>}
         {!editingId && tokens.length === 0 && (
           <div className={AMBER_CLS}>
-            <span>尚未创建可用凭证，请先在授权设置中创建凭证并选择允许助手执行的操作。</span>
-            {onOpenAuthorization && <Button variant="outline" size="xs" onClick={onOpenAuthorization}>前往 Web 授权台</Button>}
+            <span>尚未创建可用密钥，请先在授权设置中创建密钥并选择允许助手执行的操作。</span>
+            {onOpenAuthorization && <Button variant="outline" size="xs" onClick={onOpenAuthorization}>前往授权页</Button>}
           </div>
         )}
         <div>
           <span className="ui-label">允许使用的能力范围（默认全部不勾选）</span>
-          <p className="mt-0.5 text-xs text-slate-500">挂载范围只能收窄，最终是否允许 AI 代操作仍取决于 Web 授权台显式勾选确认。</p>
+          <p className="mt-0.5 text-xs text-slate-500">可用范围只能收窄，最终是否允许助手代操作仍取决于授权页里的显式勾选确认。</p>
           <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {STEWARD_SCOPES.map((scopeKey) => {
               const scopeInfo = scopes.find((scope) => scope.scope_key === scopeKey);
@@ -153,7 +153,7 @@ export function BindingEditorModal({
   return (
     <Modal label={editingId ? "编辑群绑定" : "新增群绑定"} className="max-h-[90vh] max-w-3xl overflow-y-auto p-6" onClose={onClose}>
       <form onSubmit={onSubmit} className="space-y-4">
-        <ModalHead title={editingId ? "编辑群绑定" : "新增群绑定"} busy={busy} onClose={onClose} desc="只允许读取勾选的公共/部门/协同抽屉，绝不读取任何人的个人抽屉；新增默认停用、关闭实时播报与文件归档。" />
+        <ModalHead title={editingId ? "编辑群绑定" : "新增群绑定"} busy={busy} onClose={onClose} desc="只允许读取勾选的公共/部门/协同空间，绝不读取任何人的个人空间；新增默认停用、关闭实时播报与文件归档。" />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <SelectBox label="平台" ariaLabel="平台" value={draft.platform} onChange={(v) => onChange({ platform: v as BindingDraft["platform"] })} options={GROUP_PLATFORM_OPTIONS} disabled={busy} />
           <Field label="群名称">
@@ -164,9 +164,9 @@ export function BindingEditorModal({
           </Field>
         </div>
         <div>
-          <span className="ui-label">允许群里查阅的抽屉（白名单，仅列出公共/部门/协同抽屉）</span>
+          <span className="ui-label">允许群里查阅的空间（白名单，仅列出公共/部门/协同空间）</span>
           {drawers.length === 0 ? (
-            <p className="mt-1 text-sm text-slate-500">暂无可绑定抽屉（个人私有、仅可发现及他人协同抽屉不会显示）。</p>
+            <p className="mt-1 text-sm text-slate-500">暂无可绑定空间（个人私有、仅可发现及他人协同空间不会显示）。</p>
           ) : (
             <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {drawers.map((drawer) => (
@@ -237,7 +237,7 @@ export function BindingEditorModal({
           onChange={(v) => onChange({ owner_mode: v as BindingDraft["owner_mode"], primary_broadcaster_mount_id: null, responder_mount_ids_json: [] })}
           options={[ { value: "external_steward", label: "外部接入（外部 Agent）" }, { value: "self_runtime", label: "公司内置助手（默认关闭独立通道服务）" }, ]} />
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <CheckCard checked={draft.allow_ingest_files} disabled={busy} onChange={(checked) => onChange({ allow_ingest_files: checked })}> 允许向白名单抽屉归档文件（新增默认关闭） </CheckCard>
+          <CheckCard checked={draft.allow_ingest_files} disabled={busy} onChange={(checked) => onChange({ allow_ingest_files: checked })}> 允许向白名单空间归档文件（新增默认关闭） </CheckCard>
           <CheckCard checked={draft.enabled} disabled={busy} onChange={(checked) => onChange({ enabled: checked })}> 启用该群绑定（新增默认停用） </CheckCard>
         </div>
         <ModalFooter busy={busy} onClose={onClose} submitLabel={editingId ? "保存群绑定修改" : "保存群绑定"} />

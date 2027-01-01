@@ -32,9 +32,9 @@ const render = (drawers, selectedDrawerId = null) => renderToStaticMarkup(create
   onOpenAsset() {},
 }));
 
-test("文档面板在没有抽屉或等待列表时不渲染文件表格及数量", () => {
+test("文档面板在没有空间或等待列表时不渲染文件表格及数量", () => {
   const empty = render([]);
-  assert.match(empty, /当前没有可访问的抽屉/);
+  assert.match(empty, /当前没有可访问的空间/);
   assert.match(empty, /aria-label="搜索文档"[^>]*disabled/);
   const loading = render([{ id: "a", name: "知识库 A" }, { id: "b", name: "知识库 B" }], "b");
   assert.match(loading, /<option value="b" selected="">知识库 B<\/option>/);
@@ -46,7 +46,7 @@ test("文档面板在没有抽屉或等待列表时不渲染文件表格及数�
   assert.match(empty, /文件柜/);
 });
 
-test("文档请求只读取当前抽屉的已发布文件，过滤响应中待审和跨抽屉的记录", async (t) => {
+test("文档请求只读取当前空间的已发布文件，过滤响应中待审和跨空间的记录", async (t) => {
   const allowed = { id: "allowed", drawer_id: "a", publish_status: "published", can_download: false };
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -67,7 +67,7 @@ test("文档请求只读取当前抽屉的已发布文件，过滤响应中待�
   ]);
 });
 
-test("抽屉权限被撤回时文档请求失败，且不会回退到更宽的读取范围", async (t) => {
+test("空间权限被撤回时文档请求失败，且不会回退到更宽的读取范围", async (t) => {
   const response = t.mock.method(globalThis, "fetch", async () => Response.json({ detail: "权限已撤回" }, { status: 403 }));
   await assert.rejects(loadPublishedDocuments("fixture-credential", "a", ""), { status: 403 });
   assert.equal(response.mock.callCount(), 1);

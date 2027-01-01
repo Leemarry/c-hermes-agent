@@ -408,8 +408,8 @@ test("SSR RunProgressCard：等待确认态（托管标识 / 瀑布条 / 最慢�
   assert.ok(html.includes("AI 执行进度"));
   assert.ok(html.includes("等待确认"));
   assert.ok(html.includes("托管 · 云电脑"), "必须有托管标识与云电脑字样");
-  assert.ok(html.includes("线程 drawer:d1:goal:g1:room:r1"));
-  assert.ok(html.includes("运行 run_01abc"));
+  assert.ok(html.includes("由 云电脑 执行"));
+  assert.ok(html.includes("编号 run_01abc"));
   assert.ok(html.includes("拆解任务依赖"));
   assert.ok(html.includes("起草计划变更提案"));
   assert.ok(html.includes("等待确认计划变更"));
@@ -516,7 +516,7 @@ test("HTML 报告预览卡：只用受限 iframe sandbox + srcDoc，报告脚本
   assert.ok(html.includes("下载"));
   assert.ok(html.includes("回存空间"));
   assert.ok(html.includes("在空间中查看"));
-  assert.ok(html.includes("报告在受限沙箱中渲染：只允许下载，不执行脚本，也不能访问宿主页面。"));
+  assert.ok(html.includes("报告在安全预览中打开：只允许下载，不执行脚本，也不会访问当前页面。"));
 });
 
 test("HTML 报告预览卡：收起态 / 未加载态 / 已回存态", () => {
@@ -573,6 +573,7 @@ test("轻群聊逻辑：出站消息构造（文字 / @助手 / 文件引用 / �
   assert.equal(chatLogic.buildOutgoingMessage({ text: "改一下计划", msgType: "report_card" }), null);
   assert.equal(chatLogic.buildOutgoingMessage({ text: "改一下计划", msgType: "system_event" }), null);
 
+  // 正文手打 / 粘贴的「@助手」只是普通文字，不再触发 AI；只有结构化 @助手 Token 才进入 ai_command。
   assert.deepEqual(chatLogic.buildOutgoingMessage({ text: " 大家好 ", replyToMessageId: "m-1" }), {
     content_text: "大家好",
     msg_type: "text",
@@ -580,11 +581,75 @@ test("轻群聊逻辑：出站消息构造（文字 / @助手 / 文件引用 / �
     reply_to_message_id: "m-1",
     payload_json: { mentions_assistant: false },
   });
-  const command = chatLogic.buildOutgoingMessage({ text: "@助手 帮我把目标拆成任务" });
+  const plainTypedAt = chatLogic.buildOutgoingMessage({ text: "@助手 帮我把目标拆成任务" });
+  assert.equal(plainTypedAt.msg_type, "text");
+  assert.equal(plainTypedAt.mentions_assistant, false);
+  assert.deepEqual(plainTypedAt.payload_json, { mentions_assistant: false });
+
+  const command = chatLogic.buildOutgoingMessage({
+    text: "@助手 帮我把目标拆成任务",
+    mentionsAssistant: true,
+    structured: {
+      mentions: [{ id: "assistant", kind: "assistant", label: "助手", trigger: "@" }],
+      commands: [],
+      assistantMentioned: true,
+      invokesAssistant: true,
+    },
+  });
   assert.equal(command.msg_type, "ai_command");
   assert.equal(command.mentions_assistant, true);
-  assert.deepEqual(command.payload_json, { mentions_assistant: true });
+  assert.deepEqual(command.payload_json, {
+    mentions_assistant: true,
+    mentions: [{ id: "assistant", kind: "assistant", label: "助手", trigger: "@" }],
+  });
   assert.equal("reply_to_message_id" in command, false);
+
+  const memberOnly = chatLogic.buildOutgoingMessage({
+    text: "@李工 请看一下这份需求",
+    structured: {
+      mentions: [{ id: "u-2", kind: "member", label: "李工", trigger: "@" }],
+      commands: [],
+      assistantMentioned: false,
+      invokesAssistant: false,
+    },
+  });
+  assert.equal(memberOnly.msg_type, "text", "只提及成员不触发 AI");
+  assert.equal(memberOnly.mentions_assistant, false);
+  assert.deepEqual(memberOnly.payload_json, {
+    mentions_assistant: false,
+    mentions: [{ id: "u-2", kind: "member", label: "李工", trigger: "@" }],
+  });
+
+  const slashOnly = chatLogic.buildOutgoingMessage({
+    text: "/进度汇报 十店春季促销",
+    structured: {
+      mentions: [],
+      commands: [{ id: "progress-report", kind: "command", label: "进度汇报", trigger: "/" }],
+      assistantMentioned: false,
+      invokesAssistant: true,
+    },
+  });
+  assert.equal(slashOnly.msg_type, "ai_command", "结构化斜杠命令默认唤起 AI");
+  assert.equal(slashOnly.mentions_assistant, false, "斜杠命令不冒充 @助手 提及");
+  assert.deepEqual(slashOnly.payload_json, {
+    mentions_assistant: false,
+    commands: [{ id: "progress-report", kind: "command", label: "进度汇报", trigger: "/", invokes_assistant: true }],
+  });
+  const explicitSlash = chatLogic.buildOutgoingMessage({
+    text: "/进度汇报",
+    msgType: "ai_command",
+    structured: {
+      mentions: [],
+      commands: [{ id: "progress-report", kind: "command", label: "进度汇报", trigger: "/" }],
+      assistantMentioned: false,
+      invokesAssistant: true,
+    },
+  });
+  assert.equal(explicitSlash.mentions_assistant, false, "显式 ai_command + 结构化斜杠命令仍不冒充 @助手");
+  assert.deepEqual(explicitSlash.payload_json, {
+    mentions_assistant: false,
+    commands: [{ id: "progress-report", kind: "command", label: "进度汇报", trigger: "/", invokes_assistant: true }],
+  });
 
   const asset = chatLogic.buildOutgoingMessage({ asset: { id: "asset-9", title: "需求说明.md" } });
   assert.equal(asset.msg_type, "asset_ref");
@@ -617,7 +682,9 @@ test("轻群聊逻辑：@助手 识别 / 快捷插入 / 发送者名字 / 预览
   assert.equal(chatLogic.isOwnMessage({ sender_type: "user", sender_user_id: "u-1" }, "u-1"), true);
   assert.equal(chatLogic.isOwnMessage({ sender_type: "agent", sender_user_id: "u-1" }, "u-1"), false);
 
-  assert.equal(chatLogic.isAssistantMention({ msg_type: "text", content_text: "@助手 你好" }), true);
+  assert.equal(chatLogic.isAssistantMention({ msg_type: "text", content_text: "@助手 你好" }), false, "正文手打 @助手 只是普通文本");
+  assert.equal(chatLogic.isAssistantMention({ msg_type: "ai_command", content_text: "@助手 你好", mentions_assistant: true }), true);
+  assert.equal(chatLogic.isAssistantMention({ msg_type: "ai_command", content_text: "/进度汇报" }), false, "只有结构化 mentions_assistant 才显示 @助手 标记");
   assert.equal(chatLogic.isAssistantMention({ msg_type: "text", content_text: "你好", payload_json: { mentions_assistant: true } }), true);
   assert.equal(chatLogic.isAssistantMention({ msg_type: "text", content_text: "你好", payload_json: "{\"mentions_assistant\":true}" }), true);
   assert.equal(chatLogic.isAssistantMention({ msg_type: "text", content_text: "你好", payload_json: "not-json" }), false);
@@ -694,6 +761,15 @@ test("轻群聊逻辑：403 / 401 / 404 / 断网权限文案（实时失效）",
   assert.equal(forbidden.title, "无法访问这个协作空间");
   assert.ok(forbidden.message.includes("移出"));
   assert.ok(forbidden.message.includes("实时生效"));
+  // 隐私出口闸门 403 必须透出后端原因，不能误导成被移出空间
+  const privacy = chatLogic.accessErrorMeta(403, "当前空间已开启「禁止 AI 读取」，请直接在工作台检索或人工查看。");
+  assert.equal(privacy.kind, "forbidden");
+  assert.equal(privacy.title, "当前空间限制了 AI 读取");
+  assert.ok(privacy.message.includes("禁止 AI 读取"));
+  assert.doesNotMatch(privacy.message, /移出/);
+  const localOnly = chatLogic.accessErrorMeta(403, "当前空间隐私模式为 local_only，仅允许本地私有模型读取，当前模型不是本地私有模型。");
+  assert.ok(localOnly.message.includes("local_only"));
+  assert.equal(chatLogic.accessErrorMeta(403, "你已被移出该空间").title, "无法访问这个协作空间");
   assert.equal(chatLogic.accessErrorMeta(401).title, "登录已过期");
   assert.equal(chatLogic.accessErrorMeta(404).title, "协作空间不存在");
   assert.equal(chatLogic.accessErrorMeta(0).title, "无法连接服务");
@@ -701,6 +777,24 @@ test("轻群聊逻辑：403 / 401 / 404 / 断网权限文案（实时失效）",
   assert.equal(chatLogic.statusFromError({ status: 403 }), 403);
   assert.equal(chatLogic.statusFromError(new Error("x")), null);
   assert.equal(chatLogic.statusFromError(null), null);
+});
+
+test("轻群聊逻辑：提案卡状态按 collab_proposals 真实状态覆盖 pending（刷新/轮询不倒退）", () => {
+  const messages = [
+    {
+      id: "m1", sender_type: "agent", msg_type: "proposal_card", content_text: "待确认",
+      payload_json: { proposal_id: "p1", proposal_status: "pending" },
+      created_at: "2027-01-01T00:00:00Z",
+    },
+    {
+      id: "m2", sender_type: "user", msg_type: "text", content_text: "你好",
+      payload_json: {}, created_at: "2027-01-01T00:01:00Z",
+    },
+  ];
+  const overridden = chatLogic.applyProposalStatusOverrides(messages, { p1: "approved" });
+  assert.equal(overridden[0].payload_json.proposal_status, "approved");
+  assert.equal(overridden[1], messages[1]);
+  assert.equal(chatLogic.applyProposalStatusOverrides(messages, {}), messages);
 });
 
 /* ------------------------------------------------------------------------- *
@@ -790,7 +884,7 @@ const chatFixtures = () => [
 test("SSR SpaceChatPanel：非协作空间拒绝进入；403 实时失效提示；空态 6 项边界 + 输入条", () => {
   const personal = render(SpaceChatPanel, { drawerId: "d-personal", drawerName: "我的空间", drawerType: "personal", initialMessages: [] });
   assert.ok(personal.includes("站内轻群聊只绑定协作空间"));
-  assert.ok(!personal.includes("<textarea"), "非协作空间不得出现输入框");
+  assert.ok(!personal.includes('role="textbox"'), "非协作空间不得出现输入框");
 
   const forbidden = render(SpaceChatPanel, { drawerId: "d1", drawerName: "产品协作空间", initialErrorStatus: 403 });
   assert.ok(forbidden.includes("data-access-error=\"403\""));
@@ -798,7 +892,7 @@ test("SSR SpaceChatPanel：非协作空间拒绝进入；403 实时失效提示�
   assert.ok(forbidden.includes("移出"));
   assert.ok(forbidden.includes("实时生效"));
   assert.ok(forbidden.includes("重新检查权限"));
-  assert.ok(!forbidden.includes("<textarea"), "被移出后不得再显示输入框");
+  assert.ok(!forbidden.includes('role="textbox"'), "被移出后不得再显示输入框");
   assert.ok(!forbidden.includes("发送消息"));
 
   const empty = render(SpaceChatPanel, {
@@ -815,7 +909,8 @@ test("SSR SpaceChatPanel：非协作空间拒绝进入；403 实时失效提示�
   assert.ok(empty.includes("权限随空间实时生效"));
   assert.ok(empty.includes("还没有消息"));
   for (const boundary of chatLogic.SPACE_CHAT_BOUNDARIES) assert.ok(empty.includes(boundary), `空态缺少边界说明：${boundary}`);
-  assert.ok(empty.includes("<textarea"));
+  assert.ok(empty.includes('role="textbox"'));
+  assert.match(empty, /contenteditable="true"/i);
   assert.ok(empty.includes("输入群聊消息"));
   assert.ok(empty.includes("快捷 @助手"));
   assert.ok(empty.includes("引用文件"));
@@ -867,15 +962,13 @@ test("SSR SpaceChatPanel：消息流（文字 / @助手 / 系统消息 / 文件�
   assert.ok(html.includes(">同意<"));
   assert.ok(html.includes("我说怎么改"));
   assert.ok(html.includes("还剩 12 分 30 秒"));
-  // 报告卡：受限沙箱 iframe
+  // 报告卡：接入 onOpenReport 后默认收起为摘要入口，点「右侧预览」在右侧多标签工作台打开（避免消息流内嵌小滚框）
   assert.ok(html.includes("data-msg-type=\"report_card\""));
   assert.ok(html.includes("协作空间周报"));
-  assert.ok(html.includes("sandbox=\"allow-downloads\""));
-  assert.ok(/srcDoc="/.test(html));
+  assert.ok(html.includes("右侧预览"), "onOpenReport 回调必须把报告卡切为右侧预览入口");
   assert.ok(html.includes("回存空间"));
-  assert.ok(html.includes("查看报告"), "onOpenReport 回调必须真的挂到报告卡按钮上");
+  assert.ok(!html.includes("<iframe"), "接入右侧预览后聊天流内默认不塞入内嵌 iframe");
   assert.ok(!html.includes("<script"), "报告脚本不得进入宿主 DOM");
-  assert.ok(!/allow-scripts|allow-same-origin/.test(html));
   // 回复引用
   assert.ok(html.includes("回复 李工："));
   assert.ok(html.includes("收到，我来跟进"));

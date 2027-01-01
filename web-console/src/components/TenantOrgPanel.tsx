@@ -39,7 +39,7 @@ export function TenantOrgPanel({
     setCreating(true);
     try {
       await api.createUser(token, { username, email, password, display_name: displayName, department_id: deptId || null, global_role: role, quota_limit_gb: Number(quotaGb), });
-      toast.success(`员工【${displayName}】创建成功，已自动开通 ${quotaGb} GB 个人空间与私有抽屉`);
+      toast.success(`员工【${displayName}】创建成功，已自动开通 ${quotaGb} GB 个人空间与私有空间`);
       setUsername(""); setEmail(""); setDisplayName(""); setPassword("");
       await onRefreshAll?.();
     } catch (err) {
@@ -73,7 +73,7 @@ export function TenantOrgPanel({
           <span className="ui-page-icon"><Building2 className="h-4 w-4" strokeWidth={1.75} /></span>
           <div className="flex min-w-0 items-center gap-1.5">
             <h2 className="ui-title whitespace-nowrap">租户与组织</h2>
-            <InfoTip label="当前租户的组织架构、成员配额池与模型/Agent 策略概览。所有配额与创建策略均由后端强制校验。">当前租户的组织架构、成员配额池与模型/Agent 策略概览。所有配额与创建策略均由后端强制校验。</InfoTip>
+            <InfoTip label="当前企业的组织架构、成员配额与助手/模型策略概览。配额与创建规则由系统统一校验。">当前企业的组织架构、成员配额与助手/模型策略概览。配额与创建规则由系统统一校验。</InfoTip>
           </div>
         </div>
         <Badge tone="blue">{roleLabel(currentUser.global_role)}</Badge>
@@ -102,7 +102,7 @@ export function TenantOrgPanel({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 whitespace-nowrap text-sm font-semibold text-[#111112]">
               <UserPlus className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 新增员工
-              <InfoTip label="新增员工（自动开通个人空间与私有抽屉）。创建用户选「所属部门 + 全局角色」，不分“公司级/部门级”。">新增员工（自动开通个人空间与私有抽屉）。创建用户选「所属部门 + 全局角色」，不分“公司级/部门级”。</InfoTip>
+              <InfoTip label="新增员工（自动开通个人空间与私有空间）。创建用户选「所属部门 + 全局角色」，不分“公司级/部门级”。">新增员工（自动开通个人空间与私有空间）。创建用户选「所属部门 + 全局角色」，不分“公司级/部门级”。</InfoTip>
             </h3>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -131,7 +131,7 @@ export function TenantOrgPanel({
       <section className="space-y-2 border-t border-black/[0.06] pt-3">
         <div className="flex flex-wrap items-center gap-1.5">
           <h3 className="flex items-center gap-2 whitespace-nowrap text-sm font-semibold text-[#111112]"><Cpu className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 成员与个人主配额池</h3>
-          <InfoTip label="配额由后端事务锁强校验。Agent 数量上限、员工自建 Agent 开关、私有模型 Key 策略由租户配置控制；超出时新建向导或保存配置会给出后端原始提示，不会伪造成功。">配额由后端事务锁强校验。Agent 数量上限、员工自建 Agent 开关、私有模型 Key 策略由租户配置控制；超出时新建向导或保存配置会给出后端原始提示，不会伪造成功。</InfoTip>
+          <InfoTip label="配额与创建规则由系统统一校验，不会超卖。助手数量上限、员工自建助手开关、私有模型 Key 策略由企业配置控制；超出时会明确提示原因。">配额与创建规则由系统统一校验，不会超卖。助手数量上限、员工自建助手开关、私有模型 Key 策略由企业配置控制；超出时会明确提示原因。</InfoTip>
         </div>
         <div className="overflow-x-auto">
           <table className="ui-table">

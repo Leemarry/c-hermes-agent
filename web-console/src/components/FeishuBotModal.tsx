@@ -127,7 +127,7 @@ export function FeishuBotModal({ token, mount, bindings, onClose, onSelect }: Pr
             <h4 className="text-sm font-semibold text-[#111112]">选择机器人所在的群</h4>
             <Button variant="outline" size="xs" loading={busyAny} icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />} onClick={() => void run({ action: "chats" })}>刷新群列表</Button>
           </div>
-          <p className="text-xs leading-5 text-[#8e8e93]">在飞书群设置中添加机器人后刷新。订阅长连接事件 im.message.receive_v1 并发布应用。请在群绑定中勾选响应挂载、抽屉和启用开关，再到 AI 授权台确认知识检索权限。</p>
+          <p className="text-xs leading-5 text-[#8e8e93]">在飞书群设置中添加机器人后刷新。请确认机器人已发布并在群内启用，然后在群绑定中勾选响应助手、空间和启用开关，再到授权页确认知识检索权限。</p>
           {result.chats.length > 0 && <Input aria-label="搜索飞书群" placeholder="搜索群名或群 ID" value={filter} onChange={(e) => setFilter(e.target.value)} />}
           <div className="max-h-56 space-y-1 overflow-auto">
             {!busy && !error && !result.chats.length && <p className="text-sm text-[#8e8e93]">机器人还没有加入可选的群。</p>}

@@ -43,7 +43,7 @@ export function notificationToEntries(
       kind: "notification",
       title: item.event_type === "lineage.source_changed" ? "原始资料已更新" : label,
       body: item.payload_json?.summary || label,
-      sourceLabel: isUpdate ? "抽屉更新流" : "实时通知",
+      sourceLabel: isUpdate ? "空间动态" : "消息提醒",
       drawerId,
       drawerName: drawerId ? (drawerNames[drawerId] ?? null) : null,
       createdAt: item.created_at,
@@ -91,7 +91,7 @@ export function localPostsToEntries(
       kind: "draft",
       title: post.title,
       body: post.body,
-      sourceLabel: `本地草稿 · 发布接口待接入${post.author ? ` · ${post.author}` : ""}`,
+      sourceLabel: `本地草稿 · 暂未发布${post.author ? ` · ${post.author}` : ""}`,
       createdAt: post.createdAt,
       local: true,
     }));

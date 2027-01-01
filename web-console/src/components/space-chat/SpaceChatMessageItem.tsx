@@ -15,6 +15,14 @@ import {
   normalizeSpaceChatPayload,
 } from "./spaceChatLogic";
 
+export interface ReportOpenPayload {
+  assetId: string;
+  title: string;
+  html?: string | null;
+  originId?: string | null;
+  evidenceSummary?: Partial<Record<EvidenceTier, number>> | null;
+}
+
 export interface SpaceChatMessageItemProps {
   message: SpaceChatMessage;
   currentUserId?: string;
@@ -29,6 +37,7 @@ export interface SpaceChatMessageItemProps {
   onReply?: (message: SpaceChatMessage) => void;
   onOpenAsset?: (assetId: string) => void;
   onOpenReport?: (assetId: string) => void;
+  onOpenReportTab?: (report: ReportOpenPayload) => void;
   onLoadReport?: (assetId: string) => void | Promise<void>;
   onSaveReport?: (assetId: string, html: string, title: string) => void | Promise<void>;
   onOpenTaskGraph?: () => void;
@@ -50,6 +59,7 @@ export function SpaceChatMessageItem({
   onReply,
   onOpenAsset,
   onOpenReport,
+  onOpenReportTab,
   onLoadReport,
   onSaveReport,
   onOpenTaskGraph,
@@ -174,13 +184,24 @@ export function SpaceChatMessageItem({
             assetId={assetId || null}
             originId={originId}
             evidenceSummary={evidenceSummary}
+            defaultOpen={!(onOpenReportTab || onOpenReport)}
             loading={reportLoading}
             saving={reportSaving}
             saved={reportSaved}
             onLoad={assetId && onLoadReport ? () => onLoadReport(assetId) : undefined}
             onSaveToSpace={assetId && onSaveReport ? () => onSaveReport(assetId, reportHtml || "", title) : undefined}
             onOpenAsset={onOpenAsset}
-            onOpenReport={onOpenReport}
+            onOpenReport={
+              assetId && (onOpenReportTab || onOpenReport)
+                ? () => {
+                    if (onOpenReportTab) {
+                      onOpenReportTab({ assetId, title, html: reportHtml ?? null, originId, evidenceSummary });
+                    } else {
+                      onOpenReport?.(assetId);
+                    }
+                  }
+                : undefined
+            }
           />
         </div>
       </div>

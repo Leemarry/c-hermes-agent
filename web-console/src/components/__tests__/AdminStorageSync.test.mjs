@@ -35,7 +35,7 @@ const quota = (poolId, limit, used, allocated = 0) => ({
 });
 const drawer = (id, overrides = {}) => ({
   id,
-  name: `抽屉 ${id}`,
+  name: `空间 ${id}`,
   description: "",
   drawer_type: "collab",
   owner_user_id: "u1",
@@ -69,11 +69,11 @@ test("storage admin shows true master and accessible drawer quotas, with resize 
 
   assert.match(html, /个人空间配额/);
   assert.match(html, /10\.00 GB/);
-  assert.match(html, /可访问抽屉配额/);
-  assert.match(html, /抽屉 owned/);
-  assert.match(html, /抽屉 readonly/);
-  assert.match(html, /抽屉 owned协同池上限（MB）/);
-  assert.doesNotMatch(html, /抽屉 readonly协同池上限（MB）/);
+  assert.match(html, /可访问空间配额/);
+  assert.match(html, /空间 owned/);
+  assert.match(html, /空间 readonly/);
+  assert.match(html, /空间 owned协同池上限（MB）/);
+  assert.doesNotMatch(html, /空间 readonly协同池上限（MB）/);
 });
 
 test("Git page shows selected drawer policy and quota while stating that local CLI state is not live", () => {
@@ -85,12 +85,12 @@ test("Git page shows selected drawer policy and quota while stating that local C
     onOpenAssistants() {},
   }));
 
-  assert.match(html, /抽屉容量/);
+  assert.match(html, /空间容量/);
   assert.match(html, /复制同步配置/);
   assert.match(html, /<details><summary[^>]*>高级选项/);
   assert.match(html, /提交预审 · submissions\/my-device/);
-  assert.match(html, /本机 Git CLI 显示/);
-  assert.match(html, /命令生成不代表本机已连接/);
+  assert.match(html, /本机同步工具显示/);
+  assert.match(html, /生成命令不代表本机已连接/);
   assert.match(html, /--branch submissions\/my-device/);
 });
 

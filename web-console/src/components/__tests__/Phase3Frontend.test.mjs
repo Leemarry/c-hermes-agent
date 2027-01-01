@@ -351,7 +351,7 @@ test("挂载校验：上下文内拦截停用或非组织角色，只允许启�
   });
   assert.match(html, /已停用，不可绑定/);
   assert.match(html, /disabled=""/);
-  assert.match(html, /当前绑定角色已停用，挂载将 Fail-Closed 且无法保存/);
+  assert.match(html, /当前绑定角色已停用，助手将暂停使用且无法保存/);
   assert.match(html, /role="alert"/);
 });
 
@@ -381,9 +381,9 @@ test("角色工坊界面：状态徽标、编辑态、启停删除入口与挂�
   assert.match(listing, /产品经理/);
   assert.match(listing, /停用投研/);
   assert.match(listing, /未填写人设 Prompt/);
-  assert.match(listing, /已停用：绑定该角色的挂载已 Fail-Closed/);
-  assert.match(listing, /角色已停用 · 挂载 Fail-Closed/);
-  assert.match(listing, /未知角色 · 挂载 Fail-Closed/);
+  assert.match(listing, /已停用：绑定该角色的助手已暂停使用/);
+  assert.match(listing, /角色已停用 · 助手已暂停/);
+  assert.match(listing, /未知角色 · 助手已暂停/);
   assert.match(listing, /编辑/);
   assert.match(listing, /启用/);
   assert.match(listing, /删除/);
@@ -399,7 +399,7 @@ test("角色工坊界面：状态徽标、编辑态、启停删除入口与挂�
   );
   assert.match(editing, /编辑组织角色/);
   assert.match(editing, /正在编辑【停用投研】/);
-  assert.match(editing, /PUT 全量替换会保留未在本表单展示的模型、技能与抽屉等既有字段/);
+  assert.match(editing, /保存时会保留未在本表单展示的模型、技能与空间等已有设置/);
   assert.match(editing, /保存角色修改/);
   assert.match(editing, /取消编辑/);
 

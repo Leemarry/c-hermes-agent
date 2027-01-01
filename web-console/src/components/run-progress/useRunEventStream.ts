@@ -43,14 +43,15 @@ export function useRunEventStream({
 
   useEffect(() => {
     if (!runId) return;
-    setState((prev) => (prev.runId && prev.runId !== runId ? emptyRunProgress(runId) : prev));
+    // 切换 runId 时立刻清空上一个运行的进度，避免旧 run 的终态在首帧被误判成新 run 的结果。
+    setState((prev) => (prev.runId !== runId ? emptyRunProgress(runId) : prev));
   }, [runId]);
 
   useEffect(() => {
     if (!enabled || !runId || token) return;
     // 缺登录凭证时静默不连会让人以为「没进度」，明确给出错误提示。
     setConnected(false);
-    setError("缺少登录凭证，无法订阅运行事件");
+    setError("登录状态已失效，请重新登录后查看进度");
   }, [enabled, runId, token]);
 
   useEffect(() => {

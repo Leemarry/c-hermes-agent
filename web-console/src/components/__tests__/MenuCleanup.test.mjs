@@ -47,13 +47,13 @@ test("W5 清理占位盒、只读误导文案、英文角色枚举与非审批�
 test("功能整理：底座与业务权限分组呈现、跨页精准落点、定时预设与日志口径区分", () => {
   const rbac = sourceOf("components", "RbacPermissionsCard.tsx");
   assert.match(rbac, /已启用业务模块/);
-  assert.match(rbac, /通用底座/);
+  assert.match(rbac, /通用能力/);
   assert.doesNotMatch(rbac, /全部 10 项权限/);
 
   const consoleSrc = sourceOf("components", "AgentsConsole.tsx");
   assert.match(consoleSrc, /id="web-delegation-matrix"/);
   assert.match(consoleSrc, /scopeGroupMeta/);
-  assert.match(consoleSrc, /仅记录通过 Agent Token 代你发起的调用/);
+  assert.match(consoleSrc, /仅记录通过连接密钥代你发起的调用/);
 
   const notif = sourceOf("components", "NotificationPreferencesCard.tsx");
   assert.match(notif, /DIGEST_PRESETS/);

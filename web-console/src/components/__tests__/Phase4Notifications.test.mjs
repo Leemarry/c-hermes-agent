@@ -46,7 +46,7 @@ function render(Component, props) {
 
 const drawerFixture = (overrides = {}) => ({
   id: "d-personal",
-  name: "张三的个人抽屉",
+  name: "张三的个人空间",
   drawer_type: "personal",
   ...overrides,
 });
@@ -54,7 +54,7 @@ const drawerFixture = (overrides = {}) => ({
 const subscriptionFixture = (overrides = {}) => ({
   id: "sub-1",
   drawer_id: "d-personal",
-  drawer_name: "张三的个人抽屉",
+  drawer_name: "张三的个人空间",
   collection_id: null,
   keywords_json: ["合同", "报价"],
   urgency_threshold: "normal",
@@ -111,14 +111,14 @@ test("Cron 校验、关键字规范化与订阅草稿校验/请求体构造", ()
 
   const badCron = logic.validateSubscriptionDraft({ ...draft, digestCron: "99 9 * * *" });
   assert.equal(badCron.ok, false);
-  assert.match(badCron.error, /五段格式/);
+  assert.match(badCron.error, /分 时 日 月 周/);
   const badKeywords = logic.validateSubscriptionDraft({ ...draft, keywordsText: "x".repeat(65) });
   assert.equal(badKeywords.ok, false);
   assert.match(badKeywords.error, /64/);
 });
 
 test("端点摘要、订阅展示与投递状态中文化且绝不回显密钥", () => {
-  assert.equal(logic.endpointChannelLabel("webhook"), "自定义 Webhook");
+  assert.equal(logic.endpointChannelLabel("webhook"), "自定义接收地址");
   assert.equal(logic.endpointChannelLabel("feishu_bot"), "飞书机器人");
   assert.equal(logic.endpointChannelLabel("email"), "企业邮箱");
   assert.equal(logic.maskEndpointUrl("https://hooks.example.com/secret-path?token=abc123"), "https://hooks.example.com/***");
@@ -134,7 +134,7 @@ test("端点摘要、订阅展示与投递状态中文化且绝不回显密钥",
       custom_token: "tok-value",
     },
   });
-  assert.match(webhookSummary, /自定义 Webhook/);
+  assert.match(webhookSummary, /自定义接收地址/);
   assert.match(webhookSummary, /https:\/\/hooks\.example\.com\/\*\*\*/);
   for (const secret of ["secret-path", "abc123", "topsecret", "pw-value", "tok-value"]) {
     assert.equal(webhookSummary.includes(secret), false, secret);
@@ -175,16 +175,16 @@ test("端点摘要、订阅展示与投递状态中文化且绝不回显密钥",
   assert.equal(logic.deliveryStatusTone("pending"), "amber");
   assert.equal(logic.deliveryStatusTone("mystery"), "gray");
 
-  assert.equal(logic.notificationChannelLabel("sse"), "站内 SSE");
+  assert.equal(logic.notificationChannelLabel("sse"), "站内消息");
   assert.equal(logic.notificationChannelLabel("feishu_bot"), "飞书机器人");
-  assert.equal(logic.subscriptionScopeLabel(subscriptionFixture()), "张三的个人抽屉");
-  assert.equal(logic.subscriptionScopeLabel(subscriptionFixture({ drawer_name: null, drawer_id: "abcdef1234567890" })), "抽屉 abcdef12…");
-  assert.equal(logic.subscriptionScopeLabel(subscriptionFixture({ drawer_name: null, drawer_id: null })), "全部我有权访问的抽屉");
+  assert.equal(logic.subscriptionScopeLabel(subscriptionFixture()), "张三的个人空间");
+  assert.equal(logic.subscriptionScopeLabel(subscriptionFixture({ drawer_name: null, drawer_id: "abcdef1234567890" })), "空间 abcdef12…");
+  assert.equal(logic.subscriptionScopeLabel(subscriptionFixture({ drawer_name: null, drawer_id: null })), "全部我有权访问的空间");
   assert.equal(logic.subscriptionKeywordsLabel([]), "不限关键字");
   assert.equal(logic.subscriptionKeywordsLabel(["合同", "报价"]), "合同、报价");
-  assert.equal(logic.subscriptionChannelsLabel(["sse", "email"]), "站内 SSE、邮箱");
-  assert.equal(logic.subscriptionCronLabel(null), "未设置定时（仅手动/实时）");
-  assert.equal(logic.subscriptionCronLabel("0 9 * * 1-5"), "定时 0 9 * * 1-5（上海时间）");
+  assert.equal(logic.subscriptionChannelsLabel(["sse", "email"]), "站内消息、邮箱");
+  assert.equal(logic.subscriptionCronLabel(null), "不定时");
+  assert.equal(logic.subscriptionCronLabel("0 9 * * 1-5"), "定时 · 工作日 9:00");
 });
 
 test("通知偏好加载与新建/删除：成功、403 无权限与校验短路", async () => {
@@ -237,7 +237,7 @@ test("通知偏好加载与新建/删除：成功、403 无权限与校验短路
     digestCron: "bad cron",
   });
   assert.equal(invalid.ok, false);
-  assert.match(invalid.error, /五段格式/);
+  assert.match(invalid.error, /分 时 日 月 周/);
   assert.equal(calls.length, callCountBeforeInvalid);
 
   const removed = await logic.removeNotificationSubscription(apiClient, "tk", "sub-1");
@@ -317,8 +317,8 @@ test("通知偏好组件渲染：空态、列表、错误、加载、无权限�
 
   const emptyHtml = render(NotificationPreferencesPanel, props);
   assert.match(emptyHtml, /通知方式与定时简报/);
-  assert.match(emptyHtml, /全部我有权访问的抽屉/);
-  assert.match(emptyHtml, /张三的个人抽屉/);
+  assert.match(emptyHtml, /全部我有权访问的空间/);
+  assert.match(emptyHtml, /张三的个人空间/);
   assert.match(emptyHtml, /尚未配置个人通知订阅/);
   assert.match(emptyHtml, /选好范围和频率后，点击「保存设置」即可创建/);
 
@@ -327,13 +327,13 @@ test("通知偏好组件渲染：空态、列表、错误、加载、无权限�
     subscriptions: [subscriptionFixture(), subscriptionFixture({ id: "sub-2", drawer_id: null, drawer_name: null, digest_cron: null, keywords_json: [], channels_json: ["sse", "webhook"] })],
     draft: { drawerId: "d-personal", keywordsText: "合同, 报价", digestCron: "0 9 * * 1-5" },
   });
-  assert.match(listHtml, /张三的个人抽屉/);
+  assert.match(listHtml, /张三的个人空间/);
   assert.match(listHtml, /合同、报价/);
-  assert.match(listHtml, /定时 0 9 \* \* 1-5（上海时间）/);
-  assert.match(listHtml, /全部我有权访问的抽屉/);
+  assert.match(listHtml, /定时 · 工作日 9:00/);
+  assert.match(listHtml, /全部我有权访问的空间/);
   assert.match(listHtml, /不限关键字/);
-  assert.match(listHtml, /站内 SSE、Webhook/);
-  assert.match(listHtml, /未设置定时（仅手动\/实时）/);
+  assert.match(listHtml, /站内消息、自定义接收地址/);
+  assert.match(listHtml, /· 不定时/);
   assert.doesNotMatch(listHtml, /尚未配置个人通知订阅/);
 
   const errorHtml = render(NotificationPreferencesPanel, { ...props, error: "请求失败 (500)" });
@@ -352,7 +352,7 @@ test("通知偏好组件渲染：空态、列表、错误、加载、无权限�
     forbidden: true,
   });
   assert.match(forbiddenHtml, /权限不足/);
-  assert.match(forbiddenHtml, /AI Agent 凭证无权管理/);
+  assert.match(forbiddenHtml, /助手不能代改通知设置/);
   assert.match(forbiddenHtml, /disabled=""[^>]*title="当前登录会话无权管理通知订阅/);
   assert.doesNotMatch(forbiddenHtml, /尚未配置个人通知订阅/);
 
@@ -449,7 +449,7 @@ test("个人接收与转推偏好：默认值、校验、保存载荷与未配�
     onPreferencesChange: () => {},
     onSavePreferences: () => {},
   });
-  assert.match(prefHtml, /简报只发给你自己，内容按你的权限实时生成/);
+  assert.match(prefHtml, /简报只发给你自己，内容按你的权限即时生成/);
   assert.match(prefHtml, /通知方式与定时简报/);
   assert.match(prefHtml, /普通变更提醒/);
   assert.match(prefHtml, /转发到我的外部助手/);

@@ -5,7 +5,7 @@ import { Button, Card, Field, InfoTip, Input, Select, Skeleton, Switch, cn, useT
 import { api } from "@/lib/api";
 import type { Drawer, NotificationPreferences, NotificationSubscriptionItem } from "@/lib/types";
 import {
-  createDefaultNotificationPreferences, createDefaultSubscriptionDraft, createNotificationSubscription,
+  DIGEST_CRON_PRESETS, createDefaultNotificationPreferences, createDefaultSubscriptionDraft, createNotificationSubscription,
   loadNotificationPreferences, removeNotificationSubscription, saveNotificationPreferences,
   subscriptionChannelsLabel, subscriptionCronLabel, subscriptionKeywordsLabel, subscriptionScopeLabel, type SubscriptionDraft,
 } from "./notificationCenterLogic";
@@ -19,13 +19,7 @@ export interface NotificationPreferencesPanelProps {
   /** 统一保存：一次保存开关偏好和（填写了内容时的）订阅。 */
   onSaveAll?: () => void;
 }
-const DIGEST_PRESETS = [
-  { value: "", label: "不定时（仅手动或实时提醒）" },
-  { value: "0 9 * * *", label: "每天 9:00" },
-  { value: "0 9 * * 1-5", label: "工作日 9:00" },
-  { value: "0 9 * * 1", label: "每周一 9:00" },
-  { value: "0 18 * * 1-5", label: "工作日 18:00" },
-] as const;
+const DIGEST_PRESETS = DIGEST_CRON_PRESETS;
 
 function ToggleRow({ title, description, checked, disabled, onChange, children }: {
   title: string; description?: string; checked: boolean; disabled: boolean; onChange: (next: boolean) => void; children?: React.ReactNode;
@@ -71,7 +65,7 @@ export function NotificationPreferencesPanel({
         <div>
           <h3 className="flex items-center gap-2 text-[15px] font-semibold tracking-tight text-[#111112]">
             <Bell className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 通知方式与定时简报
-            <InfoTip label="简报只发给你自己，内容按你的权限实时生成。">简报只发给你自己，内容按你的权限实时生成。</InfoTip>
+            <InfoTip label="简报只发给你自己，内容按你的权限即时生成。">简报只发给你自己，内容按你的权限即时生成。</InfoTip>
           </h3>
         </div>
         <Button variant="ghost" size="xs" icon={<RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} strokeWidth={1.75} />} onClick={onRefresh} disabled={loading || busy !== null}>
@@ -81,15 +75,15 @@ export function NotificationPreferencesPanel({
 
       {error && (
         <div role="alert" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
-          <span className="flex items-center gap-2"><ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} /><span>{denied ? `权限不足：${error}（通知订阅仅允许本人在 Web 工作台会话配置，AI Agent 凭证无权管理。）` : error}</span></span>
+          <span className="flex items-center gap-2"><ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} /><span>{denied ? `权限不足：${error}（请在本人登录的工作台里修改，助手不能代改通知设置。）` : error}</span></span>
           <Button variant="outline" size="xs" icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />} onClick={onRefresh}>重试</Button>
         </div>
       )}
 
       <div className="mt-2 divide-y divide-black/[0.05]">
-        <ToggleRow title="普通变更提醒" description="抽屉更新、审批等普通动态" checked={prefs.receive_normal_events} disabled={prefsDisabled}
+        <ToggleRow title="普通变更提醒" description="空间更新、审批等普通动态" checked={prefs.receive_normal_events} disabled={prefsDisabled}
           onChange={(next) => updatePrefs({ receive_normal_events: next })} />
-        <ToggleRow title="转发到我的外部助手" description="通过 SSE 把提醒推给你自己的外部工具" checked={prefs.forward_to_agent} disabled={prefsDisabled}
+        <ToggleRow title="转发到我的外部助手" description="有新提醒时，也会发给你连接的外部助手" checked={prefs.forward_to_agent} disabled={prefsDisabled}
           onChange={(next) => updatePrefs({ forward_to_agent: next })} />
         <ToggleRow title="推送到飞书私聊" description="只推送给你已配对的飞书私聊" checked={prefs.forward_to_feishu_dm} disabled={prefsDisabled}
           onChange={(next) => updatePrefs({ forward_to_feishu_dm: next })}>
@@ -107,7 +101,7 @@ export function NotificationPreferencesPanel({
 
       <details className="group border-t border-black/[0.05]">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-3 text-[13px] font-medium text-[#1d1d1f]">
-          <span>免打扰、合并与抽屉静音</span>
+          <span>免打扰、合并与空间静音</span>
           <ChevronDown className="h-4 w-4 text-[#8e8e93] transition group-open:rotate-180" strokeWidth={1.75} />
         </summary>
         <div className="space-y-3 pb-3">
@@ -137,9 +131,9 @@ export function NotificationPreferencesPanel({
             </div>
           )}
           <div>
-            <p className="mb-1.5 text-[12px] font-medium text-[#6e6e73]">按抽屉静音（已静音 {prefs.muted_drawer_ids_json.length} 个）</p>
+            <p className="mb-1.5 text-[12px] font-medium text-[#6e6e73]">按空间静音（已静音 {prefs.muted_drawer_ids_json.length} 个）</p>
             {drawers.length === 0 ? (
-              <p className="text-xs text-[#8e8e93]">暂无可静音的抽屉。</p>
+              <p className="text-xs text-[#8e8e93]">暂无可静音的空间。</p>
             ) : (
               <div className="max-h-36 space-y-0.5 overflow-auto pr-1">
                 {drawers.map((drawer) => {
@@ -162,7 +156,7 @@ export function NotificationPreferencesPanel({
         <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="订阅范围">
             <Select aria-label="订阅范围" value={draft.drawerId} disabled={disabled} onChange={(event) => onDraftChange({ ...draft, drawerId: event.target.value })} className="ui-input-sm">
-              <option value="">全部我有权访问的抽屉</option>
+              <option value="">全部我有权访问的空间</option>
               {drawers.map((drawer) => <option key={drawer.id} value={drawer.id}>{drawer.name}</option>)}
             </Select>
           </Field>
@@ -175,8 +169,8 @@ export function NotificationPreferencesPanel({
               </Select>
               {digestValue === "__custom__" && (
                 <div className="space-y-1">
-                  <Input aria-label="定时简报 Cron" value={draft.digestCron} onChange={(event) => onDraftChange({ ...draft, digestCron: event.target.value })} disabled={disabled} placeholder="0 9 * * 1-5" maxLength={64} className="ui-input-sm" />
-                  <p className="text-[11px] text-[#8e8e93]">Cron 为五段格式（分 时 日 月 周，上海时间），例如工作日早 9 点：0 9 * * 1-5</p>
+                  <Input aria-label="自定义定时简报时间" value={draft.digestCron} onChange={(event) => onDraftChange({ ...draft, digestCron: event.target.value })} disabled={disabled} placeholder="例如工作日 9 点：0 9 * * 1-5" maxLength={64} className="ui-input-sm" />
+                  <p className="text-[11px] text-[#8e8e93]">按「分 时 日 月 周」填写（上海时间）。例如工作日 9 点填 0 9 * * 1-5</p>
                 </div>
               )}
             </div>
@@ -216,7 +210,7 @@ export function NotificationPreferencesPanel({
         </div>
 
         <div className="sticky bottom-0 z-10 -mx-4 mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-black/[0.05] bg-white px-4 pb-1 pt-3 sm:static sm:mx-0 sm:px-0 sm:pb-0">
-          <InfoTip label="偏好仅对本人生效；AI 凭证无权修改。">偏好仅对本人生效；AI 凭证无权修改。</InfoTip>
+          <InfoTip label="只对你自己生效，助手不能代改。">只对你自己生效，助手不能代改。</InfoTip>
           <Button type="button" variant="primary" size="sm" loading={saving} disabled={disabled}
             onClick={save} title={denied ? "当前登录会话无权管理通知订阅，请使用员工本人登录工作台" : undefined}>
             {saving ? "保存中…" : "保存设置"}

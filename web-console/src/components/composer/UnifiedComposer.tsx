@@ -1,9 +1,21 @@
 "use client";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUp, Check, ChevronDown, Cloud, Cpu, FolderOpen, Loader2, Mic, Paperclip, ShieldCheck, Wrench, X } from "lucide-react";
 import { InfoTip, MenuSelect, cn } from "@/components/ui";
 import { cancelInboxItem, enqueueInboxItem, listInbox, promoteInboxItem, type InboxItem } from "@/lib/space-chat-api";
+import {
+  StructuredComposerInput,
+  type StructuredComposerInputHandle,
+} from "./StructuredComposerInput";
+import {
+  DEFAULT_SLASH_COMMANDS,
+  EMPTY_COMPOSER_VALUE,
+  assistantCandidate,
+  valueFromPlainText,
+  type ComposerCandidate,
+  type ComposerInputValue,
+} from "./structuredComposerLogic";
 import {
   DEFAULT_PERMISSION_TIER,
   DEFAULT_RUNTIME_ENV,
@@ -53,6 +65,10 @@ export interface UnifiedComposerProps {
   skills?: ComposerSkillOption[];
   selectedSkillIds?: string[];
   onSkillsChange?: (ids: string[]) => void;
+  /** 额外 @ 提及候选（成员 / 文件等）；组件始终内置 @助手。 */
+  mentionCandidates?: ComposerCandidate[];
+  /** 额外 / 命令候选；组件内置协作命令，并把 skills 作为 / 技能候选。 */
+  commandCandidates?: ComposerCandidate[];
   models: ComposerModelOption[];
   modelId?: string;
   onModelChange?: (id: string) => void;
@@ -63,6 +79,8 @@ export interface UnifiedComposerProps {
   speechSupported?: boolean;
   value?: string;
   onChange?: (value: string) => void;
+  /** 结构化输入变更：text + mentions + commands + invokesAssistant，发送时也会随负载带出。 */
+  onStructuredChange?: (value: ComposerInputValue) => void;
   /** 当前是否有运行中的任务：为 true 时发送默认进入待发送队列（排队）。 */
   running?: boolean;
   sending?: boolean;
@@ -110,6 +128,8 @@ export function UnifiedComposer({
   skills,
   selectedSkillIds,
   onSkillsChange,
+  mentionCandidates,
+  commandCandidates,
   models,
   modelId,
   onModelChange,
@@ -119,6 +139,7 @@ export function UnifiedComposer({
   speechSupported,
   value,
   onChange,
+  onStructuredChange,
   running = false,
   sending = false,
   placeholder = "说说你想让 AI 做什么…",
@@ -168,6 +189,39 @@ export function UnifiedComposer({
   const envOption = runtimeEnvOption(runtimeEnv ?? DEFAULT_RUNTIME_ENV);
   const consumptionLine = formatConsumptionLine(consumption);
   const working = Boolean(sending) || busyKey !== null;
+  const structuredRef = useRef<StructuredComposerInputHandle | null>(null);
+  const structuredValueRef = useRef<ComposerInputValue>(valueFromPlainText(value ?? ""));
+  const structuredCandidates = useMemo<ComposerCandidate[]>(() => {
+    const list: ComposerCandidate[] = [];
+    const seen = new Set<string>();
+    const add = (candidate: ComposerCandidate | null | undefined) => {
+      if (!candidate?.id || !candidate.trigger) return;
+      const key = `${candidate.trigger}:${candidate.kind}:${candidate.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(candidate);
+    };
+    const customAssistant = (mentionCandidates || []).find(
+      (candidate) => candidate.trigger === "@" && candidate.kind === "assistant",
+    );
+    add(customAssistant || assistantCandidate());
+    for (const candidate of mentionCandidates || []) add(candidate);
+    for (const command of DEFAULT_SLASH_COMMANDS) add(command);
+    for (const candidate of commandCandidates || []) add(candidate);
+    for (const skill of skills || []) {
+      if (!skill?.id || !skill?.name) continue;
+      add({
+        id: skill.id,
+        trigger: "/",
+        kind: "skill",
+        label: skill.name,
+        description: skill.hint || "调用技能",
+        keywords: [skill.id, "技能", "skill"],
+        invokesAssistant: true,
+      });
+    }
+    return list;
+  }, [mentionCandidates, commandCandidates, skills]);
 
   const setDraft = useCallback(
     (next: string) => {
@@ -176,6 +230,13 @@ export function UnifiedComposer({
     },
     [value, onChange],
   );
+
+  const handleStructuredChange = (next: ComposerInputValue) => {
+    structuredValueRef.current = next;
+    setDraft(next.text);
+    if (notice) setNotice(null);
+    onStructuredChange?.(next);
+  };
 
   const changeSkills = (next: string[]) => {
     if (selectedSkillIds === undefined) setInnerSkills(next);
@@ -296,13 +357,18 @@ export function UnifiedComposer({
   };
 
   const handleSubmit = async () => {
-    const text = draft.trim();
+    const currentStructured = structuredRef.current?.getValue() ?? structuredValueRef.current;
+    const text = (currentStructured?.text ?? draft).trim();
     if (!text || working) return;
     setNotice(null);
     if (running) {
       // 默认排队「待发送」：不打断当前运行，运行结束后依次处理。
       const ok = await handleEnqueue(text);
-      if (ok) setDraft("");
+      if (ok) {
+        structuredRef.current?.clear();
+        structuredValueRef.current = EMPTY_COMPOSER_VALUE;
+        setDraft("");
+      }
       return;
     }
     if (!onSend) {
@@ -320,11 +386,14 @@ export function UnifiedComposer({
       permissionTier: activeTier,
       skillIds: activeSkills,
       modelId: activeModelId,
+      structured: currentStructured,
     });
     if (!payload) return;
     setBusyKey("send");
     try {
       await onSend(payload);
+      structuredRef.current?.clear();
+      structuredValueRef.current = EMPTY_COMPOSER_VALUE;
       setDraft("");
     } catch (err) {
       setNotice((err as Error)?.message || "发送失败，请稍后重试");
@@ -362,6 +431,11 @@ export function UnifiedComposer({
       for (let i = event.resultIndex; i < event.results.length; i += 1) spoken += event.results[i][0]?.transcript || "";
       const clean = spoken.trim();
       if (!clean) return;
+      if (structuredRef.current) {
+        // 追加到结构化输入末尾，已有 @ / 命令 Token 保持原子块不被冲成纯文本。
+        structuredRef.current.appendText(clean);
+        return;
+      }
       const base = draftRef.current;
       setDraft(`${base}${base && !/\s$/.test(base) ? " " : ""}${clean}`);
     };
@@ -455,23 +529,18 @@ export function UnifiedComposer({
         </div>
 
         <div className="px-4 pt-2.5">
-          <textarea
-            rows={2}
-            value={draft}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              if (notice) setNotice(null);
+          <StructuredComposerInput
+            ref={structuredRef}
+            candidates={structuredCandidates}
+            onValueChange={handleStructuredChange}
+            onSubmit={() => {
+              void handleSubmit();
             }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                void handleSubmit();
-              }
-            }}
+            ariaLabel="输入消息"
             placeholder={placeholder}
-            aria-label="输入消息"
-            title="Enter 发送，Shift + Enter 换行"
-            className="ui-composer-input max-h-40 min-h-[44px] w-full resize-none text-sm leading-6 text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)]"
+            plainText={draft}
+            className="w-full"
+            editorClassName="min-h-[44px] max-h-40"
           />
         </div>
 

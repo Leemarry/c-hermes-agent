@@ -25,7 +25,7 @@ type SettingsModalProps = {
   onLogout: () => void;
   onClose: () => void;
 };
-/** 豆包式设置：左侧图标+文字导航，右侧短分组；内容过高时只滚动右侧，不裁切底部。 */
+/** 豆包式设置：固定弹窗高度，切分区时外框不跳动；只渲染当前分区，内容过长只滚动右侧。 */
 export function SettingsModal({
   token, user, roleLabelText, quota, initialSection = "account", sseStatusText, sseConnected,
   refreshing, onRefresh, onLogout, onClose,
@@ -37,7 +37,7 @@ export function SettingsModal({
     : 0;
   return (
     <Modal label="设置" className="max-w-4xl overflow-hidden p-0" onClose={onClose}>
-      <div className="flex max-h-[88dvh] w-full flex-col sm:min-h-[340px] sm:flex-row">
+      <div className="flex h-[min(620px,88dvh)] w-full flex-col sm:h-[min(600px,86dvh)] sm:flex-row">
         <aside className="flex w-full shrink-0 flex-col border-b border-black/[0.06] px-3 py-3 sm:w-[188px] sm:border-b-0 sm:border-r sm:py-4">
           <div className="flex items-center justify-between px-3 pb-2">
             <h2 className="text-[15px] font-bold tracking-tight text-[#1d1d1f]">设置</h2>
@@ -71,7 +71,7 @@ export function SettingsModal({
             </button>
           </div>
         </aside>
-        <section className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+        <section className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
           <div className="mb-3 flex items-center justify-between gap-2">
             <h3 className="text-[17px] font-bold tracking-tight text-[#1d1d1f]">{SECTIONS.find((item) => item.key === active)?.label}</h3>
             <CloseButton onClick={onClose} className="hidden sm:inline-flex" />
@@ -112,7 +112,7 @@ export function SettingsModal({
                 <div>
                   <div className="flex items-center gap-1.5">
                     <p className="whitespace-nowrap text-[13px] font-medium text-[#1d1d1f]">刷新工作台数据</p>
-                    <InfoTip label="重新拉取抽屉、组织、通知与能力配置">重新拉取抽屉、组织、通知与能力配置</InfoTip>
+                    <InfoTip label="重新加载空间、通知和可用功能">重新加载空间、通知和可用功能</InfoTip>
                   </div>
                 </div>
                 <Button variant="outline" size="sm" loading={refreshing} icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />} onClick={onRefresh}>刷新</Button>

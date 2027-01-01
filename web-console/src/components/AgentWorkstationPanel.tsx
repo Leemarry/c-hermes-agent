@@ -187,16 +187,16 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
               <Meta label="模型">{identity.model_label}</Meta>
               <Meta label="飞书机器人">{identity.feishu_status.status === "connected" ? `已接入 ${identity.feishu_status.app_id_masked || ""}` : "未接入"}</Meta>
             </dl>
-            <p className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500"><ShieldCheck className="h-3.5 w-3.5 text-emerald-600" strokeWidth={1.75} />{Object.values(data.features).some(Boolean) ? "全能助手已连接" : "全能助手未连接"}</p>
+            <p className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500"><ShieldCheck className="h-3.5 w-3.5 text-emerald-600" strokeWidth={1.75} />{Object.values(data.features).some(Boolean) ? "助手已连接" : "助手未连接"}</p>
           </Card>
           <Card className="p-4">
-            <h3 className="ui-title flex flex-wrap items-center gap-2 whitespace-nowrap"><ShieldCheck className="h-4 w-4 text-emerald-600" strokeWidth={1.75} /> 授权抽屉范围
-              <InfoTip label={identity.drawers_constrained ? "仅展示已勾选授权给该助手、且你本人当前也有权查看的抽屉。" : "尚未单独勾选抽屉约束，因此按你本人当前有权查看的抽屉实时生效。"}>
-                {identity.drawers_constrained ? "仅展示已勾选授权给该助手、且你本人当前也有权查看的抽屉。" : "尚未单独勾选抽屉约束，因此按你本人当前有权查看的抽屉实时生效。"}
+            <h3 className="ui-title flex flex-wrap items-center gap-2 whitespace-nowrap"><ShieldCheck className="h-4 w-4 text-emerald-600" strokeWidth={1.75} /> 授权空间范围
+              <InfoTip label={identity.drawers_constrained ? "仅展示已勾选授权给该助手、且你本人当前也有权查看的空间。" : "尚未单独勾选空间约束，因此按你本人当前有权查看的空间实时生效。"}>
+                {identity.drawers_constrained ? "仅展示已勾选授权给该助手、且你本人当前也有权查看的空间。" : "尚未单独勾选空间约束，因此按你本人当前有权查看的空间实时生效。"}
               </InfoTip>
               <Badge tone={identity.drawers_constrained ? "blue" : "amber"}>{identity.drawers_constrained ? `已限定 ${identity.authorized_drawers.length} 个` : "未限定（按本人权限）"}</Badge></h3>
             {identity.authorized_drawers.length === 0 ? (
-              <EmptyState icon={ShieldCheck}><p className="text-xs text-slate-500">当前没有可见的授权抽屉</p></EmptyState>
+              <EmptyState icon={ShieldCheck}><p className="text-xs text-slate-500">当前没有可见的授权空间</p></EmptyState>
             ) : (
               <ul className="mt-2 divide-y divide-black/[0.05]">
                 {identity.authorized_drawers.map((drawer) => (
@@ -215,8 +215,8 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
       )}
       {activeTab === "skills" && data.features.skill_install && (
         <Card className="space-y-3 p-4">
-          <SectionHeader icon={Wrench} title="技能栏" desc="通过已连接的 Hermes 助手安装和管理技能，技能文件按助手分别保存。">
-            {data.is_owner ? <Badge tone="blue">可编辑</Badge> : <Badge tone="gray">只读</Badge>}<Badge tone="green">Hermes 已连接</Badge>
+          <SectionHeader icon={Wrench} title="技能栏" desc="通过已连接的助手安装和管理技能，技能文件按助手分别保存。">
+            {data.is_owner ? <Badge tone="blue">可编辑</Badge> : <Badge tone="gray">只读</Badge>}<Badge tone="green">助手已连接</Badge>
           </SectionHeader>
           {data.installed_skills.length > 0 && (
             <div className="divide-y divide-black/[0.05]">
@@ -258,7 +258,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
       {activeTab === "schedules" && data.features.feishu_schedule && (
         <div className="space-y-3">
           <Card className="space-y-3 p-4">
-            <SectionHeader icon={CalendarClock} title="日程与巡检" desc="复用洞察规则引擎：即时洞察 + 定时巡检；个人私有抽屉永不推送群聊，超额自动熔断。" />
+            <SectionHeader icon={CalendarClock} title="日程与巡检" desc="复用洞察规则：即时洞察 + 定时巡检；个人私有空间永不推送群聊，超出每日额度会自动停止。" />
             {schedules.rules.length > 0 && (
               <div className="grid gap-2 sm:grid-cols-2">
                 {schedules.rules.map((rule) => (
@@ -267,7 +267,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
                       <span className="truncate text-xs font-semibold text-slate-900">{rule.name}</span>
                       <Badge tone={rule.is_enabled ? "green" : "gray"}>{rule.is_enabled ? "已启用" : "已停用"}</Badge>
                     </div>
-                    <p className="mt-1 text-slate-500">{rule.trigger_type === "cron" ? `定时：${rule.cron_expr || "-"}` : "即时触发"} · 今日 {rule.today_runs}/{rule.today_cap} · 状态 {rule.last_run_status || "never"}</p>
+                    <p className="mt-1 text-slate-500" title={rule.trigger_type === "cron" ? `定时：${rule.cron_expr || "-"}` : undefined}>{rule.trigger_type === "cron" ? "定时任务" : "即时触发"} · 今日 {rule.today_runs}/{rule.today_cap} · 状态 {({ never: "尚未运行", success: "正常", ok: "正常", running: "运行中", failed: "失败", error: "异常", skipped: "已跳过", silent: "无新发现" } as Record<string, string>)[rule.last_run_status || ""] || "尚未运行"}</p>
                     {rule.next_run_estimate && <p className="mt-0.5 text-slate-500">预计下次：{rule.next_run_estimate}</p>}
                     {data.is_owner && rule.last_finding_summary && <p className="mt-1 text-slate-600">最近发现：{rule.last_finding_summary}</p>}
                   </div>
@@ -294,7 +294,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
       )}
       {activeTab === "memories" && data.features.memory_write && (
         <Card className="space-y-3 p-4">
-          <SectionHeader icon={Brain} title="记忆本" desc="仅助手主人本人可见可增删，超级管理员也无法查看；遗忘操作写入不可篡改审计。">
+          <SectionHeader icon={Brain} title="记忆本" desc="仅助手主人本人可见可增删，超级管理员也无法查看；遗忘操作会记入操作记录。">
             <Badge tone={memories.external_memory_status === "not_connected" ? "gray" : "green"}>{memories.external_memory_status === "not_connected" ? "未连接" : "已连接"}</Badge>
           </SectionHeader>
           {memories.restricted ? (
@@ -345,7 +345,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
         });
         return (
           <Card className="space-y-3 p-4">
-            <SectionHeader icon={ClipboardList} title="值班日志" desc="来自不可篡改审计账本，包含你本人在网页调整本助手的记录以及本助手代执行/拦截记录（按你可见抽屉脱敏）；全量企业记录请看后台「审计与血缘」。">
+            <SectionHeader icon={ClipboardList} title="值班日志" desc="记录你在网页上调整本助手的操作，以及本助手代你执行或被拦截的操作（已按可见范围脱敏）；完整记录请在管理后台查看。">
               <Badge tone="blue">今日洞察运行 {duty_logs.today_insight_runs} 次</Badge><Badge tone="gray">今日估算用量 {duty_logs.today_estimated_usage}</Badge>
             </SectionHeader>
             <div className="flex flex-wrap gap-1">
@@ -367,7 +367,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
                       </span>
                     </div>
                     <p className="mt-1">
-                      {log.drawer_name ? `抽屉：${log.drawer_name} · ` : ""}方式：{log.auth_mode === "assistant_delegate" || log.auth_mode === "agent_token" ? "AI 代理" : "网页本人"}
+                      {log.drawer_name ? `空间：${log.drawer_name} · ` : ""}方式：{log.auth_mode === "assistant_delegate" || log.auth_mode === "agent_token" ? "AI 代理" : "网页本人"}
                       {log.result && log.result_level === "denied" ? ` · 原因：${log.result}` : ""}
                     </p>
                     {data.is_owner && log.detail && Object.keys(log.detail).length > 0 && (

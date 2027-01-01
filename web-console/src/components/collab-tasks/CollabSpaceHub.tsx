@@ -1,6 +1,6 @@
 "use client";
 import React, { useState } from "react";
-import { FolderOpen, ListTodo, MessageSquare, MessagesSquare, Plus } from "lucide-react";
+import { FolderOpen, MessageSquare, MessagesSquare, Plus } from "lucide-react";
 import { Button, EmptyState, Tabs } from "@/components/ui";
 import { SpaceChatWorkspace } from "@/components/space-chat/SpaceChatWorkspace";
 import type { Drawer } from "@/lib/types";
@@ -15,7 +15,7 @@ const HUB_TABS: ReadonlyArray<{ key: CollabHubTab; label: string }> = [
 
 /**
  * 工作台内嵌的「协作办公」中心（不跳离主壳体）：
- * 左侧二级导航按抽屉结构列出所有协同空间，右侧主区一键切换「协作任务（看板 / 光影连线图 / 列表）」与「轻群聊」。
+ * 左侧二级导航按空间结构列出所有协同空间，右侧主区一键切换「协作任务（看板 / 依赖连线图 / 列表）」与「轻群聊」。
  */
 export function CollabSpaceHub({
   token,
@@ -46,7 +46,7 @@ export function CollabSpaceHub({
         <EmptyState icon={MessagesSquare} className="ui-card w-full py-14">
           <span className="text-base font-semibold text-[var(--ink-primary)]">还没有协作空间</span>
           <span className="max-w-sm text-xs leading-5 text-[var(--ink-secondary)]">
-            从个人配额里划出一个协作空间，就能把成员拉进来立目标、排光影任务连线图、在空间轻群聊里 @AI 协同推进。
+            从个人配额里划出一个协作空间，就能把成员拉进来立目标、排任务依赖连线图、在空间轻群聊里 @AI 协同推进。
           </span>
           <Button variant="primary" size="sm" icon={<Plus className="h-4 w-4" strokeWidth={1.75} />} onClick={onCreateCollab}>
             新建协作空间
@@ -58,21 +58,10 @@ export function CollabSpaceHub({
 
   return (
     <div className="space-y-4">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line-soft)] pb-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--brand-soft)] text-[var(--brand)]">
-            {tab === "tasks" ? (
-              <ListTodo className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            ) : (
-              <MessageSquare className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            )}
-          </span>
-          <div className="min-w-0">
-            <h2 className="truncate text-[17px] font-semibold tracking-tight text-[var(--ink-primary)]">{drawer.name}</h2>
-            <p className="truncate text-xs text-[var(--ink-secondary)]">
-              协作空间 · 同一空间内联动目标、依赖连线图与轻群聊，权限随空间实时生效
-            </p>
-          </div>
+      <header className="collab-hub-head">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="truncate text-[17px] font-semibold tracking-tight text-[var(--ink-primary)]">{drawer.name}</h2>
+          <span className="ui-chip shrink-0">协作空间</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -91,6 +80,8 @@ export function CollabSpaceHub({
             embedded
             tokenProp={token}
             drawerName={drawer.name}
+            canEdit={drawer.capabilities.includes("edit_own")}
+            active={tab === "tasks"}
             onOpenChat={() => onTabChange("chat")}
           />
         </div>

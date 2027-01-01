@@ -64,7 +64,7 @@ export function PromptTemplatesCard({ token }: { token: string }) {
                 <div className="flex min-w-0 items-center gap-1.5 text-xs text-[#666668]">
                   <span className="truncate font-semibold text-[#111112]">{active.title}</span>
                   <span className="whitespace-nowrap">· 生效位置：{active.where_used}</span>
-                  {active.supports_drawer_override && <InfoTip label="支持单抽屉在审批台单独覆盖此模板。">支持单抽屉在审批台单独覆盖此模板。</InfoTip>}
+                  {active.supports_drawer_override && <InfoTip label="支持单空间在审批台单独覆盖此模板。">支持单空间在审批台单独覆盖此模板。</InfoTip>}
                 </div>
                 <Badge tone={active.source === "tenant" ? "green" : "gray"}>{active.source === "tenant" ? "当前：全局自定义" : "当前：系统默认"}</Badge>
               </div>

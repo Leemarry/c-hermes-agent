@@ -258,7 +258,7 @@ export function ModelsAdminPanel({ token }: Props) {
                 </div>
                 <div className="flex flex-wrap gap-x-5 gap-y-2">
                   <CheckRow label="支持多模态看图 / OCR（未单配视觉模型时自动兼任图库识图）" checked={supportsVision} disabled={formBusy || slot === "embedding"} onChange={(v) => update({ supportsVision: v })} />
-                  <CheckRow label="标记为内网/本地私有合规模型（可用于设置为 `local_only` 的保密抽屉）" checked={isLocalPrivate} disabled={formBusy} onChange={(v) => update({ isLocalPrivate: v })} />
+                  <CheckRow label="标记为内网/本地私有合规模型（可用于设置为 `local_only` 的保密空间）" checked={isLocalPrivate} disabled={formBusy} onChange={(v) => update({ isLocalPrivate: v })} />
                 </div>
               </div>
             </details>

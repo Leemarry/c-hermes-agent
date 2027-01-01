@@ -78,7 +78,7 @@ export function FeedPanel({
       onOpenDrawer(entry.drawerId);
       return;
     }
-    toast.info("暂无可直达的来源（可能无权访问原抽屉或内容已归档）");
+    toast.info("暂无可直达的来源（可能无权访问原空间或内容已归档）");
   };
   return (
     <SplitWorkspaceShell

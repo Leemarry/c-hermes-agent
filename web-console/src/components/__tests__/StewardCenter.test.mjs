@@ -427,7 +427,7 @@ test("白名单选择与写契约：只提交完整 Write 字段且不混入只�
   assert.match(html, /合并成 1 条摘要/);
   assert.doesNotMatch(html, /旧版兼容设置/);
   assert.doesNotMatch(html, /开启实时变更播报/);
-  assert.doesNotMatch(html, /个人私有抽屉/);
+  assert.doesNotMatch(html, /个人私有空间/);
 });
 
 test("群播报节流与静音时段：范围校验、HH:MM 校验与写契约输出", () => {
@@ -730,7 +730,7 @@ test("键盘操作：Tab 标签支持方向键/Home/End 并正确维护焦点与
   assert.match(tabsHtml, /aria-selected="true"/);
   assert.match(tabsHtml, /tabindex="0"/);
   assert.match(tabsHtml, /tabindex="-1"/);
-  assert.match(tabsHtml, /群 ↔ 抽屉白名单矩阵/);
+  assert.match(tabsHtml, /群 ↔ 空间白名单矩阵/);
   assert.doesNotMatch(tabsHtml, /运行与投递日志/);
 
   const pageSource = fs.readFileSync(path.join(srcRoot, "app", "page.tsx"), "utf8");

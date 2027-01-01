@@ -54,7 +54,7 @@ export function AdminBizModulesPanel({ token, onChanged }: AdminBizModulesPanelP
       ) : services.length === 0 ? (
         <EmptyState icon={Blocks} className="space-y-1 py-8">
           <p className="text-sm font-semibold text-[#2c2c2e]">暂无已注册的业务模块</p>
-          <InfoTip label="启动独立业务网页服务并配置服务注册凭证后，它会自动出现在这里供按企业开通。">启动独立业务网页服务并配置服务注册凭证后，它会自动出现在这里供按企业开通。</InfoTip>
+          <InfoTip label="开通独立业务网页应用并配置接入密钥后，它会自动出现在这里供按企业开通。">开通独立业务网页应用并配置接入密钥后，它会自动出现在这里供按企业开通。</InfoTip>
         </EmptyState>
       ) : (
         <Card className="divide-y divide-black/[0.05] px-4">

@@ -94,6 +94,40 @@ export const taskStatusBadgeTone = (status: string): string => lookup(TASK_STATU
 export const taskPriorityBadgeTone = (priority: string): string => lookup(TASK_PRIORITY_BADGE_TONE, priority, "gray");
 export const taskStatusDotClass = (status: string): string => lookup(TASK_STATUS_DOT_CLASS, status, TASK_STATUS_DOT_CLASS.todo);
 
+/* ---------- 多负责人展示 ---------- */
+
+/**
+ * 任务的完整负责人列表：优先读多负责人字段 assignee_user_ids，旧数据只有 assignee_user_id 时退回单人；
+ * 首位负责人始终排最前（与 Kernel 的兼容字段 assignee_user_id 保持一致）。
+ */
+export function taskAssigneeIds(task: Pick<CollabTask, "assignee_user_id" | "assignee_user_ids"> | null | undefined): string[] {
+  if (!task) return [];
+  const raw = Array.isArray(task.assignee_user_ids) ? task.assignee_user_ids : [];
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  const push = (id: string | null | undefined) => {
+    if (typeof id !== "string" || !id.trim() || seen.has(id)) return;
+    seen.add(id);
+    ordered.push(id);
+  };
+  push(task.assignee_user_id);
+  for (const id of raw) push(id);
+  return ordered;
+}
+
+/** 把负责人 UUID 列表拼成可读姓名；超过 maxNames 位时显示「等 N 人」；空列表显示「未指派」。 */
+export function formatAssigneeNames(
+  ids: ReadonlyArray<string>,
+  userById: ReadonlyMap<string, CollabUserOption>,
+  maxNames = 2,
+): string {
+  if (ids.length === 0) return "未指派";
+  const names = ids.map((id) => userById.get(id)?.display_name ?? `成员 ${id.slice(0, 8)}`);
+  const limit = Math.max(1, maxNames);
+  if (names.length <= limit) return names.join("、");
+  return `${names.slice(0, limit).join("、")} 等${ids.length}人`;
+}
+
 /* ---------- 排序与分组 ---------- */
 
 export function sortByKanbanOrder(tasks: CollabTask[]): CollabTask[] {
@@ -230,11 +264,31 @@ export function wouldCreateCycle(edges: TaskEdge[], fromTaskId: string, toTaskId
   return false;
 }
 
+export interface DependencyCheck {
+  ok: boolean;
+  reason?: "self" | "duplicate" | "cycle";
+  message?: string;
+}
+
+/** 画布拖线建依赖前的前端预检：自环 / 重复 / 成环给出中文原因，最终仍以后端校验为准。 */
+export function checkDependency(edges: TaskEdge[], fromTaskId: string, toTaskId: string): DependencyCheck {
+  if (fromTaskId === toTaskId) {
+    return { ok: false, reason: "self", message: "不能把任务连到自己" };
+  }
+  if (edges.some((edge) => edge.from_task_id === fromTaskId && edge.to_task_id === toTaskId)) {
+    return { ok: false, reason: "duplicate", message: "这两个任务之间已经有依赖了" };
+  }
+  if (wouldCreateCycle(edges, fromTaskId, toTaskId)) {
+    return { ok: false, reason: "cycle", message: "这条依赖会形成环路，已拦截" };
+  }
+  return { ok: true };
+}
+
 /* ---------- Dagre 自动分层布局 ---------- */
 
-export const TASK_NODE_WIDTH = 256;
-/** 节点固定高度：顶部色条 + 状态/徽章行 + 两行标题 + 头像/日期底栏，留足呼吸感防止裁切。 */
-export const TASK_NODE_HEIGHT = 114;
+export const TASK_NODE_WIDTH = 280;
+/** 节点固定高度：状态/优先级行 + 两行标题 + 头像/日期底栏，留足舒展的呼吸空间。 */
+export const TASK_NODE_HEIGHT = 124;
 
 export interface DependencyChain {
   focusedId: string;
@@ -301,8 +355,58 @@ export interface TaskGraphLayout {
   height: number;
 }
 
-const GRAPH_NODE_SEP = 34;
-const GRAPH_RANK_SEP = 84;
+/* ---------- 画布节点坐标记忆 ---------- */
+
+export interface NodePosition {
+  x: number;
+  y: number;
+}
+
+export type NodePositionMap = Record<string, NodePosition>;
+
+/** 清洗 localStorage 里读出的节点坐标：只接受有限数值，丢弃非法条目。 */
+export function sanitizeNodePositions(value: unknown): NodePositionMap {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: NodePositionMap = {};
+  for (const [id, position] of Object.entries(value as Record<string, unknown>)) {
+    if (!id || !position || typeof position !== "object" || Array.isArray(position)) continue;
+    const x = (position as { x?: unknown }).x;
+    const y = (position as { y?: unknown }).y;
+    if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+    result[id] = { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 };
+  }
+  return result;
+}
+
+/** 把手动拖拽过的坐标合入自动布局结果：只覆盖已知节点，其余节点继续用 dagre 结果。 */
+export function mergeNodePositions(
+  nodes: TaskGraphNodeLayout[],
+  saved: NodePositionMap | null | undefined,
+): TaskGraphNodeLayout[] {
+  if (!saved) return nodes;
+  return nodes.map((node) => {
+    const position = saved[node.id];
+    return position ? { ...node, x: position.x, y: position.y } : node;
+  });
+}
+
+/* ---------- 画布搜索与状态筛选 ---------- */
+
+export type GraphStatusFilter = "all" | TaskStatus;
+
+/** 返回同时满足状态筛选与关键词（标题 / 说明）的任务 id 集合；空查询 + all 返回全部任务。 */
+export function filterGraphTaskIds(tasks: CollabTask[], query: string, status: GraphStatusFilter): Set<string> {
+  const needle = query.trim().toLowerCase();
+  return new Set(
+    tasks
+      .filter((task) => status === "all" || task.status === status)
+      .filter((task) => !needle || `${task.title} ${task.description}`.toLowerCase().includes(needle))
+      .map((task) => task.id),
+  );
+}
+
+const GRAPH_NODE_SEP = 36;
+const GRAPH_RANK_SEP = 96;
 const GRAPH_MARGIN = 16;
 const SYNTHETIC_ROOT_ID = "__graph_root__";
 
@@ -384,9 +488,10 @@ export function isTaskOverdue(task: CollabTask, now: number): boolean {
 
 export function filterTasks(tasks: CollabTask[], filters: TaskListFilters, now: number): CollabTask[] {
   return tasks.filter((task) => {
+    const assigneeIds = taskAssigneeIds(task);
     if (filters.assignee === "unassigned") {
-      if (task.assignee_user_id !== null) return false;
-    } else if (filters.assignee !== "all" && task.assignee_user_id !== filters.assignee) {
+      if (assigneeIds.length > 0) return false;
+    } else if (filters.assignee !== "all" && !assigneeIds.includes(filters.assignee)) {
       return false;
     }
     if (filters.status !== "all" && task.status !== filters.status) return false;
@@ -436,6 +541,22 @@ export function formatMonthDay(iso: string | null | undefined): string {
   return `${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
+/** 把 ISO 时间转成 <input type="datetime-local"> 需要的本地时间字符串（YYYY-MM-DDTHH:mm）；空值返回 ""。 */
+export function toDateTimeLocalValue(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+/** 把 datetime-local 表单值转成 ISO 字符串；空值或非法值返回 null（Kernel 侧 None 表示不设置截止时间）。 */
+export function fromDateTimeLocalValue(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const date = new Date(trimmed);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
 export function isProposalExpired(proposal: PlanChangeProposal, now: number): boolean {
   if (proposal.status === "expired") return true;
   if (proposal.status !== "pending") return false;
@@ -475,7 +596,16 @@ export interface ProposalChangeView {
   rows: ProposalDiffRow[];
 }
 
-const CHANGE_FIELD_ORDER = ["title", "description", "status", "priority", "assignee_user_id", "due_at", "kanban_order"] as const;
+const CHANGE_FIELD_ORDER = [
+  "title",
+  "description",
+  "status",
+  "priority",
+  "assignee_user_id",
+  "assignee_user_ids",
+  "due_at",
+  "kanban_order",
+] as const;
 
 const CHANGE_FIELD_LABELS: Record<string, string> = {
   title: "标题",
@@ -483,19 +613,32 @@ const CHANGE_FIELD_LABELS: Record<string, string> = {
   status: "状态",
   priority: "优先级",
   assignee_user_id: "负责人",
+  assignee_user_ids: "负责人",
   due_at: "截止时间",
   kanban_order: "排序",
 };
 
+function isUnsetValue(value: unknown): boolean {
+  return value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
+}
+
 function formatFieldValue(key: string, value: unknown, users: CollabUserOption[]): string {
-  if (value === null || value === undefined || value === "") {
-    return key === "assignee_user_id" ? "未指派" : "未设置";
+  if (isUnsetValue(value)) {
+    return key === "assignee_user_id" || key === "assignee_user_ids" ? "未指派" : "未设置";
   }
   if (key === "status") return taskStatusLabel(String(value));
   if (key === "priority") return taskPriorityLabel(String(value));
   if (key === "assignee_user_id") {
     const user = users.find((item) => item.id === value);
     return user ? user.display_name : `成员 ${String(value).slice(0, 8)}`;
+  }
+  if (key === "assignee_user_ids") {
+    if (!Array.isArray(value)) return formatFieldValue("assignee_user_id", value, users);
+    const names = value.filter((item): item is string => typeof item === "string").map((id) => {
+      const user = users.find((item) => item.id === id);
+      return user ? user.display_name : `成员 ${id.slice(0, 8)}`;
+    });
+    return names.length > 0 ? names.join("、") : "未指派";
   }
   if (key === "due_at") return formatDateTime(String(value));
   if (key === "description") {
@@ -512,8 +655,14 @@ function formatFieldValueFull(key: string, value: unknown, users: CollabUserOpti
   return String(value);
 }
 
+function comparableValue(key: string, value: unknown): unknown {
+  if (key !== "assignee_user_ids" || !Array.isArray(value)) return value;
+  return JSON.stringify(value);
+}
+
 function rawTaskField(task: CollabTask | undefined, key: string): unknown {
   if (!task) return undefined;
+  if (key === "assignee_user_ids") return taskAssigneeIds(task);
   return (task as unknown as Record<string, unknown>)[key];
 }
 
@@ -565,7 +714,10 @@ export function describeProposalChange(
   if (change.op === "create_task") {
     const source = after ?? {};
     const title = String(source.title ?? "新任务");
+    // 同一条变更里同时带旧字段 assignee_user_id 与新字段 assignee_user_ids 时只展示多负责人行，避免重复「负责人」。
+    const hasMultiAssignee = source.assignee_user_ids !== undefined;
     const rows: ProposalDiffRow[] = CHANGE_FIELD_ORDER.filter((field) => field !== "title" && field !== "kanban_order")
+      .filter((field) => !(field === "assignee_user_id" && hasMultiAssignee))
       .filter((field) => source[field] !== undefined)
       .map((field) => ({ label: CHANGE_FIELD_LABELS[field], before: "—", after: formatFieldValue(field, source[field], users) }));
     return { key, op: change.op, opLabel, title, rows };
@@ -614,14 +766,20 @@ export function describeProposalChange(
   const titleSource = after?.title ?? before?.title ?? tempTitle ?? task?.title;
   const title = String(titleSource ?? "任务");
   const rows: ProposalDiffRow[] = [];
+  const multiAssigneeInChange = Boolean(
+    (before && Object.prototype.hasOwnProperty.call(before, "assignee_user_ids")) ||
+      (after && Object.prototype.hasOwnProperty.call(after, "assignee_user_ids")),
+  );
   for (const field of CHANGE_FIELD_ORDER) {
+    if (field === "assignee_user_id" && multiAssigneeInChange) continue;
+    if (field === "assignee_user_ids" && !multiAssigneeInChange) continue;
     const beforeHas = Boolean(before && Object.prototype.hasOwnProperty.call(before, field));
     const afterHas = Boolean(after && Object.prototype.hasOwnProperty.call(after, field));
     if (!beforeHas && !afterHas) continue;
     const rawBefore = beforeHas ? before?.[field] : rawTaskField(task, field);
     const rawAfter = afterHas ? after?.[field] : rawBefore;
     // 先按原始值判断是否真的变了：避免两个不同长说明因截断成同一串而被当成“没变化”吞掉
-    if (rawBefore === rawAfter) continue;
+    if (comparableValue(field, rawBefore) === comparableValue(field, rawAfter)) continue;
     let beforeValue = formatFieldValue(field, rawBefore, users);
     let afterValue = formatFieldValue(field, rawAfter, users);
     if (beforeValue === afterValue) {

@@ -53,15 +53,15 @@ const render = (overrides = {}) => renderToStaticMarkup(createElement(DrawerOver
 test("drawer overview renders accessible drawer counts and actual quota, with optional actions", () => {
   const html = render({
     drawers: [
-      drawer("a", "我的私有抽屉"),
-      drawer("b", "协同抽屉", { drawer_type: "collab" }),
-      drawer("c", "部门抽屉", { drawer_type: "department" }),
+      drawer("a", "我的私有空间"),
+      drawer("b", "协同空间", { drawer_type: "collab" }),
+      drawer("c", "部门空间", { drawer_type: "department" }),
       drawer("d", "公司知识库", { drawer_type: "company_public" }),
     ],
     quota,
     onAsk() {},
   });
-  assert.match(html, /知识抽屉</);
+  assert.match(html, /知识空间</);
   assert.match(html, /全部<span[^>]*>4<\/span>/);
   assert.match(html, /公共<span[^>]*>2<\/span>/);
   assert.match(html, /已用 256\.00 MB \/ 1\.00 GB/);
@@ -69,32 +69,32 @@ test("drawer overview renders accessible drawer counts and actual quota, with op
   assert.match(html, /width:25%/);
   assert.match(html, /搜索文件、图片和知识页/);
   assert.match(html, /问助手/);
-  assert.doesNotMatch(html, /新建抽屉|上传图片/);
+  assert.doesNotMatch(html, /新建空间|上传图片/);
 });
 
 test("discoverable drawers are excluded from accessible counts and show only an apply action", () => {
   const html = render({
     drawers: [drawer("a", "我的工作")],
     discoverable: [
-      drawer("a", "重复的抽屉", { join_policy: "approval_required" }),
+      drawer("a", "重复的空间", { join_policy: "approval_required" }),
       drawer("b", "可申请研发库", { drawer_type: "department", join_policy: "approval_required", description: "不展示的研发库详情" }),
-      drawer("c", "仅邀请抽屉", { drawer_type: "collab", join_policy: "invite_only" }),
+      drawer("c", "仅邀请空间", { drawer_type: "collab", join_policy: "invite_only" }),
     ],
   });
   assert.match(html, /aria-label="申请加入可申请研发库"/);
-  assert.doesNotMatch(html, /重复的抽屉|不展示的研发库详情|仅邀请抽屉/);
+  assert.doesNotMatch(html, /重复的空间|不展示的研发库详情|仅邀请空间/);
   assert.match(html, /全部<span[^>]*>1<\/span>/);
 });
 
 test("recent updates hide content from revoked, merely discoverable and collection-scoped drawers", () => {
   const html = render({
     drawers: [drawer("a", "我的工作"), drawer("b", "仅分类授权", { effective_role: "collection_scoped" })],
-    discoverable: [drawer("c", "可申请抽屉", { join_policy: "approval_required" })],
+    discoverable: [drawer("c", "可申请空间", { join_policy: "approval_required" })],
     updates: [
       update("1", "a", "日程文档发布"),
       update("2", "b", "不显示分类内的旧更新"),
       update("3", "c", "不显示可见但无权的旧更新"),
-      update("4", "revoked", "不显示撤权抽屉旧更新"),
+      update("4", "revoked", "不显示撤权空间旧更新"),
       update("5", null, "审核待办", "access.request_created"),
     ],
     onUpdate() {},
@@ -110,5 +110,5 @@ test("empty content and capabilities stay empty", () => {
   assert.match(html, /这里还没有内容/);
   assert.match(html, /暂无更新/);
   assert.match(html, /暂无新动态/);
-  assert.doesNotMatch(html, /个人空间|新建抽屉|上传图片|问助手|查看待办/);
+  assert.doesNotMatch(html, /个人空间|新建空间|上传图片|问助手|查看待办/);
 });

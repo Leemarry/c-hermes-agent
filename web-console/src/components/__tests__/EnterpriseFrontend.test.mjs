@@ -25,17 +25,17 @@ test("技能库与蒸馏克隆面板：权限门禁、密钥剥离提示、阻�
   assert.match(src, /一键替换为脱敏占位符/);
 });
 
-test("洞察规则面板：4 步向导、每日预算条、立即试跑与个人抽屉禁群播", () => {
+test("洞察规则面板：4 步向导、每日预算条、立即试跑与个人空间禁群播", () => {
   const src = sourceOf("components", "InsightRulesPanel.tsx");
   for (const apiCall of ["listInsightRules", "createInsightRule", "toggleInsightRule", "runInsightRuleNow", "listInsightRuns", "deleteInsightRule"]) {
     assert.match(src, new RegExp(`api\\.${apiCall}`), `missing api.${apiCall}`);
   }
   assert.match(src, /今日已自动运行 \{todayUsed\} \/ \{todayCap\} 次/);
   assert.match(src, /什么时候触发/);
-  assert.match(src, /盯着哪个抽屉/);
+  assert.match(src, /盯着哪个空间/);
   assert.match(src, /让助手查什么/);
   assert.match(src, /有异常怎么通知我/);
-  assert.match(src, /个人私有抽屉严禁绑定任何飞书群/);
+  assert.match(src, /个人私有空间严禁绑定任何飞书群/);
   assert.match(src, /立即试跑/);
   assert.match(src, /运行记录/);
 });
@@ -85,7 +85,7 @@ test("助手 Hub 收敛为三标签与弹窗式外部工具/更多设置，工�
   assert.match(approvals, /mode === "all" && \(/);
 });
 
-test("抽屉工作台集成接力推荐弹窗与向下流转血缘，API 契约路径一致", () => {
+test("空间工作台集成接力推荐弹窗与向下流转血缘，API 契约路径一致", () => {
   const drawer = sourceOf("components", "DrawerWorkspace.tsx");
   assert.ok(drawer.includes("接力推荐"));
   assert.match(drawer, /api\.createRelay/);

@@ -3,6 +3,7 @@
  * 回复引用、按天分组、提案倒计时与 403 权限实时失效文案。
  */
 import type { ChatMessageCreateBody, SpaceChatMessage } from "@/lib/space-chat-api";
+import { DEFAULT_SLASH_COMMANDS } from "../composer/structuredComposerLogic";
 
 export const CHAT_MSG_TYPES = ["text", "asset_ref", "ai_command", "proposal_card", "report_card", "system_event"] as const;
 export type ChatMsgType = (typeof CHAT_MSG_TYPES)[number];
@@ -32,6 +33,8 @@ export interface SpaceChatPayload {
   report_title?: string;
   run_id?: string;
   mentions_assistant?: boolean;
+  mentions?: unknown[];
+  commands?: unknown[];
   [key: string]: unknown;
 }
 
@@ -94,9 +97,42 @@ export function chatSenderName(
   return options.displayNameById?.[id] || "成员";
 }
 
+/**
+ * 是否展示「@助手」标记：优先认结构化 mentions / commands：
+ * - 结构化提及里明确有 assistant Token → 是；
+ * - 只有结构化斜杠命令 / 技能 → 否（它们唤起 AI 但不冒充 @助手；旧后端会把 ai_command 的
+ *   payload.mentions_assistant 补成 true，所以不能让那个兼容字段盖过结构化 commands）；
+ * - 没有结构化数据的历史消息 → 回退 mentions_assistant 字段。
+ * 手打 / 粘贴在正文里的「@助手」只是普通文字，不算提及。
+ */
 export function isAssistantMention(message: SpaceChatMessage): boolean {
   const payload = normalizeSpaceChatPayload(message.payload_json);
-  return payload.mentions_assistant === true || message.mentions_assistant === true || detectMentionsAssistant(message.content_text || "");
+  const structuredMentions = Array.isArray(payload.mentions) ? payload.mentions : [];
+  if (structuredMentions.length > 0) {
+    return structuredMentions.some((item) => {
+      if (!item || typeof item !== "object") return false;
+      const token = item as { id?: unknown; kind?: unknown };
+      return token.kind === "assistant" || token.id === "assistant";
+    });
+  }
+  if (Array.isArray(payload.commands) && payload.commands.length > 0) return false;
+  return payload.mentions_assistant === true || message.mentions_assistant === true;
+}
+
+export interface StructuredMentionInput {
+  id: string;
+  kind: string;
+  label: string;
+  trigger?: string;
+}
+export interface StructuredCommandInput extends StructuredMentionInput {
+  invokesAssistant?: boolean;
+}
+export interface OutgoingStructuredInput {
+  mentions?: readonly StructuredMentionInput[];
+  commands?: readonly StructuredCommandInput[];
+  assistantMentioned?: boolean;
+  invokesAssistant?: boolean;
 }
 
 export interface OutgoingMessageInput {
@@ -104,11 +140,30 @@ export interface OutgoingMessageInput {
   msgType?: ChatMsgType;
   replyToMessageId?: string | null;
   asset?: { id: string; title?: string } | null;
+  /** 只有输入框里选中了「@助手」原子 Token 才为 true；不再从正文里正则猜。 */
+  mentionsAssistant?: boolean;
+  /** 结构化输入值（提及 / 命令摘要），原样记入 payload_json 供下游审计与 Harness 读取。 */
+  structured?: OutgoingStructuredInput;
+}
+
+const CHAT_TOKEN_KINDS = new Set(["assistant", "member", "file", "skill", "command"]);
+
+function sanitizeStructuredToken(raw: StructuredMentionInput): { id: string; kind: string; label: string; trigger: string } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const id = String(raw.id || "").trim().slice(0, 160);
+  const label = String(raw.label || "").trim().slice(0, 160);
+  if (!id || !label) return null;
+  const kind = CHAT_TOKEN_KINDS.has(String(raw.kind)) ? String(raw.kind) : "member";
+  const trigger = raw.trigger === "/" ? "/" : "@";
+  return { id, kind, label, trigger };
 }
 
 /**
  * 构造 POST /messages 请求体（只允许出站白名单类型）：
- * - 带 asset → asset_ref；提到 @助手 → ai_command 且 mentions_assistant=true；其余 → text；
+ * - 带 asset → asset_ref；
+ * - 结构化「@助手」Token → ai_command 且 mentions_assistant=true；
+ * - 结构化「/命令 /技能」→ ai_command（默认唤起 AI），正文仍保持可读的 `/命令`；
+ * - 只提及成员 / 文件或纯文字（包括手打 @助手）→ text，不触发 AI；
  * - 显式传入禁止类型（proposal_card / report_card / system_event）或空文本 → 返回 null，调用方不得发送。
  */
 export function buildOutgoingMessage(input: OutgoingMessageInput): ChatMessageCreateBody | null {
@@ -130,17 +185,75 @@ export function buildOutgoingMessage(input: OutgoingMessageInput): ChatMessageCr
   }
   const text = (input.text || "").trim();
   if (!text) return null;
-  const mention = detectMentionsAssistant(text);
-  const type: ChatMsgType = input.msgType ?? (mention ? "ai_command" : "text");
-  if (type === "asset_ref") return null;
-  const mentionsAssistant = mention || type === "ai_command";
+  const structuredMentions = (input.structured?.mentions || [])
+    .map(sanitizeStructuredToken)
+    .filter((token): token is { id: string; kind: string; label: string; trigger: string } => Boolean(token));
+  const structuredCommands = (input.structured?.commands || [])
+    .map((raw) => {
+      const token = sanitizeStructuredToken(raw);
+      if (!token) return null;
+      return { ...token, invokes_assistant: raw.invokesAssistant !== false };
+    })
+    .filter((token): token is { id: string; kind: string; label: string; trigger: string; invokes_assistant: boolean } => Boolean(token));
+  const explicitAiCommand = input.msgType === "ai_command";
+  const mentionsAssistant =
+    Boolean(input.mentionsAssistant) ||
+    Boolean(input.structured?.assistantMentioned) ||
+    (explicitAiCommand && structuredCommands.length === 0);
+  const invokesAssistant =
+    mentionsAssistant ||
+    Boolean(input.structured?.invokesAssistant) ||
+    structuredCommands.some((command) => command.invokes_assistant);
+  const fileMentions = structuredMentions.filter((token) => token.kind === "file");
+  const primaryFile = fileMentions[0] ?? null;
+  const type: ChatMsgType = input.msgType ?? (invokesAssistant ? "ai_command" : primaryFile ? "asset_ref" : "text");
+  if (type === "asset_ref" && !primaryFile) return null;
+  const payload: Record<string, unknown> = { mentions_assistant: mentionsAssistant };
+  if (structuredMentions.length > 0) payload.mentions = structuredMentions;
+  if (structuredCommands.length > 0) payload.commands = structuredCommands;
+  if (primaryFile) {
+    payload.asset_id = primaryFile.id;
+    payload.asset_title = primaryFile.label;
+    if (fileMentions.length > 1) payload.asset_ids = fileMentions.map((f) => f.id);
+  }
   return {
     content_text: text,
     msg_type: type,
     mentions_assistant: mentionsAssistant,
     ...(reply ? { reply_to_message_id: reply } : {}),
-    payload_json: { mentions_assistant: mentionsAssistant },
+    payload_json: payload,
   };
+}
+
+/** 识别 Harness 协作运行模式：仅当选中结构化 /progress-report 命令时走只读进度汇报分支。 */
+export function detectRunMode(payloadJson?: unknown): "breakdown" | "progress_report" {
+  const payload = normalizeSpaceChatPayload(payloadJson);
+  const rawCommands = Array.isArray(payload.commands) ? payload.commands : [];
+  return rawCommands.some((raw) => raw && typeof raw === "object" && (raw as { id?: unknown }).id === "progress-report")
+    ? "progress_report"
+    : "breakdown";
+}
+
+/**
+ * Harness 提示词：结构化斜杠命令/技能把预置指令附在用户消息前，正文（群聊展示）保持不变。
+ * 没有结构化命令时原样使用用户正文，不做任何模板兜底。
+ */
+export function buildHarnessPrompt(contentText: string, payloadJson?: unknown): string {
+  const base = (contentText || "").trim();
+  const payload = normalizeSpaceChatPayload(payloadJson);
+  const rawCommands = Array.isArray(payload.commands) ? payload.commands : [];
+  const instructions: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawCommands) {
+    if (!raw || typeof raw !== "object") continue;
+    const id = String((raw as { id?: unknown }).id || "");
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const command = DEFAULT_SLASH_COMMANDS.find((item) => item.id === id);
+    if (command?.instruction) instructions.push(command.instruction);
+  }
+  if (instructions.length === 0) return base;
+  return `${instructions.join("\n")}\n\n用户消息：${base}`;
 }
 
 export function messagePreview(message: SpaceChatMessage, max = 46): string {
@@ -171,6 +284,25 @@ export function mergeMessages(existing: readonly SpaceChatMessage[], incoming: r
     if (message && typeof message.id === "string" && message.id) map.set(message.id, message);
   }
   return Array.from(map.values()).sort(compareMessages);
+}
+
+/** 群聊消息落库后不可改写，提案卡片的真实状态以 collab_proposals 为准；按本地已知状态覆盖消息里的 pending。 */
+export function applyProposalStatusOverrides(
+  messages: readonly SpaceChatMessage[],
+  overrides: Record<string, string>,
+): SpaceChatMessage[] {
+  if (Object.keys(overrides).length === 0) return messages as SpaceChatMessage[];
+  let changed = false;
+  const next = messages.map((message) => {
+    if (message.msg_type !== "proposal_card") return message;
+    const payload = normalizeSpaceChatPayload(message.payload_json);
+    const proposalId = typeof payload.proposal_id === "string" ? payload.proposal_id : "";
+    const status = proposalId ? overrides[proposalId] : undefined;
+    if (!status || payload.proposal_status === status) return message;
+    changed = true;
+    return { ...message, payload_json: { ...payload, proposal_status: status } };
+  });
+  return changed ? next : (messages as SpaceChatMessage[]);
 }
 
 export function findReplyTarget(messages: readonly SpaceChatMessage[], replyToMessageId: string | null | undefined): SpaceChatMessage | null {
@@ -283,9 +415,17 @@ export interface AccessNoticeMeta {
   message: string;
 }
 
-export function accessErrorMeta(status?: number | null): AccessNoticeMeta {
+export function accessErrorMeta(status?: number | null, detail?: string | null): AccessNoticeMeta {
   if (status === 401) return { kind: "unauthorized", title: "登录已过期", message: "请重新登录后再进入协作群聊。" };
-  if (status === 403) return { kind: "forbidden", title: "无法访问这个协作空间", message: "你可能已被移出该空间，或当前账号没有访问权限。权限变更会实时生效。" };
+  if (status === 403) {
+    const cleanDetail = typeof detail === "string" ? detail.trim() : "";
+    // 403 不只有“被移出空间”：隐私出口闸门（disabled / local_only + 云端模型）也会返回 403，
+    // 必须把后端原因原样告诉用户，不能误导成权限被移出。
+    if (cleanDetail && /隐私|禁止\s*AI|AI\s*读取|内网|私有模型|local_only|disabled/i.test(cleanDetail)) {
+      return { kind: "forbidden", title: "当前空间限制了 AI 读取", message: cleanDetail };
+    }
+    return { kind: "forbidden", title: "无法访问这个协作空间", message: "你可能已被移出该空间，或当前账号没有访问权限。权限变更会实时生效。" };
+  }
   if (status === 404) return { kind: "not_found", title: "协作空间不存在", message: "该空间可能已解散，或你打开的链接有误。" };
   if (status === 0) return { kind: "network", title: "无法连接服务", message: "请检查网络后重试。" };
   return { kind: "error", title: "加载失败", message: "消息暂时无法加载，请稍后重试。" };

@@ -41,14 +41,14 @@ test("Wiki 详情展示反向链接并可跳转，后端批量返回 backlinks",
 test("技能工位不混用 Hermes 安装名称与助手技能 ID", () => {
   const workstation = read("src/components/AgentWorkstationPanel.tsx");
   const route = read("../kernel/app/api/routes/workstation.py");
-  assert.match(workstation, /Hermes 已连接/);
+  assert.match(workstation, /助手已连接/);
   assert.doesNotMatch(workstation, /installed_skills\.includes\(skill\.id\)/);
   assert.doesNotMatch(workstation, /已安装到此助手|已加入技能栏/);
   assert.doesNotMatch(workstation, /待 P1 适配器接入|Harness 适配器待接/);
   assert.doesNotMatch(route, /external_harness_pending/);
 });
 
-test("窄屏自适应：侧边栏在 <1024px 折叠为横向顶栏并强制收起抽屉树", () => {
+test("窄屏自适应：侧边栏在 <1024px 折叠为横向顶栏并强制收起空间树", () => {
   const page = read("src/app/page.tsx");
   const css = read("src/app/globals.css");
   assert.match(page, /matchMedia\("\(min-width: 1024px\)"\)/);
@@ -63,4 +63,18 @@ test("窄屏自适应：侧边栏在 <1024px 折叠为横向顶栏并强制收�
   assert.match(css, /@media \(max-width: 1023\.98px\)/);
   assert.match(css, /\.app-sidebar-nav-group\s*\{\s*display:\s*contents/);
   assert.match(css, /\.app-sidebar\s*\{[^}]*flex-direction:\s*row/);
+});
+
+test("旧登录 token 失效按“登录已失效”清 token，不再误报账号不存在", () => {
+  const page = read("src/app/page.tsx");
+  assert.match(page, /const AUTH_FAILURE_RE = \/[^/]*账号不存在[^/]*已停用[^/]*\//);
+  assert.match(page, /errStatus === 401 \|\| AUTH_FAILURE_RE\.test\(msg\)/);
+  assert.match(page, /removeItem\("dh_jwt"\)/);
+  assert.match(page, /toast\.error\("登录已失效，请重新登录"\)/);
+  assert.match(page, /setBootError\(null\)/);
+});
+
+test("prefers-reduced-motion 下页签主区不再卡在 fade-in 起始 opacity:0", () => {
+  const css = read("src/app/globals.css");
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.ui-pane\.ui-pane-active\s*\{\s*animation:\s*none !important;\s*opacity:\s*1 !important;/);
 });

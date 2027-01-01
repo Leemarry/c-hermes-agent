@@ -69,9 +69,9 @@ export function DrawerOverview({ drawers, discoverable, updates, quota, onOpen, 
   };
   return (
     <section aria-labelledby="drawer-overview-title" className="@container space-y-3.5">
-      <h1 id="drawer-overview-title" className="sr-only">知识抽屉</h1>
+      <h1 id="drawer-overview-title" className="sr-only">知识空间</h1>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div role="group" aria-label="抽屉分类" className="flex flex-wrap gap-1.5">
+        <div role="group" aria-label="空间分类" className="flex flex-wrap gap-1.5">
           {filters.map(({ key, label }) => (
             <button key={key} type="button" aria-pressed={key === filter} onClick={() => setFilter(key)} className={cn("ui-press cursor-pointer rounded-full px-3 py-1.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071e3]", key === filter ? "bg-[#0071e3] text-white" : "bg-black/[0.045] text-[#3a3a3c] hover:bg-black/[0.07]")}>{label}<span className="ml-1 text-[11px] tabular-nums opacity-60">{drawers.filter((drawer) => isIncluded(drawer, key)).length}</span></button>
           ))}
@@ -88,7 +88,7 @@ export function DrawerOverview({ drawers, discoverable, updates, quota, onOpen, 
       {filteredDrawers.length ? <div className="grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-3"> {filteredDrawers.map((drawer) => <DrawerCard key={drawer.id} drawer={drawer} onOpen={onOpen} />)} </div> : <p className="ui-card p-4 text-sm text-[#8e8e93]">这里还没有内容。</p>}
       {joinableDrawers.length > 0 && (
         <section aria-labelledby="drawer-overview-discovery">
-          <h2 id="drawer-overview-discovery" className="mb-2 text-sm font-semibold text-[#111112]">可申请加入的抽屉</h2>
+          <h2 id="drawer-overview-discovery" className="mb-2 text-sm font-semibold text-[#111112]">可申请加入的空间</h2>
           <ul className="grid gap-3 @lg:grid-cols-2">
             {joinableDrawers.map((drawer) => (
               <li key={drawer.id} className="ui-card flex min-w-0 items-center justify-between gap-2 px-3 py-2"><span className="break-words text-sm text-[#3a3a3c]">{drawer.name}</span><Button variant="outline" className="shrink-0" aria-label={`申请加入${drawer.name}`} onClick={() => onApply(drawer)}>申请加入</Button></li>

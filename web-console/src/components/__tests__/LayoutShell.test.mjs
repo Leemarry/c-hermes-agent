@@ -78,7 +78,7 @@ test("一级 Rail：灵感与动态用标准图标且入口全部保留", () => 
   assert.match(page, /\{ key: "me", label: "我的", icon: UserRound/);
   assert.doesNotMatch(page, /\{ key: "me", label: "我的", icon: Settings/);
   // 旧功能入口与动作原样保留；管理后台改为独立 AdminShell
-  for (const label of ["划空间建", "建项目库", "系统文件", "待办审批", "跨部门接力", "可申请加入的抽屉"]) {
+  for (const label of ["划空间建", "建项目库", "系统文件", "待办审批", "跨部门接力", "可申请加入的空间"]) {
     assert.ok(page.includes(label), `page.tsx 缺少旧入口文案：${label}`);
   }
   const adminShell = sourceOf("components", "shell", "AdminShell.tsx");
@@ -162,11 +162,11 @@ test("workspaceFeed 纯逻辑：通知 / 洞察 / Wiki 候选 / 本地草稿归�
     ],
     drawerNames,
   );
-  assert.equal(notifications[0].sourceLabel, "抽屉更新流");
+  assert.equal(notifications[0].sourceLabel, "空间动态");
   assert.equal(notifications[0].drawerName, "公司公共库");
   assert.equal(notifications[0].severity, "high");
   assert.equal(notifications[1].drawerName, null);
-  assert.notEqual(notifications[1].sourceLabel, "抽屉更新流");
+  assert.notEqual(notifications[1].sourceLabel, "空间动态");
 
   const insights = feed.insightToEntries([
     { id: "r1", finding_summary: "合同金额与附件不一致", status: "alerted", severity: "high", created_at: "2026-12-31T11:00:00Z", drawer_id: "d1" },
@@ -192,7 +192,7 @@ test("workspaceFeed 纯逻辑：通知 / 洞察 / Wiki 候选 / 本地草稿归�
     { id: "p2", scope: "feed", title: "发布动态", body: "进展同步", author: "李四", createdAt: "2026-12-31T14:00:00Z" },
   ];
   assert.equal(feed.localPostsToEntries(posts, "idea").length, 1);
-  assert.match(feed.localPostsToEntries(posts, "idea")[0].sourceLabel, /本地草稿 · 发布接口待接入/);
+  assert.match(feed.localPostsToEntries(posts, "idea")[0].sourceLabel, /本地草稿 · 暂未发布/);
 
   const sorted = feed.sortFeedEntries([
     ...notifications,

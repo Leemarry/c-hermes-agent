@@ -74,13 +74,13 @@ export function RunProgressCard({
         <h3 className="ui-title text-[15px]">{title}</h3>
         <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
         <span className="min-w-0 flex-1" />
-        <span className="ui-chip" title={`托管运行于 ${runtimeLabel} · 线程 ${state.threadId || "—"}`}>
+        <span className="ui-chip" title={`由 ${runtimeLabel} 执行`}>
           <Cloud className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
           托管 · {runtimeLabel}
         </span>
         {state.runId && (
-          <span className="text-[11px] tabular-nums text-[var(--ink-tertiary)]" title={`run_id：${state.runId}`}>
-            运行 {shortId(state.runId)}
+          <span className="text-[11px] tabular-nums text-[var(--ink-tertiary)]" title={`运行编号：${state.runId}`}>
+            编号 {shortId(state.runId)}
           </span>
         )}
       </div>
