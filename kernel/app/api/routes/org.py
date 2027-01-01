@@ -12,7 +12,7 @@ from app.api.deps import (
 from app.api.routes.auth import build_user_out
 from app.core.security import hash_password
 from app.db.session import get_db
-from app.models.drawer import QuotaPool
+from app.models.drawer import CollectionGrant, DrawerGrant, QuotaPool
 from app.models.org import (
     AuditPenetrationTicket,
     Department,
@@ -49,6 +49,7 @@ from pydantic import BaseModel, Field
 from typing import Literal
 from app.services.audit_service import record_audit
 from app.services.bootstrap_service import provision_personal_drawer_for_user
+from app.services.offboarding_service import offboard_user, transfer_user_department
 from app.services.permission_service import AuthPrincipal
 from app.services.quota_service import available_pool_bytes
 
@@ -325,6 +326,104 @@ async def update_group_members(
         description=grp.description,
         member_user_ids=sorted(wanted, key=str),
     )
+
+
+@router.delete('/groups/{group_id}', status_code=status.HTTP_204_NO_CONTENT)
+async def delete_group(
+    group_id: uuid.UUID,
+    principal: AuthPrincipal = Depends(require_permission('admin.org.manage')),
+    _: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    grp = await db.scalar(
+        select(UserGroup)
+        .where(UserGroup.tenant_id == principal.tenant_id, UserGroup.id == group_id)
+        .with_for_update()
+    )
+    if grp is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='用户组不存在')
+    await db.execute(
+        delete(DrawerGrant).where(
+            DrawerGrant.tenant_id == principal.tenant_id,
+            DrawerGrant.subject_type == 'group',
+            DrawerGrant.subject_id == group_id,
+        )
+    )
+    await db.execute(
+        delete(CollectionGrant).where(
+            CollectionGrant.tenant_id == principal.tenant_id,
+            CollectionGrant.subject_type == 'group',
+            CollectionGrant.subject_id == group_id,
+        )
+    )
+    await db.execute(
+        delete(UserGroupMember).where(
+            UserGroupMember.tenant_id == principal.tenant_id,
+            UserGroupMember.group_id == group_id,
+        )
+    )
+    await record_audit(
+        db,
+        action='org.group_delete',
+        target_type='user_group',
+        actor_user_id=principal.user.id,
+        target_id=grp.id,
+        detail_json={'name': grp.name},
+        ip_address=principal.ip_address,
+    )
+    await db.delete(grp)
+    await db.commit()
+
+
+class UserOffboardIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
+    collab_action: Literal['transfer', 'dissolve'] = 'transfer'
+    collab_target_user_id: uuid.UUID | None = None
+    personal_action: Literal['archive', 'transfer'] = 'archive'
+    personal_target_user_id: uuid.UUID | None = None
+    remove_from_department: bool = True
+
+
+class UserDepartmentTransferIn(BaseModel):
+    department_id: uuid.UUID | None = None
+
+
+@router.post('/users/{user_id}/offboard')
+async def offboard_org_user(
+    user_id: uuid.UUID,
+    body: UserOffboardIn,
+    principal: AuthPrincipal = Depends(require_permission('admin.org.manage')),
+    _: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    return await offboard_user(
+        db,
+        principal=principal,
+        target_user_id=user_id,
+        reason=body.reason.strip(),
+        collab_action=body.collab_action,
+        collab_target_user_id=body.collab_target_user_id,
+        personal_action=body.personal_action,
+        personal_target_user_id=body.personal_target_user_id,
+        remove_from_department=body.remove_from_department,
+    )
+
+
+@router.patch('/users/{user_id}/department', response_model=UserOut)
+async def update_user_department(
+    user_id: uuid.UUID,
+    body: UserDepartmentTransferIn,
+    principal: AuthPrincipal = Depends(require_permission('admin.org.manage')),
+    _: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    user = await transfer_user_department(
+        db,
+        principal=principal,
+        target_user_id=user_id,
+        department_id=body.department_id,
+    )
+    return await build_user_out(db, user)
 
 
 @router.post('/sub-admins/{user_id}/drawers/{drawer_id}', status_code=status.HTTP_204_NO_CONTENT)

@@ -550,6 +550,22 @@ async def publish_event(
                 for b in candidates
                 if drawer_key in {str(x) for x in (b.bound_drawer_ids_json or [])}
             ]
+    try:
+        from app.services.external_event_service import publish_external_event
+
+        await publish_external_event(
+            db,
+            tenant_id=tenant_id,
+            event_type=event_type,
+            drawer_id=drawer_id,
+            payload={
+                'summary': summary,
+                'context': dict(context or {}),
+                'urgency': urgency,
+            },
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception('Failed to queue external event deliveries for %s', event_type)
     await db.flush()
     effect_kwargs = {
         'tenant_id': str(tenant_id),

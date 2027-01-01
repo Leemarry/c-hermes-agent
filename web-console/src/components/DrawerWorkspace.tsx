@@ -29,7 +29,7 @@ const TYPE_LABEL: Record<string, string> = { personal: "个人私有", collab: "
 const ROLE_LABELS: Record<string, string> = { owner: "空间主", maintainer: "协管员", editor: "协作者", viewer_download: "只读可下载", viewer_preview: "仅在线预览", collection_scoped: "仅限授权目录" };
 const PRIVACY: Record<string, [string, string]> = { cloud_allowed: ["AI 隐私：允许云端模型", "sky"], local_only: ["AI 隐私：仅本地模型", "green"], disabled: ["AI 隐私：已停用 AI", "gray"] };
 const COLLECTION_KIND_LABEL: Record<string, string> = { general: "通用", gallery: "图库", customer: "客户资源", worklog: "工作记录" };
-const DERIVATION_LABEL: Record<string, string> = { original: "原始上传", promoted_to_public: "投递到公共空间", shared_copy: "共享副本", moved: "移动", copied: "副本", cloned: "克隆" };
+const DERIVATION_LABEL: Record<string, string> = { original: "原始上传", promoted_to_public: "投递到公共空间", shared_copy: "共享副本", moved: "移动", copied: "副本", cloned: "克隆", fork: "空间派生 (Fork)", offboarding_handover: "离职交接" };
 const RELAY_STATUS_TEXT: Record<string, string> = { sent: "待处理", adopted: "已采纳", changes_requested: "已提修改意见", forwarded: "已转发", retracted: "已撤回" };
 const RELAY_MODE_LABEL: Record<string, string> = { temp_share: "限时共享（查看/下载受控）", dept_handoff: "部门交接（可下载留存）", public_promote: "推荐入公共库" };
 const STAGE_BADGE: Record<string, [string, string]> = { pending_stage1: ["待初审", "amber"], pending_stage2: ["待终审", "orange"], rejected: ["已驳回", "red"], retracted: ["已撤回", "gray"] };
@@ -203,6 +203,13 @@ export function DrawerWorkspace({
   const [moveCols, setMoveCols] = useState<Collection[]>([]), [moveColId, setMoveColId] = useState(""), [moveColsLoading, setMoveColsLoading] = useState(false);
   const [moveUndo, setMoveUndo] = useState<Asset[] | null>(null), [moveUndoSourceDrawerId, setMoveUndoSourceDrawerId] = useState<string | null>(null);
   const moveUndoTimer = useRef<ReturnType<typeof setTimeout> | null>(null), [confirmDissolve, setConfirmDissolve] = useState(false);
+  const [forkOpen, setForkOpen] = useState(false);
+  const [forkName, setForkName] = useState("");
+  const [forkDesc, setForkDesc] = useState("");
+  const [forkQuotaMb, setForkQuotaMb] = useState("256");
+  const [forkPrivacy, setForkPrivacy] = useState<Drawer["ai_privacy_mode"]>(drawer.ai_privacy_mode);
+  const [forkIncludeAssets, setForkIncludeAssets] = useState(true);
+  const [forkIncludeWiki, setForkIncludeWiki] = useState(true);
   const [relayTarget, setRelayTarget] = useState<Asset | null>(null), [relayUserIds, setRelayUserIds] = useState<string[]>([]);
   const [relayMode, setRelayMode] = useState<"temp_share" | "dept_handoff" | "public_promote">("temp_share"), [relayNoteText, setRelayNoteText] = useState("");
   const [relayExpires, setRelayExpires] = useState("7"), [relayRiskConfirm, setRelayRiskConfirm] = useState(false);
@@ -435,6 +442,32 @@ export function DrawerWorkspace({
   const handleDissolveConfirm = () => runBusy("dissolve", async () => {
     const res = await api.dissolveDrawer(token, drawer.id); setConfirmDissolve(false); toast.success(`空间已解散，已回收 ${formatBytes(res.reclaimed_bytes)} 空间`); await onRefreshAll();
   });
+  const openForkModal = () => {
+    setForkName(`${drawer.name} · 派生`);
+    setForkDesc(`派生自「${drawer.name}」`);
+    setForkQuotaMb("256");
+    setForkPrivacy(drawer.ai_privacy_mode);
+    setForkIncludeAssets(true);
+    setForkIncludeWiki(true);
+    setForkOpen(true);
+  };
+  const handleForkSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forkName.trim()) return toast.info("请输入新空间名称");
+    void runBusy("fork-drawer", async () => {
+      const res = await api.forkDrawer(token, drawer.id, {
+        name: forkName.trim(),
+        description: forkDesc.trim(),
+        carve_quota_mb: Math.max(10, Number(forkQuotaMb) || 256),
+        ai_privacy_mode: forkPrivacy,
+        include_assets: forkIncludeAssets,
+        include_wiki: forkIncludeWiki,
+      });
+      setForkOpen(false);
+      toast.success(`已派生空间【${res.drawer.name}】，继承 ${res.copied_assets} 份文件（保留最源头 Origin 血缘）`);
+      await onRefreshAll();
+    });
+  };
   const handleSaveWikiEdit = () => runBusy("wiki-save", async () => {
     if (!wikiDetail) return; await api.editWikiPage(token, wikiDetail.id, { content_md: wikiDraftMd, locked_by_human: wikiLockDraft, change_summary: wikiSummaryDraft });
     toast.success("Wiki 页面已保存新修订并刷新索引"); await loadWorkspace(true);
@@ -497,10 +530,14 @@ export function DrawerWorkspace({
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-semibold tracking-tight text-slate-900">{drawer.name}</h2>
               <Badge tone="blue">{TYPE_LABEL[drawer.drawer_type] || "公司公共空间"}</Badge>
+              {drawer.forked_from_drawer_id && <Badge tone="purple"><GitBranch className="h-3 w-3" strokeWidth={1.75} /> 派生空间</Badge>}
               <Badge tone={privacy[1]}>{privacy[0]}</Badge>
               <Badge tone="green">我的角色: {ROLE_LABELS[drawer.effective_role || ""] || "受限角色"}</Badge>
               <Badge tone={drawer.auto_compile_wiki ? "indigo" : "amber"}>{drawer.auto_compile_wiki ? "Wiki: 上传自动编译" : "省流模式: 自动分类+打标 (按需Wiki)"}</Badge>
               {canConfigureDrawer && <Button variant="outline" size="xs" className="rounded-full" loading={busy === "auto-wiki"} onClick={() => void handleToggleAutoWiki()}>{drawer.auto_compile_wiki ? "切回省流按需" : "开启自动编Wiki"}</Button>}
+              {(drawer.drawer_type !== "personal" || drawer.owner_user_id === currentUser.id) && (
+                <Button variant="outline" size="xs" className="rounded-full" icon={ico(GitBranch)} onClick={openForkModal}>派生空间 (Fork)</Button>
+              )}
               {drawer.drawer_type !== "personal" && (
                 <Button variant={subId ? "primary" : "outline"} size="xs" className="rounded-full" loading={busy === "sub-drawer"} icon={subId ? ico(Bell) : ico(BellOff)}
                   onClick={() => void runBusy("sub-drawer", async () => {
@@ -999,6 +1036,34 @@ export function DrawerWorkspace({
             <Field label="推荐语（可选，最多 500 字）"><Textarea className="ui-input-sm min-h-[64px] w-full" maxLength={500} value={relayNoteText} onChange={(e) => setRelayNoteText(e.target.value)} placeholder="说明为什么推荐给对方，例如：请查收最新报价，重点看付款条款。" disabled={busy === "relay"} /></Field>
             <Button className="w-full" size="md" loading={busy === "relay"} icon={ico(Send, "h-4 w-4")} disabled={!relayUserIds.length || (drawer.drawer_type === "personal" && !relayRiskConfirm)} onClick={handleRelaySubmit}>确认发出接力推荐</Button>
           </div>
+        </Modal>
+      )}
+      {forkOpen && (
+        <Modal label="派生空间 (Fork)" onClose={() => { if (busy !== "fork-drawer") setForkOpen(false); }} className="max-w-md rounded-2xl bg-white p-6">
+          <ModalHead title={<span className="text-base">派生空间 (Fork)：{drawer.name}</span>} label="关闭派生空间" disabled={busy === "fork-drawer"} onClose={() => setForkOpen(false)} />
+          <p className="mt-1 text-xs leading-relaxed text-slate-500">基于当前空间派生独立协同空间，从您的个人主配额池划拨独立容量；已发布资料的复制自动保留不可变 <code>origin_id</code> 血缘，支持独立成员权限与隐私模式。</p>
+          <form onSubmit={handleForkSubmit} className="mt-3 space-y-3">
+            <Field label="新空间名称"><Input value={forkName} onChange={(e) => setForkName(e.target.value)} required disabled={busy === "fork-drawer"} /></Field>
+            <Field label="空间说明"><Input value={forkDesc} onChange={(e) => setForkDesc(e.target.value)} disabled={busy === "fork-drawer"} /></Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="划拨配额 (MB)"><Input type="number" min={10} value={forkQuotaMb} onChange={(e) => setForkQuotaMb(e.target.value)} disabled={busy === "fork-drawer"} /></Field>
+              <Field label="AI 隐私模式">
+                <Select value={forkPrivacy} onChange={(e) => setForkPrivacy(e.target.value as Drawer["ai_privacy_mode"])} disabled={busy === "fork-drawer"}>
+                  <option value="cloud_allowed">允许云端模型</option>
+                  <option value="local_only">仅本地模型</option>
+                  <option value="disabled">停用 AI</option>
+                </Select>
+              </Field>
+            </div>
+            <div className="flex flex-wrap gap-4 text-xs text-slate-700">
+              <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={forkIncludeAssets} onChange={(e) => setForkIncludeAssets(e.target.checked)} disabled={busy === "fork-drawer"} /> 派生已发布文件（保留 Origin）</label>
+              <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={forkIncludeWiki} onChange={(e) => setForkIncludeWiki(e.target.checked)} disabled={busy === "fork-drawer"} /> 派生知识页</label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" disabled={busy === "fork-drawer"} onClick={() => setForkOpen(false)}>取消</Button>
+              <Button type="submit" variant="primary" loading={busy === "fork-drawer"} icon={ico(GitBranch)}>确认派生空间</Button>
+            </div>
+          </form>
         </Modal>
       )}
       {confirmDissolve && (

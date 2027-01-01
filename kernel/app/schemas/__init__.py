@@ -157,6 +157,7 @@ class DrawerOut(BaseModel):
     drawer_type: str
     owner_user_id: uuid.UUID
     owner_name: str
+    forked_from_drawer_id: uuid.UUID | None = None
     visibility_mode: str
     join_policy: str
     governance_mode: str
@@ -170,6 +171,24 @@ class DrawerOut(BaseModel):
     capabilities: list[str]
     quota: QuotaSummary
     created_at: datetime
+
+
+class DrawerForkIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    description: str = Field(default='', max_length=2000)
+    carve_quota_mb: int = Field(default=1024, ge=16, le=1048576)
+    ai_privacy_mode: str | None = Field(default=None)
+    include_assets: bool = True
+    include_wiki: bool = False
+
+
+class DrawerForkOut(BaseModel):
+    drawer: DrawerOut
+    forked_from_drawer_id: uuid.UUID
+    copied_collections: int
+    copied_assets: int
+    copied_wikis: int
+    used_bytes: int
 
 
 class CollectionCreate(BaseModel):

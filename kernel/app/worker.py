@@ -14,6 +14,7 @@ from app.models.tenant import Tenant
 from app.services.collab_due_reminder import run_due_collab_task_reminders
 from app.services.digest_service import run_due_digests
 from app.services.event_service import NOTIFY_QUEUE_KEY, process_notification_delivery
+from app.services.external_event_service import run_pending_external_event_deliveries
 from app.services.insight_service import (
     INSIGHT_QUEUE_KEY,
     handle_insight_event,
@@ -262,7 +263,14 @@ async def _run_scheduled_tick(redis_conn: Redis, slot: str, now: datetime) -> No
                             db, now=now, redis_client=redis_conn
                         )
                         due_reminders = await run_due_collab_task_reminders(db, now=now)
+                        ext_deliveries = await run_pending_external_event_deliveries(db)
                         await db.commit()
+                if any(ext_deliveries.values()):
+                    logger.info(
+                        'Processed external event deliveries for tenant %s: %s',
+                        tenant_id,
+                        ext_deliveries,
+                    )
                 if due_reminders:
                     logger.info(
                         'Dispatched %d collab task due reminder(s) for tenant %s slot %s',

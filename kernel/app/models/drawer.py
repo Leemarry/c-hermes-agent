@@ -65,6 +65,12 @@ class Drawer(TenantScopedMixin, Base):
     quota_pool_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey('quota_pools.id'), nullable=False, index=True
     )
+    forked_from_drawer_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey('drawers.id', ondelete='SET NULL'),
+        nullable=True,
+        index=True,
+    )
     visibility_mode: Mapped[str] = mapped_column(String(32), nullable=False, default='hidden')
     join_policy: Mapped[str] = mapped_column(String(32), nullable=False, default='private')
     governance_mode: Mapped[str] = mapped_column(String(32), nullable=False, default='none')

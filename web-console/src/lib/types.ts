@@ -18,6 +18,66 @@ export interface Drawer {
   governance_mode: "none" | "single_tier" | "two_tier"; publish_policy: "auto_publish" | "post_audit" | "pre_audit";
   ai_privacy_mode: "cloud_allowed" | "local_only" | "disabled"; auto_compile_wiki: boolean; review_prompt?: string;
   status: string; acl_version: number; effective_role: string | null; capabilities: string[]; quota: QuotaSummary; created_at: string;
+  forked_from_drawer_id?: string | null;
+}
+export interface DrawerForkOut {
+  drawer: Drawer;
+  forked_from_drawer_id: string;
+  copied_collections: number;
+  copied_assets: number;
+  copied_wikis: number;
+  used_bytes: number;
+}
+export interface ExternalEventSubscriptionItem {
+  id: string;
+  service_id: string;
+  name: string;
+  delivery_mode: "webhook" | "sse";
+  webhook_url: string | null;
+  event_types: string[];
+  drawer_id: string | null;
+  is_enabled: boolean;
+  has_signing_secret: boolean;
+  signing_secret?: string;
+  created_at: string | null;
+  updated_at: string | null;
+}
+export interface ExternalEventDeliveryItem {
+  id: string;
+  subscription_id: string;
+  event_id: string;
+  event_type: string;
+  drawer_id: string | null;
+  status: string;
+  http_status: number | null;
+  attempt_count: number;
+  max_attempts: number;
+  last_error: string;
+  next_retry_at: string | null;
+  delivered_at: string | null;
+  created_at: string | null;
+  payload: Record<string, unknown>;
+}
+export interface UserOffboardPayload {
+  reason: string;
+  collab_action: "transfer" | "dissolve";
+  collab_target_user_id?: string | null;
+  personal_action: "archive" | "transfer";
+  personal_target_user_id?: string | null;
+  remove_from_department?: boolean;
+}
+export interface UserOffboardResult {
+  user_id: string;
+  username: string;
+  status: string;
+  reason: string;
+  revoked_tokens: number;
+  revoked_grants: number;
+  disabled_mounts: number;
+  removed_groups: number;
+  collab_drawers_handled: Array<{ drawer_id: string; action: string; to_user_id?: string; reclaimed_bytes?: number }>;
+  personal_drawer_action: string;
+  handed_over_assets: number;
 }
 export interface DrawerUpdate {
   name?: string; description?: string; visibility_mode?: Drawer["visibility_mode"]; join_policy?: Drawer["join_policy"];

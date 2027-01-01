@@ -12,9 +12,10 @@ from app.models.asset import Collection
 from app.models.drawer import AccessRequest, CollectionGrant, Drawer, DrawerGrant, QuotaPool
 from app.models.org import AuditPenetrationTicket, Department, SubAdminScope, User, UserGroup
 from app.models.wiki_and_ai import AgentDelegationGrant
-from app.schemas import AccessRequestCreate, AccessRequestDecision, AccessRequestOut, CollectionCreate, CollectionGrantOut, CollectionGrantUpsert, CollectionOut, DrawerCreate, DrawerGrantOut, DrawerGrantUpsert, DrawerOut, DrawerUpdate, QuotaSummary
+from app.schemas import AccessRequestCreate, AccessRequestDecision, AccessRequestOut, CollectionCreate, CollectionGrantOut, CollectionGrantUpsert, CollectionOut, DrawerCreate, DrawerForkIn, DrawerForkOut, DrawerGrantOut, DrawerGrantUpsert, DrawerOut, DrawerUpdate, QuotaSummary
 from app.services.audit_service import record_audit
 from app.services.bootstrap_service import create_default_collections
+from app.services.drawer_fork_service import fork_drawer
 from app.services.event_service import publish_event, resolve_drawer_approver_ids
 from app.services.permission_service import ALL_CAPABILITIES, ROLE_CAPABILITIES, ROLE_RANK, AuthPrincipal, ResolvedCapabilities, _apply_overrides, _subject_filter, confirmed_grants, delegation_drawers, get_user_subject_pairs, require_agent_delegation, resolve_collection_access, resolve_drawer_access
 from app.services.quota_service import available_pool_bytes, carve_collab_sub_pool, reclaim_collab_sub_pool, resize_collab_sub_pool
@@ -29,7 +30,7 @@ def _quota_summary(pool: QuotaPool) -> QuotaSummary:
 
 
 def _drawer_out(d: Drawer, owner_name: str, pool: QuotaPool, eff_role: str | None, caps: set[str] | list[str]) -> DrawerOut:
-    return DrawerOut(id=d.id, name=d.name, description=d.description, drawer_type=d.drawer_type, owner_user_id=d.owner_user_id, owner_name=owner_name, visibility_mode=d.visibility_mode, join_policy=d.join_policy, governance_mode=d.governance_mode, publish_policy=d.publish_policy, ai_privacy_mode=d.ai_privacy_mode, auto_compile_wiki=d.auto_compile_wiki, review_prompt=str((d.wiki_schema_json or {}).get('review_prompt') or ''), status=d.status, acl_version=d.acl_version, effective_role=eff_role, capabilities=sorted(caps), quota=_quota_summary(pool), created_at=d.created_at)
+    return DrawerOut(id=d.id, name=d.name, description=d.description, drawer_type=d.drawer_type, owner_user_id=d.owner_user_id, owner_name=owner_name, forked_from_drawer_id=getattr(d, 'forked_from_drawer_id', None), visibility_mode=d.visibility_mode, join_policy=d.join_policy, governance_mode=d.governance_mode, publish_policy=d.publish_policy, ai_privacy_mode=d.ai_privacy_mode, auto_compile_wiki=d.auto_compile_wiki, review_prompt=str((d.wiki_schema_json or {}).get('review_prompt') or ''), status=d.status, acl_version=d.acl_version, effective_role=eff_role, capabilities=sorted(caps), quota=_quota_summary(pool), created_at=d.created_at)
 
 
 def _access_req_out(req: AccessRequest, drawer_name: str, applicant_name: str) -> AccessRequestOut:
@@ -231,6 +232,36 @@ async def dissolve_drawer(drawer_id: uuid.UUID, principal: AuthPrincipal = Depen
     await _audit_drawer(db, principal, 'drawer.dissolve', 'drawer', drawer.id, drawer.id, grant=grant, detail_json={'reclaimed_bytes': reclaimed})
     await db.commit()
     return {'status': 'dissolved', 'reclaimed_bytes': reclaimed}
+
+
+@router.post('/{drawer_id}/fork', response_model=DrawerForkOut, status_code=status.HTTP_201_CREATED)
+async def fork_drawer_route(
+    drawer_id: uuid.UUID,
+    body: DrawerForkIn,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    new_drawer, stats = await fork_drawer(
+        db,
+        principal=principal,
+        source_drawer_id=drawer_id,
+        name=body.name,
+        description=body.description,
+        carve_quota_mb=body.carve_quota_mb,
+        ai_privacy_mode=body.ai_privacy_mode,
+        include_assets=body.include_assets,
+        include_wiki=body.include_wiki,
+    )
+    out, _ = await _serialize_drawer(db, new_drawer, principal.user)
+    assert out is not None
+    return DrawerForkOut(
+        drawer=out,
+        forked_from_drawer_id=drawer_id,
+        copied_collections=int(stats['copied_collections']),
+        copied_assets=int(stats['copied_assets']),
+        copied_wikis=int(stats['copied_wikis']),
+        used_bytes=int(stats['used_bytes']),
+    )
 
 
 @router.get('/{drawer_id}/grants', response_model=list[DrawerGrantOut])
