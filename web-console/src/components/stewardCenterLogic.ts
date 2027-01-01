@@ -19,7 +19,7 @@ import type {
   StewardScope,
 } from "@/lib/types";
 export type CenterTab = "roles_mounts" | "bindings" | "runtime";
-export const CENTER_TABS: CenterTab[] = ["roles_mounts", "bindings", "runtime"];
+export const CENTER_TABS: CenterTab[] = ["roles_mounts", "bindings"];
 export type RolePreset = "default" | "pm" | "developer" | "designer" | "analyst" | "research" | "custom";
 export type StewardRuntime = RuntimeType;
 export const STEWARD_SCOPES: StewardScope[] = [

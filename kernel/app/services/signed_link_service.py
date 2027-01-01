@@ -73,3 +73,46 @@ def verify_signed_asset_token(
         return False
     expected = _sign(asset_id, user_id, kind, exp)
     return hmac.compare_digest(expected, sig)
+
+
+def _sign_artifact(artifact_id: uuid.UUID, tenant_id: uuid.UUID, user_id: uuid.UUID, exp: int) -> str:
+    msg = f'runtime_artifact|{artifact_id}|{tenant_id}|{user_id}|{exp}'.encode('utf-8')
+    return hmac.new(_signing_key(), msg, hashlib.sha256).hexdigest()[:40]
+
+
+def make_signed_artifact_path(
+    artifact_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    *,
+    filename: str = 'artifact.bin',
+    mime_type: str = 'application/octet-stream',
+    ttl_seconds: int = DEFAULT_SIGNED_LINK_TTL,
+    now_ts: int | None = None,
+) -> str:
+    ttl = max(30, min(int(ttl_seconds), 3600))
+    exp = int(now_ts if now_ts is not None else time.time()) + ttl
+    sig = _sign_artifact(artifact_id, tenant_id, user_id, exp)
+    qs = urlencode({
+        'tid': str(tenant_id), 'uid': str(user_id), 'exp': str(exp), 'sig': sig,
+        'name': (filename or 'artifact.bin')[:120], 'mime': (mime_type or 'application/octet-stream')[:120],
+    })
+    return f'/api/v1/stewards/runtime/artifacts/{artifact_id}?{qs}'
+
+
+def verify_signed_artifact_token(
+    artifact_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    exp: int,
+    sig: str,
+    *,
+    now_ts: int | None = None,
+) -> bool:
+    if not sig:
+        return False
+    cur = int(now_ts if now_ts is not None else time.time())
+    if exp <= cur:
+        return False
+    expected = _sign_artifact(artifact_id, tenant_id, user_id, exp)
+    return hmac.compare_digest(expected, sig)

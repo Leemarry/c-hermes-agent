@@ -68,22 +68,29 @@ test("分屏偏好：localStorage 只在 useEffect 挂载后读取，无 SSR 首
   assert.doesNotMatch(rail, /window\.localStorage/);
 });
 
-test("一级 Rail：点子与动态是两个独立图标，旧入口全部保留", () => {
+test("一级 Rail：灵感与动态用标准图标且入口全部保留", () => {
   const page = sourceOf("app", "page.tsx");
   assert.match(page, /key: "ideas",[\s\S]*?icon: Lightbulb/);
-  assert.match(page, /key: "feed",[\s\S]*?icon: Newspaper/);
-  assert.match(page, /\{ key: "ideas", label: "点子", icon: Lightbulb \}/);
-  assert.match(page, /\{ key: "feed", label: "动态", icon: Newspaper \}/);
-  // 旧功能入口与动作原样保留
-  for (const label of ["划空间建", "建项目库", "系统文件", "待办审批", "跨部门接力", "返回前台办公", "可申请加入的抽屉"]) {
+  assert.match(page, /key: "feed",[\s\S]*?icon: Activity/);
+  assert.match(page, /\{ key: "ideas", label: "灵感", icon: Lightbulb \}/);
+  assert.match(page, /\{ key: "feed", label: "动态", icon: Activity \}/);
+  assert.match(page, /\{ key: "home", label: "首页", icon: House/);
+  assert.match(page, /\{ key: "me", label: "我的", icon: UserRound/);
+  assert.doesNotMatch(page, /\{ key: "me", label: "我的", icon: Settings/);
+  // 旧功能入口与动作原样保留；管理后台改为独立 AdminShell
+  for (const label of ["划空间建", "建项目库", "系统文件", "待办审批", "跨部门接力", "可申请加入的抽屉"]) {
     assert.ok(page.includes(label), `page.tsx 缺少旧入口文案：${label}`);
   }
+  const adminShell = sourceOf("components", "shell", "AdminShell.tsx");
+  assert.ok(adminShell.includes("返回工作台"));
   assert.match(page, /bizModules\s*\.filter\(\(mod\) => mod\.web_entry_url\)/);
   assert.match(page, /onToggleInbox=\{openInbox\}/);
   assert.match(page, /<SecondaryNav/);
   assert.match(page, /<IconRail/);
   assert.match(page, /<WorkspaceShell/);
-  assert.match(page, /adminTabGroups\.map\(\(group\) => \(/);
+  assert.match(page, /<AdminShell/);
+  assert.match(page, /groups=\{adminTabGroups\}/);
+  assert.match(adminShell, /groups\.map\(\(group\) => \(/);
 });
 
 test("双排联动：FeedPanel / IdeasPanel 复用 SplitWorkspaceShell，左排为 AI 助手 embedded 聊天", () => {
@@ -203,15 +210,18 @@ test("Phase 3/4：移除静态右侧详情面板，设置弹窗保持最小可�
   assert.doesNotMatch(page, /RightDetailDrawer|打开助手详情面板|AI 助手详情/);
 
   const settings = sourceOf("components", "shell", "SettingsModal.tsx");
-  assert.match(settings, /label="设置" className="max-w-3xl overflow-hidden p-0"/);
-  assert.match(settings, /key: "account", label: "账号与配额"/);
-  assert.match(settings, /key: "notifications", label: "通知偏好"/);
+  assert.match(settings, /label="设置" className="max-w-4xl overflow-hidden p-0"/);
+  assert.match(settings, /key: "account", label: "账号"/);
+  assert.match(settings, /key: "notifications", label: "通知"/);
   assert.match(settings, /key: "appearance", label: "外观"/);
   assert.match(settings, /<NotificationPreferencesCard token=\{token\} \/>/);
   assert.match(settings, /当前仅开放浅色/);
   assert.match(settings, /退出 \/ 切换账号/);
   assert.match(page, /\{settingsOpen && \(\s*<SettingsModal/);
   assert.match(page, /label: "设置", icon: Settings/);
+  // 通知只保留「设置 → 通知」一个入口，不再挂旧通知偏好弹窗
+  assert.doesNotMatch(page, /NotificationPrefsModal|prefsModalOpen/);
+  assert.match(page, /openSettings\("notifications"\)/);
 });
 
 

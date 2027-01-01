@@ -5,7 +5,7 @@ import {
   ROLE_PRESET_CARDS, SCENARIO_CARDS, SKILL_OPTIONS, WIZARD_PROGRESS_STEPS, applyRolePreset,
   buildMcpSnippet, buildWizardRequest, rolePreset, type WizardDraft,
 } from "@/components/agentHubLogic";
-import { AiMark, Badge, Button, CloseButton, Field, Input, Modal, Select, Spinner, Textarea, cn, copyToClipboard } from "@/components/ui";
+import { AiMark, Badge, Button, CloseButton, Field, InfoTip, Input, Modal, Select, Spinner, Textarea, cn, copyToClipboard } from "@/components/ui";
 import { api } from "@/lib/api";
 import { drawerTypeLabel } from "@/lib/displayLabels";
 import type {
@@ -208,8 +208,7 @@ export function AgentWizardModal({
       {step === 1 && (
         <div className="mt-5 space-y-4">
           <div>
-            <h4 className="ui-title">你想让我成为谁？</h4>
-            <p className="mt-0.5 text-sm text-slate-500">选择预设角色会填入名称和默认提示词，之后都可以修改。</p>
+            <h4 className="ui-title flex items-center gap-1.5">你想让我成为谁？<InfoTip label="选择预设角色会填入名称和默认提示词，之后都可以修改。">选角色会填入名称和提示词</InfoTip></h4>
           </div>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {ROLE_PRESET_CARDS.map((card) => {
@@ -327,8 +326,7 @@ export function AgentWizardModal({
             </section>
             <section className="space-y-2">
               <div>
-                <div className="ui-title">可访问抽屉（可选）</div>
-                <p className="mt-0.5 text-xs text-slate-500">不勾选表示不额外限定抽屉，但仍受你本人实时抽屉权限约束；个人私有抽屉始终仅本人可见。</p>
+                <div className="ui-title flex items-center gap-1.5">可访问抽屉（可选）<InfoTip label="不勾选表示不额外限定抽屉，但仍受你本人实时抽屉权限约束；个人私有抽屉始终仅本人可见。">不选即不额外限定</InfoTip></div>
               </div>
               <div className="max-h-36 overflow-auto rounded-2xl border border-black/[0.06] p-1">
                 {accessibleDrawers.length === 0 ? (
@@ -371,8 +369,7 @@ export function AgentWizardModal({
             <div className="flex items-start gap-2.5">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-black/[0.06] bg-white text-[#1d1d1f]"><AiMark {...ICON} /></span>
               <div>
-                <h4 className="ui-title">创建后连接助手</h4>
-                <p className="mt-1 text-xs leading-5 text-slate-600">飞书配对和外部 MCP 接入会绑定到新助手。先完成创建，再生成真实配对码或配置接入权限。</p>
+                <h4 className="ui-title flex items-center gap-1.5">创建后连接助手<InfoTip label="飞书配对和外部 MCP 接入会绑定到新助手。先完成创建，再生成真实配对码或配置接入权限。">先创建，再连接</InfoTip></h4>
               </div>
             </div>
             <section className="space-y-1.5 border-t border-black/[0.05] pt-3">
@@ -388,11 +385,10 @@ export function AgentWizardModal({
               )}
             </section>
             <section className="space-y-1.5 border-t border-black/[0.05] pt-3">
-              <div className="text-xs font-semibold text-slate-800">外部 Agent · MCP</div>
-              <p className="text-xs leading-5 text-slate-600">配置地址会使用当前站点。复制内容中的令牌是占位文本，需在 Web 授权后替换为已授权令牌。</p>
+              <div className="text-xs font-semibold text-slate-800">外部 Agent · MCP <InfoTip label="配置地址会使用当前站点。复制内容中的令牌是占位文本，需在 Web 授权后替换为已授权令牌。">令牌需 Web 授权后替换</InfoTip></div>
               <Button className="w-full" size="sm" variant="outline" icon={<Copy {...ICON_SM} />} onClick={() => void copyMcpTemplate()}> {mcpCopied ? "配置模板已复制" : "复制 MCP 配置模板"} </Button>
             </section>
-            <p className="border-t border-black/[0.05] pt-3 text-xs leading-5 text-blue-900"> 只有你在 Web 页面显式确认的能力和抽屉范围会对助手生效。没有有效授权的 MCP 请求会被拒绝。 </p>
+            <p className="flex items-center gap-1.5 border-t border-black/[0.05] pt-3 text-xs leading-5 text-blue-900"><InfoTip label="只有你在 Web 页面显式确认的能力和抽屉范围会对助手生效。没有有效授权的 MCP 请求会被拒绝。">仅 Web 显式确认后生效</InfoTip><span>仅 Web 显式确认后生效</span></p>
           </aside>
         </div>
       )}

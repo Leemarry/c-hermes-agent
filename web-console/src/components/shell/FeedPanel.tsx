@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useMemo, useState } from "react";
 import { Newspaper, RefreshCw } from "lucide-react";
-import { EmptyState, Skeleton, useToast } from "@/components/ui";
+import { EmptyState, InfoTip, Skeleton, useToast } from "@/components/ui";
 import { SplitChatPane, type SplitChatContext } from "@/components/shell/SplitChatPane";
 import { SplitWorkspaceShell, useSplitState } from "@/components/shell/SplitWorkspaceShell";
 import { WorkspaceFeedCard } from "@/components/shell/WorkspaceFeedCard";
@@ -104,8 +104,7 @@ export function FeedPanel({
         <div className="mx-auto w-full max-w-[720px] px-4 py-6 sm:px-6 lg:py-8">
           <header className="mb-5 flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h1 className="ui-page-title">动态</h1>
-              <p className="ui-subtitle mt-1">文件更新和团队消息。</p>
+              <h1 className="ui-page-title flex items-center gap-1.5">动态<InfoTip label="文件更新和团队消息">文件更新和团队消息</InfoTip></h1>
             </div>
             <button type="button" onClick={() => setReloadNonce((n) => n + 1)} disabled={loading} aria-label="刷新动态" title="刷新动态" className="ui-icon-btn mt-1 shrink-0 disabled:opacity-40">
               <RefreshCw className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"} strokeWidth={1.75} />

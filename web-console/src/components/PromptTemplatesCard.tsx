@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
-import { Badge, Button, Card, Skeleton, Textarea, cn, useBusy, useToast } from "@/components/ui";
+import { Badge, Button, Card, InfoTip, Skeleton, Textarea, cn, useBusy, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { PromptTemplateItem } from "@/lib/types";
 export function PromptTemplatesCard({ token }: { token: string }) {
@@ -35,9 +35,9 @@ export function PromptTemplatesCard({ token }: { token: string }) {
     <Card className="p-6">
       <div className="flex items-start gap-3">
         <span className="ui-page-icon"><SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} /></span>
-        <div>
-          <h3 className="ui-title">AI 提示词模板中心（统一入口）</h3>
-          <p className="ui-subtitle mt-0.5">所有系统 AI 能力共享这里配置的模板；输出格式（JSON / 溯源标记 / 安全防注入）由代码统一约束，业务判断标准可随时在此调整。</p>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h3 className="ui-title whitespace-nowrap">提示词模板</h3>
+          <InfoTip label="所有系统 AI 能力共享这里配置的模板；输出格式（JSON / 溯源标记 / 安全防注入）由代码统一约束，业务判断标准可随时在此调整。">所有系统 AI 能力共享这里配置的模板；输出格式（JSON / 溯源标记 / 安全防注入）由代码统一约束，业务判断标准可随时在此调整。</InfoTip>
         </div>
       </div>
       {loading ? (
@@ -61,16 +61,17 @@ export function PromptTemplatesCard({ token }: { token: string }) {
           {active && (
             <div className="space-y-2.5 rounded-2xl border border-black/[0.06] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs text-[#666668]">
-                  <span className="font-semibold text-[#111112]">{active.title}</span> · 生效位置：{active.where_used}
-                  {active.supports_drawer_override && <span className="ml-2 text-[#0062c4]">（支持单抽屉在审批台单独覆盖）</span>}
+                <div className="flex min-w-0 items-center gap-1.5 text-xs text-[#666668]">
+                  <span className="truncate font-semibold text-[#111112]">{active.title}</span>
+                  <span className="whitespace-nowrap">· 生效位置：{active.where_used}</span>
+                  {active.supports_drawer_override && <InfoTip label="支持单抽屉在审批台单独覆盖此模板。">支持单抽屉在审批台单独覆盖此模板。</InfoTip>}
                 </div>
-                <Badge tone={active.source === "tenant" ? "green" : "gray"}>{active.source === "tenant" ? "当前：全局自定义模板" : "当前：系统默认模板"}</Badge>
+                <Badge tone={active.source === "tenant" ? "green" : "gray"}>{active.source === "tenant" ? "当前：全局自定义" : "当前：系统默认"}</Badge>
               </div>
-              <p className="text-[11px] text-[#8e8e93]">{active.description}</p>
+              <div className="flex items-center gap-1.5 text-[11px] text-[#8e8e93]"><InfoTip label={active.description || "该模板的用途说明"}>{active.description || "该模板的用途说明"}</InfoTip><span>模板说明</span></div>
               <Textarea rows={4} maxLength={1500} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={active.default_text} />
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-[#8e8e93]">留空或点「恢复默认」即使用上方灰字默认模板。</span>
+                <span className="flex items-center gap-1.5 text-[11px] text-[#8e8e93]"><InfoTip label="留空或点「恢复默认」即使用上方灰字默认模板。">留空或点「恢复默认」即使用上方灰字默认模板。</InfoTip><span>留空即默认</span></span>
                 <div className="flex gap-2">
                   <Button variant="outline" size="xs" disabled={saving || active.source === "default"} onClick={() => void save("")}>恢复默认</Button>
                   <Button variant="primary" size="xs" loading={saving} onClick={() => void save(draft)}>保存模板</Button>

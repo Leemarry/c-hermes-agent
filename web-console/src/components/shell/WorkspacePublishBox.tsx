@@ -15,7 +15,7 @@ export function WorkspacePublishBox({ scope, author, placeholderTitle, placehold
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
-  const label = scope === "idea" ? "发布点子" : "发布动态";
+  const label = scope === "idea" ? "发布灵感" : "发布动态";
   const close = () => {
     setOpen(false);
     setTitle("");

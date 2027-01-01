@@ -1,7 +1,9 @@
 """Channel-bound reminders. Neither credentials nor model replies are persisted in Redis jobs."""
 import asyncio
+import json
+import logging
 from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -18,8 +20,11 @@ from app.services.digest_service import _parse_cron, cron_due
 from app.services.event_service import get_redis_client
 from app.services.push_throttle_service import _post_feishu_push
 from app.services.runtime_layers import RedisStreamsJobQueue
+from app.services.signed_link_service import make_signed_artifact_path
 from app.services.steward_service import authority, denied, resolve_steward_context
+from app.services.storage_service import MAX_RUNTIME_ARTIFACT_BYTES, store_runtime_artifact
 
+logger = logging.getLogger(__name__)
 STREAM = 'drawer:assistant:turns'
 
 
@@ -52,7 +57,7 @@ def public_schedule(row):
 
 
 async def schedule_tool(db, principal, access, context, name, args):
-    if context.platform not in ('feishu_group', 'feishu_dm'):
+    if context.platform not in ('feishu_group', 'feishu_dm', 'weixin_dm'):
         raise denied()
     base = select(AssistantSchedule).where(
         AssistantSchedule.tenant_id == principal.tenant_id, AssistantSchedule.assistant_id == principal.mount_id,
@@ -162,10 +167,50 @@ async def run_plugin(*, tenant_id, context, token_hash, prompt, key, reminder):
             headers={'Authorization': 'Bearer ' + cfg.effective_hermes_runtime_key, 'X-Token-Hash': token_hash},
             json={'tenant_id': str(tenant_id), 'context': context.model_dump(mode='json'), 'prompt': prompt, 'key': key, 'reminder': reminder})
         response.raise_for_status()
-        value = response.json().get('content')
+        payload = response.json()
+        value = payload.get('content')
         if not isinstance(value, str) or not value.strip():
             raise RuntimeError('助手没有返回有效回复')
-        return redact_text(value)[:3500]
+        artifacts = payload.get('artifacts') if isinstance(payload.get('artifacts'), list) else []
+        return {'content': redact_text(value)[:3500], 'artifacts': artifacts[:3]}
+
+
+async def _stage_runtime_artifacts(tenant_id: UUID, user_id: UUID, mount_id: UUID, token_hash: str, raw_artifacts: list) -> list[dict]:
+    """Download validated sandbox artifacts (<=10 MiB) from runtime into MinIO and return signed paths."""
+    cfg = get_settings()
+    if not raw_artifacts or len(cfg.effective_hermes_runtime_key) < 32:
+        return []
+    media: list[dict] = []
+    async with httpx.AsyncClient(timeout=30, trust_env=False, follow_redirects=False) as client:
+        for item in raw_artifacts[:3]:
+            if not isinstance(item, dict):
+                continue
+            rel_path = str(item.get('rel_path') or '').strip()
+            name = str(item.get('name') or rel_path.rsplit('/', 1)[-1] or 'artifact.bin')[:120]
+            mime = str(item.get('mime_type') or 'application/octet-stream')[:120]
+            kind = 'image' if item.get('kind') == 'image' or mime.startswith('image/') else 'file'
+            if not rel_path or '..' in rel_path or rel_path.startswith('/'):
+                continue
+            try:
+                resp = await client.get(
+                    cfg.effective_hermes_runtime_url + '/internal/artifact',
+                    headers={'Authorization': 'Bearer ' + cfg.effective_hermes_runtime_key, 'X-Token-Hash': token_hash},
+                    params={'tenant_id': str(tenant_id), 'mount_id': str(mount_id), 'path': rel_path},
+                )
+                if resp.status_code != 200 or not resp.content or len(resp.content) > MAX_RUNTIME_ARTIFACT_BYTES:
+                    continue
+                artifact_id = uuid4()
+                await store_runtime_artifact(tenant_id, artifact_id, resp.content, mime)
+                signed_path = make_signed_artifact_path(
+                    artifact_id, tenant_id, user_id, filename=name, mime_type=mime,
+                )
+                media.append({
+                    'kind': kind, 'signed_path': signed_path, 'title': name,
+                    'mime_type': mime, 'size': len(resp.content),
+                })
+            except Exception as exc:
+                logger.warning('stage runtime artifact failed mount=%s path=%s err=%s', mount_id, rel_path, type(exc).__name__)
+    return media
 
 
 async def process_job(db, redis, job, key):
@@ -211,17 +256,30 @@ async def process_job(db, redis, job, key):
         if before:
             token_hash = principal.agent_token.token_hash
             await db.commit()
-            answer = await run_plugin(tenant_id=tenant, context=context, token_hash=token_hash, prompt=prompt, key=key, reminder=scheduled)
+            raw_reply = await run_plugin(tenant_id=tenant, context=context, token_hash=token_hash, prompt=prompt, key=key, reminder=scheduled)
+            if isinstance(raw_reply, dict):
+                answer = str(raw_reply.get('content') or '')
+                raw_artifacts = raw_reply.get('artifacts') or []
+            else:
+                answer = str(raw_reply or '')
+                raw_artifacts = []
     if scheduled:
         delivery_id = str(uuid5(UUID(schedule_id), job['due']))
-        ok, _ = await _post_feishu_push(mount_id=context.target_mount_id,
-            chat_id=context.external_chat_id, text=answer, idempotency_key=delivery_id)
+        push_kwargs = dict(mount_id=context.target_mount_id, chat_id=context.external_chat_id,
+                           text=answer, idempotency_key=delivery_id)
+        if data.get('platform') == 'weixin_dm':
+            push_kwargs['platform'] = 'weixin_dm'
+        ok, _ = await _post_feishu_push(**push_kwargs)
         if not ok:
             raise RuntimeError('提醒发送失败')
         if data['once']:
             row.status = 'paused'
     else:
-        await redis.set('assistant:reply:' + key, 'ok:' + answer, ex=90)
+        media = await _stage_runtime_artifacts(tenant, principal.user.id, context.target_mount_id, token_hash, raw_artifacts) if raw_artifacts else []
+        if media:
+            await redis.set('assistant:reply:' + key, 'json:' + json.dumps({'content': answer, 'media': media}, ensure_ascii=False), ex=90)
+        else:
+            await redis.set('assistant:reply:' + key, 'ok:' + answer, ex=90)
     await record_audit(db, action='assistant.reminder' if scheduled else 'assistant.turn',
         target_type='assistant_schedule' if scheduled else 'steward_mount',
         target_id=row.id if scheduled else context.target_mount_id, actor_user_id=principal.user.id,
@@ -249,12 +307,19 @@ async def request_turn(db, principal, context, prompt, event_id):
             while True:
                 response = await redis.get('assistant:reply:' + key)
                 if response:
-                    if not response.startswith('ok:'):
+                    if response.startswith('json:'):
+                        parsed_reply = json.loads(response[5:])
+                    elif response.startswith('ok:'):
+                        parsed_reply = {'content': response[3:], 'media': []}
+                    else:
                         raise denied()
                     _, latest = await authority(db, principal.tenant_id, context)
                     if str(latest.binding.id) != binding:
                         raise denied()
-                    return {'status': 'ok', 'content': response[3:]}
+                    out = {'status': 'ok', 'content': parsed_reply.get('content', '')}
+                    if parsed_reply.get('media'):
+                        out['media'] = parsed_reply['media']
+                    return out
                 await asyncio.sleep(.3)
     except TimeoutError as exc:
         raise HTTPException(504, '助手任务超时') from exc

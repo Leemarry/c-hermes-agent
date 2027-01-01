@@ -664,7 +664,7 @@ async def internal_feishu_pair(request: Request, db: DB) -> dict:
         if binding.primary_broadcaster_mount_id is None:
             binding.primary_broadcaster_mount_id = mount.id
     else:
-        binding = ChannelBinding(tenant_id=tenant_id, platform='feishu_dm', external_chat_id=ext_chat_id, external_identity_link_id=link.id, display_name=f'{user.display_name} 飞书私聊'[:120], bound_drawer_ids_json=accessible_ids, owner_mode=owner_mode, primary_broadcaster_mount_id=mount.id, responder_mount_ids_json=[str(mount.id)], max_agent_hops=2, realtime_broadcast_enabled=False, allow_ingest_files=False, enabled=True)
+        binding = ChannelBinding(tenant_id=tenant_id, platform='feishu_dm', external_chat_id=ext_chat_id, external_identity_link_id=link.id, display_name=f'{user.display_name} 飞书私聊'[:120], bound_drawer_ids_json=accessible_ids, owner_mode=owner_mode, primary_broadcaster_mount_id=mount.id, responder_mount_ids_json=[str(mount.id)], max_agent_hops=2, realtime_broadcast_enabled=False, allow_ingest_files=True, enabled=True)
         db.add(binding)
     await redis.delete(fail_key)
     await record_audit(db, action='agent_hub.feishu_pair_confirm', target_type='steward_mount', target_id=mount.id, tenant_id=tenant_id, actor_user_id=user.id, agent_token_id=token.id, detail_json={'platform': 'feishu_dm', 'external_chat_id': ext_chat_id, 'drawers_count': len(accessible_ids)}, ip_address=request.client.host if request.client else '')
@@ -1228,7 +1228,7 @@ async def bind_channel(mount_id: uuid.UUID, platform: str, request: Request, res
                         pass
                     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='该微信私聊已绑定其他身份，请联系管理员在「管理后台 → 通道与日志」处理')
                 if binding is None:
-                    db.add(ChannelBinding(tenant_id=tenant_id, platform='weixin_dm', external_chat_id=ext_wx_user, external_identity_link_id=link.id, display_name=f'{owner_user.display_name} 个人微信'[:120], bound_drawer_ids_json=acc_ids, owner_mode=wx_owner_mode, primary_broadcaster_mount_id=mount_uuid, responder_mount_ids_json=[str(mount_uuid)], max_agent_hops=2, realtime_broadcast_enabled=False, allow_ingest_files=False, enabled=True))
+                    db.add(ChannelBinding(tenant_id=tenant_id, platform='weixin_dm', external_chat_id=ext_wx_user, external_identity_link_id=link.id, display_name=f'{owner_user.display_name} 个人微信'[:120], bound_drawer_ids_json=acc_ids, owner_mode=wx_owner_mode, primary_broadcaster_mount_id=mount_uuid, responder_mount_ids_json=[str(mount_uuid)], max_agent_hops=2, realtime_broadcast_enabled=False, allow_ingest_files=True, enabled=True))
                 else:
                     responders = list(binding.responder_mount_ids_json or [])
                     if str(mount_uuid) not in responders:

@@ -1,7 +1,7 @@
 "use client";
 import React, { useRef } from "react";
 import { Activity, Download, KeyRound, Link2, Plug, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Users } from "lucide-react";
-import { AiMark, Badge, Button, Card, EmptyState, Field, Input, PageHeader, Select, Skeleton, Textarea, cn, type IconType } from "@/components/ui";
+import { AiMark, Badge, Button, Card, EmptyState, Field, InfoTip, Input, PageHeader, Select, Skeleton, Textarea, cn, type IconType } from "@/components/ui";
 import type { AgentPersona, ChannelBinding, Drawer, StewardMount } from "@/lib/types";
 import {
   DEFAULT_MAX_AGENT_HOPS, ROLE_PRESET_OPTIONS, drawerTypeLabel, formatHeartbeat, isExportableRuntime, isPersonaDisabled,
@@ -9,9 +9,8 @@ import {
   responderNames, rolePresetLabel, runtimeLabel, scopeLabel, tokenName, type CenterTab, type ExportSummary, type PersonaDraft,
   type StewardData,
 } from "./stewardCenterLogic";
-const TABS: Array<{ key: CenterTab; label: string }> = [ { key: "roles_mounts", label: "组织角色与管家挂载" }, { key: "bindings", label: "群 ↔ 抽屉白名单矩阵" }, { key: "runtime", label: "运行与投递日志" }, ];
+const TABS: Array<{ key: CenterTab; label: string }> = [ { key: "roles_mounts", label: "组织角色与助手挂载" }, { key: "bindings", label: "群 ↔ 抽屉白名单矩阵" } ];
 const REFRESH_ICON = <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />;
-const CODE_CLS = "rounded bg-amber-100/70 px-1 py-0.5 font-mono";
 const TRASH_ICON = <Trash2 className="h-3 w-3" strokeWidth={1.75} />;
 export function StewardStatusNotice({ kind, message, onRetry }: {
   kind: "loading" | "forbidden" | "error"; message?: string | null; onRetry?: () => void;
@@ -121,9 +120,9 @@ export function BindingMatrix({ bindings, drawers, mounts }: { bindings: Channel
 function SectionHead({ icon: Icon, title, desc, children }: { icon: IconType; title: string; desc: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0">
-        <h3 className="ui-title flex items-center gap-2"><Icon className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} />{title}</h3>
-        <p className="ui-subtitle mt-1">{desc}</p>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <h3 className="ui-title flex items-center gap-2 whitespace-nowrap"><Icon className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} />{title}</h3>
+        {desc && <InfoTip label={String(desc)}>{desc}</InfoTip>}
       </div>
       {children}
     </div>
@@ -278,18 +277,12 @@ export function StewardCenterView({
         <div className={cn("rounded-xl border px-3.5 py-2.5 text-xs", feishuBotQrEnabled ? "border-emerald-200/70 bg-emerald-50/50 text-emerald-900" : "border-amber-200/70 bg-amber-50/60 text-amber-900")}>
           {feishuBotQrEnabled ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span>飞书机器人接入服务已就绪，可在「我的助手 → 通道」为各助手扫码新建或关联已有机器人。</span>
-              {onOpenAssistants && <Button variant="outline" size="xs" onClick={onOpenAssistants}>前往我的助手绑定</Button>}
+              <span className="flex items-center gap-1.5 font-medium"><ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} /> 飞书机器人已就绪 <InfoTip label="飞书机器人接入服务已就绪，可在「我的助手 → 通道」为各助手扫码新建或关联已有机器人。">飞书机器人接入服务已就绪，可在「我的助手 → 通道」为各助手扫码新建或关联已有机器人。</InfoTip></span>
+              {onOpenAssistants && <Button variant="outline" size="xs" onClick={onOpenAssistants}>去绑定</Button>}
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <div className="font-semibold">飞书机器人通道待开通</div>
-                <div className="text-amber-800/90">
-                  请在部署目录 <code className={CODE_CLS}>.env</code> 配置 32 位以上 <code className={CODE_CLS}>HERMES_FEISHU_KEY</code> 并启动{" "}
-                  <code className={CODE_CLS}>docker compose --profile hermes-feishu up -d</code>，刷新后即可在「我的助手」扫码或关联机器人。
-                </div>
-              </div>
+              <span className="flex items-center gap-1.5 font-semibold"><ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} /> 飞书机器人通道待开通 <InfoTip label="请在部署目录 .env 配置 32 位以上 HERMES_FEISHU_KEY 并启动 docker compose --profile hermes-feishu up -d，刷新后即可在「我的助手」扫码或关联机器人。">请在部署目录 .env 配置 32 位以上 HERMES_FEISHU_KEY 并启动 docker compose --profile hermes-feishu up -d，刷新后即可在「我的助手」扫码或关联机器人。</InfoTip></span>
               {onOpenAssistants && <Button variant="outline" size="xs" onClick={onOpenAssistants}>返回我的助手</Button>}
             </div>
           )}
@@ -301,15 +294,15 @@ export function StewardCenterView({
           <Card className="p-5">
             <details open={Boolean(personaEditingId)}>
               <summary className="flex cursor-pointer list-none items-start justify-between gap-2">
-                <div>
-                  <h3 className="ui-title flex items-center gap-2"><Users className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 公司共享角色模板（可选）</h3>
-                  <p className="ui-subtitle mt-1">给多个公司公用助手复用同一份名称与人设提示词；停用或删除后绑定挂载立即失效。</p>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <h3 className="ui-title flex items-center gap-2 whitespace-nowrap"><Users className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 公司共享角色模板（可选）</h3>
+                  <InfoTip label="给多个公司公用助手复用同一份名称与人设提示词；停用或删除后绑定挂载立即失效。">给多个公司公用助手复用同一份名称与人设提示词；停用或删除后绑定挂载立即失效。</InfoTip>
                 </div>
-                <span className="shrink-0 text-xs text-slate-500">{personas.length} 个模板 · 点击展开/收起</span>
+                <span className="shrink-0 text-xs text-slate-500">{personas.length} 个</span>
               </summary>
               <div className="mt-3">
                 {personas.length === 0 ? (
-                  <EmptyState icon={Users}><p className="text-sm">暂无组织角色，请在下方登记第一个组织共享角色。</p></EmptyState>
+                  <EmptyState icon={Users}><p className="text-sm">暂无组织角色</p></EmptyState>
                 ) : (
                   <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                     {personas.map((persona) => (
@@ -319,11 +312,9 @@ export function StewardCenterView({
                 )}
                 <form onSubmit={onCreatePersona} className="mt-4 space-y-3 border-t border-black/[0.06] pt-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
+                    <div className="flex items-center gap-1.5">
                       <h4 className="text-sm font-semibold text-slate-900">{editingPersona ? "编辑组织角色" : "登记组织角色"}</h4>
-                      {editingPersona && (
-                        <p className="text-xs text-slate-500">正在编辑【{editingPersona.name}】：PUT 全量替换会保留未在本表单展示的模型、技能与抽屉等既有字段。</p>
-                      )}
+                      {editingPersona && <InfoTip label={`正在编辑【${editingPersona.name}】：PUT 全量替换会保留未在本表单展示的模型、技能与抽屉等既有字段。`}>{`正在编辑【${editingPersona.name}】：PUT 全量替换会保留未在本表单展示的模型、技能与抽屉等既有字段。`}</InfoTip>}
                     </div>
                     {editingPersona && <Button type="button" variant="outline" size="xs" onClick={onCancelPersonaEdit} disabled={busy !== null}>取消编辑</Button>}
                   </div>
@@ -350,7 +341,7 @@ export function StewardCenterView({
               <Button variant="primary" icon={<Plus className="h-4 w-4" strokeWidth={1.75} />} onClick={onOpenCreateMount} disabled={busy !== null}>新增助手挂载</Button>
             </SectionHead>
             {mounts.length === 0 ? (
-              <EmptyState icon={AiMark}><p className="text-sm">还没有添加助手。点击右上角添加，之后可单独设置连接方式和操作权限。</p></EmptyState>
+              <EmptyState icon={AiMark}><p className="text-sm">还没有添加助手</p></EmptyState>
             ) : (
               <div className="mt-3 divide-y divide-black/[0.05]">
                 {mounts.map((mount) => (
@@ -358,7 +349,7 @@ export function StewardCenterView({
                 ))}
               </div>
             )}
-            <div className="mt-3 rounded-xl border border-amber-200/70 bg-amber-50/50 px-3 py-2 text-xs text-amber-800"> 请仅在你控制的安全环境中使用导出的连接配置。凭证可随时撤销，撤销后助手访问立即失效。 </div>
+            <div className="mt-3 flex items-center gap-1.5 text-xs text-amber-800"><ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} /><span>谨防凭证泄露</span><InfoTip label="请仅在你控制的安全环境中使用导出的连接配置。凭证可随时撤销，撤销后助手访问立即失效。">请仅在你控制的安全环境中使用导出的连接配置。凭证可随时撤销，撤销后助手访问立即失效。</InfoTip></div>
           </Card>
           {lastExport && (
             <Card className="ui-fade-in p-4" role="status">

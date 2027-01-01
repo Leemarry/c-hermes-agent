@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Bell, Check, Copy, KeyRound, Plug, Send, ShieldAlert, Trash2 } from "lucide-react";
-import { AiMark, Badge, Button, Card, Input, Modal, Select, Skeleton, cn, copyToClipboard, useBusy, useToast } from "@/components/ui";
+import { AlertTriangle, Bell, Bot, Check, ChevronRight, Clock3, Copy, FolderOpen, KeyRound, Plug, Send, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { AiMark, Badge, Button, Card, InfoTip, Input, Modal, Select, Skeleton, Switch, cn, copyToClipboard, useBusy, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { AgentScope, AgentTokenInfo, Drawer, AuditEntry, EventDeliveryItem, NotificationEndpoint } from "@/lib/types";
 import { IdentityLinkCard } from "@/components/IdentityLinkCard";
@@ -11,6 +11,8 @@ import { confirmedGrants, drawerLimits, scopeAvailable, type DrawerLimits } from
 interface Props {
   token: string; mode?: "all" | "scopes_only" | "tokens" | "notify"; lockedTokenId?: string | null; lockedTokenLabel?: string;
   focusMatrixNonce?: number; onGrantsSaved?: () => void;
+  /** 管理后台模式：只展示凭证与授权矩阵，不重复个人通知/身份/活动区块，避免页面过长。 */
+  hidePersonal?: boolean;
 }
 const RISK_LABEL: Record<string, string> = { low: "低风险", medium: "中风险", high: "高风险", critical: "极高危" };
 const RISK_TONE: Record<string, string> = { low: "green", medium: "blue", high: "amber", critical: "red" };
@@ -19,7 +21,7 @@ const ACTIVITY_FILTERS = [["all", "全部"], ["success", "成功"], ["denied", "
 function scopeGroupMeta(scopeKey: string): { key: string; title: string; isBiz: boolean } {
   if (scopeKey.startsWith("biz:")) {
     const modId = scopeKey.split(":")[1] || "biz";
-    return { key: `biz:${modId}`, title: `已启用业务模块 · ${modId}（仅本企业已开通生效）`, isBiz: true };
+    return { key: `biz:${modId}`, title: `业务模块 · ${modId}`, isBiz: true };
   }
   if (scopeKey.startsWith("governance:")) return { key: "governance", title: "底座通用 · 监管与审批", isBiz: false };
   if (scopeKey.startsWith("drawer:") || scopeKey.startsWith("access:") || scopeKey.startsWith("member:"))
@@ -33,7 +35,7 @@ function formatLastUsed(value: string | null): string {
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString("zh-CN", { hour12: false });
 }
-export function AgentsConsole({ token, mode = "all", lockedTokenId = null, lockedTokenLabel, focusMatrixNonce = 0, onGrantsSaved }: Props) {
+export function AgentsConsole({ token, mode = "all", lockedTokenId = null, lockedTokenLabel, focusMatrixNonce = 0, onGrantsSaved, hidePersonal = false }: Props) {
   const toast = useToast();
   const { busy, run: runBusy } = useBusy();
   const matrixCardRef = useRef<HTMLDivElement | null>(null);
@@ -58,6 +60,7 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
   const [maxCarveMb, setMaxCarveMb] = useState("1024");
   const [copied, setCopied] = useState<"token" | "json" | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<AgentTokenInfo | null>(null);
+  const [scopeDrawerEdit, setScopeDrawerEdit] = useState<AgentScope | null>(null);
   const [epType, setEpType] = useState<"feishu_bot" | "webhook" | "email">("feishu_bot");
   const [epUrl, setEpUrl] = useState("");
   const [epSecret, setEpSecret] = useState("");
@@ -65,6 +68,7 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
   const [epToEmail, setEpToEmail] = useState("");
   const selectToken = (tok: AgentTokenInfo) => {
     setSelectedTokenId(tok.id);
+    setScopeDrawerEdit(null);
     setDraftScopes(Object.fromEntries(tok.grants.map((g) => [g.scope_key, g.is_enabled])));
     setLimits(drawerLimits(tok.grants));
     const maxBytes = tok.grants.find((g) => g.scope_key === "drawer:create_collab")?.constraint_json?.max_carve_bytes;
@@ -73,7 +77,7 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
   const loadAll = async (preferId?: string | null) => {
     const request = ++generation.current;
     const needTokens = mode !== "notify", needMatrix = mode === "all" || mode === "scopes_only";
-    const needActivity = mode === "all", needNotify = mode === "all" || mode === "notify";
+    const needActivity = mode === "all" && !hidePersonal, needNotify = (mode === "all" || mode === "notify") && !hidePersonal;
     const [sc, tks, act, eps, dels, folders, caps] = await Promise.all([
       needMatrix ? api.listAgentScopes(token) : Promise.resolve({ scopes: [] }),
       needTokens ? api.listAgentTokens(token) : Promise.resolve([]),
@@ -102,7 +106,7 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
       finally { if (!cancelled) setLoading(false); }
     })();
     return () => { cancelled = true; generation.current++; if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current); };
-  }, [lockedTokenId, mode, token]);
+  }, [lockedTokenId, mode, token, hidePersonal]);
   useEffect(() => { if (focusMatrixNonce > 0) matrixCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [focusMatrixNonce]);
   const handleCopy = async (kind: "token" | "json", text: string) => {
     if (!(await copyToClipboard(text))) return toast.error("复制失败，请手动选中文本复制");
@@ -168,8 +172,8 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
     mcpServers: { "company-drawer-hub": { transport: "streamable-http", url: `${apiHost}/api/v1/mcp`, headers: { Authorization: `Bearer ${mintedToken || "<你的_dh_ag_token>"}` } } },
   }, null, 2);
   const endpointBusy = busy === "endpoint";
-  const showHeader = mode === "all", showTokens = mode === "all" || mode === "tokens", showMcpCard = showHeader;
-  const showMatrix = mode === "all" || mode === "scopes_only", showNotify = mode === "all" || mode === "notify";
+  const showHeader = mode === "all" && !hidePersonal, showTokens = mode === "all" || mode === "tokens", showMcpCard = showHeader;
+  const showMatrix = mode === "all" || mode === "scopes_only", showNotify = (mode === "all" || mode === "notify") && !hidePersonal;
   const normalizedQuery = scopeQuery.trim().toLowerCase();
   const filteredScopes = normalizedQuery ? scopes.filter((s) => s.label.toLowerCase().includes(normalizedQuery) || s.scope_key.toLowerCase().includes(normalizedQuery)) : scopes;
   const scopeGroups: Array<{ key: string; title: string; isBiz: boolean; items: AgentScope[] }> = [];
@@ -180,13 +184,20 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
     bucket.items.push(s);
   }
   const visibleActivity = activity.filter((item) => (activityFilter === "all" ? true : activityFilter === "success" ? item.result === "success" : item.result !== "success"));
+  const scopeColumns: typeof scopeGroups[] = [[], []];
+  const scopeColWeight = [0, 0];
+  for (const group of scopeGroups) {
+    const target = scopeColWeight[0] <= scopeColWeight[1] ? 0 : 1;
+    scopeColumns[target].push(group);
+    scopeColWeight[target] += group.items.length + 1;
+  }
   return (
     <div className="ui-fade-in space-y-5">
       {showHeader && (
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h2 className="ui-title flex items-center gap-2"><AiMark className="h-4 w-4 text-[#0071e3]" /> AI Agent 开放连接与 Web 显式授权台</h2>
-            <p className="ui-subtitle mt-1.5 max-w-3xl text-xs">这里管理<strong>你本人签发给外部或托管 AI 助手的代操作授权</strong>（不会修改企业角色菜单或他人权限）。新凭证默认处于<span className="font-semibold text-red-600"> 默认全部关闭</span>状态；仅当你在此页面手动勾选并点击确认后，对应凭证才可代你查资料、建协同空间或审批；随时取消勾选保存或吊销凭证即可立刻撤回。</p>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="ui-title flex items-center gap-2 whitespace-nowrap"><AiMark className="h-4 w-4 text-[#0071e3]" /> AI Agent 开放连接与授权</h2>
+            <InfoTip label="这里管理你本人签发给外部或托管 AI 助手的代操作授权（不会修改企业角色菜单或他人权限）。新凭证默认全部关闭；仅当你在此页面手动勾选并点击确认后，对应凭证才可代你查资料、建协同空间或审批；随时取消勾选保存或吊销凭证即可立刻撤回。">这里管理你本人签发给外部或托管 AI 助手的代操作授权（不会修改企业角色菜单或他人权限）。新凭证默认全部关闭；仅当你在此页面手动勾选并点击确认后，对应凭证才可代你查资料、建协同空间或审批；随时取消勾选保存或吊销凭证即可立刻撤回。</InfoTip>
           </div>
           <Button variant="primary" size="md" loading={busy === "digest"} icon={<Send className="h-4 w-4" strokeWidth={1.75} />} onClick={() => void handleRunDigest()}>{busy === "digest" ? "正在推送…" : "触发 24h 主动简报推送"}</Button>
         </div>
@@ -202,13 +213,15 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
       )}
       {showNotify && <IdentityLinkCard token={token} />}
       {showNotify && <NotificationPreferencesCard token={token} />}
-      <div className={cn("grid grid-cols-1 gap-5", mode === "all" ? "lg:grid-cols-3" : showTokens ? "lg:grid-cols-2" : "")}>
+      <div className={cn("grid grid-cols-1 gap-5", mode === "all" ? (hidePersonal ? "lg:grid-cols-4" : "lg:grid-cols-3") : showTokens ? "lg:grid-cols-2" : "")}>
         {showTokens && (
           <div className={cn(mode === "tokens" ? "grid grid-cols-1 gap-5 lg:col-span-2 lg:grid-cols-2" : "space-y-4")}>
             <Card className="p-4">
               <form onSubmit={handleMint} className="space-y-3">
-                <h3 className="flex items-center gap-1.5 text-[15px] font-semibold text-[#111112]"><KeyRound className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 签发外部独立 Token</h3>
-                <p className="text-xs text-[#666668]">用于员工自己的外部 Agent，或从模板复制出来的独立助手，避免共用同一把密钥。</p>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <h3 className="flex items-center gap-1.5 whitespace-nowrap text-[15px] font-semibold text-[#111112]"><KeyRound className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 签发外部独立 Token</h3>
+                  <InfoTip label="用于员工自己的外部 Agent，或从模板复制出来的独立助手，避免共用同一把密钥。">用于员工自己的外部 Agent，或从模板复制出来的独立助手，避免共用同一把密钥。</InfoTip>
+                </div>
                 <Input value={newName} onChange={(e) => setNewName(e.target.value)} disabled={busy === "mint"} placeholder="例如：张三的项目经理助手" />
                 <Select value={newType} onChange={(e) => setNewType(e.target.value as typeof newType)} disabled={busy === "mint"}>
                   <option value="hermes">Hermes Agent</option><option value="muse">外部 Agent</option><option value="custom">其他兼容 MCP / REST Agent</option>
@@ -237,7 +250,11 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
                               className="ui-press rounded-md p-1 text-[#8e8e93] transition hover:bg-red-50 hover:text-red-600"><Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} /></button>
                           ) : <span className="ui-chip">已吊销</span>}
                         </div>
-                        <div className="mt-1 text-[11px] text-[#8e8e93]">类型：{AGENT_TYPE_LABEL[t.agent_type] || t.agent_type} · 最近调用：{formatLastUsed(t.last_used_at)} · 已开放 {t.grants.filter((g) => g.is_enabled).length} 项能力</div>
+                        <div className="mt-1 flex items-center gap-2 text-[11px] text-[#8e8e93]">
+                          <span className="flex items-center gap-1 whitespace-nowrap"><Bot className="h-3 w-3" strokeWidth={1.75} />{AGENT_TYPE_LABEL[t.agent_type] || t.agent_type}</span>
+                          <span className="flex items-center gap-1 whitespace-nowrap"><ShieldCheck className="h-3 w-3" strokeWidth={1.75} />{t.grants.filter((g) => g.is_enabled).length} 项</span>
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1 whitespace-nowrap text-[11px] text-[#8e8e93]" title={formatLastUsed(t.last_used_at)}><Clock3 className="h-3 w-3" strokeWidth={1.75} />{formatLastUsed(t.last_used_at)}</div>
                       </div>
                     );
                   })
@@ -257,19 +274,21 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
           </div>
         )}
         {(showMatrix || showNotify) && (
-          <div className={cn("space-y-5", mode === "all" ? "lg:col-span-2" : "")}>
+          <div className={cn("space-y-5", mode === "all" ? (hidePersonal ? "lg:col-span-3" : "lg:col-span-2") : "")}>
             {showMatrix && (
               <div ref={matrixCardRef} id="web-delegation-matrix">
                 <Card className={cn(mode === "scopes_only" ? "border-black/[0.06] bg-black/[0.02] p-4" : "p-5")}>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] pb-3">
-                    <div>
-                      <h3 className="text-[15px] font-semibold text-[#111112]">{lockedTokenLabel ? `【${lockedTokenLabel}】全部细粒度权限（同一把凭证）` : "Web 权限确认矩阵（必须手动勾选开放）"}</h3>
-                      <p className="mt-1 text-xs text-[#8e8e93]">主体：当前选中凭证（个人级委托）· 与「我的助手」白话卡片控制同一份权限；通用底座能力与业务模块权限已分开呈现，未勾选的一律关闭。</p>
+                  <div className="flex items-center justify-between gap-3 border-b border-black/[0.06] pb-2.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <h3 className="truncate whitespace-nowrap text-[15px] font-semibold text-[#111112]">{lockedTokenLabel ? `【${lockedTokenLabel}】全部细粒度权限` : "Web 权限确认矩阵"}</h3>
+                        <InfoTip label="当前选中凭证的个人级委托；未勾选的一律关闭，保存后立即生效。与「我的助手」白话卡片控制同一份权限；通用底座能力与业务模块权限已分开呈现，仅本企业已开通的业务模块会展示。">当前选中凭证的个人级委托；未勾选的一律关闭，保存后立即生效。与「我的助手」白话卡片控制同一份权限；通用底座能力与业务模块权限已分开呈现，仅本企业已开通的业务模块会展示。</InfoTip>
+                      </div>
                     </div>
-                    <Button variant="primary" size="md" loading={busy === "delegate"} disabled={loading || !!loadError || !selectedTokenId} onClick={() => void handleSaveDelegation()}>我已确认并开放所选权限</Button>
+                    <Button variant="primary" size="sm" className="shrink-0" loading={busy === "delegate"} disabled={loading || !!loadError || !selectedTokenId} onClick={() => void handleSaveDelegation()}>我已确认并开放所选权限</Button>
                   </div>
                   {!loading && !loadError && selectedTokenId && (
-                    <Input aria-label="筛选委托权限" className="ui-input-sm mt-3" value={scopeQuery} onChange={(e) => setScopeQuery(e.target.value)} placeholder="按关键词筛选权限（如：搜索、上传、审批、业务…）" />
+                    <Input aria-label="筛选委托权限" className="ui-input-sm mt-2.5" value={scopeQuery} onChange={(e) => setScopeQuery(e.target.value)} placeholder="按关键词筛选权限（如：搜索、上传、审批、业务…）" />
                   )}
                   {loading ? (
                     <div className="mt-4 space-y-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-14 w-full rounded-xl" />)}</div>
@@ -280,54 +299,46 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
                   ) : scopeGroups.length === 0 ? (
                     <div className="py-6 text-center text-xs text-[#8e8e93]">没有匹配的权限项</div>
                   ) : (
-                    <div className="mt-4 space-y-4">
-                      {scopeGroups.map((group) => (
-                        <div key={group.key} className="space-y-1">
-                          <div className="flex items-center gap-2"><span className="ui-group-label">{group.title}</span><Badge tone={group.isBiz ? "indigo" : "gray"}>{group.isBiz ? "业务模块" : "通用底座"}</Badge></div>
-                          <div className="divide-y divide-black/[0.04]">
-                            {group.items.map((s) => {
-                              const checked = Boolean(draftScopes[s.scope_key]);
-                              const ids = limits[s.scope_key];
-                              const updateIds = (value?: string[]) => setLimits((prev) => ({ ...prev, [s.scope_key]: value }));
-                              return (
-                                <div key={s.scope_key} className={cn("ui-row flex items-start justify-between gap-3 px-3 py-2.5 transition", checked && "bg-[#0071e3]/[0.05]")}>
-                                  <div className="flex min-w-0 items-start gap-3">
-                                    <input type="checkbox" id={"scope-" + s.scope_key} checked={checked} onChange={(e) => setDraftScopes({ ...draftScopes, [s.scope_key]: e.target.checked })} className="mt-1 h-4 w-4 shrink-0 accent-[#0071e3]" />
-                                    <div className="min-w-0">
-                                      <div className="flex flex-wrap items-center gap-2">
-                                        <label className="cursor-pointer text-sm font-medium text-[#111112]" htmlFor={"scope-" + s.scope_key}>{s.label}</label>
-                                        <span className="font-mono text-[11px] text-[#8e8e93]">{s.scope_key}</span>
+                    <div className="mt-3 grid grid-cols-1 items-start gap-x-5 gap-y-3 xl:grid-cols-2">
+                      {scopeColumns.map((column, columnIndex) => (
+                        <div key={columnIndex} className="min-w-0 space-y-3">
+                          {column.map((group) => (
+                            <div key={group.key} className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-2"><span className="ui-group-label truncate">{group.title}</span><Badge tone={group.isBiz ? "indigo" : "gray"} className="shrink-0">{group.isBiz ? "业务模块" : "通用底座"}</Badge></div>
+                              <div className="divide-y divide-black/[0.04]">
+                                {group.items.map((s) => {
+                                  const checked = Boolean(draftScopes[s.scope_key]);
+                                  const ids = limits[s.scope_key];
+                                  const drawerRangeLabel = ids ? (ids.length ? `已选 ${ids.length} 个` : "未选抽屉") : "全部可访问";
+                                  return (
+                                    <div key={s.scope_key} className={cn("ui-row flex items-center justify-between gap-2 px-2.5 py-1.5 transition", checked && "bg-[#0071e3]/[0.05]")}>
+                                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                                        <Switch checked={checked} onChange={(next) => setDraftScopes({ ...draftScopes, [s.scope_key]: next })} label={s.label} />
+                                        <span className="min-w-0 truncate whitespace-nowrap text-[12.5px] font-medium text-[#111112]" title={`${s.label}（${s.scope_key}）`}>{s.label}</span>
                                       </div>
-                                      {checked && s.scope_key !== "drawer:create_collab" && !s.scope_key.startsWith("assistant:") && !s.scope_key.startsWith("biz:") && (
-                                        <div className="mt-2 space-y-2 text-xs text-[#666668]">
-                                          <Select aria-label={s.label + "的抽屉范围"} className="ui-input-sm max-w-xs" value={ids ? "limited" : "all"} onChange={(e) => updateIds(e.target.value === "all" ? undefined : [])}>
-                                            <option value="all">全部可访问抽屉</option><option value="limited">仅勾选的抽屉</option>
-                                          </Select>
-                                          {ids && (
-                                            <div className="flex flex-wrap gap-3">
-                                              {[...drawers, ...ids.filter((id) => !drawers.some((d) => d.id === id)).map((id) => ({ id, name: "暂不可访问 · " + id.slice(0, 8) }))].map((d) => (
-                                                <label key={d.id} className="flex cursor-pointer items-center gap-1">
-                                                  <input type="checkbox" checked={ids.includes(d.id)} onChange={(e) => updateIds(e.target.checked ? [...ids, d.id] : ids.filter((id) => id !== d.id))} />
-                                                  {d.name}
-                                                </label>
-                                              ))}
-                                            </div>
-                                          )}
-                                        </div>
-                                      )}
-                                      {s.scope_key === "drawer:create_collab" && checked && (
-                                        <div className="ui-fade-in mt-2 flex items-center gap-2 text-xs text-[#666668]">
-                                          <span>单次划拨配额上限（MiB）</span>
-                                          <Input type="number" aria-label="单次划拨上限（MiB）" step="any" value={maxCarveMb} onChange={(e) => setMaxCarveMb(e.target.value)} className="ui-input-sm w-24" />
-                                        </div>
-                                      )}
+                                      <div className="flex shrink-0 items-center gap-1.5">
+                                        {checked && s.scope_key !== "drawer:create_collab" && !s.scope_key.startsWith("assistant:") && !s.scope_key.startsWith("biz:") && (
+                                          <button type="button" onClick={() => setScopeDrawerEdit(s)} title={`抽屉范围：${drawerRangeLabel}`} aria-label={`设置「${s.label}」的抽屉范围，当前${drawerRangeLabel}`}
+                                            className="ui-press inline-flex items-center gap-0.5 rounded-md bg-[#0071e3]/[0.08] px-1.5 py-0.5 text-[11px] text-[#0062c4] transition hover:bg-[#0071e3]/15">
+                                            <FolderOpen className="h-3 w-3" strokeWidth={1.75} />
+                                            {ids ? `${ids.length} 个` : "全部"}
+                                            <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
+                                          </button>
+                                        )}
+                                        {s.scope_key === "drawer:create_collab" && checked && (
+                                          <span className="ui-fade-in flex items-center gap-1 text-[11px] text-[#666668]">
+                                            <Input type="number" aria-label="单次划拨上限（MiB）" step="any" value={maxCarveMb} onChange={(e) => setMaxCarveMb(e.target.value)} className="ui-input-sm w-[64px]" />
+                                            <span>MiB</span>
+                                          </span>
+                                        )}
+                                        <Badge tone={RISK_TONE[s.risk] || "blue"} className="shrink-0">{RISK_LABEL[s.risk] || s.risk}</Badge>
+                                      </div>
                                     </div>
-                                  </div>
-                                  <Badge tone={RISK_TONE[s.risk] || "blue"} className="shrink-0">{RISK_LABEL[s.risk] || s.risk}</Badge>
-                                </div>
-                              );
-                            })}
-                          </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       ))}
                     </div>
@@ -338,7 +349,9 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
             {showNotify && (
               <Card className="space-y-4 p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="flex items-center gap-1.5 text-[15px] font-semibold text-[#111112]"><Bell className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 个人主动推送通道（Agent 回调 / 飞书机器人 / 邮箱）</h3>
+                  <h3 className="flex items-center gap-1.5 whitespace-nowrap text-[15px] font-semibold text-[#111112]"><Bell className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 个人主动推送通道
+                    <InfoTip label="个人主动推送通道（Agent 回调 / 飞书机器人 / 邮箱）：用于接收主动简报与事件触达。">Agent 回调 · 飞书 · 邮箱</InfoTip>
+                  </h3>
                   {mode === "notify" && (
                     <Button variant="primary" size="sm" loading={busy === "digest"} icon={<Send className="h-3.5 w-3.5" strokeWidth={1.75} />} onClick={() => void handleRunDigest()}>{busy === "digest" ? "正在推送…" : "触发 24h 主动简报推送"}</Button>
                   )}
@@ -389,8 +402,9 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
               <Card className="p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h4 className="flex items-center gap-1.5 text-sm font-semibold text-[#111112]"><ShieldAlert className="h-4 w-4 text-amber-600" strokeWidth={1.75} /> 我的 AI Agent 代操作与拦截记录（仅代理凭证视角）</h4>
-                    <p className="mt-1 text-xs text-[#8e8e93]">仅记录通过 Agent Token 代你发起的调用与被拦截动作（不含你在网页手动操作；全量本人+代理记录请看「审计与血缘」，单助手配置变动请看「我的助手 → 白盒工位」）。</p>
+                    <h4 className="flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold text-[#111112]"><ShieldAlert className="h-4 w-4 text-amber-600" strokeWidth={1.75} /> 代操作与拦截记录
+                      <InfoTip label="仅记录通过 Agent Token 代你发起的调用与被拦截动作（不含你在网页手动操作；全量本人+代理记录请看「审计与血缘」，单助手配置变动请看「我的助手 → 白盒工位」）。">仅代理凭证视角</InfoTip>
+                    </h4>
                   </div>
                   <div className="flex items-center gap-1">
                     {ACTIVITY_FILTERS.map(([k, label]) => (
@@ -402,7 +416,7 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
                   {loading ? (
                     <div className="space-y-2 py-2"><Skeleton className="h-4 w-3/4" /><Skeleton className="h-4 w-1/2" /></div>
                   ) : visibleActivity.length === 0 ? (
-                    <p className="py-4 text-[#8e8e93]">{activity.length === 0 ? "暂无外部或代理 AI 的代操作记录（仅在 AI 持 Token 代你执行或被拦截时产生记录）。" : "当前筛选条件下暂无记录。"}</p>
+                    <p className="py-4 text-[#8e8e93]">{activity.length === 0 ? "暂无代操作记录" : "当前筛选条件下暂无记录"}</p>
                   ) : (
                     visibleActivity.map((item) => (
                       <div key={item.id} className="flex items-center justify-between gap-2 py-2">
@@ -424,6 +438,40 @@ export function AgentsConsole({ token, mode = "all", lockedTokenId = null, locke
           </div>
         )}
       </div>
+      {scopeDrawerEdit && (() => {
+        const key = scopeDrawerEdit.scope_key;
+        const ids = limits[key];
+        const updateIds = (value?: string[]) => setLimits((prev) => ({ ...prev, [key]: value }));
+        const drawerOptions = ids
+          ? [...drawers, ...ids.filter((id) => !drawers.some((d) => d.id === id)).map((id) => ({ id, name: "暂不可访问 · " + id.slice(0, 8) }))]
+          : drawers;
+        return (
+          <Modal label={`设置「${scopeDrawerEdit.label}」的抽屉范围`} className="ui-modal-panel max-h-[88vh] max-w-[560px] overflow-y-auto p-5" onClose={() => setScopeDrawerEdit(null)}>
+            <h4 className="flex items-center gap-1.5 whitespace-nowrap text-base font-semibold text-[#111112]"><span className="min-w-0 truncate">{scopeDrawerEdit.label}</span> · 可访问抽屉
+              <InfoTip label="只对当前正在编辑的 Agent 凭证生效；点下方「完成」回到矩阵，再点保存才会真正生效。">先完成，再保存</InfoTip>
+            </h4>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Select aria-label={scopeDrawerEdit.label + "的抽屉范围"} className="ui-input-sm max-w-xs" value={ids ? "limited" : "all"} onChange={(e) => updateIds(e.target.value === "all" ? undefined : [])}>
+                <option value="all">全部可访问抽屉</option><option value="limited">仅选中的抽屉</option>
+              </Select>
+              {ids && <span className="text-xs text-[#8e8e93]">已选 {ids.filter((id) => drawers.some((d) => d.id === id)).length} 个</span>}
+            </div>
+            {ids && (
+              <div className="mt-3 grid max-h-[46vh] grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                {drawerOptions.map((d) => (
+                  <div key={d.id} className="flex items-center justify-between gap-2 rounded-lg bg-black/[0.025] px-2.5 py-2">
+                    <span className="truncate text-sm text-[#333336]">{d.name}</span>
+                    <Switch size="sm" checked={ids.includes(d.id)} label={`授权访问 ${d.name}`} onChange={(next) => updateIds(next ? [...ids, d.id] : ids.filter((id) => id !== d.id))} />
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="mt-4 flex justify-end">
+              <Button variant="primary" size="sm" onClick={() => setScopeDrawerEdit(null)}>完成</Button>
+            </div>
+          </Modal>
+        );
+      })()}
       {confirmRevoke && (
         <Modal label="确认吊销 Agent 凭证" className="max-h-[90vh] max-w-sm overflow-y-auto p-6" onClose={() => { if (busy !== `revoke-${confirmRevoke.id}`) setConfirmRevoke(null); }}>
           <div className="flex items-start gap-3">

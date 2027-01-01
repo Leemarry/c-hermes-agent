@@ -63,6 +63,29 @@ class MicroVMRunner(SandboxRunner, Protocol):
     kernel: Path
 
 
+DEFAULT_WORKSPACE_QUOTA_BYTES = 200 * 1024 * 1024
+
+
+def _dir_size_bytes(root: Path, limit: int) -> int:
+    """Compute regular-file byte total without following symlinks; stop early once above limit."""
+    total = 0
+    if not root.exists():
+        return 0
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [d for d in dirnames if not (Path(dirpath) / d).is_symlink()]
+        for fname in filenames:
+            fp = Path(dirpath) / fname
+            try:
+                if fp.is_symlink():
+                    continue
+                total += fp.stat(follow_symlinks=False).st_size
+                if total > limit:
+                    return total
+            except OSError:
+                continue
+    return total
+
+
 @dataclass(frozen=True)
 class BwrapSandboxRunner:
     state_store: StateStore
@@ -70,8 +93,10 @@ class BwrapSandboxRunner:
     hermes: Path | None = None
     entrypoint: Path | None = None
     proxy_socket: Path | None = None
+    egress_socket: Path | None = None
     python_home: Path | None = None
     persistent: tuple[str, ...] | None = None
+    workspace_quota_bytes: int = DEFAULT_WORKSPACE_QUOTA_BYTES
 
     def command(self, tenant_id: str, assistant_id: str, argv: list[str]) -> list[str]:
         if not argv or not all(isinstance(a, str) and a and '\x00' not in a for a in argv):
@@ -86,24 +111,44 @@ class BwrapSandboxRunner:
                '--unshare-ipc', '--unshare-uts', '--cap-drop', 'ALL', '--clearenv',
                '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--dir', '/run']
         for folder in ('/usr/bin', '/usr/lib', '/usr/lib64', '/usr/local/bin', '/usr/local/lib',
-                       '/usr/share/zoneinfo', '/lib', '/lib64', '/bin'):
+                       '/usr/share/zoneinfo', '/usr/share/ca-certificates', '/etc/ssl/certs',
+                       '/lib', '/lib64', '/bin'):
             if Path(folder).exists():
                 cmd.extend(['--ro-bind', folder, folder])
+        if Path('/etc/ssl/openssl.cnf').is_file():
+            cmd.extend(['--ro-bind', '/etc/ssl/openssl.cnf', '/etc/ssl/openssl.cnf'])
         for source, target in ((self.hermes, '/opt/hermes'), (self.entrypoint, '/opt/turn.py'),
-                               (self.python_home, '/opt/python'), (self.proxy_socket, '/run/hub.sock')):
+                               (self.python_home, '/opt/python'), (self.proxy_socket, '/run/hub.sock'),
+                               (self.egress_socket, '/run/egress.sock')):
             if source is not None:
                 cmd.extend(['--ro-bind', str(source.resolve(strict=True)), target])
+        path_val = '/opt/python/bin:/usr/local/bin:/usr/bin:/bin' if self.python_home else '/usr/local/bin:/usr/bin:/bin'
         for key, value in {'HOME': '/workspace', 'HERMES_HOME': '/workspace/.hermes',
-                           'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8',
+                           'PATH': path_val, 'LANG': 'C.UTF-8',
+                           'SSL_CERT_DIR': '/etc/ssl/certs',
+                           'SSL_CERT_FILE': '/etc/ssl/certs/ca-certificates.crt',
                            'PYTHONDONTWRITEBYTECODE': '1'}.items():
             cmd.extend(['--setenv', key, value])
         if self.persistent is None:
             cmd.extend(['--bind', str(root), '/workspace'])
         else:
-            cmd.extend(['--tmpfs', '/workspace', '--dir', '/workspace/.hermes'])
+            valid_persistent = ('memories', 'skills', 'workspace')
             for name in self.persistent:
-                if name not in ('memories', 'skills'):
+                if name not in valid_persistent:
                     raise ValueError('未知助手状态目录')
+            if 'workspace' in self.persistent:
+                ws_dir = root / 'workspace'
+                if ws_dir.is_symlink() or ws_dir.resolve() != ws_dir:
+                    raise ValueError('助手工作目录不允许使用链接')
+                ws_dir.mkdir(mode=0o700, exist_ok=True)
+                if _dir_size_bytes(ws_dir, self.workspace_quota_bytes) > self.workspace_quota_bytes:
+                    raise ValueError('助手工作区超过 200 MB 配额上限，请先清理不需要的文件')
+                cmd.extend(['--bind', str(ws_dir), '/workspace', '--tmpfs', '/workspace/.hermes'])
+            else:
+                cmd.extend(['--tmpfs', '/workspace', '--dir', '/workspace/.hermes'])
+            for name in self.persistent:
+                if name == 'workspace':
+                    continue
                 folder = root / '.hermes' / name
                 if folder.is_symlink() or folder.resolve() != folder:
                     raise ValueError('私有状态不允许链接')

@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useMemo, useState } from "react";
 import { Lightbulb, RefreshCw } from "lucide-react";
-import { EmptyState, Skeleton, useToast } from "@/components/ui";
+import { EmptyState, InfoTip, Skeleton, useToast } from "@/components/ui";
 import { SplitChatPane, type SplitChatContext } from "@/components/shell/SplitChatPane";
 import { SplitWorkspaceShell, useSplitState } from "@/components/shell/SplitWorkspaceShell";
 import { WorkspaceFeedCard } from "@/components/shell/WorkspaceFeedCard";
@@ -72,7 +72,7 @@ export function IdeasPanel({
     <SplitWorkspaceShell
       split={split}
       onSplitChange={setSplit}
-      rightLabel="点子信息流"
+      rightLabel="灵感信息流"
       left={
         <SplitChatPane
           token={token}
@@ -92,16 +92,15 @@ export function IdeasPanel({
         <div className="mx-auto w-full max-w-[720px] px-4 py-6 sm:px-6 lg:py-8">
           <header className="mb-5 flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h1 className="ui-page-title">点子</h1>
-              <p className="ui-subtitle mt-1">团队的想法和发现。</p>
+              <h1 className="ui-page-title flex items-center gap-1.5">灵感<InfoTip label="团队的想法和发现">团队的想法和发现</InfoTip></h1>
             </div>
-            <button type="button" onClick={() => setReloadNonce((n) => n + 1)} disabled={loading} aria-label="刷新点子" title="刷新点子" className="ui-icon-btn mt-1 shrink-0 disabled:opacity-40">
+            <button type="button" onClick={() => setReloadNonce((n) => n + 1)} disabled={loading} aria-label="刷新灵感" title="刷新灵感" className="ui-icon-btn mt-1 shrink-0 disabled:opacity-40">
               <RefreshCw className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"} strokeWidth={1.75} />
             </button>
           </header>
           <WorkspacePublishBox scope="idea" author={currentUserName} placeholderTitle="一句话说清你的想法…" placeholderBody="补充背景，或你希望怎么推进…" onPublished={(post) => setPosts((current) => [post, ...current])} />
           {loading && entries.length === 0 ? (
-            <div className="mt-5 space-y-5" aria-label="正在加载点子">
+            <div className="mt-5 space-y-5" aria-label="正在加载灵感">
               {[0, 1, 2].map((index) => (
                 <div key={index} className="flex gap-3 px-3">
                   <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
@@ -115,7 +114,7 @@ export function IdeasPanel({
             </div>
           ) : entries.length === 0 ? (
             <EmptyState icon={Lightbulb} className="py-16">
-              <p className="text-sm font-medium text-[#1d1d1f]">还没有点子</p>
+              <p className="text-sm font-medium text-[#1d1d1f]">还没有灵感</p>
               <p className="text-xs text-[#8e8e93]">写下第一条想法，或等巡检发现。</p>
             </EmptyState>
           ) : (

@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, CheckCircle2, CopyPlus, FlaskConical, Library, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Upload,
 } from "lucide-react";
-import { Badge, Button, Card, EmptyState, Field, Input, MenuSelect, Modal, Select, Skeleton, Textarea, cn, useToast } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, Field, InfoTip, Input, MenuSelect, Modal, Select, Skeleton, Textarea, cn, useToast } from "@/components/ui";
 import { can } from "@/components/rbacLogic";
 import { api } from "@/lib/api";
 import type { AgentHubItem, DistillDraft, DistillPreviewResult, SkillCloneResult, SkillFinding, SkillPackage, User } from "@/lib/types";
@@ -181,9 +181,9 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="ui-title flex items-center gap-1.5"><Library className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 技能与模板库</h3>
-          <p className="ui-subtitle mt-0.5 text-xs">一键把岗位助手脱敏蒸馏为可复用模板；克隆出的新助手权限、抽屉、委托与飞书凭证全部从零开始。</p>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h3 className="ui-title flex items-center gap-1.5 whitespace-nowrap"><Library className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 技能与模板库</h3>
+          <InfoTip label="一键把岗位助手脱敏蒸馏为可复用模板；克隆出的新助手权限、抽屉、委托与飞书凭证全部从零开始。">一键把岗位助手脱敏蒸馏为可复用模板；克隆出的新助手权限、抽屉、委托与飞书凭证全部从零开始。</InfoTip>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button variant="outline" size="xs" icon={<RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} strokeWidth={1.75} />} onClick={() => void load()}>刷新</Button>
@@ -287,9 +287,9 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
         <Modal onClose={() => { if (!saving && !distillBusy) setDistillOpen(false); }} label="蒸馏为岗位模板" className="max-h-[90vh] max-w-3xl overflow-y-auto p-5">
           <div className="space-y-4">
             <div className="flex items-start justify-between gap-2">
-              <div>
-                <h3 className="ui-title flex items-center gap-1.5"><FlaskConical className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 蒸馏为岗位模板（全自动剥离私密信息）</h3>
-                <p className="ui-subtitle mt-1 text-xs">只保留角色提示词、技能、快捷语与巡检模板；私密抽屉、模型密钥、Token、飞书凭证和记忆本永不进入模板。</p>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <h3 className="ui-title flex items-center gap-1.5 whitespace-nowrap"><FlaskConical className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 蒸馏为岗位模板</h3>
+                <InfoTip label="只保留角色提示词、技能、快捷语与巡检模板；私密抽屉、模型密钥、Token、飞书凭证和记忆本永不进入模板。">只保留角色提示词、技能、快捷语与巡检模板；私密抽屉、模型密钥、Token、飞书凭证和记忆本永不进入模板。</InfoTip>
               </div>
               <Button size="xs" variant="outline" onClick={() => setDistillOpen(false)} disabled={saving || distillBusy}>关闭</Button>
             </div>
@@ -367,8 +367,10 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
         <Modal onClose={() => { if (!cloneBusy) closeClone(); }} label="克隆岗位助手" className="max-h-[90vh] max-w-lg overflow-y-auto p-5">
           <div className="space-y-4">
             <div>
-              <h3 className="ui-title">一键克隆【{cloneTarget.name}】</h3>
-              <p className="ui-subtitle mt-1 text-xs"> 将创建一个属于你的全新个人助手：零抽屉授权、零委托授权、零飞书凭证、独立新 Token；巡检模板为草稿状态，需你手动绑定抽屉并启用。 </p>
+              <div className="flex items-center gap-1.5">
+                <h3 className="ui-title whitespace-nowrap">一键克隆【{cloneTarget.name}】</h3>
+                <InfoTip label="将创建一个属于你的全新个人助手：零抽屉授权、零委托授权、零飞书凭证、独立新 Token；巡检模板为草稿状态，需你手动绑定抽屉并启用。">新建个人助手 · 零授权 · 草稿巡检</InfoTip>
+              </div>
             </div>
             {cloneResult ? (
               <div className="space-y-2 rounded-xl bg-emerald-50/70 p-3 text-xs text-emerald-900">

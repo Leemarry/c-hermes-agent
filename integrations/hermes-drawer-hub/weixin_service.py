@@ -8,17 +8,20 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import io
 import json
 import logging
 import os
 import secrets
+import tempfile
 from pathlib import Path
 from time import monotonic
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
+import httpx
 import qrcode
 from cryptography.fernet import Fernet
 from event_bridge import EventBridge
@@ -31,6 +34,118 @@ logger = logging.getLogger(__name__)
 _DEFAULT_HUB_URL = 'http://localhost:8100'
 _QR_TTL_SECONDS = 300
 _POLL_INTERVAL_SECONDS = 2
+_MAX_MEDIA_BYTES = 10 * 1024 * 1024
+_IMAGE_EXTS = frozenset({'.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'})
+_VIDEO_EXTS = frozenset({'.mp4', '.mov', '.webm'})
+
+
+async def send_weixin_media_items(
+    send_session,
+    *,
+    base_url: str,
+    bot_token: str,
+    to_user: str,
+    context_token: str | None,
+    media: list,
+) -> int:
+    """Fetch Hub-signed images/files (strictly relative, <=10 MiB) and send via official WeChat iLink CDN upload."""
+    sent = 0
+    allowed_prefixes = ('/api/v1/assets/', '/api/v1/stewards/runtime/artifacts/')
+    safe_items = []
+    for item in media[:3]:
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get('signed_path') or '').strip()
+        if not any(path.startswith(p) for p in allowed_prefixes) or '..' in path or '://' in path or '@' in path or any(c.isspace() for c in path):
+            logger.warning('weixin: skip unsafe media path')
+            continue
+        title = str(item.get('title') or 'artifact.bin')[:120]
+        kind = str(item.get('kind') or 'file').strip().lower()
+        safe_items.append((kind, path, title))
+    if not safe_items:
+        return 0
+    cdn_base = getattr(wx, 'WEIXIN_CDN_BASE_URL', 'https://novac2c.cdn.weixin.qq.com/c2c').rstrip('/')
+    try:
+        async with httpx.AsyncClient(timeout=25, trust_env=False) as hub_client:
+            blobs = []
+            for kind, path, title in safe_items:
+                resp = await hub_client.get(_hub_base() + path)
+                if resp.status_code == 200 and resp.content and len(resp.content) <= _MAX_MEDIA_BYTES:
+                    blobs.append((kind, resp.content, title))
+        if not blobs:
+            return 0
+        for kind, data, title in blobs:
+            ext = Path(title).suffix.lower()
+            if kind == 'image' or ext in _IMAGE_EXTS:
+                media_type, builder = wx.MEDIA_IMAGE, wx._image_item
+            elif ext in _VIDEO_EXTS:
+                media_type, builder = wx.MEDIA_VIDEO, wx._video_item
+            else:
+                media_type, builder = wx.MEDIA_FILE, wx._file_item
+            filekey, aes_key = secrets.token_hex(16), secrets.token_bytes(16)
+            src_fd, src_path = tempfile.mkstemp(prefix='cp-wx-src-')
+            enc_fd, enc_path = tempfile.mkstemp(prefix='cp-wx-enc-', suffix='.bin')
+            try:
+                os.close(src_fd)
+                os.close(enc_fd)
+                Path(src_path).write_bytes(data)
+                with open(enc_path, 'wb') as enc_file:
+                    rawsize, rawfilemd5, ciphertext_size = await asyncio.to_thread(
+                        wx._encrypt_file_to_fd, src_path, enc_file, aes_key,
+                    )
+
+                async def _grant_upload_url() -> str:
+                    up_resp = await wx._get_upload_url(
+                        send_session, base_url=base_url, token=bot_token,
+                        to_user_id=to_user, media_type=media_type, filekey=filekey,
+                        rawsize=rawsize, rawfilemd5=rawfilemd5, filesize=ciphertext_size,
+                        aeskey_hex=aes_key.hex(),
+                    )
+                    upload_param = str(up_resp.get('upload_param') or '')
+                    url = str(up_resp.get('upload_full_url') or '') or (
+                        f"{cdn_base}/upload?encrypted_query_param={quote(upload_param, safe='')}&filekey={quote(filekey, safe='')}"
+                        if upload_param else ''
+                    )
+                    if not url:
+                        raise RuntimeError('weixin getUploadUrl returned no upload URL')
+                    return url
+
+                enc_query_param = await wx._upload_ciphertext(
+                    send_session, ciphertext_path=enc_path,
+                    upload_url=await _grant_upload_url(),
+                    refresh_upload_url=_grant_upload_url,
+                )
+                item_payload = builder(
+                    encrypt_query_param=enc_query_param,
+                    aes_key_for_api=base64.b64encode(aes_key.hex().encode('ascii')).decode('ascii'),
+                    ciphertext_size=ciphertext_size,
+                    plaintext_size=rawsize,
+                    filename=title,
+                    rawfilemd5=rawfilemd5,
+                )
+                cur_ctx = context_token
+                for attempt in range(2):
+                    resp = await wx._send_items(
+                        send_session, base_url=base_url, token=bot_token, to=to_user,
+                        item_list=[item_payload], context_token=cur_ctx,
+                        client_id=f'cp-m-{uuid4().hex[:16]}',
+                    )
+                    ret, errcode = (resp.get('ret'), resp.get('errcode')) if isinstance(resp, dict) else (None, None)
+                    if (ret is None or ret == 0) and (errcode is None or errcode == 0):
+                        sent += 1
+                        break
+                    if attempt == 0 and cur_ctx and wx._is_session_expired(resp, ret, errcode):
+                        cur_ctx = None
+                        continue
+                    break
+            finally:
+                with contextlib.suppress(OSError):
+                    os.unlink(src_path)
+                with contextlib.suppress(OSError):
+                    os.unlink(enc_path)
+    except Exception as exc:
+        logger.warning('weixin send_media_items failed err=%s', type(exc).__name__)
+    return sent
 
 
 def _reply(status: int = 200, **body):
@@ -97,6 +212,7 @@ class WeixinConnector:
         self._connected = False
         self._bridge: EventBridge | None = None
         self._seen_ids: dict[str, float] = {}
+        self._context_tokens: dict[str, str] = {}
 
     def matches(self, token_hash: str) -> bool:
         return bool(self.token_hash) and secrets.compare_digest(self.token_hash, token_hash)
@@ -203,15 +319,20 @@ class WeixinConnector:
         if not text:
             return
         context_token = str(message.get('context_token') or '').strip() or None
+        if context_token:
+            self._context_tokens[sender] = context_token
         context = {
             'platform': 'weixin_dm',
             'external_chat_id': sender,
             'sender_external_id': sender,
             'target_mount_id': self.mount_id,
         }
+        media: list = []
         try:
             result = await asyncio.to_thread(self._bridge.ask_runtime, context, text, event_id=msg_id or uuid4().hex)
             reply_text = str(result.get('content') or '已收到消息，但暂无可回复内容。')[:1800]
+            if isinstance(result.get('media'), list):
+                media = result['media']
         except PermissionError:
             reply_text = '此微信尚未绑定授权，请在网页「我的助手 → 个人微信」重新扫码绑定后再试。'
         except Exception as exc:
@@ -223,8 +344,31 @@ class WeixinConnector:
                 to=sender, text=reply_text, context_token=context_token,
                 client_id=f'cp-{uuid4().hex[:16]}',
             )
+            if media:
+                await send_weixin_media_items(
+                    send_session, base_url=base_url, bot_token=bot_token,
+                    to_user=sender, context_token=context_token, media=media,
+                )
         except Exception as exc:
             logger.warning('weixin send failed mount=%s err=%s', self.mount_id, type(exc).__name__)
+
+    async def push_message(self, chat_id: str, text: str):
+        if not self.saved:
+            return _reply(404, error='weixin_not_linked')
+        bot_token = str(self.saved['token'])
+        base_url = _safe_weixin_base_url(str(self.saved.get('base_url') or wx.ILINK_BASE_URL))
+        ctx_token = self._context_tokens.get(chat_id)
+        try:
+            async with wx._new_session() as send_session:
+                await wx._send_message(
+                    send_session, base_url=base_url, token=bot_token,
+                    to=chat_id, text=text[:1800], context_token=ctx_token,
+                    client_id=f'cp-p-{uuid4().hex[:16]}',
+                )
+            return _reply(status='sent')
+        except Exception as exc:
+            logger.warning('weixin push failed mount=%s err=%s', self.mount_id, type(exc).__name__)
+            return _reply(502, error='weixin_push_failed')
 
     def status(self, **extra):
         if not self.saved:
@@ -387,3 +531,9 @@ class WeixinBots:
             if command.get('action') == 'unlink' and connector.saved is None:
                 self.connectors.pop(mount_id, None)
             return result
+
+    async def push_message(self, mount_id: str, chat_id: str, text: str):
+        connector = self.connectors.get(mount_id)
+        if connector is None:
+            return _reply(404, error='weixin_not_linked')
+        return await connector.push_message(chat_id, text)

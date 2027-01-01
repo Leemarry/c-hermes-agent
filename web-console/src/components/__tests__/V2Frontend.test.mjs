@@ -928,7 +928,8 @@ test("导航与后台分区源码：4 组侧栏、动态业务模块、管理员
   assert.match(pageSource, /const adminTabs = visibleAdminTabs\(user\);/);
   assert.match(pageSource, /const adminTabGroups = visibleAdminTabGroups\(user\);/);
   assert.match(pageSource, /\{skillLibraryEnabled && \([\s\S]*?<SkillLibraryPanel token=\{token\} currentUser=\{user\} \/>/);
-  assert.match(pageSource, /\{section === "admin" && adminTabGroups\.map/);
+  assert.match(pageSource, /<AdminShell[\s\S]*?groups=\{adminTabGroups\}/);
+  assert.match(sourceOf("components", "shell", "AdminShell.tsx"), /groups\.map\(\(group\) => \(/);
   assert.doesNotMatch(pageSource, /section === "relay"|label: "分享与跨部门接力"/);
   assert.doesNotMatch(pageSource, /setWorkspaceMode|switchWorkspaceMode|workspaceMode/);
   for (const component of ["<PromptTemplatesCard", "<RbacPermissionsCard", "<TenantOrgPanel", "<ModelsAdminPanel", "<StewardCenter", "<OrgAuditPanel"]) {
@@ -939,7 +940,7 @@ test("导航与后台分区源码：4 组侧栏、动态业务模块、管理员
   assert.match(pageSource, /const alive = \(key: string\) =>[\s\S]*visited\.includes\(key\)/);
   assert.match(pageSource, /<Pane active=\{section === "chat"\} mounted=\{alive\("chat"\)\}>[\s\S]*?<ChatPanel/);
   assert.match(pageSource, /<Pane active=\{section === "assistants"\} mounted=\{alive\("assistants"\)\}>[\s\S]*?<AgentHubPanel/);
-  assert.match(pageSource, /\{isAdmin && \([\s\S]*?<Pane active=\{section === "admin"\} mounted=\{alive\("admin"\)\}>/);
+  assert.match(pageSource, /if \(section === "admin" && isAdmin\) \{[\s\S]*?<AdminShell/);
   assert.match(pageSource, /<TenantOrgPanel/);
   assert.match(pageSource, /<ModelsAdminPanel token=\{token\} \/>/);
   assert.match(pageSource, /<StewardCenter/);
@@ -1061,7 +1062,7 @@ test("助手权限撤回后只显示有权分区，中文输入法组合输入�
 
 test("我的助手面板：源码覆盖模型切换、通道灰态、白话授权与高级区", () => {
   const panelSource = sourceOf("components", "AgentHubPanel.tsx");
-  assert.match(panelSource, /当前配置仅作用于【\{selectedAgent\.name\}】，不影响其他助手/);
+  assert.match(panelSource, /打开后，它可以在你的权限范围内做这些事；关闭就禁用/);
   assert.match(panelSource, /使用公司模型池/);
   assert.match(panelSource, /独立自定义 Key/);
   assert.match(panelSource, /保存并启用/);
@@ -1074,10 +1075,11 @@ test("我的助手面板：源码覆盖模型切换、通道灰态、白话授�
   assert.match(panelSource, /前往通道配置/);
   assert.match(panelSource, /配置邮箱通知/);
   assert.match(panelSource, /FeishuSetupModal/);
-  assert.match(panelSource, /NotificationPrefsModal/);
-  assert.match(panelSource, /共享此助手给其他同事/);
+  assert.doesNotMatch(panelSource, /NotificationPrefsModal|mode="notify"|<SkillLibraryPanel/);
+  assert.match(panelSource, /onOpenSettingsNotifications/);
+  assert.match(panelSource, /共享给其他同事/);
   assert.doesNotMatch(panelSource, /前往模型池\s*<ArrowRight/);
-  assert.match(panelSource, /前往外部接入 \(MCP\)/);
+  assert.match(panelSource, /连接外部工具/);
   assert.match(panelSource, /api\.updateAgentHubModel\(token, selectedAgent\.mount_id, applyPayload\)/);
   assert.match(panelSource, /api\.listMyModels\(token\)/);
   assert.match(panelSource, /api\.createMyModel\(token,/);
@@ -1090,13 +1092,14 @@ test("我的助手面板：源码覆盖模型切换、通道灰态、白话授�
   assert.match(panelSource, /选择通道平台/);
   assert.match(panelSource, /后续规划（敬请期待）/);
   assert.match(panelSource, /个人微信（官方 weixin 插件/);
-  assert.match(panelSource, /不需要在这里再新建【\{selectedAgent\.name\}】/);
+  assert.match(panelSource, /把【\{selectedAgent\.name\}】接到你自己的外部 AI 工具或程序/);
   assert.match(panelSource, /role="tablist"/);
   assert.match(panelSource, /【\{selectedAgent\.name\}】可以做什么/);
   assert.doesNotMatch(panelSource, />它能做什么</);
   assert.match(panelSource, /mode="scopes_only"/);
   assert.match(panelSource, /mode="tokens"/);
-  assert.match(panelSource, /mode="notify"/);
+  assert.match(panelSource, /mode="tokens"/);
+  assert.doesNotMatch(panelSource, /mode="notify"/);
   assert.match(panelSource, /lockedTokenId=\{selectedAgent\.service_agent_token_id\}/);
   assert.match(panelSource, /api\.updateTokenDelegations\(/);
   assert.match(panelSource, /buildScenarioGrantUpdates\(/);
@@ -1104,14 +1107,14 @@ test("我的助手面板：源码覆盖模型切换、通道灰态、白话授�
   assert.match(panelSource, /selectedScenariosFromGrants\(grants\)/);
   assert.match(panelSource, /changedScenarios/);
   assert.match(panelSource, /setChangedScenarios\(\[\]\)/);
-  assert.match(panelSource, /仅本次显式勾选或调整的授权项会提交确认/);
+  assert.match(panelSource, /只提交本次改动的授权项，未改动项保持不变/);
   assert.doesNotMatch(panelSource, /scenarioEnabled\(card\.id, grants\) \|\| scenarioPartial/);
   assert.match(panelSource, /is_enabled: grant\.is_enabled/);
   assert.match(panelSource, /require_passphrase: grant\.require_passphrase/);
   assert.match(panelSource, /service_agent_token_id/);
   assert.match(panelSource, /确认授权并生效/);
   assert.match(panelSource, /展开全部细粒度权限/);
-  assert.match(panelSource, /MCP JSON 片段/);
+  assert.match(panelSource, /查看原始 JSON/);
   assert.match(panelSource, /buildMcpSnippet\(origin\)/);
   assert.match(panelSource, /AgentWizardModal/);
   assert.match(panelSource, /setWizardOpen\(true\)/);
@@ -1227,7 +1230,7 @@ test("傻瓜式直达按钮与可申请抽屉隔离回归", () => {
   assert.match(wizardSource, /当前租户尚未配置默认文本模型/);
 
   const hubSource = sourceOf("components", "AgentHubPanel.tsx");
-  assert.match(hubSource, /未加入的抽屉（需先申请通过才可勾选）/);
+  assert.match(hubSource, /未加入的抽屉（申请通过后才会出现在可选列表）/);
   assert.match(hubSource, /公司模型池暂未配置默认文本模型/);
 
   const chatSource = sourceOf("components", "ChatPanel.tsx");
@@ -1260,13 +1263,14 @@ test("傻瓜式直达按钮与可申请抽屉隔离回归", () => {
 
 test("模块化弹窗复用与工位抽屉范围回归", () => {
   const pageSource = sourceOf("app", "page.tsx");
-  assert.match(pageSource, /NotificationPrefsModal/);
+  assert.doesNotMatch(pageSource, /NotificationPrefsModal/);
+  assert.match(pageSource, /openSettings\("notifications"\)/);
   assert.match(pageSource, /PermissionRequestModal/);
   assert.match(pageSource, /向总监管申请功能权限/);
   assert.doesNotMatch(pageSource, /title="管家挂载与通道中心"/);
 
   const modalsSource = sourceOf("components", "AgentHubModals.tsx");
-  assert.match(modalsSource, /export function NotificationPrefsModal/);
+  assert.doesNotMatch(modalsSource, /export function NotificationPrefsModal/);
   assert.match(modalsSource, /export function FeishuSetupModal/);
   assert.match(modalsSource, /export function PermissionRequestModal/);
 

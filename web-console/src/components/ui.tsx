@@ -1,7 +1,7 @@
 "use client";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, Archive, Check, CheckCircle2, ChevronDown, Info, Loader2, Pencil, Trash2, X } from "lucide-react";
+import { AlertCircle, Archive, Check, CheckCircle2, ChevronDown, CircleAlert, Info, Loader2, Pencil, Trash2, X } from "lucide-react";
 export function cn(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
 }
@@ -430,8 +430,10 @@ export function PageHeader({
           </span>
         )}
         <div className="min-w-0">
-          <h2 className="text-base font-bold tracking-tight text-slate-900">{title}</h2>
-          {description && <p className="mt-0.5 text-xs leading-5 text-slate-500">{description}</p>}
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="whitespace-nowrap text-base font-bold tracking-tight text-slate-900">{title}</h2>
+            {description && <InfoTip label={description}>{description}</InfoTip>}
+          </div>
         </div>
       </div>
       {children}
@@ -456,6 +458,36 @@ export function StatTile({
       <p className="mt-1.5 truncate text-2xl font-bold tracking-tight text-slate-900">{value}</p>
       {hint && <p className="mt-1 truncate text-xs text-slate-500">{hint}</p>}
     </div>
+  );
+}
+/* Switch：所有开关类设置统一用拨动开关，不再使用复选框。 */
+export function Switch({
+  checked,
+  onChange,
+  disabled = false,
+  label,
+  size = "md",
+  className,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+  label?: string;
+  size?: "sm" | "md";
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cn("ui-switch", size === "sm" && "ui-switch-sm", className)}
+    >
+      <span className="ui-switch-thumb" aria-hidden="true" />
+    </button>
   );
 }
 /* Modal                                                                      */
@@ -513,7 +545,7 @@ export function CloseButton({
     </button>
   );
 }
-/** 小信息图标：点击/聚焦展开说明浮层，复杂解释收在这里而不堆在界面上。 */
+/** 小提示图标（圆圈感叹号）：点击/聚焦展开说明浮层，复杂解释收在这里而不堆在界面上。 */
 export function InfoTip({ label, children }: { label: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -544,7 +576,7 @@ export function InfoTip({ label, children }: { label: string; children: React.Re
   return (
     <>
       <button ref={btnRef} type="button" onClick={toggle} aria-label={label} aria-expanded={open} title={label} className="ui-press inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--ink-tertiary)] transition hover:bg-black/[0.05] hover:text-[var(--ink-primary)]">
-        <Info className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+        <CircleAlert className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
       </button>
       {mounted && open && pos && createPortal(
         <div ref={popRef} role="tooltip" className="ui-menu ui-enter-scale fixed z-[70] w-[280px] px-3.5 py-3 text-xs leading-5 text-[var(--ink-secondary)]" style={{ left: pos.left, top: pos.top }}>

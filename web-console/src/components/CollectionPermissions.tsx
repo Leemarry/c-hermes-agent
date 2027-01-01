@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Badge, Button, Card, Field, Input, Select } from "@/components/ui";
+import { Badge, Button, Card, Field, InfoTip, Input, Select } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { Collection, CollectionGrant, Department, User, UserGroup } from "@/lib/types";
 const roles = { owner: "抽屉主", viewer_preview: "仅在线预览", viewer_download: "只读可下载", editor: "协作者", maintainer: "协管员", collection_scoped: "仅限授权目录" };
@@ -29,8 +29,10 @@ export function CollectionPermissions({ token, collections, selectedCollectionId
   };
   return (
     <Card className="min-w-0 p-5 lg:col-span-3" aria-label="子分类独立权限">
-      <h3 className="ui-title">子分类独立权限</h3>
-      <p className="ui-subtitle mt-1">分类默认继承抽屉权限。放行可新增访问能力，阻止优先生效，抽屉创建者始终可访问。</p>
+      <div className="flex items-center gap-1.5">
+        <h3 className="ui-title whitespace-nowrap">子分类独立权限</h3>
+        <InfoTip label="分类默认继承抽屉权限。放行可新增访问能力，阻止优先生效，抽屉创建者始终可访问。">分类默认继承抽屉权限。放行可新增访问能力，阻止优先生效，抽屉创建者始终可访问。</InfoTip>
+      </div>
       {chosen ? (<>
         <SelectField label="选择子分类" className="mt-4 max-w-sm" value={chosen.id} onChange={setSelection}>{visible.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}</SelectField>
         <RuleEditor key={chosen.id} token={token} collectionId={chosen.id} subjects={subjects} actorId={currentUser.id} allowedCaps={allowedCaps} revision={revision} />

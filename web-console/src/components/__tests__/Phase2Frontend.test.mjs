@@ -528,7 +528,7 @@ test("StewardCenterView：runtime 分区渲染运行面板插槽", () => {
   assert.match(viewHtml, /aria-labelledby="steward-tab-runtime"/);
   assert.match(viewHtml, /role="tab"/);
   assert.match(viewHtml, /运行面板插槽内容/);
-  assert.match(viewHtml, /运行与投递日志/);
+  assert.doesNotMatch(viewHtml, /id="steward-tab-runtime"/);
 
   const standalone = render(StewardCenterView, { ...props, runtimeOnly: true });
   assert.match(standalone, /运行面板插槽内容/);

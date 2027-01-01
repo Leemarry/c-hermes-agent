@@ -8,7 +8,7 @@ from __future__ import annotations; import asyncio, base64, hashlib, io, json, l
 from contextlib import asynccontextmanager; from pathlib import Path; from time import monotonic; from urllib.parse import urlsplit
 from uuid import UUID, uuid4; import httpx, qrcode; from cryptography.fernet import Fernet; from event_bridge import EventBridge
 from gateway.config import PlatformConfig; from feishu import adapter as hermes; from qrcode.image.pure import PyPNGImage
-from starlette.applications import Starlette; from starlette.responses import JSONResponse; from starlette.routing import Route
+from starlette.applications import Starlette; from starlette.responses import JSONResponse, Response; from starlette.routing import Route
 logger = logging.getLogger(__name__); TOKEN_HASH_RE = re.compile('^[0-9a-f]{64}$'); DEFAULT_HUB_URL = 'http://localhost:8100'; PAIR_RE = re.compile(r'^/bind\s+(\d{6})$'); SHORT_CODE_RE = re.compile(r'^[0-9a-f]{4,8}$')
 CARD_CMD_MAP = {'approve': '1', 'reject': '2', 'preview': '3', 'summary': '4', 'relay_adopt': '采纳', 'relay_feedback': '意见', 'relay_preview': '预览'}
 RELAY_SHORT_CODE_RE = re.compile('^r[0-9a-f]{5}$')
@@ -286,49 +286,73 @@ class GroupBot(hermes.FeishuAdapter):
                 await send_media_items(self.credentials, message.chat_id, media)
 
 async def send_media_items(credentials: dict, chat_id: str, media: list) -> int:
-    """Fetch Hub-signed thumbnail paths (strictly relative, no SSRF) and send as Feishu image messages."""
+    """Fetch Hub-signed media/artifact paths (strictly relative, no SSRF) and send as Feishu image or file messages."""
     sent = 0
     safe_items = []
+    allowed_prefixes = ('/api/v1/assets/', '/api/v1/stewards/runtime/artifacts/')
     for item in media[:3]:
-        if not isinstance(item, dict) or item.get('kind') != 'image':
+        if not isinstance(item, dict):
             continue
+        kind = str(item.get('kind') or 'file').strip().lower()
+        if kind not in ('image', 'file'):
+            kind = 'file'
         path = str(item.get('signed_path') or '').strip()
-        if not path.startswith('/api/v1/assets/') or '..' in path or '://' in path or '@' in path or any(c.isspace() for c in path):
+        if not any(path.startswith(p) for p in allowed_prefixes) or '..' in path or '://' in path or '@' in path or any(c.isspace() for c in path):
             logger.warning('skip unsafe media path in feishu reply')
             continue
-        safe_items.append((path, str(item.get('title') or 'preview.webp')[:80]))
+        title = str(item.get('title') or ('preview.webp' if kind == 'image' else 'artifact.bin'))[:120]
+        mime = str(item.get('mime_type') or ('image/webp' if kind == 'image' else 'application/octet-stream'))[:120]
+        safe_items.append((kind, path, title, mime))
     if not safe_items:
         return 0
     try:
-        async with httpx.AsyncClient(timeout=15, trust_env=False) as hub_client:
+        async with httpx.AsyncClient(timeout=25, trust_env=False) as hub_client:
             blobs = []
-            for path, title in safe_items:
+            for kind, path, title, mime in safe_items:
                 resp = await hub_client.get(_hub_base() + path)
                 if resp.status_code == 200 and resp.content and len(resp.content) <= 10 * 1024 * 1024:
-                    blobs.append((resp.content, title))
+                    blobs.append((kind, resp.content, title, mime))
         if not blobs:
             return 0
-        async with httpx.AsyncClient(base_url='https://open.feishu.cn/open-apis/', timeout=15) as fs_client:
+        async with httpx.AsyncClient(base_url='https://open.feishu.cn/open-apis/', timeout=30) as fs_client:
             auth = await fs_client.post('auth/v3/tenant_access_token/internal', json={key: credentials[key] for key in ('app_id', 'app_secret')})
             token = auth.raise_for_status().json()['tenant_access_token']
             headers = {'Authorization': 'Bearer ' + token}
-            for data, title in blobs:
-                up = await fs_client.post(
-                    'im/v1/images',
-                    headers=headers,
-                    data={'image_type': 'message'},
-                    files={'image': (title, data, 'image/webp')},
-                )
-                up_body = up.raise_for_status().json()
-                image_key = (up_body.get('data') or {}).get('image_key')
-                if up_body.get('code') != 0 or not image_key:
-                    continue
-                msg = await fs_client.post(
-                    'im/v1/messages',
-                    headers=headers,
-                    params={'receive_id_type': 'chat_id'},
-                    json={'receive_id': chat_id, 'msg_type': 'image', 'content': json.dumps({'image_key': image_key})},
-                )
+            for kind, data, title, mime in blobs:
+                if kind == 'image':
+                    up = await fs_client.post(
+                        'im/v1/images',
+                        headers=headers,
+                        data={'image_type': 'message'},
+                        files={'image': (title, data, mime)},
+                    )
+                    up_body = up.raise_for_status().json()
+                    image_key = (up_body.get('data') or {}).get('image_key')
+                    if up_body.get('code') != 0 or not image_key:
+                        continue
+                    msg = await fs_client.post(
+                        'im/v1/messages',
+                        headers=headers,
+                        params={'receive_id_type': 'chat_id'},
+                        json={'receive_id': chat_id, 'msg_type': 'image', 'content': json.dumps({'image_key': image_key})},
+                    )
+                else:
+                    up = await fs_client.post(
+                        'im/v1/files',
+                        headers=headers,
+                        data={'file_type': 'stream', 'file_name': title},
+                        files={'file': (title, data, mime)},
+                    )
+                    up_body = up.raise_for_status().json()
+                    file_key = (up_body.get('data') or {}).get('file_key')
+                    if up_body.get('code') != 0 or not file_key:
+                        continue
+                    msg = await fs_client.post(
+                        'im/v1/messages',
+                        headers=headers,
+                        params={'receive_id_type': 'chat_id'},
+                        json={'receive_id': chat_id, 'msg_type': 'file', 'content': json.dumps({'file_key': file_key})},
+                    )
                 if msg.status_code == 200 and msg.json().get('code') == 0:
                     sent += 1
     except Exception:
@@ -660,10 +684,13 @@ def create_app(home=None):
             relay_card = body.get('relay_card') if isinstance(body.get('relay_card'), dict) else None
             raw_delivery_id = body.get('idempotency_key')
             delivery_id = str(UUID(str(raw_delivery_id))) if raw_delivery_id is not None else None
+            push_platform = str(body.get('platform') or 'feishu').strip().lower()
         except Exception:
             return reply(400)
         if not chat_id or len(chat_id) > 255 or any(ch.isspace() for ch in chat_id) or not text:
             return reply(400)
+        if push_platform in ('weixin', 'weixin_dm'):
+            return await wx_bots.push_message(mount, chat_id, text[:3500])
         return await bots.push_message(mount, chat_id, text[:3500], approval_card=approval_card,
                                        relay_card=relay_card, idempotency_key=delivery_id)
 
@@ -684,6 +711,25 @@ def create_app(home=None):
         except Exception:
             return reply(422)
 
+    async def artifact(request):
+        if not secrets.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + key):
+            return reply(401)
+        if not features:
+            return reply(503)
+        try:
+            tenant = str(UUID(request.query_params['tenant_id']))
+            mount = str(UUID(request.query_params['mount_id']))
+            rel_path = request.query_params['path']
+            token = await asyncio.to_thread(resolve_runtime_token, mount, request.headers.get('x-token-hash'))
+            if not token or token[1] != tenant:
+                return reply(403)
+            raw_bytes, mime, _name = await asyncio.to_thread(runtime.read_artifact, tenant, mount, rel_path)
+            return Response(content=raw_bytes, media_type=mime)
+        except FileNotFoundError:
+            return reply(404)
+        except Exception:
+            return reply(422)
+
     async def turn(request):
         if not secrets.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + key):
             return reply(401)
@@ -696,9 +742,9 @@ def create_app(home=None):
             token = await asyncio.to_thread(resolve_runtime_token, mount, request.headers.get('x-token-hash'))
             if not token or token[1] != body['tenant_id']:
                 return reply(403)
-            content = await runtime.run(tenant_id=token[1], context=ctx, prompt=body['prompt'],
+            res = await runtime.run_detailed(tenant_id=token[1], context=ctx, prompt=body['prompt'],
                 hub_url=_hub_base(), token=token[0], reminder=body['reminder'] is True)
-            return reply(content=content)
+            return reply(content=res['content'], artifacts=res.get('artifacts') or [])
         except PermissionError:
             return reply(403)
         except Exception as exc:
@@ -706,6 +752,7 @@ def create_app(home=None):
             return reply(502)
 
     return Starlette(routes=[Route('/healthz', healthz),
+                             Route('/internal/artifact', artifact),
                              Route('/internal/workspace', workspace, methods=['POST']), Route('/internal/turn', turn, methods=['POST']),
                              Route('/internal/capabilities', capabilities), Route('/manage', manage, methods=['POST']),
                              Route('/manage/weixin', manage_weixin, methods=['POST']), Route('/internal/push', push, methods=['POST'])], lifespan=lifespan)

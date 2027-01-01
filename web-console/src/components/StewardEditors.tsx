@@ -1,6 +1,6 @@
 "use client";
 import React, { useState } from "react";
-import { Badge, Button, CloseButton, Field, Input, Modal, Select, cn } from "@/components/ui";
+import { Badge, Button, CloseButton, Field, InfoTip, Input, Modal, Select, cn } from "@/components/ui";
 import type { AgentPersona, AgentScope, AgentTokenInfo, Drawer, StewardMount } from "@/lib/types";
 import {
   GROUP_PLATFORM_OPTIONS, OVERFLOW_POLICY_OPTIONS, RUNTIME_OPTIONS, STEWARD_SCOPES, THROTTLE_WINDOW_OPTIONS,
@@ -14,9 +14,9 @@ type Opt = { value: string; label: string; disabled?: boolean };
 function ModalHead({ title, desc, busy, onClose }: { title: string; desc: string; busy: boolean; onClose: () => void }) {
   return (
     <div className="flex items-start justify-between gap-3">
-      <div>
-        <h3 className="ui-title">{title}</h3>
-        <p className="ui-subtitle mt-0.5">{desc}</p>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <h3 className="ui-title whitespace-nowrap">{title}</h3>
+        {desc && <InfoTip label={desc}>{desc}</InfoTip>}
       </div>
       <CloseButton onClick={onClose} disabled={busy} />
     </div>

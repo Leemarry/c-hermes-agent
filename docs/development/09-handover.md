@@ -32,6 +32,13 @@
 - **命名与状态对齐**：根 `compose.yaml`、`.env.example`、`README.md`、`integrations/hermes-drawer-hub/README.md`、`kernel/tests/test_hermes_plugin.py` 统一将 `hermes-feishu` 同步为 `hermes-agent`（保留 `HERMES_FEISHU_*` 环境变量兼容）；`registered_services` DB 回灌与「管理后台 → 业务模块」租户开关、工作台同源 `<iframe>` 免贴 Token 均已落地并部署至测试服。
 - **旧 8 个 Kernel 服务说明**：`ask_ai_service`、`steward_runtime_service`、`assistant_jobs`、`runtime_layers`、`prompt_registry_service`、`ai_client`、`push_throttle_service`、`digest_service` 仍被当前飞书 / 微信运行时、Web 对话、Wiki、通知与 Worker 活跃依赖，**不得在未完成 P1 整迁前直接删除**；本轮仅清除了缓存/临时目录与过期引用。
 
+## 0.3 2026-12-31 第五轮：Hermes 满血能力释放、公网/禁内网安全沙盒与 3 账号实证验收（见 [开发 16](./16-hermes-full-capabilities-and-isolation-plan.md)）
+
+- **解除手铐 & 删除手写补丁**：删除 `steward_runtime_service.py` 手写 `_hermes_tools()` 副本；底座仅强控企业抽屉 MCP 工具白名单与 `drawer_id` ACL，个人私聊自动透传 Hermes 完整原生工具（`file`、`terminal`、`code_execution`、`web`、`todo`、`session_search`、`vision` 等，群聊保持收口）；解除云端模型使用记忆/技能的 403 死拦（严守 `local_only` / `disabled` 抽屉禁止上云红线）；MCP 422 改为指明缺参/多参的自纠错提示；`schedule_tool` 与 `/internal/push` 同步支持 `weixin_dm`。
+- **三层“通公网、绝禁内网”安全沙盒 + 200 MB 持久个人工作区**：`BwrapSandboxRunner` 保留 `--unshare-net` 与每助手独立 UID，开放持久 `/workspace`（200 MB 配额）并覆写 `--tmpfs /workspace/.hermes` 保护记忆/技能权限；新增 `egress_proxy.py`（仅放行公网 `is_global` IP + 80/443，阻断一切私网/环回/Docker/CGNAT/云元数据与分流 DNS）；`drawer-hermes-v3.service` 叠加内核级 `IPAddressDeny` 私网黑名单。
+- **微信 & 飞书完整文件/图片回传（≤10 MB）**：`turn.py` + `hermes_runtime.py` + `assistant_jobs.py` + MinIO 临时工件与 HMAC 签名路由 `/api/v1/stewards/runtime/artifacts/{id}`；`weixin_service.py` 直接复用官方 `weixin.adapter` 加密上传发送图片/文档/视频，`feishu_service.py` 补齐 `im/v1/files` 通用文件发送。
+- **测试服全量实证通过**：`admin` 助手已切 `deepseek-v4.1-flash-1214` 并实证通过定时任务、`note.txt`、`demo.html`（9.3 KB）跨轮持久读写、公网 HTTPS 抓取 + 同轮防打穿内网，以及 `admin`/`subadmin`/`zhangsan` 3 账号跨沙盒/跨抽屉隔离与隐私红线；清理根目录 `.vite/` 并入 `.gitignore`。
+
 ## 1. 当前阶段
 
 - **P0 文档定稿：已完成**（2026-12-31）。

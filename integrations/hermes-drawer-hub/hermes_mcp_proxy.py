@@ -82,7 +82,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         if path not in {"/mcp", "/v1/chat/completions"}:
             self.send_error(404)
             return
-        self.connection.settimeout(60)
+        self.connection.settimeout(115)
         try:
             length = int(self.headers.get("content-length", "0"))
             if length <= 0 or length > self.server.max_body_bytes:
@@ -183,13 +183,42 @@ class TrustedMcpProxyServer:
                 call["function"]["name"] = call["function"]["name"].removeprefix(prefix)
             cleaned.append(row)
         body = {"context": self.context, "messages": cleaned}
-        names = {}
-        for tool in payload.get("tools") or []:
-            name = tool["function"]["name"]
-            if not self._server.reminder and (name.startswith(prefix) or name in ("memory","skills_list","skill_view","skill_manage")):
-                names[name.removeprefix(prefix)] = name
-        if names:
-            body["tools"] = [{"type": "function", "function": {"name": name}} for name in names]
+        names: dict[str, str] = {}
+        tools_out: list[dict[str, Any]] = []
+        hub_names: set[str] = set()
+        if not self._server.reminder:
+            for tool in payload.get("tools") or []:
+                fn = tool.get("function") if isinstance(tool, dict) else None
+                if not isinstance(fn, dict) or not isinstance(fn.get("name"), str):
+                    continue
+                raw_name = fn["name"]
+                if raw_name.startswith(prefix):
+                    clean_name = raw_name.removeprefix(prefix)
+                    if not clean_name or clean_name in names:
+                        continue
+                    names[clean_name] = raw_name
+                    hub_names.add(clean_name)
+                    tools_out.append({"type": "function", "function": {"name": clean_name}})
+            for tool in payload.get("tools") or []:
+                fn = tool.get("function") if isinstance(tool, dict) else None
+                if not isinstance(fn, dict) or not isinstance(fn.get("name"), str):
+                    continue
+                raw_name = fn["name"]
+                if raw_name.startswith(prefix):
+                    continue
+                if not raw_name or raw_name in hub_names or raw_name in names:
+                    continue
+                names[raw_name] = raw_name
+                entry: dict[str, Any] = {"name": raw_name}
+                desc = fn.get("description")
+                if isinstance(desc, str) and desc:
+                    entry["description"] = desc[:16000]
+                params = fn.get("parameters")
+                if isinstance(params, dict):
+                    entry["parameters"] = params
+                tools_out.append({"type": "function", "function": entry})
+        if tools_out:
+            body["tools"] = tools_out
         request = urllib.request.Request(
             f"{self.hub_url}/api/v1/stewards/runtime/chat",
             data=json.dumps(body, ensure_ascii=False).encode("utf-8"),

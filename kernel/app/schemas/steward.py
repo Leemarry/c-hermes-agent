@@ -247,7 +247,7 @@ class PendingApproval(Contract):
 
 class PendingApprovalsOut(Contract):
     items: list[PendingApproval]
-MAX_RUNTIME_BODY_BYTES = 4000000; MAX_RUNTIME_MESSAGES = 64; MAX_RUNTIME_TOOLS = 32; MAX_RUNTIME_TEXT_CHARS = 120000
+MAX_RUNTIME_BODY_BYTES = 4000000; MAX_RUNTIME_MESSAGES = 96; MAX_RUNTIME_TOOLS = 64; MAX_RUNTIME_TEXT_CHARS = 120000
 MAX_RUNTIME_TOOL_ARGUMENT_CHARS = 120000; MAX_RUNTIME_IMAGE_URL_CHARS = 2000000; MAX_RUNTIME_TOTAL_CHARS = 3000000
 MAX_RUNTIME_CONTENT_PARTS = 16
 
@@ -291,7 +291,7 @@ class RuntimeImagePart(Contract):
 RuntimeContentPart = Annotated[RuntimeTextPart | RuntimeImagePart, Field(discriminator='type')]
 
 class RuntimeFunctionCall(Contract):
-    name: str = Field(min_length=1, max_length=64, pattern='^[A-Za-z0-9_.-]+$')
+    name: str = Field(min_length=1, max_length=96, pattern='^[A-Za-z0-9_.-]+$')
     arguments: str = Field(default='{}', max_length=MAX_RUNTIME_TOOL_ARGUMENT_CHARS)
 
 class RuntimeToolCall(Contract):
@@ -334,8 +334,8 @@ class RuntimeMessage(Contract):
         return self
 
 class RuntimeToolFunction(Contract):
-    name: str = Field(min_length=1, max_length=64, pattern='^[A-Za-z0-9_.-]+$')
-    description: str | None = Field(default=None, max_length=4096); parameters: dict | None = None; strict: bool | None = None
+    name: str = Field(min_length=1, max_length=96, pattern='^[A-Za-z0-9_.-]+$')
+    description: str | None = Field(default=None, max_length=16384); parameters: dict | None = None; strict: bool | None = None
 
 class RuntimeTool(Contract):
     type: Literal['function']; function: RuntimeToolFunction

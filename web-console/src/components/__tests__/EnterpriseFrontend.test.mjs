@@ -40,10 +40,13 @@ test("洞察规则面板：4 步向导、每日预算条、立即试跑与个人
   assert.match(src, /运行记录/);
 });
 
-test("白盒助手工位：五标签、记忆本受限态与禁止密钥回显字段", () => {
+test("白盒助手工位：三标签、记忆本受限态与禁止密钥回显字段", () => {
   const src = sourceOf("components", "AgentWorkstationPanel.tsx");
-  for (const label of ["身份与范围", "技能栏", "日程与巡检", "记忆本", "值班日志"]) {
+  for (const label of ["记忆本", "日程与巡检", "值班日志"]) {
     assert.ok(src.includes(label), `missing workstation tab ${label}`);
+  }
+  for (const hidden of ['{ key: "identity"', '{ key: "skills"']) {
+    assert.ok(!src.includes(hidden), `workstation should not expose tab ${hidden}`);
   }
   assert.match(src, /api\.getWorkstation/);
   assert.match(src, /api\.updateWorkstationSkills/);
@@ -62,12 +65,13 @@ test("白盒助手工位：五标签、记忆本受限态与禁止密钥回显�
   assert.match(src, /Object\.values\(data\.features\)\.some\(Boolean\)/);
 });
 
-test("助手 Hub 集成技能库与工位入口，待办集成技能审核与跨部门接力", () => {
+test("助手 Hub 收敛为三标签与弹窗式外部工具/更多设置，工位保留", () => {
   const hub = sourceOf("components", "AgentHubPanel.tsx");
-  for (const label of ["技能与模板库", "白盒工位", "查看工位", "蒸馏为模板"]) assert.ok(hub.includes(label), `AgentHub missing ${label}`);
-  assert.match(hub, /<SkillLibraryPanel/);
+  for (const label of ["模型与通道", "它能做什么", "记忆与自动化", "连接外部工具", "更多设置"]) assert.ok(hub.includes(label), `AgentHub missing ${label}`);
+  assert.doesNotMatch(hub, /<SkillLibraryPanel|NotificationPrefsModal|mode="notify"/);
   assert.match(hub, /<AgentWorkstationPanel/);
-  assert.match(hub, /initialDistillMountId=\{distillMountId\}/);
+  assert.match(hub, /label="连接外部工具"/);
+  assert.match(hub, /label="更多设置"/);
 
   const approvals = sourceOf("components", "ApprovalsAndAuditPanel.tsx");
   for (const call of ["listSkillPackages", "reviewSkillPackage", "listRelayInbox", "listRelaySent", "adoptRelay", "feedbackRelay", "forwardRelay", "retractRelay"]) {

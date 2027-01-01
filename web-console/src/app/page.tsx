@@ -1,12 +1,12 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft, Bell, BellRing, Building2, Check, ClipboardCheck, ExternalLink, Eye, EyeOff, FolderLock,
-  FolderOpen, GitBranch, HardDrive, House, Library, Lightbulb, Lock, LogOut, MessageSquare, Newspaper,
-  Plug, Plus, RefreshCw, Search, Settings, Shield, User as UserIcon, Users,
+  Activity, ArrowLeft, Bell, BellRing, Building2, Check, ClipboardCheck, ExternalLink, Eye, EyeOff, FolderLock,
+  FolderOpen, GitBranch, HardDrive, House, Library, Lightbulb, Lock, LogOut, MessageSquare,
+  Plug, Plus, RefreshCw, Search, Settings, Shield, User as UserIcon, UserRound, Users,
 } from "lucide-react";
 import { AgentHubPanel } from "@/components/AgentHubPanel";
-import { NotificationPrefsModal, PermissionRequestModal } from "@/components/AgentHubModals";
+import { PermissionRequestModal } from "@/components/AgentHubModals";
 import { AdminBizModulesPanel } from "@/components/AdminBizModulesPanel";
 import { AdminOverview } from "@/components/AdminOverview";
 import { AdminStorage } from "@/components/AdminResources";
@@ -23,6 +23,7 @@ import { RbacPermissionsCard } from "@/components/RbacPermissionsCard";
 import { canViewAdminPanel, resolveAdminTab, visibleAdminTabGroups, visibleAdminTabs, type AdminTabKey as AdminTab } from "@/components/rbacLogic";
 import { SearchPanel } from "@/components/SearchPanel";
 import { SkillLibraryPanel } from "@/components/SkillLibraryPanel";
+import { AdminShell } from "@/components/shell/AdminShell";
 import { FeedPanel } from "@/components/shell/FeedPanel";
 import { IconRail, type RailItem, type RailMenuEntry } from "@/components/shell/IconRail";
 import { IdeasPanel } from "@/components/shell/IdeasPanel";
@@ -34,7 +35,7 @@ import { WorkspaceShell } from "@/components/shell/WorkspaceShell";
 import { StewardCenter } from "@/components/StewardCenter";
 import { TenantOrgPanel } from "@/components/TenantOrgPanel";
 import {
-  AiMark, Badge, Button, CloseButton, Field, Input, Modal, PageHeader, Select, Skeleton, Spinner, Tabs, Textarea, cn, useToast, type IconType,
+  AiMark, Badge, Button, CloseButton, Field, InfoTip, Input, Modal, PageHeader, Select, Skeleton, Spinner, Tabs, Textarea, cn, useToast, type IconType,
 } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
 import { parseDrawerLink } from "@/components/drawerLink";
@@ -146,9 +147,10 @@ export default function HomePage() {
   const [pubMemberRole, setPubMemberRole] = useState("editor"); const [creatingPublic, setCreatingPublic] = useState(false);
   // 企业级实时 SSE 推送与站内消息中心
   const [sseStatus, setSseStatus] = useState<"idle" | "connected" | "reconnecting">("idle"); const [eventTick, setEventTick] = useState(0);
-  const [inboxOpen, setInboxOpen] = useState(false); const [prefsModalOpen, setPrefsModalOpen] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
   const [permReqOpen, setPermReqOpen] = useState(false);
   const [mobileL2Open, setMobileL2Open] = useState(false); const [settingsOpen, setSettingsOpen] = useState(false);
+  const [isNarrowSurface, setIsNarrowSurface] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("account");
   const [searchFocusNonce, setSearchFocusNonce] = useState(0);
   const [askOpen, setAskOpen] = useState(false);
@@ -160,6 +162,14 @@ export default function HomePage() {
     const syncRail = () => { if (mq.matches) setMobileL2Open(false); };
     mq.addEventListener("change", syncRail);
     return () => mq.removeEventListener("change", syncRail);
+  }, []);
+  useEffect(() => {
+    // 三端分工：手机端只做轻量操作，管理后台等 Web 重配置入口只在平板/桌面宽度出现。
+    const narrowQuery = window.matchMedia("(max-width: 1023.98px)");
+    const syncSurface = () => setIsNarrowSurface(narrowQuery.matches);
+    syncSurface();
+    narrowQuery.addEventListener("change", syncSurface);
+    return () => narrowQuery.removeEventListener("change", syncSurface);
   }, []);
   useEffect(() => { const saved = window.localStorage.getItem("dh_jwt"); if (saved) setToken(saved); else setBooting(false); }, []);
   const loadNotifSummary = async (activeToken?: string) => {
@@ -323,7 +333,10 @@ export default function HomePage() {
     if (!token) return;
     if (!item.is_read) {
       setNotifSummary((prev) => ({ ...prev, unread_count: Math.max(0, prev.unread_count - 1), items: prev.items.map((x) => (x.event_id === item.event_id ? { ...x, is_read: true } : x)) }));
-      void api.markNotificationsRead(token, { event_ids: [item.event_id] });
+      void api.markNotificationsRead(token, { event_ids: [item.event_id] }).catch((err) => {
+        setNotifSummary((prev) => ({ ...prev, unread_count: prev.unread_count + 1, items: prev.items.map((x) => (x.event_id === item.event_id ? { ...x, is_read: false } : x)) }));
+        toast.error((err as Error).message || "标记消息已读失败");
+      });
     }
     setInboxOpen(false);
     const et = item.event_type || "";
@@ -334,8 +347,14 @@ export default function HomePage() {
   };
   const handleMarkAllRead = async () => {
     if (!token) return;
+    const before = notifSummary;
     setNotifSummary((prev) => ({ ...prev, unread_count: 0, items: prev.items.map((x) => ({ ...x, is_read: true })) }));
-    await api.markNotificationsRead(token, { mark_all: true });
+    try {
+      await api.markNotificationsRead(token, { mark_all: true });
+    } catch (err) {
+      setNotifSummary(before);
+      toast.error((err as Error).message || "标记全部已读失败");
+    }
   };
   if (booting) return <BootScreen label="正在准备工作台…" />;
   if (token && !user && !bootError) return <BootScreen label="正在恢复工作台…" />;
@@ -401,8 +420,8 @@ export default function HomePage() {
         { key: "workbench", label: "首页", icon: House },
         { key: "chat", label: "对话", icon: MessageSquare },
         { key: "approvals", label: "待办", icon: ClipboardCheck },
-        { key: "ideas", label: "点子", icon: Lightbulb },
-        { key: "feed", label: "动态", icon: Newspaper },
+        { key: "ideas", label: "灵感", icon: Lightbulb },
+        { key: "feed", label: "动态", icon: Activity },
       ],
     },
     {
@@ -452,34 +471,30 @@ export default function HomePage() {
   const navLabel = (key: NavSection) => navGroups.flatMap((group) => group.items).find((item) => item.key === key)?.label ?? "";
   const assistantNavItems = navGroups.flatMap((group) => group.items).filter((item) => ["assistants", "skills", "git", "ecosystem"].includes(item.key));
   const openL2IfNarrow = () => { if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023.98px)").matches) setMobileL2Open(true); };
-  const enterAdmin = () => { if (user.global_role === "super_admin") setAdminTab("overview"); setSection("admin"); setMobileL2Open(false); openL2IfNarrow(); };
+  const enterAdmin = () => { if (user.global_role === "super_admin") setAdminTab("overview"); setInboxOpen(false); setMobileL2Open(false); setSection("admin"); };
   const openSearch = () => { setSection("workbench"); setWorkbenchTab("search"); setSearchFocusNonce((n) => n + 1); setMobileL2Open(false); };
   const openSettings = (nextSection: SettingsSection = "account") => { setSettingsSection(nextSection); setSettingsOpen(true); };
   const goPrimary = (key: "chat" | "files" | "approvals" | "assistants" | "ideas" | "feed") => {
     if (key === "files") { setSection("workbench"); if (workbenchTab === "search") setWorkbenchTab("overview"); openL2IfNarrow(); return; }
-    if (key === "ideas" || key === "feed" || key === "chat") { setMobileL2Open(false); setSection(key); return; }
+    if (key === "ideas" || key === "feed" || key === "chat" || key === "assistants") { setMobileL2Open(false); setSection(key); return; }
     setSection(key); openL2IfNarrow();
   };
   const railItems: RailItem[] = [
-    ...(section === "admin" ? [
-      { key: "back-front", label: "返回前台办公", icon: ArrowLeft, active: false, onClick: () => { setWorkbenchTab("overview"); setSection("workbench"); } },
-      { key: "admin-nav", label: "后台导航", icon: Shield, active: mobileL2Open, onClick: () => setMobileL2Open(true), className: "app-nav-admin lg:hidden" },
-    ] : []),
     { key: "chat", label: navLabel("chat") || "对话", icon: MessageSquare, active: section === "chat", dot: unread > 0, onClick: () => goPrimary("chat") },
     { key: "search", label: "搜索", icon: Search, active: section === "workbench" && workbenchTab === "search", onClick: openSearch },
     { key: "files", label: "文件", icon: FolderOpen, active: section === "workbench" && workbenchTab !== "search", onClick: () => goPrimary("files") },
-    { key: "ideas", label: navLabel("ideas") || "点子", icon: Lightbulb, active: section === "ideas", onClick: () => goPrimary("ideas") },
-    { key: "feed", label: navLabel("feed") || "动态", icon: Newspaper, active: section === "feed", onClick: () => goPrimary("feed") },
+    { key: "ideas", label: navLabel("ideas") || "灵感", icon: Lightbulb, active: section === "ideas", onClick: () => goPrimary("ideas") },
+    { key: "feed", label: navLabel("feed") || "动态", icon: Activity, active: section === "feed", onClick: () => goPrimary("feed") },
     { key: "approvals", label: navLabel("approvals") || "待办", icon: ClipboardCheck, active: section === "approvals", badge: pendingCount, onClick: () => goPrimary("approvals") },
     { key: "assistants", label: navLabel("assistants") || "我的助手", icon: AiMark, active: isAssistantsGroup, onClick: () => goPrimary("assistants") },
     ...bizModules .filter((mod) => mod.web_entry_url)
       .map((mod) => ({ key: `biz:${mod.id}`, label: mod.name, icon: Building2, active: section === "biz" && activeBizModule?.id === mod.id, onClick: () => { setActiveBizModuleId(mod.id); setSection("biz"); setMobileL2Open(false); } })),
   ];
   const railMenu: RailMenuEntry[] = [
-    ...(isAdmin ? [{ kind: "item" as const, key: "admin", label: "管理后台", icon: Shield, onClick: enterAdmin }] : []),
+    ...(isAdmin && !isNarrowSurface ? [{ kind: "item" as const, key: "admin", label: "管理后台", icon: Shield, onClick: enterAdmin }] : []),
     { kind: "item", key: "inbox", label: "通知中心", icon: Bell, badge: unread, onClick: openInbox },
     { kind: "item", key: "refresh", label: "刷新数据", icon: RefreshCw, onClick: () => void refreshAll() },
-    { kind: "item", key: "prefs", label: "通知偏好", icon: BellRing, onClick: () => setPrefsModalOpen(true) },
+    { kind: "item", key: "prefs", label: "通知设置", icon: BellRing, onClick: () => openSettings("notifications") },
     { kind: "item", key: "settings", label: "设置", icon: Settings, hint: "配额 · 外观", onClick: () => openSettings("account") },
     { kind: "divider", key: "d1" },
     { kind: "item", key: "logout", label: "切换账号 / 退出", icon: LogOut, danger: true, onClick: handleLogout },
@@ -503,9 +518,9 @@ export default function HomePage() {
       </div>
     </div>
   );
-  const l2Active = section === "admin" || section === "workbench" || section === "approvals" || isAssistantsGroup;
+  const l2Active = section === "workbench" || section === "approvals" || isAssistantsGroup;
   const l2Label =
-    section === "admin" ? "管理后台导航" : section === "workbench" ? "文件导航" : section === "approvals" ? "待办导航" : "AI 助手导航";
+    section === "workbench" ? "文件导航" : section === "approvals" ? "待办导航" : "AI 助手导航";
   const filesFooter = (
     <button type="button" onClick={() => openSettings("account")} title="查看配额与系统文件" className="flex w-full items-center gap-2.5 rounded-2xl bg-[#f5f5f7] px-3 py-2.5 text-left transition hover:bg-black/[0.06]">
       <HardDrive className="h-4 w-4 shrink-0 text-[#6e6e73]" />
@@ -515,6 +530,74 @@ export default function HomePage() {
       </span>
     </button>
   );
+  const adminPanes = adminTabs.length === 0 ? (
+    <div className="admin-panel flex flex-wrap items-center justify-between gap-3 p-6 text-sm text-slate-500">
+      <span>当前角色尚未开通任何管理功能，可向总监管申请需要的功能权限。</span>
+      <Button size="sm" variant="primary-soft" onClick={() => setPermReqOpen(true)}>向总监管申请功能权限</Button>
+    </div>
+  ) : (
+    <>
+      <Pane active={activeAdminTab === "overview"} mounted={activeAdminTab === "overview"}>
+        {user.global_role === "super_admin" && <AdminOverview token={token} onNavigate={setAdminTab} onOpenEcosystem={() => setSection("ecosystem")} />}
+      </Pane>
+      <Pane active={activeAdminTab === "tenant_org"} mounted={activeAdminTab === "tenant_org"}>
+        <TenantOrgPanel token={token} currentUser={user} users={users} departments={departments} groups={groups} onRefreshAll={() => refreshAll()} canManageOrg={can("admin.org.manage")} canManageModels={hasAdminTab("models")} canManageChannels={hasAdminTab("channels")} onNavigate={setAdminTab} />
+      </Pane>
+      <Pane active={activeAdminTab === "rbac"} mounted={activeAdminTab === "rbac"}>
+        {can("admin.rbac.manage") && <RbacPermissionsCard token={token} users={users} groups={groups} onRefreshAll={() => refreshAll()} />}
+      </Pane>
+      <Pane active={activeAdminTab === "biz_modules"} mounted={activeAdminTab === "biz_modules"}>
+        {user.global_role === "super_admin" && <AdminBizModulesPanel token={token} onChanged={() => void refreshAll()} />}
+      </Pane>
+      <Pane active={activeAdminTab === "prompts"} mounted={activeAdminTab === "prompts"}>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5"><InfoTip label="管理全公司 AI 提示词模板；审批统一在前台「待办」处理。">管理全公司 AI 提示词模板；审批统一在前台「待办」处理。</InfoTip><span className="whitespace-nowrap text-sm text-slate-600">审批在「待办」处理</span></span>
+            <Button size="sm" variant="outline" onClick={() => setSection("approvals")}>打开待办</Button>
+          </div>
+          <PromptTemplatesCard token={token} />
+        </div>
+      </Pane>
+      <Pane active={activeAdminTab === "models"} mounted={activeAdminTab === "models"}><ModelsAdminPanel token={token} /></Pane>
+      <Pane active={activeAdminTab === "channels"} mounted={activeAdminTab === "channels"}>
+        {can("admin.channels.manage") ? (
+          <StewardCenter token={token} currentUserId={user.id} feishuBotQrEnabled={systemCaps?.feishu_bot_qr_enabled ?? null} pendingGroupBind={pendingGroupBind} onPendingGroupBindHandled={() => setPendingGroupBind(null)}
+            onOpenAuthorization={() => { setAdminTab("grants"); setSection("admin"); setGrantsFocusNonce((n) => n + 1); }}
+            onOpenAssistants={() => { setAssistantsFocusTab({ tab: "overview", nonce: Date.now() }); setSection("assistants"); }} />
+        ) : <div className="admin-panel p-5 text-sm text-slate-600">需要「通道与群白名单配置」权限才能管理全局通道。</div>}
+      </Pane>
+      <Pane active={activeAdminTab === "delivery"} mounted={activeAdminTab === "delivery"}>
+        {can("admin.channels.manage") && <StewardCenter token={token} currentUserId={user.id} initialTab="runtime" onOpenAuthorization={() => { setAdminTab("grants"); setSection("admin"); setGrantsFocusNonce((n) => n + 1); }} />}
+      </Pane>
+      <Pane active={activeAdminTab === "audit"} mounted={activeAdminTab === "audit"}>
+        <OrgAuditPanel token={token} currentUser={user} users={users} departments={departments} onRefreshAll={() => refreshAll()} />
+      </Pane>
+      <Pane active={activeAdminTab === "grants"} mounted={activeAdminTab === "grants"}>
+        <AgentsConsole token={token} mode="all" focusMatrixNonce={grantsFocusNonce} hidePersonal />
+      </Pane>
+      <Pane active={activeAdminTab === "storage"} mounted={activeAdminTab === "storage"}>
+        <AdminStorage token={token} user={user} drawers={accessibleDrawers} onRefresh={() => refreshAll()} onOpenGit={() => setSection("git")} onOpenAssistants={() => setSection("assistants")} />
+      </Pane>
+      <Pane active={activeAdminTab === "insights"} mounted={activeAdminTab === "insights"}>
+        <InsightRulesPanel token={token} accessibleDrawers={accessibleDrawers} canManageGroupBroadcast={can("admin.channels.manage")} />
+      </Pane>
+    </>
+  );
+  if (section === "admin" && isAdmin) {
+    return (
+      <AdminShell
+        user={{ initial: user.display_name.slice(0, 1), name: user.display_name, role: roleLabel(user.global_role) }}
+        groups={adminTabGroups}
+        active={activeAdminTab}
+        refreshing={refreshing}
+        onSelect={(key) => setAdminTab(key)}
+        onBack={() => { setInboxOpen(false); setMobileL2Open(false); setWorkbenchTab("overview"); setSection("workbench"); }}
+      >
+        {adminPanes}
+        {permReqOpen && <PermissionRequestModal token={token} onClose={() => setPermReqOpen(false)} />}
+      </AdminShell>
+    );
+  }
   return (
     <WorkspaceShell
       rail={
@@ -527,13 +610,6 @@ export default function HomePage() {
       secondary={
         l2Active ? (
           <SecondaryNav label={l2Label} mobileOpen={mobileL2Open} onCloseMobile={() => setMobileL2Open(false)} footer={section === "workbench" ? filesFooter : undefined}>
-            {section === "admin" && <p className="px-2.5 pb-2 text-[13px] font-bold text-[#1d1d1f]">后台设置与治理</p>}
-            {section === "admin" && adminTabGroups.map((group) => (
-              <div key={group.key} className="app-sidebar-nav-group mb-2 space-y-0.5">
-                <p className="app-sidebar-group-title px-2.5 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{group.label}</p>
-                {group.items.map(({ key, label }) => <NavBtn key={key} active={activeAdminTab === key} onClick={() => { setAdminTab(key); setMobileL2Open(false); }} icon={Shield}>{label}</NavBtn>)}
-              </div>
-            ))}
             {section === "workbench" && (
               <div className="space-y-1">
                 <NavBtn active={workbenchTab === "overview"} onClick={() => setWorkbenchTab("overview")} icon={House}>首页</NavBtn>
@@ -583,17 +659,16 @@ export default function HomePage() {
         ) : undefined
       }
     >
-      {prefsModalOpen && <NotificationPrefsModal token={token} onClose={() => setPrefsModalOpen(false)} />}
       {permReqOpen && <PermissionRequestModal token={token} onClose={() => setPermReqOpen(false)} />}
       {inboxOpen && (
-        <div className="ui-slide-up fixed bottom-16 left-3 right-3 z-50 w-auto rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl lg:bottom-16 lg:left-[64px] lg:right-auto lg:w-[min(360px,calc(100vw-5.5rem))]">
+        <div className="ui-slide-up fixed bottom-16 left-3 right-3 z-50 w-auto rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl lg:bottom-16 lg:left-[74px] lg:right-auto lg:w-[min(360px,calc(100vw-5.5rem))]">
           <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
             <div className="min-w-0">
               <p className="text-sm font-bold text-slate-900">实时消息中心</p>
               <p className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500"><span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", statusDot)} />{statusText}</p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              <button type="button" onClick={() => { setInboxOpen(false); setPrefsModalOpen(true); }} className="text-xs font-medium text-slate-600 hover:text-blue-600 hover:underline">通知偏好</button>
+              <button type="button" onClick={() => { setInboxOpen(false); openSettings("notifications"); }} className="text-xs font-medium text-slate-600 hover:text-blue-600 hover:underline">通知设置</button>
               {unread > 0 && (
                 <button type="button" onClick={() => void handleMarkAllRead()} className="flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline"><Check className="h-3.5 w-3.5" />全部已读</button>
               )}
@@ -729,7 +804,8 @@ export default function HomePage() {
             <AgentHubPanel token={token} currentUser={user} users={users} accessibleDrawers={accessibleDrawers} discoverableDrawers={discoverableDrawers} focusTab={assistantsFocusTab}
               onApplyDrawer={setApplyTarget} onOpenChat={() => setSection("chat")}
               onConfigureGroup={(chat, mountId) => { setPendingGroupBind({ chat, mountId }); setAdminTab("channels"); setSection("admin"); }}
-              onOpenModelsAdmin={openModelsAdmin} onOpenChannelsAdmin={openChannelsAdmin} onOpenDeliveryAdmin={openDeliveryAdmin} />
+              onOpenModelsAdmin={openModelsAdmin} onOpenChannelsAdmin={openChannelsAdmin} onOpenDeliveryAdmin={openDeliveryAdmin}
+              onOpenSettingsNotifications={() => openSettings("notifications")} onOpenMobileNav={() => setMobileL2Open(true)} />
           </Pane>
           {skillLibraryEnabled && (
             <Pane active={section === "skills"} mounted={alive("skills")}>
@@ -746,76 +822,18 @@ export default function HomePage() {
           <Pane active={section === "ecosystem"} mounted={alive("ecosystem")}>
             <EcosystemPanel capabilities={systemCaps} onOpenAssistants={() => setSection("assistants")} />
           </Pane>
-          {isAdmin && (
-            <Pane active={section === "admin"} mounted={alive("admin")}>
-              <div className="space-y-4">
-                <PageHeader title="管理后台" description="按角色权限管理组织、模型、通道和审计。" />
-                {adminTabs.length === 0 ? (
-                  <div className="ui-card flex flex-wrap items-center justify-between gap-3 p-6 text-sm text-slate-500">
-                    <span>当前角色尚未开通任何管理子标签，可一键向总监管申请需要的功能权限。</span>
-                    <Button size="sm" variant="primary-soft" onClick={() => setPermReqOpen(true)}>向总监管申请功能权限</Button>
-                  </div>
-                ) : (
-                  <>
-                    <Pane active={activeAdminTab === "overview"} mounted={activeAdminTab === "overview"}>
-                      {user.global_role === "super_admin" && <AdminOverview token={token} onNavigate={setAdminTab} onOpenEcosystem={() => setSection("ecosystem")} />}
-                    </Pane>
-                    <Pane active={activeAdminTab === "tenant_org"} mounted={activeAdminTab === "tenant_org"}>
-                      <TenantOrgPanel token={token} currentUser={user} users={users} departments={departments} groups={groups} onRefreshAll={() => refreshAll()} canManageOrg={can("admin.org.manage")} canManageModels={hasAdminTab("models")} canManageChannels={hasAdminTab("channels")} onNavigate={setAdminTab} />
-                    </Pane>
-                    <Pane active={activeAdminTab === "rbac"} mounted={activeAdminTab === "rbac"}>
-                      {can("admin.rbac.manage") && <RbacPermissionsCard token={token} users={users} groups={groups} onRefreshAll={() => refreshAll()} />}
-                    </Pane>
-                    <Pane active={activeAdminTab === "biz_modules"} mounted={activeAdminTab === "biz_modules"}>
-                      {user.global_role === "super_admin" && <AdminBizModulesPanel token={token} onChanged={() => void refreshAll()} />}
-                    </Pane>
-                    <Pane active={activeAdminTab === "prompts"} mounted={activeAdminTab === "prompts"}>
-                      <div className="space-y-4">
-                        <PageHeader title="审批与提示词" description="这里管理全公司 AI 提示词模板；所有加入、入库与权限审批统一在前台「待办」处理。">
-                          <Button size="sm" variant="outline" onClick={() => setSection("approvals")}>打开待办</Button>
-                        </PageHeader>
-                        <PromptTemplatesCard token={token} />
-                      </div>
-                    </Pane>
-                    <Pane active={activeAdminTab === "models"} mounted={activeAdminTab === "models"}><ModelsAdminPanel token={token} /></Pane>
-                    <Pane active={activeAdminTab === "channels"} mounted={activeAdminTab === "channels"}>
-                      {can("admin.channels.manage") ? (
-                        <StewardCenter token={token} currentUserId={user.id} feishuBotQrEnabled={systemCaps?.feishu_bot_qr_enabled ?? null} pendingGroupBind={pendingGroupBind} onPendingGroupBindHandled={() => setPendingGroupBind(null)}
-                          onOpenAuthorization={() => { setAdminTab("grants"); setSection("admin"); setGrantsFocusNonce((n) => n + 1); }}
-                          onOpenAssistants={() => { setAssistantsFocusTab({ tab: "overview", nonce: Date.now() }); setSection("assistants"); }} />
-                      ) : <div className="ui-card p-5 text-sm text-slate-600">需要「通道与群白名单配置」权限才能管理全局通道。</div>}
-                    </Pane>
-                    <Pane active={activeAdminTab === "delivery"} mounted={activeAdminTab === "delivery"}>
-                      {can("admin.channels.manage") && <StewardCenter token={token} currentUserId={user.id} initialTab="runtime" onOpenAuthorization={() => { setAdminTab("grants"); setSection("admin"); setGrantsFocusNonce((n) => n + 1); }} />}
-                    </Pane>
-                    <Pane active={activeAdminTab === "audit"} mounted={activeAdminTab === "audit"}>
-                      <OrgAuditPanel token={token} currentUser={user} users={users} departments={departments} onRefreshAll={() => refreshAll()} />
-                    </Pane>
-                    <Pane active={activeAdminTab === "grants"} mounted={activeAdminTab === "grants"}><AgentsConsole token={token} mode="all" focusMatrixNonce={grantsFocusNonce} /></Pane>
-                    <Pane active={activeAdminTab === "storage"} mounted={activeAdminTab === "storage"}>
-                      <AdminStorage token={token} user={user} drawers={accessibleDrawers} onRefresh={() => refreshAll()} onOpenGit={() => setSection("git")} onOpenAssistants={() => setSection("assistants")} />
-                    </Pane>
-                    <Pane active={activeAdminTab === "insights"} mounted={activeAdminTab === "insights"}>
-                      <InsightRulesPanel token={token} accessibleDrawers={accessibleDrawers} canManageGroupBroadcast={can("admin.channels.manage")} />
-                    </Pane>
-                  </>
-                )}
-              </div>
-            </Pane>
-          )}
         </div>
       </main>
       <nav className="ui-mobile-nav" aria-label="移动端主导航">
         {([
-          { key: "home", label: "首页", icon: FolderOpen, active: section === "workbench" && workbenchTab !== "search", onClick: () => { setSection("workbench"); setWorkbenchTab("overview"); setMobileL2Open(false); } },
+          { key: "home", label: "首页", icon: House, active: section === "workbench" && workbenchTab !== "search", onClick: () => { setSection("workbench"); setWorkbenchTab("overview"); setMobileL2Open(false); } },
           { key: "chat", label: "对话", icon: MessageSquare, active: section === "chat", onClick: () => goPrimary("chat") },
-          { key: "ideas", label: "点子", icon: Lightbulb, active: section === "ideas", onClick: () => goPrimary("ideas") },
-          { key: "feed", label: "动态", icon: Newspaper, active: section === "feed", onClick: () => goPrimary("feed") },
-          { key: "me", label: "我的", icon: Settings, active: settingsOpen, onClick: () => openSettings("account") },
+          { key: "assistants", label: "助手", icon: AiMark, active: isAssistantsGroup, onClick: () => goPrimary("assistants") },
+          { key: "feed", label: "动态", icon: Activity, active: section === "feed", onClick: () => goPrimary("feed") },
+          { key: "me", label: "我的", icon: UserRound, active: settingsOpen, onClick: () => openSettings("account") },
         ] as const).map((item) => (
-          <button key={item.key} type="button" onClick={item.onClick} aria-current={item.active ? "page" : undefined} className="ui-mobile-tab">
-            <item.icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            <span>{item.label}</span>
+          <button key={item.key} type="button" onClick={item.onClick} aria-label={item.label} title={item.label} aria-current={item.active ? "page" : undefined} className="ui-mobile-tab">
+            <item.icon className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
           </button>
         ))}
       </nav>

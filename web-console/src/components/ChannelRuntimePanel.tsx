@@ -1,7 +1,7 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import { Inbox, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
-import { Badge, Button, Card, EmptyState, MenuSelect, Modal, Skeleton } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, InfoTip, MenuSelect, Modal, Skeleton } from "@/components/ui";
 import type { ChannelBinding, ChannelDeliveryLog, ChannelRuntimeStatus, DeliveryQuery, StewardMount } from "@/lib/types";
 import { mountDisplayName, platformLabel } from "./stewardCenterLogic";
 import { RUNTIME_SWITCH_ENV, deliveryBindingName, deliveryKindLabel, deliveryStatsLine, deliveryStatusLabel, deliveryStatusTone, filterDeliveries, formatDeliveryTime, runtimeEnabledLabel, runtimeEnabledTone, runtimePlatformLabels, truncateSummary } from "./channelRuntimeLogic";
@@ -24,7 +24,7 @@ function DeliveryTable({ deliveries, bindings, mounts, filtersActive, onOpenBind
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
   if (deliveries.length === 0) {
-    return <EmptyState icon={Inbox}><p className="text-sm">{filtersActive ? "当前筛选条件下暂无投递记录。" : "暂无通道投递记录（总开关关闭或尚未产生播报 / 简报时属正常）。"}</p></EmptyState>;
+    return <EmptyState icon={Inbox}><p className="text-sm">{filtersActive ? "当前筛选条件下暂无投递记录" : "暂无通道投递记录"}</p></EmptyState>;
   }
   const retry = async (id: string) => {
     if (!onRetryDelivery || !window.confirm("确认向原飞书群重试投递这条通知？")) return;
@@ -96,9 +96,9 @@ export function ChannelRuntimePanel({
   return (
     <section aria-label="通道运行与投递日志" className="min-w-0 space-y-3.5" aria-busy={loading || undefined}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="ui-title">通道运行与投递日志</h2>
-          <p className="ui-subtitle mt-0.5">查看投递结果和失败原因。日志仅展示消息摘要，时间按 UTC 计算。</p>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h2 className="ui-title whitespace-nowrap">通道运行与投递日志</h2>
+          <InfoTip label="查看投递结果和失败原因。日志仅展示消息摘要，时间按 UTC 计算。">查看投递结果和失败原因。日志仅展示消息摘要，时间按 UTC 计算。</InfoTip>
         </div>
         <Button variant="outline" size="xs" icon={<RefreshCw className={`${ICON} ${loading ? "animate-spin" : ""}`} strokeWidth={1.75} />} onClick={onRefresh} disabled={loading}>刷新日志</Button>
       </div>
@@ -127,7 +127,10 @@ export function ChannelRuntimePanel({
       </div>
       <Card className="px-4 pb-2 pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-[#111112]">投递日志（最近 100 条 · 仅限有通道管理权限的成员查看）</h3>
+          <div className="flex items-center gap-1.5">
+            <h3 className="whitespace-nowrap text-sm font-semibold text-[#111112]">投递日志</h3>
+            <InfoTip label="最近 100 条 · 仅限有通道管理权限的成员查看">最近 100 条 · 仅限有通道管理权限的成员查看</InfoTip>
+          </div>
           {!loading && !error && visible.length > 0 && <span className="text-xs text-[#8e8e93]">{deliveryStatsLine(visible)}</span>}
         </div>
         {error && (

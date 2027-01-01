@@ -1,8 +1,7 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { ArrowRight, Check, Copy, KeyRound, ShieldAlert } from "lucide-react";
-import { NotificationPreferencesCard } from "@/components/NotificationPreferencesCard";
-import { Button, CloseButton, Field, MenuSelect, Modal, Textarea, copyToClipboard, useToast, type IconType } from "@/components/ui";
+import { Button, CloseButton, Field, InfoTip, MenuSelect, Modal, Textarea, copyToClipboard, useToast, type IconType } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { DelegatablePermission, PermissionRequestItem } from "@/lib/types";
 function ModalHead({ icon: Icon, title, hint, onClose }: { icon?: IconType; title: string; hint: string; onClose: () => void }) {
@@ -10,18 +9,13 @@ function ModalHead({ icon: Icon, title, hint, onClose }: { icon?: IconType; titl
     <div className="flex items-start justify-between gap-3">
       <div className="flex items-center gap-2">
         {Icon && <span className="ui-page-icon"><Icon className="h-4 w-4" strokeWidth={1.75} /></span>}
-        <div><h3 className="ui-title">{title}</h3><p className="ui-subtitle mt-0.5">{hint}</p></div>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h3 className="ui-title whitespace-nowrap">{title}</h3>
+          {hint && <InfoTip label={hint}>{hint}</InfoTip>}
+        </div>
       </div>
       <CloseButton onClick={onClose} />
     </div>
-  );
-}
-export function NotificationPrefsModal({ token, onClose }: { token: string; onClose: () => void }) {
-  return (
-    <Modal onClose={onClose} label="接收与转推偏好" className="max-w-3xl p-5">
-      <ModalHead title="接收与转推偏好" hint="控制站内提醒、外部助手转推、飞书私聊主动推送与邮箱通知，不需要跳离当前页面。" onClose={onClose} />
-      <div className="mt-4"><NotificationPreferencesCard token={token} /></div>
-    </Modal>
   );
 }
 const FEISHU_SETUP_CMD = `# 在服务器部署目录 .env 中添加（至少 32 位随机字符）
@@ -50,7 +44,7 @@ export function FeishuSetupModal({ onClose, onUseExternal, onOpenChannelsAdmin }
           {copied ? "已复制命令" : "复制开通命令"}
         </Button>
         <div className="flex flex-wrap gap-2">
-          {onUseExternal && <Button size="sm" variant="outline" onClick={() => { onClose(); onUseExternal(); }}>先用外部接入 (MCP)</Button>}
+          {onUseExternal && <Button size="sm" variant="outline" onClick={() => { onClose(); onUseExternal(); }}>用外部工具连接</Button>}
           {onOpenChannelsAdmin && <Button size="sm" variant="primary-soft" onClick={() => { onClose(); onOpenChannelsAdmin(); }}>打开通道管理 <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} /></Button>}
           <Button size="sm" onClick={onClose}>知道了</Button>
         </div>

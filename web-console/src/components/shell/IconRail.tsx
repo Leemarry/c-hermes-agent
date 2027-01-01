@@ -90,7 +90,7 @@ export function IconRail({
   const avatarPopover =
     mounted && openPopover === "avatar"
       ? createPortal(
-          <div ref={popoverRef} role="dialog" aria-label="账号与配额" className="ui-fade-in fixed left-3 right-3 top-16 z-50 max-w-[320px] rounded-2xl border border-black/[0.06] bg-white p-4 shadow-[var(--shadow-float)] lg:left-[64px] lg:right-auto lg:top-3 lg:w-[292px] lg:max-w-none" >
+          <div ref={popoverRef} role="dialog" aria-label="账号与配额" className="ui-fade-in fixed left-3 right-3 top-16 z-50 max-w-[320px] rounded-2xl border border-black/[0.06] bg-white p-4 shadow-[var(--shadow-float)] lg:left-[72px] lg:right-auto lg:top-3 lg:w-[292px] lg:max-w-none" >
             <div className="mb-3 flex items-center gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1d1d1f] text-sm font-bold text-white"> {user.initial} </span>
               <div className="min-w-0">
@@ -106,7 +106,7 @@ export function IconRail({
   const menuPopover =
     mounted && openPopover === "menu"
       ? createPortal(
-          <div ref={popoverRef} role="menu" aria-label="更多菜单" className="ui-fade-in fixed bottom-16 left-3 z-50 w-[min(280px,calc(100vw-1.5rem))] rounded-2xl border border-black/[0.06] bg-white p-1.5 shadow-[var(--shadow-float)] lg:bottom-3 lg:left-[64px] lg:w-[272px]" >
+          <div ref={popoverRef} role="menu" aria-label="更多菜单" className="ui-fade-in fixed bottom-16 left-3 z-50 w-[min(280px,calc(100vw-1.5rem))] rounded-2xl border border-black/[0.06] bg-white p-1.5 shadow-[var(--shadow-float)] lg:bottom-3 lg:left-[72px] lg:w-[272px]" >
             {sseStatus !== "connected" && (
               <div className="mx-1 mb-1 flex items-center gap-2 rounded-xl bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-800">
                 <span className={cn( "h-1.5 w-1.5 shrink-0 rounded-full", sseStatus === "reconnecting" ? "animate-pulse bg-amber-500" : "bg-slate-300", )} aria-hidden="true" />
@@ -146,7 +146,7 @@ export function IconRail({
     onBlur: () => setTip(null),
   });
   return (
-    <aside ref={rootRef} className={cn( "app-sidebar app-rail relative z-30 flex shrink-0 flex-col border-b border-black/[0.06] bg-white text-[#1d1d1f] lg:h-screen lg:w-14 lg:border-b-0 lg:border-r", className, )} >
+    <aside ref={rootRef} className={cn( "app-sidebar app-rail relative z-30 flex shrink-0 flex-col border-b border-black/[0.06] bg-white text-[#1d1d1f] lg:h-screen lg:w-[64px] lg:border-b-0 lg:border-r", className, )} >
       <div className="app-rail-top flex shrink-0 items-center justify-center px-1.5 py-2 lg:pt-3">
         <button
           type="button"
@@ -154,7 +154,7 @@ export function IconRail({
             setOpenPopover((prev) => (prev === "avatar" ? null : "avatar"));
             if (inboxOpen) onCloseInbox?.();
           }}
-          aria-label={`账号与配额：${user.name}（${user.meta}）· ${sseStatusText}`}
+          aria-label={`账号：${user.name}（${user.meta}）· ${sseStatusText}`}
           aria-haspopup="dialog"
           aria-expanded={openPopover === "avatar"}
           className="app-rail-avatar ui-press relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1d1d1f] text-xs font-bold text-white"
@@ -175,6 +175,7 @@ export function IconRail({
             type="button"
             onClick={item.onClick}
             aria-label={item.label}
+            title={item.label}
             aria-current={item.active ? "page" : undefined}
             {...tipHandlers(item.label)}
             className={cn(
@@ -185,8 +186,7 @@ export function IconRail({
                 : "text-[#6e6e73] hover:bg-black/[0.04] hover:text-[#1d1d1f]",
             )}
           >
-            <item.icon className="h-5 w-5 shrink-0" strokeWidth={item.active ? 2.1 : 1.75} />
-            <span className="app-nav-label">{item.label}</span>
+            <item.icon className="h-5 w-5 shrink-0" strokeWidth={1.75} />
             {item.dot && (
               <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[#0071e3]" aria-hidden="true" />
             )}
@@ -207,6 +207,7 @@ export function IconRail({
             onToggleInbox();
           }}
           aria-label={`实时通知 · ${sseStatusText}`}
+          title="通知中心"
           aria-expanded={inboxOpen}
           {...tipHandlers("通知中心")}
           className={cn(
@@ -215,7 +216,6 @@ export function IconRail({
           )}
         >
           <Bell className="h-5 w-5 shrink-0" strokeWidth={1.75} />
-          <span className="app-nav-label">通知中心</span>
           {sseStatus === "connected" && (
             <span className="absolute bottom-2 right-1.5 h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
           )}
@@ -232,6 +232,7 @@ export function IconRail({
             if (inboxOpen) onCloseInbox?.();
           }}
           aria-label="更多菜单"
+          title="更多菜单"
           aria-haspopup="menu"
           aria-expanded={openPopover === "menu"}
           {...tipHandlers("更多菜单")}
@@ -246,11 +247,10 @@ export function IconRail({
           {sseStatus === "reconnecting" && (
             <span className="absolute right-1.5 top-1.5 h-2 w-2 animate-pulse rounded-full bg-amber-500" aria-hidden="true" />
           )}
-          <span className="app-nav-label">更多</span>
         </button>
       </div>
       {tip && (
-        <span role="tooltip" className="app-rail-tip pointer-events-none fixed left-[62px] z-[60] hidden -translate-y-1/2 whitespace-nowrap rounded-full border border-black/[0.06] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1d1d1f] shadow-[0_6px_18px_-8px_rgba(0,0,0,0.25)] lg:block" style={{ top: tip.top }} >
+        <span role="tooltip" className="app-rail-tip pointer-events-none" style={{ top: tip.top }} >
           {tip.label}
         </span>
       )}

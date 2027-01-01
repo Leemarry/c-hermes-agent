@@ -293,8 +293,15 @@ async def _mounted_call(db: AsyncSession, principal: AuthPrincipal, name: str, a
                 raise denied()
             schema = next((t['inputSchema'] for t in all_tools if t['name'] == name))
             props = schema.get('properties') or {}
-            if set(args) - props.keys() or not set(schema.get('required', ())) <= args.keys():
-                raise HTTPException(422, '无效的挂载工具参数')
+            extra_keys = sorted(set(args) - props.keys())
+            missing_keys = sorted(set(schema.get('required', ())) - args.keys())
+            if extra_keys or missing_keys:
+                parts = []
+                if missing_keys:
+                    parts.append(f"缺少必填参数 {missing_keys}")
+                if extra_keys:
+                    parts.append(f"存在不支持的参数 {extra_keys}")
+                raise HTTPException(422, f"工具 {name} 参数有误（{'；'.join(parts)}）；允许参数: {sorted(props.keys())}，请按 schema 修正后重试")
             principal.tool_drawer_ids = set(access.context.tool_drawer_ids[name])
             if name in ('access_request_decide', 'governance_decide_content'):
                 drawer_id = await _approval_drawer(db, principal, access, name, args)
@@ -326,7 +333,7 @@ async def _mounted_call(db: AsyncSession, principal: AuthPrincipal, name: str, a
         await db.rollback(); await record_audit(db, **audit, result='denied_delegation', detail_json=detail); await db.commit()
         if isinstance(exc, HTTPException):
             raise
-        raise HTTPException(422, '无效的挂载上下文或工具参数') from exc
+        raise HTTPException(422, f'工具 {name} 参数格式不合法（请检查 UUID、字段类型与必填项后重试）') from exc
 
 @router.post('/mcp')
 async def mcp_streamable_http_endpoint(request: Request, principal: AuthPrincipal=Depends(get_current_principal), db: AsyncSession=Depends(get_db)):

@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { BookOpen, Check, ClipboardList, FileCheck, Forward, History, Inbox, Library, RefreshCw, Send, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
-import { Badge, Button, Card, EmptyState, Field, Input, Select, Skeleton, Tabs, Textarea, cn, useBusy, useToast, type IconType } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, Field, InfoTip, Input, Select, Skeleton, Tabs, Textarea, cn, useBusy, useToast, type IconType } from "@/components/ui";
 import { auditCsv, auditSource, type AuditSource } from "@/components/auditLogic";
 import { PermissionRequestModal } from "@/components/AgentHubModals";
 import { can } from "@/components/rbacLogic";
@@ -48,9 +48,9 @@ function Section({ icon: Icon, title, desc, action, children }: {
           <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f3f4f5] text-[#111112]">
             <Icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           </span>
-          <div className="min-w-0">
-            <h3 className="ui-title">{title}</h3>
-            {desc && <p className="ui-subtitle mt-0.5">{desc}</p>}
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h3 className="ui-title whitespace-nowrap">{title}</h3>
+            {desc && <InfoTip label={String(desc)}>{desc}</InfoTip>}
           </div>
         </div>
         {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
@@ -241,7 +241,7 @@ export function ApprovalsPanel({
               <Section icon={ClipboardList} title={`抽屉访问申请审批 (${requests.length})`}>
                 {showFeishuApprovalTip && (
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#fafafa] px-3.5 py-2.5">
-                    <p className="max-w-3xl text-xs leading-5 text-[#666668]">若您已在【我的助手】确认开放审批权限给自己的助手，也可直接在飞书私聊回复数字 `1` 通过、`2` 驳回、`3` 看详情与缩略图、`4` 看全文摘要。</p>
+                    <span className="flex items-center gap-1.5 text-xs text-[#666668]"><InfoTip label="若您已在【我的助手】确认开放审批权限给自己的助手，也可直接在飞书私聊回复数字 1 通过、2 驳回、3 看详情与缩略图、4 看全文摘要。">飞书私聊可审批</InfoTip><span>飞书私聊可审批</span></span>
                     {onOpenAssistants && <Button variant="outline" size="xs" onClick={onOpenAssistants}>去我的助手确认权限</Button>}
                   </div>
                 )}
@@ -291,14 +291,14 @@ export function ApprovalsPanel({
                 {promptOpen && activePromptDrawer && (
                   <div className="mb-3 space-y-2.5 rounded-2xl bg-[#fafafa] p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[#111112]">动态审阅标准（代码只约束星级、匹配度与格式，判断标准由你写）</span>
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-[#111112]">动态审阅标准<InfoTip label="代码只约束星级、匹配度与格式，判断标准由你写。">代码约束格式，你写标准</InfoTip></span>
                       <Select aria-label="选择配置审阅提示词的抽屉" className="ui-input-sm w-auto" value={activePromptDrawer.id} onChange={(e) => { setPromptDrawerId(e.target.value); setPromptDraft(configurableDrawers.find((d) => d.id === e.target.value)?.review_prompt || ""); }}>
                         {configurableDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                       </Select>
                     </div>
                     <Textarea className="ui-input-sm" rows={3} maxLength={1200} value={promptDraft} onChange={(e) => setPromptDraft(e.target.value)} placeholder="留空则继承「管理后台 → 审批与提示词」中的全局模板；仅当本抽屉有特殊标准时才填写。" />
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] leading-5 text-[#666668]"> {activePromptDrawer.review_prompt ? "当前：本抽屉自定义规则" : "当前：继承全局模板 / 默认规则"} · 飞书点「AI 要点」会立即按新规则重评 </span>
+                      <span className="flex items-center gap-1.5 text-[11px] leading-5 text-[#666668]"><span>{activePromptDrawer.review_prompt ? "本抽屉自定义规则" : "继承全局模板"}</span><InfoTip label="飞书点「AI 要点」会立即按新规则重评。">改后即时生效</InfoTip></span>
                       <div className="flex flex-wrap gap-2">
                         {onOpenPromptsAdmin && <Button variant="outline" size="xs" onClick={onOpenPromptsAdmin}>前往全局提示词</Button>}
                         <Button variant="outline" size="xs" disabled={busy === `prompt-${activePromptDrawer.id}` || !activePromptDrawer.review_prompt} onClick={() => void saveReviewPrompt("")}>恢复默认</Button>
@@ -414,8 +414,8 @@ export function ApprovalsPanel({
                       </div>
                     </div>
                   )}
-                  {relay.status === "forwarded" && <p className="text-[11px] leading-5 text-emerald-700">已转发到目标抽屉并保留最源头血缘与 Origin 记录。</p>}
-                  {relay.status === "retracted" && <p className="text-[11px] leading-5 text-[#666668]">发送人已撤回，限时分享已失效。</p>}
+                  {relay.status === "forwarded" && <p className="text-[11px] leading-5 text-emerald-700">已转发，保留 Origin 血缘。</p>}
+                  {relay.status === "retracted" && <p className="text-[11px] leading-5 text-[#666668]">已撤回，分享失效。</p>}
                 </Row>
               );
             })}
@@ -477,7 +477,7 @@ export function ApprovalsPanel({
 }
 export function AuditLogTable({ rows, onOrigin }: { rows: AuditEntry[]; onOrigin: (id: string) => void }) {
   return (
-    <div className="max-h-[600px] overflow-auto rounded-xl border border-black/[0.06]" tabIndex={0} role="region" aria-label="审计记录">
+    <div className="max-h-[calc(100dvh-420px)] min-h-[260px] overflow-auto rounded-xl border border-black/[0.06]" tabIndex={0} role="region" aria-label="审计记录">
       <table className="ui-table min-w-[720px] text-xs">
         <thead className="sticky top-0 bg-white">
           <tr>{AUDIT_COLS.map((label) => <th scope="col" key={label}>{label}</th>)}</tr>
@@ -492,30 +492,30 @@ export function AuditLogTable({ rows, onOrigin }: { rows: AuditEntry[]; onOrigin
                 <td className="whitespace-nowrap text-[#666668]">
                   <time dateTime={row.occurred_at}>{new Date(row.occurred_at).toLocaleString()}</time>
                 </td>
-                <td>
-                  <p className="font-semibold text-[#111112]">{row.actor_user_id ? row.actor_name || "未知员工" : "系统"}</p>
-                  {row.actor_user_id && <p className="mt-0.5 break-all text-[#666668]">员工 ID {row.actor_user_id}</p>}
-                  <p className="mt-0.5 text-[#666668]">{AUTH_MODE_LABEL[row.auth_mode] ?? row.auth_mode}</p>
-                  {agent && <p className="mt-0.5 break-all text-[#666668]">Agent 凭证 ID {row.agent_token_id ?? "未记录"}</p>}
+                <td className="max-w-[190px]">
+                  <p className="truncate whitespace-nowrap font-semibold text-[#111112]" title={row.actor_user_id ? row.actor_name || "未知员工" : "系统"}>{row.actor_user_id ? row.actor_name || "未知员工" : "系统"}</p>
+                  {row.actor_user_id && <p className="mt-0.5 max-w-[180px] truncate whitespace-nowrap text-[11px] text-[#666668]" title={`员工 ID ${row.actor_user_id}`}>员工 ID {row.actor_user_id}</p>}
+                  <p className="mt-0.5 whitespace-nowrap text-[11px] text-[#666668]">{AUTH_MODE_LABEL[row.auth_mode] ?? row.auth_mode}</p>
+                  {agent && <p className="mt-0.5 max-w-[180px] truncate whitespace-nowrap text-[11px] text-[#666668]" title={`Agent 凭证 ID ${row.agent_token_id ?? "未记录"}`}>Agent 凭证 ID {row.agent_token_id ?? "未记录"}</p>}
                 </td>
                 <td className="break-all font-mono text-[#111112]">{row.action}</td>
-                <td>
-                  <p className="break-all text-[#111112]">{row.target_type}{row.target_id && ` · ${row.target_id}`}</p>
+                <td className="max-w-[300px]">
+                  <p className="truncate whitespace-nowrap text-[#111112]" title={`${row.target_type}${row.target_id ? ` · ${row.target_id}` : ""}`}>{row.target_type}{row.target_id && ` · ${row.target_id}`}</p>
                   {originId && (
-                    <button type="button" title={originId} onClick={() => onOrigin(originId)} className="mt-1 break-all text-left text-[#0071e3] underline-offset-2 hover:underline focus-visible:outline-2">
+                    <button type="button" title={originId} onClick={() => onOrigin(originId)} className="mt-1 block max-w-[280px] truncate whitespace-nowrap text-left text-[#0071e3] underline-offset-2 hover:underline focus-visible:outline-2">
                       源头 {originId}
                     </button>
                   )}
                   {!!Object.keys(row.detail_json).length && (
                     <details className="mt-1">
-                      <summary className="cursor-pointer text-[#666668]">查看脱敏详情</summary>
+                      <summary className="cursor-pointer whitespace-nowrap text-[#666668]">查看脱敏详情</summary>
                       <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-[#fafafa] p-2">{JSON.stringify(row.detail_json, null, 2)}</pre>
                     </details>
                   )}
                 </td>
-                <td>
+                <td className="max-w-[180px]">
                   {denied ? <Badge tone="red">{AUDIT_DENIED_LABEL[row.result] ?? "已拦截"}</Badge> : <StatusBadge status={row.result} />}
-                  {(agent || row.delegation_grant_id) && <p className="mt-1 break-all text-[#666668]">授权 ID {row.delegation_grant_id ?? "未记录"}</p>}
+                  {(agent || row.delegation_grant_id) && <p className="mt-1 max-w-[170px] truncate whitespace-nowrap text-[11px] text-[#666668]" title={`授权 ID ${row.delegation_grant_id ?? "未记录"}`}>授权 ID {row.delegation_grant_id ?? "未记录"}</p>}
                 </td>
               </tr>
             );
@@ -562,8 +562,10 @@ export function OrgAuditPanel({ token }: OrgAuditProps) {
               <ShieldCheck className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <h3 className="ui-title">双署名安全审计与血缘</h3>
-              <p className="ui-subtitle mt-0.5">操作记录只增不删。AI 代操作同时记录责任人、凭证 ID 和委托授权。</p>
+              <div className="flex items-center gap-1.5">
+                <h3 className="ui-title whitespace-nowrap">双署名安全审计与血缘</h3>
+                <InfoTip label="操作记录只增不删。AI 代操作同时记录责任人、凭证 ID 和委托授权。仅查询最近 500 条授权结果；来源筛选和 CSV 导出使用本次查询结果。记录与 CSV 自动隐藏已识别的凭证和签名，导出文件仍含审计信息，请妥善保管。">操作记录只增不删。AI 代操作同时记录责任人、凭证 ID 和委托授权。仅查询最近 500 条授权结果；来源筛选和 CSV 导出使用本次查询结果。记录与 CSV 自动隐藏已识别的凭证和签名，导出文件仍含审计信息，请妥善保管。</InfoTip>
+              </div>
             </div>
           </div>
           <Button variant="outline" disabled={!rows.length} onClick={exportCsv}>导出审计 CSV</Button>
@@ -592,9 +594,7 @@ export function OrgAuditPanel({ token }: OrgAuditProps) {
             <Button variant="outline" disabled={!active} onClick={() => apply(query)}>刷新日志</Button>
           </div>
         </form>
-        <p className="mt-3 text-xs leading-5 text-[#666668]" role="status">
-          {active && !active.failed && `已显示 ${rows.length} 条。 `}仅查询最近 500 条授权结果。来源筛选和 CSV 导出使用本次查询结果。
-        </p>
+        {active && !active.failed && <p className="mt-3 text-xs text-[#666668]" role="status">已显示 {rows.length} 条</p>}
         <div className="mt-3">
           {!active ? (
             <div aria-busy="true" aria-label="正在加载审计记录" className="space-y-2"> {[0, 1, 2].map((i) => <Skeleton key={i} className="h-8 w-full" />)} </div>
@@ -607,7 +607,6 @@ export function OrgAuditPanel({ token }: OrgAuditProps) {
           )}
         </div>
       </Card>
-      <p className="px-1 text-[11px] leading-5 text-[#8e8e93]">记录与 CSV 自动隐藏已识别的凭证和签名。导出文件仍含审计信息，请妥善保管。</p>
     </div>
   );
 }

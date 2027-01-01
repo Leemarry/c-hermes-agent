@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { Blocks, RefreshCw } from "lucide-react";
-import { Badge, Button, Card, EmptyState, PageHeader, Skeleton, useToast } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, InfoTip, PageHeader, Skeleton, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { BizModuleAdminItem } from "@/lib/types";
 interface AdminBizModulesPanelProps { token: string; onChanged?: () => void; }
@@ -54,7 +54,7 @@ export function AdminBizModulesPanel({ token, onChanged }: AdminBizModulesPanelP
       ) : services.length === 0 ? (
         <EmptyState icon={Blocks} className="space-y-1 py-8">
           <p className="text-sm font-semibold text-[#2c2c2e]">暂无已注册的业务模块</p>
-          <p className="text-xs text-[#8e8e93]">启动独立业务网页服务并配置服务注册凭证后，它会自动出现在这里供按企业开通。</p>
+          <InfoTip label="启动独立业务网页服务并配置服务注册凭证后，它会自动出现在这里供按企业开通。">启动独立业务网页服务并配置服务注册凭证后，它会自动出现在这里供按企业开通。</InfoTip>
         </EmptyState>
       ) : (
         <Card className="divide-y divide-black/[0.05] px-4">

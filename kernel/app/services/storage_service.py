@@ -55,5 +55,24 @@ async def store_asset_blob(data: bytes, mime_type: str) -> tuple[str, str, str |
             await anyio.to_thread.run_sync(_put_bytes_sync, settings.minio_bucket, thumb_key, thumb_bytes, 'image/webp')
     return (sha256, object_key, thumb_key)
 
+MAX_RUNTIME_ARTIFACT_BYTES = 10 * 1024 * 1024
+
+
+async def store_runtime_artifact(tenant_id, artifact_id, data: bytes, mime_type: str) -> str:
+    """Store a temporary sandbox-generated artifact in MinIO (strict 10 MiB cap)."""
+    if not data or len(data) > MAX_RUNTIME_ARTIFACT_BYTES:
+        raise ValueError('附件大小不合法或超过 10 MB 限制')
+    settings = get_settings()
+    object_key = f'runtime-artifacts/{tenant_id}/{artifact_id}'
+    await anyio.to_thread.run_sync(_put_bytes_sync, settings.minio_bucket, object_key, data, mime_type)
+    return object_key
+
+
+async def read_runtime_artifact(tenant_id, artifact_id) -> bytes:
+    settings = get_settings()
+    object_key = f'runtime-artifacts/{tenant_id}/{artifact_id}'
+    return await anyio.to_thread.run_sync(_get_bytes_sync, settings.minio_bucket, object_key)
+
+
 async def read_object_bytes(object_key: str) -> bytes:
     settings = get_settings(); return await anyio.to_thread.run_sync(_get_bytes_sync, settings.minio_bucket, object_key)

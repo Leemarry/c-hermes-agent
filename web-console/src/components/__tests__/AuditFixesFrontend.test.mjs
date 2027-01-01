@@ -53,9 +53,10 @@ test("窄屏自适应：侧边栏在 <1024px 折叠为横向顶栏并强制收�
   const css = read("src/app/globals.css");
   assert.match(page, /matchMedia\("\(min-width: 1024px\)"\)/);
   assert.match(page, /app-sidebar/);
-  assert.match(page, /app-sidebar-nav-group/);
+  assert.match(read("src/components/shell/AdminShell.tsx"), /admin-menu-group/);
   assert.match(page, /app-sidebar-drawers/);
-  assert.match(read("src/components/shell/IconRail.tsx"), /app-nav-label/);
+  assert.doesNotMatch(read("src/components/shell/IconRail.tsx"), /app-nav-label/);
+  assert.match(read("src/components/shell/IconRail.tsx"), /app-rail-tip/);
   assert.match(read("src/components/shell/IconRail.tsx"), /app-sidebar/);
   assert.match(page, /openL2IfNarrow/);
   assert.match(page, /mobileOpen=\{mobileL2Open\}/);

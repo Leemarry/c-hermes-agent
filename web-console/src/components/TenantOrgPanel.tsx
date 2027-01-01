@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { ArrowRight, Building2, Cpu, ShieldCheck, UserPlus, Users } from "lucide-react";
-import { Badge, Button, Field, Input, Select, Skeleton, useToast } from "@/components/ui";
+import { Badge, Button, Field, InfoTip, Input, Select, Skeleton, useToast } from "@/components/ui";
 import type { AdminTabKey } from "@/components/rbacLogic";
 import { api, formatBytes } from "@/lib/api";
 import { roleLabel } from "@/lib/displayLabels";
@@ -67,18 +67,18 @@ export function TenantOrgPanel({
   ];
   const modelsMissing = !capabilities?.has_default_text_model || !capabilities?.has_default_vision_model || !capabilities?.has_default_embedding_model;
   return (
-    <div className="ui-fade-in space-y-5">
+    <div className="ui-fade-in space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <span className="ui-page-icon"><Building2 className="h-4 w-4" strokeWidth={1.75} /></span>
-          <div>
-            <h2 className="ui-title">租户与组织</h2>
-            <p className="ui-subtitle mt-0.5">当前租户的组织架构、成员配额池与模型/Agent 策略概览。所有配额与创建策略均由后端强制校验。</p>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="ui-title whitespace-nowrap">租户与组织</h2>
+            <InfoTip label="当前租户的组织架构、成员配额池与模型/Agent 策略概览。所有配额与创建策略均由后端强制校验。">当前租户的组织架构、成员配额池与模型/Agent 策略概览。所有配额与创建策略均由后端强制校验。</InfoTip>
           </div>
         </div>
         <Badge tone="blue">{roleLabel(currentUser.global_role)}</Badge>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
         {stats.map(({ label, value, icon: Icon }) => (
           <div key={label} className="ui-stat">
             <p className="flex items-center gap-1.5 text-xs text-[#8e8e93]">{Icon && <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />} {label}</p>
@@ -98,19 +98,19 @@ export function TenantOrgPanel({
         )}
       </div>
       {(canManageOrg ?? currentUser.global_role === "super_admin") && (
-        <form onSubmit={handleCreateUser} className="space-y-3 border-t border-black/[0.06] pt-5">
+        <form onSubmit={handleCreateUser} className="space-y-2 border-t border-black/[0.06] pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-semibold text-[#111112]">
-              <UserPlus className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 新增员工（自动开通个人空间与私有抽屉）
+            <h3 className="flex items-center gap-2 whitespace-nowrap text-sm font-semibold text-[#111112]">
+              <UserPlus className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 新增员工
+              <InfoTip label="新增员工（自动开通个人空间与私有抽屉）。创建用户选「所属部门 + 全局角色」，不分“公司级/部门级”。">新增员工（自动开通个人空间与私有抽屉）。创建用户选「所属部门 + 全局角色」，不分“公司级/部门级”。</InfoTip>
             </h3>
-            <span className="text-xs text-[#8e8e93]">创建用户选「所属部门 + 全局角色」，不分“公司级/部门级”。</span>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {userInputs.map(([val, ph, type, set]) => (
               <Input key={ph} type={type} value={val} onChange={(e) => set(e.target.value)} disabled={creating} placeholder={ph} required className="py-1.5" autoComplete={type === "password" ? "new-password" : undefined} minLength={type === "password" ? 6 : undefined} />
             ))}
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 lg:items-end">
             <Field label="所属部门">
               <Select value={deptId} onChange={(e) => setDeptId(e.target.value)} disabled={creating} className="ui-input-sm py-1.5">
                 {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -128,19 +128,18 @@ export function TenantOrgPanel({
           </div>
         </form>
       )}
-      <section className="space-y-3 border-t border-black/[0.06] pt-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 text-sm font-semibold text-[#111112]"><Cpu className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 成员与个人主配额池</h3>
-          <Badge tone="gray">配额由后端事务锁强校验</Badge>
+      <section className="space-y-2 border-t border-black/[0.06] pt-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <h3 className="flex items-center gap-2 whitespace-nowrap text-sm font-semibold text-[#111112]"><Cpu className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 成员与个人主配额池</h3>
+          <InfoTip label="配额由后端事务锁强校验。Agent 数量上限、员工自建 Agent 开关、私有模型 Key 策略由租户配置控制；超出时新建向导或保存配置会给出后端原始提示，不会伪造成功。">配额由后端事务锁强校验。Agent 数量上限、员工自建 Agent 开关、私有模型 Key 策略由租户配置控制；超出时新建向导或保存配置会给出后端原始提示，不会伪造成功。</InfoTip>
         </div>
-        <p className="ui-subtitle">Agent 数量上限、员工自建 Agent 开关、私有模型 Key 策略由租户配置控制；超出时新建向导或保存配置会给出后端原始提示，不会伪造成功。</p>
         <div className="overflow-x-auto">
           <table className="ui-table">
             <thead><tr>{["成员", "角色", "部门", "个人主配额", "已用 / 已划拨 / 可用"].map((h) => <th key={h} scope="col">{h}</th>)}</tr></thead>
             <tbody>
               {users.map((item) => (
                 <tr key={item.id}>
-                  <td><div className="font-medium text-[#111112]">{item.display_name}</div><div className="text-[11px] text-[#8e8e93]">@{item.username}</div></td>
+                  <td><div className="font-medium text-[#111112]">{item.display_name} <span className="ml-1 text-[11px] font-normal text-[#8e8e93]">@{item.username}</span></div></td>
                   <td>
                     <Badge tone={item.global_role === "super_admin" ? "indigo" : item.global_role === "tenant_admin" ? "blue" : "gray"}>{roleLabel(item.global_role)}</Badge>
                   </td>
@@ -156,12 +155,12 @@ export function TenantOrgPanel({
           </table>
         </div>
       </section>
-      <div className="grid gap-5 border-t border-black/[0.06] pt-5 lg:grid-cols-2">
+      <div className="grid gap-4 border-t border-black/[0.06] pt-3 lg:grid-cols-2">
         <section>
           <h3 className="ui-group-label mb-2">部门列表</h3>
           <div className="divide-y divide-black/[0.05]">
             {departments.map((dept) => (
-              <div key={dept.id} className="ui-row flex items-center justify-between gap-2 px-2 py-2.5 text-sm">
+              <div key={dept.id} className="ui-row flex items-center justify-between gap-2 px-2 py-1.5 text-sm">
                 <span className="text-[#111112]">{dept.name}</span>
                 <span className="text-xs text-[#8e8e93]">{users.filter((u) => u.department_id === dept.id).length} 人</span>
               </div>
@@ -173,7 +172,7 @@ export function TenantOrgPanel({
           <h3 className="ui-group-label mb-2">用户组</h3>
           <div className="divide-y divide-black/[0.05]">
             {groups.map((group) => (
-              <div key={group.id} className="ui-row px-2 py-2.5">
+              <div key={group.id} className="ui-row px-2 py-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-medium text-[#111112]">{group.name}</span>
                   <Badge tone="gray">{group.member_user_ids.length} 人</Badge>

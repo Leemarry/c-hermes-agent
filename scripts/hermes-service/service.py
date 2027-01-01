@@ -10,7 +10,7 @@ from uuid import UUID
 import httpx
 import uvicorn
 from starlette.applications import Starlette
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from hermes_runtime import HermesRuntime
@@ -25,8 +25,34 @@ def make_app(runtime, features, key, hub):
     async def handle(request):
         if not secrets.compare_digest(request.headers.get('authorization', '').encode(), b'Bearer ' + key.encode()):
             return JSONResponse({}, 401)
-        if request.method == 'GET':
+        if request.method == 'GET' and request.url.path == '/internal/capabilities':
             return JSONResponse({'features': features})
+        if request.method == 'GET' and request.url.path == '/internal/artifact':
+            try:
+                tenant = str(UUID(request.query_params['tenant_id']))
+                mount = str(UUID(request.query_params['mount_id']))
+                rel_path = request.query_params['path']
+                digest = request.headers.get('x-token-hash', '')
+                if len(digest) != 64:
+                    return JSONResponse({}, 403)
+                async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+                    response = await client.get(f'{hub}/api/v1/agents/hub/internal/runtime-token/{mount}',
+                                                headers={'X-FEISHU-SERVICE-KEY': key})
+                if response.status_code != 200:
+                    return JSONResponse({}, 403)
+                data = response.json()
+                token = data['runtime_token']
+                if (data['tenant_id'] != tenant or data['mount_id'] != mount or data['token_hash'] != digest
+                        or not secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(), digest)):
+                    return JSONResponse({}, 403)
+                raw_bytes, mime, _name = await asyncio.to_thread(runtime.read_artifact, tenant, mount, rel_path)
+                return Response(content=raw_bytes, media_type=mime)
+            except FileNotFoundError:
+                return JSONResponse({}, 404)
+            except (ValueError, KeyError, TypeError):
+                return JSONResponse({}, 422)
+            except (OSError, httpx.HTTPError):
+                return JSONResponse({}, 502)
         try:
             size = int(request.headers.get('content-length', '0'))
             if not 0 < size <= 65536 or 'transfer-encoding' in request.headers:
@@ -56,9 +82,9 @@ def make_app(runtime, features, key, hub):
                     return JSONResponse({}, 403)
                 if type(job['reminder']) is not bool:
                     return JSONResponse({}, 422)
-                content = await runtime.run(tenant_id=tenant, context=ctx, prompt=job['prompt'],
-                                            hub_url=hub, token=token, reminder=job['reminder'])
-                return JSONResponse({'content': content})
+                res = await runtime.run_detailed(tenant_id=tenant, context=ctx, prompt=job['prompt'],
+                                                 hub_url=hub, token=token, reminder=job['reminder'])
+                return JSONResponse({'content': res['content'], 'artifacts': res.get('artifacts') or []})
         except PermissionError:
             return JSONResponse({}, 403)
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -67,6 +93,7 @@ def make_app(runtime, features, key, hub):
             return JSONResponse({}, 502)
 
     return Starlette(routes=[Route('/internal/capabilities', handle),
+                             Route('/internal/artifact', handle),
                              Route('/internal/workspace', handle, methods=['POST']),
                              Route('/internal/turn', handle, methods=['POST'])])
 

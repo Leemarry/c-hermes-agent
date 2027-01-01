@@ -4,7 +4,7 @@ import json; from dataclasses import dataclass, field; from typing import Any; f
 import httpx; from fastapi import HTTPException; from sqlalchemy import select; from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import decrypt_secret; from app.models import AiModelProvider, StewardMount
 from app.schemas.steward import MAX_RUNTIME_TOTAL_CHARS, RuntimeChatRequest, RuntimeImagePart, RuntimeTextPart
-from app.services.steward_service import StewardAccess; UPSTREAM_TIMEOUT_SECONDS = 30.0
+from app.services.steward_service import StewardAccess; UPSTREAM_TIMEOUT_SECONDS = 75.0
 
 class RuntimeModelUnavailable(Exception):
     pass
@@ -155,30 +155,16 @@ async def resolve_tenant_model(db, tenant_id, provider_id=None, override=None) -
     return RuntimeModelConfig(model_id=model_id, base_url=base_url, api_protocol=api_protocol, api_key=effective_key, temperature=temperature, max_tokens=max_tokens, top_p=top_p, source=source, is_local_private=is_local, display_name=display_name)
 
 PRIVATE_TOOLS = {'assistant:memory': ('memory',), 'assistant:skills': ('skills_list', 'skill_view', 'skill_manage')}
-
-
-def _hermes_tools():
-    text = {'type': 'string'}
-    def spec(name, description, properties, required):
-        return {'name': name, 'description': description, 'inputSchema': {
-            'type': 'object', 'properties': properties, 'required': required, 'additionalProperties': False}}
-    def operations(actions, fields):
-        return {'type': 'array', 'minItems': 1, 'items': {'type': 'object',
-                'properties': {'action': {'type': 'string', 'enum': actions}, **{k: text for k in fields}},
-                'required': ['action'], 'additionalProperties': False}}
-    return [
-        spec('memory', '管理本助手私人记忆。新增用 content，修改用 old_text 和 content，删除用 old_text。',
-             {'target': {'type': 'string', 'enum': ['memory', 'user']},
-              'operations': operations(['add', 'patch', 'remove'], ['content', 'old_text'])}, ['target', 'operations']),
-        spec('skills_list', '查看已安装技能', {'category': text}, []),
-        spec('skill_view', '读取指定技能', {'name': text}, ['name']),
-        spec('skill_manage', '管理本助手技能。每项必须指明 name，新建用含 YAML 头的完整 SKILL.md 作为 content。',
-             {'operations': operations(['create', 'patch', 'delete'], ['name','content','old_string','new_string'])}, ['operations']),
-    ]
+_ALL_PRIVATE_TOOLS = frozenset(name for names in PRIVATE_TOOLS.values() for name in names)
 
 
 def _canonical_tool_map() -> dict[str, dict[str, Any]]:
-    from app.api.routes.mcp import get_mcp_tools; return {str(tool['name']): tool for tool in [*get_mcp_tools(), *_hermes_tools()]}
+    from app.api.routes.mcp import get_mcp_tools; return {str(tool['name']): tool for tool in get_mcp_tools()}
+
+
+def _is_native_sandbox_tool(name: str, canonical: dict[str, dict[str, Any]], access: StewardAccess) -> bool:
+    """Personal DMs allow Hermes-native sandbox tools (terminal/file/web/code) without hand-maintained patches."""
+    return access.context.mode != 'group_mode' and name not in canonical and name not in _ALL_PRIVATE_TOOLS
 
 def _count_request_chars(body: RuntimeChatRequest) -> int:
     total = 0
@@ -243,7 +229,10 @@ def validate_runtime_request(body: RuntimeChatRequest, access: StewardAccess) ->
             if name in seen_tools:
                 raise HTTPException(422, '工具列表存在重复项')
             seen_tools.add(name)
-            if name not in allowed or name not in canonical:
+            if name in canonical or name in _ALL_PRIVATE_TOOLS:
+                if name not in allowed:
+                    raise HTTPException(403, '工具未获得当前挂载或 Web 授权')
+            elif not _is_native_sandbox_tool(name, canonical, access):
                 raise HTTPException(403, '工具未获得当前挂载或 Web 授权')
             exposed_names.append(name)
     pending_calls: dict[str, str] = {}; seen_call_ids: set[str] = set(); answered_calls: set[str] = set()
@@ -253,10 +242,13 @@ def validate_runtime_request(body: RuntimeChatRequest, access: StewardAccess) ->
                 if call.id in seen_call_ids:
                     raise HTTPException(422, '工具调用 ID 重复')
                 seen_call_ids.add(call.id); name = call.function.name
-                if name not in allowed:
+                if name in canonical or name in _ALL_PRIVATE_TOOLS:
+                    if name not in allowed:
+                        raise HTTPException(403, '工具调用未获得当前挂载或 Web 授权')
+                elif not _is_native_sandbox_tool(name, canonical, access):
                     raise HTTPException(403, '工具调用未获得当前挂载或 Web 授权')
                 args = _parse_tool_arguments(call.function.arguments, strict_status=422)
-                if not _drawer_in_scope(access, name, args.get('drawer_id')):
+                if name in canonical and not _drawer_in_scope(access, name, args.get('drawer_id')):
                     raise HTTPException(403, '工具调用超出当前抽屉授权范围')
                 pending_calls[call.id] = name
         elif message.role == 'tool':
@@ -326,18 +318,27 @@ def _responses_input(body: RuntimeChatRequest) -> tuple[str | None, list[dict[st
             items.append({'type': 'function_call_output', 'call_id': message.tool_call_id, 'output': message.content})
     instructions = '\n\n'.join(system_parts) if system_parts else None; return (instructions, items)
 
-def _canonical_tools(exposed_names: list[str], protocol: str) -> list[dict[str, Any]]:
+def _canonical_tools(exposed_names: list[str], protocol: str, body: RuntimeChatRequest | None = None) -> list[dict[str, Any]]:
     if not exposed_names:
         return []
-    specs = _canonical_tool_map(); tools: list[dict[str, Any]] = []
+    specs = _canonical_tool_map()
+    supplied = {tool.function.name: tool.function for tool in (body.tools or [])} if body is not None else {}
+    tools: list[dict[str, Any]] = []
     for name in exposed_names:
         spec = specs.get(name)
-        if spec is None:
-            continue
-        if protocol == 'openai_responses':
-            tools.append({'type': 'function', 'name': spec['name'], 'description': spec.get('description', ''), 'parameters': spec.get('inputSchema', {})})
+        if spec is not None:
+            desc = spec.get('description', '')
+            params = spec.get('inputSchema', {})
         else:
-            tools.append({'type': 'function', 'function': {'name': spec['name'], 'description': spec.get('description', ''), 'parameters': spec.get('inputSchema', {})}})
+            fn = supplied.get(name)
+            if fn is None:
+                continue
+            desc = fn.description or ''
+            params = fn.parameters if isinstance(fn.parameters, dict) else {'type': 'object', 'properties': {}}
+        if protocol == 'openai_responses':
+            tools.append({'type': 'function', 'name': name, 'description': desc, 'parameters': params})
+        else:
+            tools.append({'type': 'function', 'function': {'name': name, 'description': desc, 'parameters': params}})
     return tools
 
 def _extract_content(value: Any) -> str:
@@ -358,7 +359,7 @@ def _extract_content(value: Any) -> str:
     return ''
 
 def _filter_tool_calls(candidates: list[tuple[Any, Any, Any]], access: StewardAccess, exposed_names: list[str]) -> list[dict[str, Any]]:
-    exposed = set(exposed_names); result: list[dict[str, Any]] = []; seen_ids: set[str] = set()
+    exposed = set(exposed_names); canonical = _canonical_tool_map(); result: list[dict[str, Any]] = []; seen_ids: set[str] = set()
     for raw_id, raw_name, raw_args in candidates:
         if not isinstance(raw_name, str) or raw_name not in exposed:
             continue
@@ -383,7 +384,7 @@ def _filter_tool_calls(candidates: list[tuple[Any, Any, Any]], access: StewardAc
             args_obj = _parse_tool_arguments(args_text, strict_status=422)
         except HTTPException:
             continue
-        if not _drawer_in_scope(access, raw_name, args_obj.get('drawer_id')):
+        if raw_name in canonical and not _drawer_in_scope(access, raw_name, args_obj.get('drawer_id')):
             continue
         seen_ids.add(raw_id)
         result.append({'id': raw_id, 'type': 'function', 'function': {'name': raw_name, 'arguments': args_text or '{}'}})
@@ -456,7 +457,7 @@ async def _post_upstream(model: RuntimeModelConfig, payload: dict[str, Any]) -> 
     return data
 
 async def call_runtime_model(model: RuntimeModelConfig, body: RuntimeChatRequest, access: StewardAccess, exposed_names: list[str]) -> RuntimeModelReply:
-    tools = _canonical_tools(exposed_names, model.api_protocol)
+    tools = _canonical_tools(exposed_names, model.api_protocol, body)
     if model.api_protocol == 'openai_responses':
         instructions, input_items = _responses_input(body); payload: dict[str, Any] = {'model': model.model_id, 'input': input_items}
         if instructions:

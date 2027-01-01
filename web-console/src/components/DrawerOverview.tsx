@@ -25,7 +25,6 @@ function DrawerCard({ drawer, onOpen }: { drawer: Drawer; onOpen: (id: string) =
         <span className="flex min-w-0 items-center gap-2.5"><span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", type.accent)}><type.icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /></span><span className="break-words text-sm font-semibold text-[#111112]">{drawer.name}</span></span>
         <Badge tone={type.badge} className="shrink-0">{type.label}</Badge>
       </span>
-      <span className="line-clamp-2 min-h-8 break-words text-xs leading-relaxed text-[#666668]">{drawer.description || "暂无抽屉简介"}</span>
       {quota?.quota_limit_bytes > 0 && <span className="block w-full overflow-hidden rounded-full bg-[#f2f2f7]" aria-hidden="true"><span className={cn("block h-1.5 rounded-full", type.bar)} style={{ width: `${percent}%` }} /></span>}
       <span className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-[#8e8e93]">
         {quota?.quota_limit_bytes > 0 && <span>已用 {formatBytes(quota.used_bytes)} / {formatBytes(quota.quota_limit_bytes)}</span>}<span>{drawer.effective_role === "collection_scoped" ? "仅限授权目录" : drawer.effective_role && accessRoleLabel(drawer.effective_role)}</span>
@@ -60,7 +59,7 @@ export function DrawerOverview({ drawers, discoverable, updates, quota, onOpen, 
       <>
         {isRecent && <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#0071e3]" strokeWidth={1.75} aria-hidden="true" />}
         <span className="min-w-0 grow">
-          <span className="block break-words text-xs font-medium text-[#111112]">{item.payload_json?.summary || label}</span>
+          <span className="line-clamp-2 break-words text-xs font-medium text-[#111112]">{item.payload_json?.summary || label}</span>
           <span className="mt-0.5 block break-words text-[11px] text-[#8e8e93]">{id ? drawerById.get(id)?.name + " · " : ""}{label}{!Number.isNaN(date.getTime()) && <> · <time dateTime={item.created_at}>{dateFormat.format(date)}</time></>}</span>
         </span>
         {!item.is_read && <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0071e3]" aria-label="未读" />}

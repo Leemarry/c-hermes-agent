@@ -392,6 +392,32 @@ class HermesTurn(Contract):
     event_id: str = Field(min_length=1, max_length=180)
 
 
+@router.get('/runtime/artifacts/{artifact_id}')
+async def download_runtime_artifact(artifact_id: uuid.UUID, tid: uuid.UUID, uid: uuid.UUID, exp: int, sig: str, name: str = 'artifact.bin', mime: str = 'application/octet-stream'):
+    """Serve a short-lived HMAC-signed sandbox artifact stored in MinIO (strictly UUID-scoped, no path traversal)."""
+    from urllib.parse import quote
+    from app.services.signed_link_service import verify_signed_artifact_token
+    from app.services.storage_service import read_runtime_artifact
+
+    if not verify_signed_artifact_token(artifact_id, tid, uid, exp, sig):
+        raise HTTPException(403, '附件链接无效或已过期')
+    try:
+        data = await read_runtime_artifact(tid, artifact_id)
+    except Exception:
+        raise HTTPException(404, '附件不存在或已过期') from None
+    safe_name = ''.join(ch for ch in (name or 'artifact.bin') if ch not in '/\\\r\n\x00"')[:120] or 'artifact.bin'
+    safe_mime = mime if '/' in (mime or '') and '\r' not in mime and '\n' not in mime else 'application/octet-stream'
+    return Response(
+        content=data,
+        media_type=safe_mime,
+        headers={
+            'Cache-Control': 'private, no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Disposition': f"attachment; filename*=UTF-8''{quote(safe_name)}",
+        },
+    )
+
+
 @router.post('/runtime/turn')
 async def enqueue_hermes_turn(body: HermesTurn, response: Response, db: AsyncSession=Depends(get_db),
                              principal: AuthPrincipal=Depends(get_mount_principal)):
@@ -436,8 +462,6 @@ async def stewards_runtime_chat(request: Request, response: Response, db: AsyncS
         if mount is None:
             raise HTTPException(403, '挂载、通道身份或 Web 授权不允许本次操作')
         model = await resolve_runtime_model(db, mount)
-        if access.context.allowed_extension_slots and not model.is_local_private:
-            raise HTTPException(403, '助手有权读取私人记忆或技能，只允许使用内网模型')
         if not model.is_local_private and await db.scalar(select(Drawer.id).where(
             Drawer.tenant_id == tenant_id, Drawer.id.in_(access.context.drawer_ids), Drawer.ai_privacy_mode == 'local_only')):
             raise HTTPException(403, '当前抽屉只允许本地模型')

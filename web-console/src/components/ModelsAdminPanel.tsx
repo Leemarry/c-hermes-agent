@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useState } from "react";
 import { Activity, CheckCircle2, Cpu, Eye, EyeOff, Star, XCircle } from "lucide-react";
-import { Badge, Button, Card, Field, Input, Select, Skeleton, Textarea, cn, useToast } from "@/components/ui";
+import { Badge, Button, Card, Field, InfoTip, Input, Select, Skeleton, Textarea, cn, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import { presetFields, providerKey } from "./modelPresetLogic";
 import type { AiModelProvider, ModelPreset } from "@/lib/types";
@@ -193,11 +193,11 @@ export function ModelsAdminPanel({ token }: Props) {
     <div className="ui-fade-in space-y-4">
       <Card className="p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 text-lg font-bold tracking-tight text-[#111112]">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="flex items-center gap-2 whitespace-nowrap text-lg font-bold tracking-tight text-[#111112]">
               <Cpu className="h-5 w-5 text-[#0071e3]" strokeWidth={1.75} /> 接入模型
             </h2>
-            <p className="mt-1 text-xs text-[#666668]">直接填接口地址、模型 ID 和 API Key，点「连通性检测」通过即可保存设为全公司默认。</p>
+            <InfoTip label="直接填接口地址、模型 ID 和 API Key，点「连通性检测」通过即可保存设为全公司默认。">直接填接口地址、模型 ID 和 API Key，点「连通性检测」通过即可保存设为全公司默认。</InfoTip>
           </div>
           <div role="tablist" aria-label="配置输入方式" className="inline-flex shrink-0 gap-0.5 rounded-full bg-black/[0.05] p-[3px]">
             {(["form", "json"] as const).map((m) => (
@@ -263,7 +263,10 @@ export function ModelsAdminPanel({ token }: Props) {
               </div>
             </details>
             {incomplete ? (
-              <p className="text-xs text-[#666668]">填写「接口地址 Base URL」和「模型 ID」后，下方「连通性检测」和保存按钮即可点击。</p>
+              <div className="flex items-center gap-1.5 text-xs text-[#666668]">
+                <InfoTip label="填写「接口地址 Base URL」和「模型 ID」后，下方「连通性检测」和保存按钮即可点击。">填写「接口地址 Base URL」和「模型 ID」后，下方「连通性检测」和保存按钮即可点击。</InfoTip>
+                <span className="whitespace-nowrap">先填接口地址与模型 ID</span>
+              </div>
             ) : (
               <p className="break-all text-xs text-[#666668]">请求将发送至 {baseUrl.trim()}</p>
             )}

@@ -1,11 +1,11 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import { ArrowRight, Database, GitBranch, HardDrive, ShieldCheck } from "lucide-react";
-import { Badge, Button, Card, PageHeader, Progress } from "@/components/ui";
+import { Badge, Button, Card, InfoTip, PageHeader, Progress } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
 import type { Drawer, User } from "@/lib/types";
 function CardHead({ title, hint, children }: { title: string; hint: string; children?: ReactNode }) {
-  return <div className="flex items-start justify-between gap-3"><div><h2 className="text-sm font-semibold text-[#111112]">{title}</h2><p className="mt-0.5 text-xs text-[#8e8e93]">{hint}</p></div>{children}</div>;
+  return <div className="flex items-start justify-between gap-3"><div className="flex min-w-0 items-center gap-1.5"><h2 className="whitespace-nowrap text-sm font-semibold text-[#111112]">{title}</h2><InfoTip label={hint}>{hint}</InfoTip></div>{children}</div>;
 }
 export function AdminStorage({ token, user, drawers, onRefresh, onOpenGit, onOpenAssistants }: {
   token: string; user: User; drawers: Drawer[]; onRefresh: () => Promise<void>; onOpenGit: () => void; onOpenAssistants: () => void;
@@ -58,10 +58,8 @@ export function AdminStorage({ token, user, drawers, onRefresh, onOpenGit, onOpe
           {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
         </Card>
         <Card className="space-y-3 p-5">
-          <CardHead title="文件同步" hint="文件夹 Git 中枢提供云端同步、变更预审和冲突处理。"><GitBranch className="h-5 w-5 text-[#0071e3]" strokeWidth={1.75} /></CardHead>
-          <div className="rounded-xl border border-black/[0.06] p-3 text-xs leading-5 text-[#666668]">同步内容按当前账户可访问的抽屉范围管理。大文件使用对象存储，预审内容先提交到待审目录。</div>
+          <CardHead title="文件同步" hint="文件夹 Git 中枢提供云端同步、变更预审和冲突处理。同步内容按当前账户可访问的抽屉范围管理。大文件使用对象存储，预审内容先提交到待审目录。本页不展示本机磁盘、助手家目录或尚未接入的计算节点指标。"><GitBranch className="h-5 w-5 text-[#0071e3]" strokeWidth={1.75} /></CardHead>
           <Button size="sm" variant="outline" onClick={onOpenGit}>打开文件同步中心<ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} /></Button>
-          <p className="text-xs text-[#8e8e93]">本页不展示本机磁盘、助手家目录或尚未接入的计算节点指标。</p>
         </Card>
       </div>
     </div>

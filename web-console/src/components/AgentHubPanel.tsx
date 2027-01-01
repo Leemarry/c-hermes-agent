@@ -2,13 +2,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity, AlertTriangle, ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, Copy,
-  IdCard, KeyRound, Library, Plus, RefreshCw, Save, ShieldCheck, Sparkles, Trash2, Users, XCircle,
+  KeyRound, Link2, MoreHorizontal, PanelLeft, Plus, RefreshCw, Save, ShieldCheck, Sparkles, Trash2, Users, XCircle,
 } from "lucide-react";
 import { AgentsConsole } from "@/components/AgentsConsole";
 import { AgentWorkstationPanel } from "@/components/AgentWorkstationPanel";
-import { SkillLibraryPanel } from "@/components/SkillLibraryPanel";
 import { AgentFeishuModal, type AgentFeishuMode } from "@/components/AgentFeishuModal";
-import { FeishuSetupModal, NotificationPrefsModal } from "@/components/AgentHubModals";
+import { FeishuSetupModal } from "@/components/AgentHubModals";
 import { AgentWizardModal } from "@/components/AgentWizardModal";
 import {
   SCENARIO_CARDS, activeModelDisplay, buildAgentModelUpdate, buildMcpSnippet, buildScenarioGrantUpdates,
@@ -17,7 +16,7 @@ import {
   scenarioPartial, scenarioScopes, selectedScenariosFromGrants, weixinChannelDisplay, type ModelFormState,
 } from "@/components/agentHubLogic";
 import {
-  AiMark, Badge, Button, Card, Field, Input, Modal, Select, Skeleton, cn, copyToClipboard, useToast,
+  AiMark, Badge, Button, Card, CloseButton, Field, InfoTip, Input, Modal, Select, Skeleton, Switch, cn, copyToClipboard, useToast,
   type IconType,
 } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -30,8 +29,9 @@ interface AgentHubPanelProps {
   token: string; currentUser: User; users?: User[]; accessibleDrawers?: Drawer[]; discoverableDrawers?: Drawer[];
   focusTab?: { tab: HubTab; nonce: number } | null; onOpenChat?: () => void; onConfigureGroup?: (chat: FeishuChat, mountId: string) => void;
   onOpenModelsAdmin?: () => void; onOpenChannelsAdmin?: () => void; onOpenDeliveryAdmin?: () => void; onApplyDrawer?: (drawer: Drawer) => void;
+  onOpenSettingsNotifications?: () => void; onOpenMobileNav?: () => void;
 }
-type HubTab = "overview" | "permissions" | "skills" | "workstation" | "external" | "advanced";
+type HubTab = "overview" | "permissions" | "workstation" | "external" | "advanced";
 const ROLE_OPTIONS: AgentHubAssignmentRole[] = ["member", "owner", "admin"];
 const ASSIGNMENT_ROLE_LABEL: Record<string, string> = { member: "成员", owner: "拥有者", admin: "管理员" };
 const MODE_BTN = "rounded-full border px-3 py-1 text-[11px] font-semibold transition disabled:opacity-60";
@@ -41,22 +41,22 @@ const ICON = { className: "h-4 w-4", strokeWidth: 1.75 } as const;
 const ICON_SM = { className: "h-3.5 w-3.5", strokeWidth: 1.75 } as const;
 const ICON_XS = { className: "h-3 w-3", strokeWidth: 1.75 } as const;
 const CHANNEL_NOTES: Record<string, string> = {
-  wecom: "企业微信（Hermes Labs 插件）：后续通过公司 hermes-agent 接入扫码绑定；也可先用外部接入 (MCP)。",
-  weixin: "个人微信（官方 weixin 插件 · 腾讯 iLink Bot API）：由公司 hermes-agent 统一托管，支持个人微信扫码登录与私聊；也可先用外部接入 (MCP)。",
-  email: "邮箱：可直接前往「分配与通知」绑定个人/企业邮箱 SMTP 接收主动简报与提醒。",
-  qq: "QQ（官方 qqbot 插件）：支持扫码配置，后续通过公司 hermes-agent 开放；当前可先用外部接入 (MCP)。",
-  dingtalk: "钉钉（Hermes Labs 插件）：支持扫码注册，后续通过公司 hermes-agent 开放；当前可先用外部接入 (MCP)。",
-  yuanbao: "元宝（Hermes Labs 插件）：后续通过公司 hermes-agent 开放；当前可先用外部接入 (MCP)。",
+  wecom: "企业微信（Hermes Labs 插件）：后续通过公司 hermes-agent 接入扫码绑定；也可以先用外部工具连接。",
+  weixin: "个人微信（官方 weixin 插件 · 腾讯 iLink Bot API）：由公司 hermes-agent 统一托管，支持个人微信扫码登录与私聊；也可以先用外部工具连接。",
+  email: "邮箱：前往「设置 → 通知」添加收发邮箱，接收主动简报与提醒。",
+  qq: "QQ（官方 qqbot 插件）：支持扫码配置，后续通过公司 hermes-agent 开放；当前可以先用外部工具连接。",
+  dingtalk: "钉钉（Hermes Labs 插件）：支持扫码注册，后续通过公司 hermes-agent 开放；当前可以先用外部工具连接。",
+  yuanbao: "元宝（Hermes Labs 插件）：后续通过公司 hermes-agent 开放；当前可以先用外部工具连接。",
 };
 const isConnected = (agent: AgentHubItem) =>
   [...(agent.channels || []), ...(agent.channel_accounts || [])].some((channel) => channel.status === "connected");
 function CardHead({ icon: Icon, title, desc, right }: { icon: IconType; title: string; desc: string; right?: React.ReactNode }) {
   return (
     <div className="flex items-start justify-between gap-2">
-      <div>
-        <h3 className="ui-title flex items-center gap-1.5"><Icon {...ICON} className="h-4 w-4 text-[#0071e3]" /> {title}</h3>
-        <p className="mt-0.5 text-[11px] leading-4 text-slate-500">{desc}</p>
-      </div>
+      <h3 className="ui-title flex items-center gap-1.5 whitespace-nowrap">
+        <Icon {...ICON} className="h-4 w-4 text-[#0071e3]" /> {title}
+        <InfoTip label={desc}>{desc}</InfoTip>
+      </h3>
       {right}
     </div>
   );
@@ -85,7 +85,7 @@ function CheckRow({ checked, onChange, disabled, className, children }: { checke
 }
 export function AgentHubPanel({
   token, currentUser, users = [], accessibleDrawers = [], discoverableDrawers = [], focusTab = null,
-  onOpenChat, onConfigureGroup, onOpenModelsAdmin, onOpenChannelsAdmin, onOpenDeliveryAdmin, onApplyDrawer,
+  onOpenChat, onConfigureGroup, onOpenModelsAdmin, onOpenChannelsAdmin, onOpenDeliveryAdmin, onApplyDrawer, onOpenSettingsNotifications, onOpenMobileNav,
 }: AgentHubPanelProps) {
   const toast = useToast();
   const [agents, setAgents] = useState<AgentHubItem[]>([]);
@@ -99,7 +99,7 @@ export function AgentHubPanel({
   const [customProfileName, setCustomProfileName] = useState(""); const [saveToMyModels, setSaveToMyModels] = useState(true);
   const [deletingProfileId, setDeletingProfileId] = useState<string | null>(null);
   const [feishuTarget, setFeishuTarget] = useState<{ agentId: string; mode: AgentFeishuMode; platform?: "feishu" | "weixin" } | null>(null);
-  const [feishuGuideOpen, setFeishuGuideOpen] = useState(false); const [notifyModalOpen, setNotifyModalOpen] = useState(false);
+  const [feishuGuideOpen, setFeishuGuideOpen] = useState(false);
   const [modelForm, setModelForm] = useState<ModelFormState>(() => modelFormFromAgent(null));
   const [customOpen, setCustomOpen] = useState(false); const [activeModelDetailOpen, setActiveModelDetailOpen] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState("feishu");
@@ -110,7 +110,7 @@ export function AgentHubPanel({
   const [scenarioDrawerIds, setScenarioDrawerIds] = useState<string[]>([]); const [drawerTouched, setDrawerTouched] = useState(false);
   const [maxCarveGb, setMaxCarveGb] = useState("1"); const [carveTouched, setCarveTouched] = useState(false);
   const [grantError, setGrantError] = useState(""); const [savingGrants, setSavingGrants] = useState(false);
-  const [distillMountId, setDistillMountId] = useState<string | null>(null); const [fineGrainedOpen, setFineGrainedOpen] = useState(false);
+  const [fineGrainedOpen, setFineGrainedOpen] = useState(false);
   const [origin, setOrigin] = useState(""); const [copied, setCopied] = useState(false);
   const [assignUserId, setAssignUserId] = useState(""); const [assignRole, setAssignRole] = useState<AgentHubAssignmentRole>("member");
   const [assignmentBusy, setAssignmentBusy] = useState<string | null>(null);
@@ -364,7 +364,7 @@ export function AgentHubPanel({
       return;
     }
     setCopied(true);
-    toast.success("已复制 MCP JSON 片段");
+    toast.success("已复制配置文件");
     window.setTimeout(() => setCopied(false), 2000);
   };
   const handleAddAssignment = async () => {
@@ -445,21 +445,19 @@ export function AgentHubPanel({
   };
   const tabs: Array<{ id: HubTab; label: string }> = [
     { id: "overview", label: "模型与通道" },
-    { id: "permissions", label: `【${selectedName || ""}】权限` },
-    ...(capabilities?.assistant_features?.skill_install ? [{ id: "skills" as const, label: "技能与模板库" }] : []),
-    { id: "workstation", label: "白盒工位" },
-    { id: "external", label: "外部接入 / 克隆 (MCP)" },
-    { id: "advanced", label: "分配与通知" },
+    { id: "permissions", label: "它能做什么" },
+    { id: "workstation", label: "记忆与自动化" },
   ];
   const scenarioCards = SCENARIO_CARDS.filter((card) => !card.feature || capabilities?.assistant_features?.[card.feature]);
   return (
     <div className="ui-fade-in flex min-h-0 flex-col gap-3 lg:h-[calc(100vh-2rem)] xl:h-[calc(100vh-2.5rem)]">
       <div className="ui-page-head shrink-0">
-        <div className="min-w-0">
-          <h2>我的助手</h2>
-          <p>管理你的助手与接入渠道。</p>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h2 className="whitespace-nowrap">我的助手</h2>
+          <InfoTip label="管理你的助手与接入渠道。">管理你的助手与接入渠道。</InfoTip>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {onOpenMobileNav && <button type="button" aria-label="打开功能导航" title="功能导航" onClick={onOpenMobileNav} className="ui-icon-btn h-8 w-8 lg:hidden"><PanelLeft className="h-4 w-4" strokeWidth={1.75} /></button>}
           <button type="button" aria-label="刷新助手" title="刷新" onClick={() => void loadHub()} disabled={refreshing} className="ui-icon-btn h-8 w-8 disabled:opacity-40">
             <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} strokeWidth={1.75} />
           </button>
@@ -523,9 +521,8 @@ export function AgentHubPanel({
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <Button size="xs" variant="outline" icon={<IdCard {...ICON_SM} />} onClick={() => setActiveTab("workstation")}>查看工位</Button>
-              <Button size="xs" variant="outline" icon={<Library {...ICON_SM} />} onClick={() => { setDistillMountId(selectedAgent.mount_id); setActiveTab("skills"); }}> 蒸馏为模板 </Button>
-              <span className="px-1 text-[11px] text-slate-500">当前配置仅作用于【{selectedAgent.name}】，不影响其他助手</span>
+              <Button size="xs" variant="outline" icon={<Link2 {...ICON_SM} />} onClick={() => setActiveTab("external")}>连接外部工具</Button>
+              <Button size="xs" variant="outline" icon={<MoreHorizontal {...ICON_SM} />} onClick={() => setActiveTab("advanced")}>更多</Button>
             </div>
           </div>
           {loadError && <p role="alert" className="rounded-xl bg-red-50 p-2.5 text-xs text-red-700">{loadError}</p>}
@@ -558,11 +555,11 @@ export function AgentHubPanel({
                         )}
                       </Select>
                       {myModels.length > 0 && (
-                        <p className="text-[11px] text-slate-500">已保存 {myModels.length} 个个人自定义模型，可直接在上方下拉切换，或切到「独立自定义 Key」新增/编辑。</p>
+                        <p className="text-[11px] text-slate-500">已保存 {myModels.length} 个 · 下拉切换或独立 Key 新增</p>
                       )}
                       {textProviders.length === 0 && myModels.length === 0 && !capabilities?.has_default_text_model && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50/70 px-3 py-2 text-[11px] text-amber-800">
-                          <span>公司模型池暂未配置默认文本模型，可前往模型池添加或改用独立自定义 Key。</span>
+                          <span className="flex items-center gap-1.5"><InfoTip label="可前往模型池添加公司默认模型，或改用独立自定义 Key。">公司模型池暂未配置默认文本模型</InfoTip><span>公司模型池暂未配置默认文本模型</span></span>
                           <div className="flex flex-wrap items-center gap-1.5">
                             {onOpenModelsAdmin && <Button size="xs" variant="outline" onClick={onOpenModelsAdmin}>去配置模型池 <ArrowRight {...ICON_XS} /></Button>}
                             {canManage && <Button size="xs" variant="outline" onClick={openCustomModel}>改用独立自定义 Key</Button>}
@@ -574,13 +571,13 @@ export function AgentHubPanel({
                   {modelForm.mode === "custom" && customOpen && (
                     <div className="space-y-2.5 border-t border-black/[0.05] pt-3">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="ui-group-label">我的自定义模型（已存 {myModels.length} 个，可多助手切换）</span>
+                        <span className="ui-group-label">我的自定义模型（{myModels.length}）</span>
                         <Button size="xs" variant="outline" disabled={modelLocked} onClick={handleStartNewMyModel}>
                           <Plus {...ICON_XS} /> 新增模型
                         </Button>
                       </div>
                       {myModels.length === 0 ? (
-                        <p className="text-[11px] text-slate-500">填写下方地址和 API Key 后点「保存并启用」，即可存入列表并在新建/切换助手时直接选用。</p>
+                        <p className="flex items-center gap-1.5 text-[11px] text-slate-500"><InfoTip label="填写下方地址和 API Key 后点「保存并启用」，即可存入列表并在新建/切换助手时直接选用。">保存后即可复用</InfoTip><span>保存后即可复用</span></p>
                       ) : (
                         <div>
                           {myModels.map((profile) => {
@@ -621,9 +618,9 @@ export function AgentHubPanel({
                       <TextField label="私有 API Key（加密保存，不在页面回显）" type="password" autoComplete="new-password"
                         value={modelForm.api_key} disabled={modelLocked} onChange={(event) => patchModel({ api_key: event.target.value })}
                         placeholder={selectedAgent.api_key_masked ? `已保存 ${selectedAgent.api_key_masked}，留空保持不变` : "输入私有 API Key（租户允许时生效）"} />
-                      <CheckRow checked={saveToMyModels} disabled={modelLocked} onChange={setSaveToMyModels}> 同时保存到「我的自定义模型」列表（可保存多个，新建或切换其他助手时直接选用） </CheckRow>
+                      <CheckRow checked={saveToMyModels} disabled={modelLocked} onChange={setSaveToMyModels}> 同时存入我的模型库 </CheckRow>
                       <details className="border-t border-black/[0.05] pt-2">
-                        <summary className="cursor-pointer text-[11px] font-medium text-slate-500"> 高级参数（接口协议、temperature、max_tokens 等，一般保持默认即可） </summary>
+                        <summary className="cursor-pointer text-[11px] font-medium text-slate-500"> 高级参数 </summary>
                         <div className="mt-2.5 space-y-2.5">
                           <SelectField label="接口协议" value={modelForm.api_protocol} disabled={modelLocked} onChange={(event) => patchModel({ api_protocol: event.target.value as ModelFormState["api_protocol"] })}>
                             <option value="openai_chat">OpenAI Chat Completions</option>
@@ -633,7 +630,7 @@ export function AgentHubPanel({
                             <TextField label="temperature（0–2，可选）" type="number" step="0.1" min={0} max={2} value={modelForm.temperature} disabled={modelLocked} onChange={(event) => patchModel({ temperature: event.target.value })} />
                             <TextField label="max_tokens（可选）" type="number" min={1} max={200000} value={modelForm.max_tokens} disabled={modelLocked} onChange={(event) => patchModel({ max_tokens: event.target.value })} />
                           </div>
-                          <CheckRow checked={modelForm.clear_api_key} disabled={modelLocked} onChange={(checked) => patchModel({ clear_api_key: checked })}> 清空当前已保存的私有 Key（本表单不填写新 Key 时生效） </CheckRow>
+                          <CheckRow checked={modelForm.clear_api_key} disabled={modelLocked} onChange={(checked) => patchModel({ clear_api_key: checked })}> 清空已保存 Key </CheckRow>
                         </div>
                       </details>
                     </div>
@@ -683,17 +680,12 @@ export function AgentHubPanel({
                         </div>
                       )}
                     </div>
-                    {!canManage && <p className="text-[11px] text-amber-700">仅 Agent 拥有者或管理员可配置模型，当前账号为只读查看。</p>}
+                    {!canManage && <p className="flex items-center gap-1.5 text-[11px] text-amber-700"><InfoTip label="仅 Agent 拥有者或管理员可配置模型，当前账号为只读查看。">只读视角</InfoTip><span>只读视角</span></p>}
                     {modelError && <p role="alert" className="rounded-xl bg-red-50 p-2 text-xs text-red-700">{modelError}</p>}
                   </div>
                 </Card>
                 <Card className="flex min-h-0 flex-col gap-3 p-4 xl:h-full xl:overflow-y-auto">
-                  <CardHead icon={Sparkles} title="通道" desc="通过下拉菜单切换平台，配置后即可在聊天软件中对话。" right={<Badge tone={channelBadge.tone}>{channelBadge.label}</Badge>} />
-                  <p className="rounded-xl bg-black/[0.03] px-3 py-2 text-[11px] leading-5 text-slate-600">
-                    <span className="font-semibold text-slate-800">两种接入方式：</span>
-                    ① 用<b>公司统一 hermes-agent</b>（推荐）：下面选「飞书机器人」或「个人微信」直接扫码绑定，无需自己部署；
-                    ② 用<b>你自己电脑/服务器的 hermes-agent</b>：点右侧「外部接入 (MCP)」复制配置连回底座。
-                  </p>
+                  <CardHead icon={Sparkles} title="通道" desc="通过下拉菜单切换平台，配置后即可在聊天软件中对话。两种方式：用公司统一 hermes-agent 扫码绑定，或点右上角「连接外部工具」接入你自己的工具。群↔抽屉白名单、唯一主播报者与投递日志在「管理后台 → 通道配置」管理；群聊不会读取任何人的个人私有抽屉。" right={<Badge tone={channelBadge.tone}>{channelBadge.label}</Badge>} />
                   <Select aria-label="选择通道平台" className="ui-input-sm" value={selectedChannel} onChange={(event) => setSelectedChannel(event.target.value)}>
                     <optgroup label="常用通道">
                       {primaryChannels.map((option) => (
@@ -718,22 +710,24 @@ export function AgentHubPanel({
                         </div>
                       ) : (
                         <div className="space-y-2">
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div>
-                              <div className="text-sm font-semibold text-slate-900">飞书机器人（群聊天窗口 · 可选）</div>
-                              <div className="mt-0.5 text-[11px] leading-4 text-slate-500">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <div className="whitespace-nowrap text-sm font-semibold text-slate-900">飞书机器人（群聊天窗口 · 可选）</div>
+                              <InfoTip label={!feishuAvailable
+                                ? "未配置 hermes-agent：需在服务端 .env 填写 32 位以上 HERMES_AGENT_KEY（并设 ENABLE_CHANNEL_RUNTIME=true）后启动 hermes-agent 服务；也可以先用外部工具连接。"
+                                : "每个助手可独立绑定自己的飞书机器人；同一个飞书账号也能同时私聊多个助手。"}>
                                 {!feishuAvailable
-                                  ? "未配置 hermes-agent：需在服务端 .env 填写 32 位以上 HERMES_AGENT_KEY（并设 ENABLE_CHANNEL_RUNTIME=true）后启动 hermes-agent 服务；也可先用外部接入 (MCP)。"
+                                  ? "未配置 hermes-agent：需在服务端 .env 填写 32 位以上 HERMES_AGENT_KEY（并设 ENABLE_CHANNEL_RUNTIME=true）后启动 hermes-agent 服务；也可以先用外部工具连接。"
                                   : "每个助手可独立绑定自己的飞书机器人；同一个飞书账号也能同时私聊多个助手。"}
-                              </div>
+                              </InfoTip>
                             </div>
                             {!feishuAvailable && <Badge tone="gray">未配置飞书</Badge>}
                           </div>
                           {!feishuAvailable && (
                             <div className="flex flex-wrap gap-1.5">
                               <Button size="xs" variant="primary-soft" onClick={() => setFeishuGuideOpen(true)}>查看开通说明</Button>
-                              <Button size="xs" variant="outline" onClick={() => setActiveTab("external")}>改用外部接入 (MCP) <ArrowRight {...ICON_XS} /></Button>
-                              <Button size="xs" variant="outline" onClick={() => setNotifyModalOpen(true)}>配置通知推送</Button>
+                              <Button size="xs" variant="outline" onClick={() => setActiveTab("external")}>用外部工具连接 <ArrowRight {...ICON_XS} /></Button>
+                              {onOpenSettingsNotifications && <Button size="xs" variant="outline" onClick={onOpenSettingsNotifications}>通知设置</Button>}
                             </div>
                           )}
                         </div>
@@ -758,7 +752,7 @@ export function AgentHubPanel({
                         </div>
                       )}
                       {!feishuBound && feishuAvailable && (
-                        <p className="text-[11px] text-slate-500">尚未绑定机器人：可扫码新建一个飞书机器人，或关联已有应用机器人。</p>
+                        <p className="flex items-center gap-1.5 text-[11px] text-slate-500"><InfoTip label="尚未绑定机器人：可扫码新建一个飞书机器人，或关联已有应用机器人。">尚未绑定机器人</InfoTip><span>尚未绑定机器人</span></p>
                       )}
                     </div>
                   ) : selectedChannel === "weixin" ? (
@@ -784,15 +778,15 @@ export function AgentHubPanel({
                         ) : (
                           <Button size="xs" onClick={() => setFeishuTarget({ agentId: selectedAgent.id, mode: "scan", platform: "weixin" })}>扫码登录微信</Button>
                         ))}
-                        <Button size="xs" variant="outline" onClick={() => setActiveTab("external")}>前往外部接入 (MCP) <ArrowRight {...ICON_XS} /></Button>
+                        <Button size="xs" variant="outline" onClick={() => setActiveTab("external")}>连接外部工具 <ArrowRight {...ICON_XS} /></Button>
                       </div>
                     </div>
                   ) : (
                     <div className="space-y-2.5 border-t border-black/[0.05] pt-3 text-xs leading-5 text-slate-600">
                       <p>{CHANNEL_NOTES[selectedChannel]}</p>
                       <div className="flex flex-wrap gap-1.5">
-                        {selectedChannel === "email" && <Button size="xs" variant="primary-soft" onClick={() => setNotifyModalOpen(true)}>配置邮箱通知</Button>}
-                        <Button size="xs" variant="outline" onClick={() => setActiveTab("external")}>前往外部接入 (MCP) <ArrowRight {...ICON_XS} /></Button>
+                        {selectedChannel === "email" && onOpenSettingsNotifications && <Button size="xs" variant="primary-soft" onClick={onOpenSettingsNotifications}>配置邮箱通知</Button>}
+                        <Button size="xs" variant="outline" onClick={() => setActiveTab("external")}>连接外部工具 <ArrowRight {...ICON_XS} /></Button>
                       </div>
                     </div>
                   )}
@@ -867,62 +861,62 @@ export function AgentHubPanel({
                       </div>
                     </div>
                   )}
-                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] pt-2.5 text-[11px] leading-5 text-slate-500">
-                    <span>群↔抽屉白名单、唯一主播报者与投递日志在「管理后台 → 通道配置」管理；群聊不会读取任何人的个人私有抽屉。</span>
-                    {(onOpenChannelsAdmin || onOpenDeliveryAdmin) && (
-                      <div className="flex shrink-0 flex-wrap gap-1.5">
-                        {onOpenChannelsAdmin && <Button size="xs" variant="outline" onClick={onOpenChannelsAdmin}>前往通道配置 <ArrowRight {...ICON_XS} /></Button>}
-                        {onOpenDeliveryAdmin && <Button size="xs" variant="outline" onClick={onOpenDeliveryAdmin}>查看投递日志</Button>}
-                      </div>
-                    )}
-                  </div>
+                  {(onOpenChannelsAdmin || onOpenDeliveryAdmin) && (
+                    <div className="mt-auto flex flex-wrap items-center justify-end gap-1.5 border-t border-black/[0.05] pt-2.5">
+                      {onOpenChannelsAdmin && <Button size="xs" variant="outline" onClick={onOpenChannelsAdmin}>前往通道配置 <ArrowRight {...ICON_XS} /></Button>}
+                      {onOpenDeliveryAdmin && <Button size="xs" variant="outline" onClick={onOpenDeliveryAdmin}>查看投递日志</Button>}
+                    </div>
+                  )}
                 </Card>
               </div>
             )}
             {activeTab === "permissions" && (
               <Card className="space-y-3 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h3 className="ui-title">【{selectedAgent.name}】可以做什么</h3>
-                    <p className="mt-0.5 text-xs text-slate-500">以下勾选仅作用于当前选中的【{selectedAgent.name}】。勾选并点击确认后才生效；未勾选的一律关闭。</p>
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <h3 className="ui-title whitespace-nowrap">【{selectedAgent.name}】可以做什么</h3>
+                    <InfoTip label="打开后，它可以在你的权限范围内做这些事；关闭就禁用。保存后立即生效。">打开后，它可以在你的权限范围内做这些事；关闭就禁用。保存后立即生效。</InfoTip>
                   </div>
-                  <Badge tone={enabledCount > 0 ? "green" : "gray"}>已启用 {enabledCount} 项能力</Badge>
+                  <Badge tone={enabledCount > 0 ? "green" : "gray"}>已启用 {enabledCount} 项</Badge>
                 </div>
-                <div className="rounded-2xl border border-black/[0.06]">
+                <div className="grid gap-2 sm:grid-cols-2">
                   {scenarioCards.map((card) => {
                     const checked = selectedScenarios.includes(card.id);
                     return (
-                      <label key={card.id} className={cn("ui-row flex cursor-pointer gap-2.5 border-t border-black/[0.05] px-3 py-2.5 transition first:border-t-0", grantLocked && "cursor-not-allowed opacity-70")}>
-                        <input type="checkbox" className="mt-0.5 accent-[#0071e3]" checked={checked} disabled={grantLocked} onChange={(event) => toggleScenario(card.id, event.target.checked)} />
-                        <span className="min-w-0">
-                          <span className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900">
-                            {card.title} <span className="text-[11px] font-normal text-slate-500">{card.hint}</span>
-                            {scenarioPartial(card.id, selectedAgent.delegation_grants) && <Badge tone="amber">部分已开启</Badge>}
-                          </span>
-                          <span className="mt-0.5 block text-xs text-slate-600">{card.description}</span>
-                        </span>
-                      </label>
+                      <div key={card.id} className={cn("ui-row flex items-center justify-between gap-3 rounded-xl border border-black/[0.06] px-3 py-2.5 transition", grantLocked && "opacity-70")}>
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900">
+                          <span className="whitespace-nowrap">{card.title}</span>
+                          <InfoTip label={`${card.hint}。${card.description}`}>{card.hint}。{card.description}</InfoTip>
+                          {scenarioPartial(card.id, selectedAgent.delegation_grants) && <Badge tone="amber">部分已开启</Badge>}
+                        </div>
+                        <Switch checked={checked} disabled={grantLocked} label={card.title} onChange={(next) => toggleScenario(card.id, next)} />
+                      </div>
                     );
                   })}
                 </div>
                 <div className="grid gap-4 lg:grid-cols-2">
                   <div className="space-y-1.5">
-                    <div className="text-sm font-semibold text-slate-900">可访问抽屉（可选约束）</div>
-                    <p className="text-[11px] leading-4 text-slate-500">不勾选表示不额外限定抽屉，但仍受你本人的实时抽屉权限约束；被踢出抽屉后权限立即失效。</p>
+                    <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                      <span className="whitespace-nowrap">限定可访问的抽屉</span>
+                      <InfoTip label="全部关闭表示不额外限定。仍受你本人的实时权限约束；被移出抽屉后立即失效。">全部关闭表示不额外限定。仍受你本人的实时权限约束；被移出抽屉后立即失效。</InfoTip>
+                    </div>
                     <div className="max-h-36 overflow-auto rounded-2xl border border-black/[0.06] p-1">
                       {accessibleDrawers.length === 0 ? (
                         <p className="px-2 py-1 text-xs text-slate-500">暂无可选抽屉</p>
                       ) : accessibleDrawers.map((drawer) => (
-                        <label key={drawer.id} className="ui-row flex cursor-pointer items-center gap-2 px-2 py-1.5 text-xs text-slate-700">
-                          <input type="checkbox" className="accent-[#0071e3]" checked={scenarioDrawerIds.includes(drawer.id)} disabled={grantLocked} onChange={(event) => toggleDrawerId(drawer.id, event.target.checked)} />
-                          <span className="truncate">{drawer.name}</span>
-                          <span className="ml-auto shrink-0 text-[11px] text-slate-500">{drawerTypeLabel(drawer.drawer_type)}</span>
-                        </label>
+                        <div key={drawer.id} className="ui-row flex items-center gap-2 px-2 py-1.5 text-xs text-slate-700">
+                          <span className="min-w-0 flex-1 truncate">{drawer.name}</span>
+                          <span className="shrink-0 text-[11px] text-slate-500">{drawerTypeLabel(drawer.drawer_type)}</span>
+                          <Switch size="sm" checked={scenarioDrawerIds.includes(drawer.id)} disabled={grantLocked} label={`限定可访问 ${drawer.name}`} onChange={(next) => toggleDrawerId(drawer.id, next)} />
+                        </div>
                       ))}
                     </div>
                     {discoverableDrawers.length > 0 && (
                       <div className="rounded-2xl bg-amber-50/70 px-3 py-2">
-                        <p className="text-[11px] font-medium text-amber-900">未加入的抽屉（需先申请通过才可勾选）</p>
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-900">
+                          <span className="whitespace-nowrap">未加入的抽屉</span>
+                          <InfoTip label="未加入的抽屉（申请通过后才会出现在可选列表）">未加入的抽屉（申请通过后才会出现在可选列表）</InfoTip>
+                        </div>
                         <div className="mt-1 space-y-1">
                           {discoverableDrawers.map((drawer) => (
                             <div key={drawer.id} className="flex items-center justify-between gap-2 text-xs text-amber-900">
@@ -935,23 +929,27 @@ export function AgentHubPanel({
                     )}
                   </div>
                   <div className="space-y-1.5">
-                    <div className="text-sm font-semibold text-slate-900">建协同空间划拨上限</div>
-                    <p className="text-[11px] leading-4 text-slate-500">仅勾选「建协同空间」时需要：允许 AI 从你的个人主配额中最多划出的空间（GB）。</p>
+                    <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                      <span className="whitespace-nowrap">建协同空间划拨上限</span>
+                      <InfoTip label={`开启「建协同空间」时需要：允许 AI 从你的个人主配额中最多划出的空间（GB）。当前角色：${roleLabel(currentUser.global_role)} · AI 只能使用你本人拥有的权限。`}>开启「建协同空间」时需要：允许 AI 从你的个人主配额中最多划出的空间（GB）。当前角色：{roleLabel(currentUser.global_role)} · AI 只能使用你本人拥有的权限。</InfoTip>
+                    </div>
                     <div className="max-w-xs">
                       <TextField label="最大划拨额度（GB）" type="number" min={0.1} step={0.1} value={maxCarveGb} onChange={(event) => { setCarveTouched(true); setMaxCarveGb(event.target.value); }} disabled={!selectedScenarios.includes("collab") || grantLocked} />
                     </div>
-                    <p className="text-[11px] leading-4 text-slate-500"> 当前角色：{roleLabel(currentUser.global_role)} · 授权写入后会记录 Web 确认时间，AI 只能使用你本人拥有的权限。 </p>
                   </div>
                 </div>
-                {!canManage && <p className="text-[11px] text-amber-700">仅助手拥有者或管理员可修改白话授权；如为他人共享助手，请由拥有者本人在 Web 页面确认。</p>}
+                {!canManage && <p className="flex items-center gap-1.5 text-[11px] text-amber-700"><InfoTip label="仅助手拥有者或管理员可修改授权；如为他人共享助手，请由拥有者本人在 Web 页面确认。">只读 · 由拥有者确认</InfoTip><span>只读 · 由拥有者确认</span></p>}
                 {grantError && <p role="alert" className="rounded-xl bg-red-50 p-2 text-xs text-red-700">{grantError}</p>}
                 <div className="flex flex-wrap items-center gap-2">
                   <Button size="md" icon={<ShieldCheck {...ICON} />} loading={savingGrants} disabled={!canManage} onClick={() => void handleSaveGrants()}> 确认授权并生效 </Button>
-                  <span className="text-[11px] text-slate-500"> 仅本次显式勾选或调整的授权项会提交确认，未改动的项原样保留；部分已开启不会被自动全选。 </span>
+                  <InfoTip label="只提交本次改动的授权项，未改动项保持不变；部分开启不会被自动全选。">只提交本次改动的授权项，未改动项保持不变；部分开启不会被自动全选。</InfoTip>
                 </div>
                 <div className="border-t border-black/[0.05] pt-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-[11px] text-slate-500">进阶：上面的 4 张白话卡片和下面的全部细粒度权限控制的是<b>同一把凭证</b>，保存后会自动同步。</p>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-slate-500">细粒度权限</span>
+                      <InfoTip label="上面的开关和下面的细粒度权限控制同一把凭证，保存后自动同步。">上面的开关和下面的细粒度权限控制同一把凭证，保存后自动同步。</InfoTip>
+                    </div>
                     <Button size="xs" variant="outline" aria-expanded={fineGrainedOpen} icon={fineGrainedOpen ? <ChevronUp {...ICON_SM} /> : <ChevronDown {...ICON_SM} />} onClick={() => setFineGrainedOpen((open) => !open)}>
                       {fineGrainedOpen ? "收起细粒度权限" : "展开全部细粒度权限"}
                     </Button>
@@ -964,93 +962,113 @@ export function AgentHubPanel({
                 </div>
               </Card>
             )}
-            {activeTab === "skills" && capabilities?.assistant_features?.skill_install && (
-              <SkillLibraryPanel token={token} currentUser={currentUser} agents={agents} initialDistillMountId={distillMountId} onCloned={() => { setDistillMountId(null); void loadHub(selectedAgent.id, true); }} />
-            )}
             {activeTab === "workstation" && (
-              <AgentWorkstationPanel token={token} mountId={selectedAgent.mount_id} currentUser={currentUser} accessibleDrawers={accessibleDrawers} onBack={() => setActiveTab("overview")} onDistill={() => { setDistillMountId(selectedAgent.mount_id); setActiveTab("skills"); }} />
+              <AgentWorkstationPanel token={token} mountId={selectedAgent.mount_id} currentUser={currentUser} accessibleDrawers={accessibleDrawers} onBack={() => setActiveTab("overview")} />
             )}
             {activeTab === "external" && (
-              <div className="space-y-3">
-                <Card className="p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <h3 className="ui-title flex flex-wrap items-center gap-2">
-                        接入我自己的外部 Agent（MCP JSON 片段）<Badge tone="green">后端已就绪</Badge>
-                      </h3>
-                      <p className="mt-0.5 text-xs leading-5 text-slate-600">克隆复制思路：Hermes 程序、技能与角色模板可以原样复制多份（如项目经理、文档助手）；但每个员工或角色请单独签发一把独立 Token，并用自己的记忆目录。</p>
+              <Modal onClose={() => setActiveTab("overview")} label="连接外部工具" className="max-h-[88dvh] max-w-2xl overflow-hidden p-0">
+                <div className="flex max-h-[88dvh] flex-col">
+                  <div className="flex items-start justify-between gap-3 border-b border-black/[0.06] px-5 py-4">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <h3 className="ui-title flex items-center gap-2 whitespace-nowrap"><Link2 {...ICON} className="text-[#0071e3]" /> 连接外部工具</h3>
+                      <InfoTip label={`把【${selectedAgent.name}】接到你自己的外部 AI 工具或程序。`}>把【{selectedAgent.name}】接到你自己的外部 AI 工具或程序。</InfoTip>
                     </div>
-                    <Button size="xs" variant="outline" icon={copied ? <Check {...ICON_SM} /> : <Copy {...ICON_SM} />} onClick={() => void handleCopyMcp()}> {copied ? "已复制" : "复制 JSON"} </Button>
+                    <CloseButton onClick={() => setActiveTab("overview")} />
                   </div>
-                  <pre className="mt-2.5 overflow-auto rounded-xl bg-[#1d1d1f] p-3 text-xs text-slate-100">{mcpSnippet}</pre>
-                </Card>
-                <Card className="space-y-3 p-4">
-                  <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
-                    不需要在这里再新建【{selectedAgent.name}】。只有在给<b>外部 Agent 或克隆出来的新员工助手</b>发独立钥匙时，才在下面生成新 Token。
-                  </p>
-                  <AgentsConsole token={token} mode="tokens" />
-                </Card>
-              </div>
+                  <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+                    <div className="rounded-xl border border-black/[0.06] p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-sm font-semibold text-slate-900">配置文件</p>
+                          <InfoTip label="复制后粘贴到支持 MCP 的外部工具。">复制后粘贴到支持 MCP 的外部工具。</InfoTip>
+                        </div>
+                        <Button size="xs" variant="outline" icon={copied ? <Check {...ICON_SM} /> : <Copy {...ICON_SM} />} onClick={() => void handleCopyMcp()}>{copied ? "已复制" : "复制配置"}</Button>
+                      </div>
+                      <details className="mt-2">
+                        <summary className="cursor-pointer text-xs font-medium text-[#0071e3]">查看原始 JSON</summary>
+                        <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-[#1d1d1f] p-3 text-[11px] text-slate-100">{mcpSnippet}</pre>
+                      </details>
+                    </div>
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-sm font-semibold text-slate-900">独立凭证</p>
+                        <InfoTip label="给外部 Agent 或新助手单独签发一把钥匙，不要共用。">给外部 Agent 或新助手单独签发一把钥匙，不要共用。</InfoTip>
+                      </div>
+                      <AgentsConsole token={token} mode="tokens" />
+                    </div>
+                  </div>
+                </div>
+              </Modal>
             )}
             {activeTab === "advanced" && (
-              <div className="space-y-3">
-                <Card className="p-4">
-                  <details className="group">
-                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-bold text-slate-900">
-                      <span className="flex items-center gap-1.5"><Users {...ICON} className="h-4 w-4 text-[#0071e3]" /> 共享此助手给其他同事（可选·仅管理员）</span>
-                      <span className="text-[11px] font-normal text-slate-500">{(selectedAgent.assignments || []).length} 人 · 展开设置</span>
-                    </summary>
-                    <p className="mt-2 text-[11px] text-slate-500">默认仅你自己使用当前助手（{selectedAgent.name}）。只有在你想把这一个助手共享给同事一起用时，才在这里添加人员。</p>
-                    {isSuperAdmin && (
-                      <div className="mt-3 flex flex-wrap items-end gap-2">
-                        <div className="min-w-[200px] flex-1">
-                          <SelectField label="选择员工" value={assignUserId} disabled={assignmentBusy !== null} onChange={(event) => setAssignUserId(event.target.value)}>
-                            <option value="">请选择要分配使用权的员工</option>
-                            {assignableUsers.map((item) => (
-                              <option key={item.id} value={item.id}>{item.display_name} (@{item.username})</option>
-                            ))}
-                          </SelectField>
+              <Modal onClose={() => setActiveTab("overview")} label="更多设置" className="max-h-[88dvh] max-w-lg overflow-hidden p-0">
+                <div className="flex max-h-[88dvh] flex-col">
+                  <div className="flex items-start justify-between gap-3 border-b border-black/[0.06] px-5 py-4">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <h3 className="ui-title flex items-center gap-2 whitespace-nowrap"><Users {...ICON} className="text-[#0071e3]" /> 更多设置</h3>
+                      <InfoTip label="共享助手或删除助手。">共享助手或删除助手。</InfoTip>
+                    </div>
+                    <CloseButton onClick={() => setActiveTab("overview")} />
+                  </div>
+                  <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-sm font-semibold text-slate-900">共享给其他同事</p>
+                          <InfoTip label="默认仅你使用；添加同事后，对方可按角色使用这个助手。">默认仅你使用；添加同事后，对方可按角色使用这个助手。</InfoTip>
                         </div>
-                        <div className="w-28">
-                          <SelectField label="角色" value={assignRole} disabled={assignmentBusy !== null} onChange={(event) => setAssignRole(event.target.value as AgentHubAssignmentRole)}>
-                            {ROLE_OPTIONS.map((role) => <option key={role} value={role}>{ASSIGNMENT_ROLE_LABEL[role]}</option>)}
-                          </SelectField>
+                        <Badge tone="gray">{(selectedAgent.assignments || []).length} 人</Badge>
+                      </div>
+                      {isSuperAdmin && (
+                        <div className="mt-3 flex flex-wrap items-end gap-2">
+                          <div className="min-w-[200px] flex-1">
+                            <SelectField label="选择员工" value={assignUserId} disabled={assignmentBusy !== null} onChange={(event) => setAssignUserId(event.target.value)}>
+                              <option value="">请选择要分配使用权的员工</option>
+                              {assignableUsers.map((item) => (
+                                <option key={item.id} value={item.id}>{item.display_name} (@{item.username})</option>
+                              ))}
+                            </SelectField>
+                          </div>
+                          <div className="w-28">
+                            <SelectField label="角色" value={assignRole} disabled={assignmentBusy !== null} onChange={(event) => setAssignRole(event.target.value as AgentHubAssignmentRole)}>
+                              {ROLE_OPTIONS.map((role) => <option key={role} value={role}>{ASSIGNMENT_ROLE_LABEL[role]}</option>)}
+                            </SelectField>
+                          </div>
+                          <Button icon={<Plus {...ICON} />} loading={assignmentBusy === "add"} disabled={!assignUserId || assignmentBusy !== null} onClick={() => void handleAddAssignment()}> 分配使用权 </Button>
                         </div>
-                        <Button icon={<Plus {...ICON} />} loading={assignmentBusy === "add"} disabled={!assignUserId || assignmentBusy !== null} onClick={() => void handleAddAssignment()}> 分配使用权 </Button>
+                      )}
+                      <div className="mt-3">
+                        {(selectedAgent.assignments || []).map((assignment) => (
+                          <div key={assignment.id} className="ui-row flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] px-2 py-2 text-sm first:border-t-0">
+                            <div>
+                              <span className="font-medium text-slate-800">{userLabel(assignment.user_id)}</span>
+                              <span className="ml-2 text-xs text-slate-500">{ASSIGNMENT_ROLE_LABEL[assignment.role] || assignment.role}</span>
+                            </div>
+                            {isSuperAdmin && (
+                              <Button size="xs" variant="danger-outline" loading={assignmentBusy === assignment.user_id} disabled={assignmentBusy !== null} onClick={() => void handleRemoveAssignment(assignment.user_id)}>
+                                收回
+                              </Button>
+                            )}
+                          </div>
+                        ))}
+                        {(selectedAgent.assignments || []).length === 0 && <p className="px-2 text-xs text-slate-500">暂无分配记录</p>}
+                      </div>
+                    </div>
+                    {canManage && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/40 p-3.5">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600"><Trash2 {...ICON} /></span>
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <h3 className="whitespace-nowrap text-sm font-semibold text-red-700">删除助手</h3>
+                            <InfoTip label="专用 Token 立即失效，群聊与站内入口隐藏；审计与文件血缘保留。不可恢复。">专用 Token 立即失效，群聊与站内入口隐藏；审计与文件血缘保留。不可恢复。</InfoTip>
+                          </div>
+                        </div>
+                        <Button size="xs" variant="danger-outline" icon={<Trash2 {...ICON_SM} />} onClick={() => setDeleteOpen(true)}>删除助手</Button>
                       </div>
                     )}
-                    <div className="mt-3">
-                      {(selectedAgent.assignments || []).map((assignment) => (
-                        <div key={assignment.id} className="ui-row flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] px-2 py-2 text-sm first:border-t-0">
-                          <div>
-                            <span className="font-medium text-slate-800">{userLabel(assignment.user_id)}</span>
-                            <span className="ml-2 text-xs text-slate-500">{ASSIGNMENT_ROLE_LABEL[assignment.role] || assignment.role}</span>
-                          </div>
-                          {isSuperAdmin && (
-                            <Button size="xs" variant="danger-outline" loading={assignmentBusy === assignment.user_id} disabled={assignmentBusy !== null} onClick={() => void handleRemoveAssignment(assignment.user_id)}>
-                              收回
-                            </Button>
-                          )}
-                        </div>
-                      ))}
-                      {(selectedAgent.assignments || []).length === 0 && <p className="px-2 text-xs text-slate-500">暂无分配记录</p>}
-                    </div>
-                  </details>
-                </Card>
-                <AgentsConsole token={token} mode="notify" />
-                {canManage && (
-                  <Card className="flex flex-wrap items-center justify-between gap-3 p-3.5">
-                    <div className="flex items-start gap-2.5">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600"><Trash2 {...ICON} /></span>
-                      <div>
-                        <h3 className="text-sm font-bold text-red-700">危险操作 · 删除助手</h3>
-                        <p className="mt-0.5 text-[11px] leading-4 text-red-600/90">删除【{selectedAgent.name}】后，其专用 Token 立即失效、飞书机器人解绑、群聊与站内入口隐藏；历史审计与文件血缘不会被删除，操作不可恢复。</p>
-                      </div>
-                    </div>
-                    <Button size="xs" variant="danger-outline" icon={<Trash2 {...ICON_SM} />} onClick={() => setDeleteOpen(true)}>删除助手</Button>
-                  </Card>
-                )}
-              </div>
+                  </div>
+                </div>
+              </Modal>
             )}
           </div>
         </div>
@@ -1077,7 +1095,6 @@ export function AgentHubPanel({
       {feishuGuideOpen && (
         <FeishuSetupModal onClose={() => setFeishuGuideOpen(false)} onUseExternal={() => setActiveTab("external")} onOpenChannelsAdmin={onOpenChannelsAdmin} />
       )}
-      {notifyModalOpen && <NotificationPrefsModal token={token} onClose={() => setNotifyModalOpen(false)} />}
       {feishuTarget && feishuAgent && (
         <AgentFeishuModal token={token} agent={feishuAgent} platform={feishuTarget.platform ?? "feishu"} initialMode={feishuTarget.mode}
           onClose={() => setFeishuTarget(null)} onChanged={() => loadHub(feishuAgent.id, true)}

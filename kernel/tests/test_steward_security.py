@@ -111,20 +111,35 @@ async def test_private_state_requires_local_model_and_current_grant(
         mount = await db.get(StewardMount, s.mount.id)
         mount.model_provider_id = provider.id
         mount.allowed_scopes_json = ['kb:search', scope]
+        own_drawer = await db.get(Drawer, s.own)
+        own_drawer.ai_privacy_mode = 'local_only'
         await db.commit()
     search = dict(scope_key='kb:search', is_enabled=True)
     await delegate(client, s, search, dict(scope_key=scope, is_enabled=True))
-    upstream = AsyncMock()
+    upstream = AsyncMock(return_value={'choices': [{'message': {'role': 'assistant', 'content': 'ok'}}]})
     monkeypatch.setattr(steward_runtime_service, '_post_upstream', upstream)
     body = dict(context=s.ctx, messages=[dict(role='user', content='hello')])
     url = '/api/v1/stewards/runtime/chat'
+    # local_only drawer MUST still block external cloud model (403 redline)
     response = await client.post(url, headers=auth_headers(s.token), json=body)
-    assert response.status_code == 403 and '私人' in response.json()['detail']
+    assert response.status_code == 403 and '本地模型' in response.json()['detail']
+    upstream.assert_not_awaited()
 
+    # Once all bound drawers are cloud_allowed, cloud model MAY use delegated memory/skills
+    async with db_session_factory() as db:
+        own_drawer = await db.get(Drawer, s.own)
+        own_drawer.ai_privacy_mode = 'cloud_allowed'
+        await db.commit()
+    body['tools'] = [dict(type='function', function=dict(name=tool, description='native', parameters={'type': 'object'}))]
+    response = await client.post(url, headers=auth_headers(s.token), json=body)
+    assert response.status_code == 200
+    upstream.assert_awaited_once()
+
+    # Revoking the delegation grant immediately blocks memory/skills tool (403)
+    upstream.reset_mock()
     await delegate(client, s, dict(scope_key=scope, is_enabled=False))
     context = await call(client, s.token, 'steward_resolve_context', s.ctx)
     assert context['allowed_extension_slots'] == []
-    body['tools'] = [dict(type='function', function=dict(name=tool))]
     response = await client.post(url, headers=auth_headers(s.token), json=body)
     assert response.status_code == 403 and '授权' in response.json()['detail']
     upstream.assert_not_awaited()

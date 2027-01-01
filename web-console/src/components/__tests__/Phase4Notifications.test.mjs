@@ -316,11 +316,11 @@ test("通知偏好组件渲染：空态、列表、错误、加载、无权限�
   };
 
   const emptyHtml = render(NotificationPreferencesPanel, props);
-  assert.match(emptyHtml, /我的通知订阅与定时简报/);
+  assert.match(emptyHtml, /通知方式与定时简报/);
   assert.match(emptyHtml, /全部我有权访问的抽屉/);
   assert.match(emptyHtml, /张三的个人抽屉/);
   assert.match(emptyHtml, /尚未配置个人通知订阅/);
-  assert.match(emptyHtml, /Cron 为五段格式/);
+  assert.match(emptyHtml, /选好范围和频率后，点击「保存设置」即可创建/);
 
   const listHtml = render(NotificationPreferencesPanel, {
     ...props,
@@ -363,7 +363,7 @@ test("通知偏好组件渲染：空态、列表、错误、加载、无权限�
   assert.match(cardSource, /forward_to_feishu_dm/);
   assert.match(cardSource, /forward_to_agent/);
   assert.match(cardSource, /muted_drawer_ids_json/);
-  assert.match(cardSource, /保存偏好/);
+  assert.match(cardSource, /保存设置/);
   assert.match(cardSource, /6 位配对码认领私聊/);
   assert.match(cardSource, /if \(outcome\.ok\)[\s\S]*setDraft\(createDefaultSubscriptionDraft\(\)\)/);
   assert.match(cardSource, /if \(outcome\.forbidden\) setForbidden\(true\)/);
@@ -449,13 +449,13 @@ test("个人接收与转推偏好：默认值、校验、保存载荷与未配�
     onPreferencesChange: () => {},
     onSavePreferences: () => {},
   });
-  assert.match(prefHtml, /个人定时简报仅发给我自己，不进群/);
-  assert.match(prefHtml, /接收与转推偏好/);
-  assert.match(prefHtml, /允许接收普通变更提醒/);
-  assert.match(prefHtml, /允许转推给我的外部助手（SSE）/);
-  assert.match(prefHtml, /允许主动推送到我已配对的飞书私聊/);
+  assert.match(prefHtml, /简报只发给你自己，内容按你的权限实时生成/);
+  assert.match(prefHtml, /通知方式与定时简报/);
+  assert.match(prefHtml, /普通变更提醒/);
+  assert.match(prefHtml, /转发到我的外部助手/);
+  assert.match(prefHtml, /推送到飞书私聊/);
   assert.match(prefHtml, /6 位配对码认领私聊/);
-  assert.match(prefHtml, /保存偏好/);
+  assert.match(prefHtml, /保存设置/);
 });
 
 test("AgentsConsole 接线与通知 API 契约：脱敏摘要、中文状态、路径与请求体", async () => {

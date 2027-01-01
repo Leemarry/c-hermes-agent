@@ -1,7 +1,7 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, Bell, CalendarClock, ChevronDown, ChevronUp, Clock, Play, Plus, RefreshCw, ShieldAlert, Trash2, Zap } from "lucide-react";
-import { Badge, Button, Card, Field, Input, Modal, Progress, Select, Tabs, Textarea, cn, useToast } from "@/components/ui";
+import { Badge, Button, Card, Field, InfoTip, Input, Modal, Progress, Select, Tabs, Textarea, cn, useToast } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { ChannelBinding, Drawer, InsightRule, InsightRun } from "@/lib/types";
 const STATUS_META: Record<string, { label: string; tone: string; hint: string }> = {
@@ -185,9 +185,9 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="ui-title flex items-center gap-1.5"><Activity className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 洞察与巡检规则</h3>
-          <p className="ui-subtitle mt-0.5 text-xs">AI 内容核查 + 异常才提醒（无事不吵）+ 每日预算熔断；个人私有抽屉永不推送任何群聊。</p>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h3 className="ui-title flex items-center gap-1.5 whitespace-nowrap"><Activity className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 洞察与巡检规则</h3>
+          <InfoTip label="AI 内容核查 + 异常才提醒（无事不吵）+ 每日预算熔断；个人私有抽屉永不推送任何群聊。">AI 内容核查 + 异常才提醒（无事不吵）+ 每日预算熔断；个人私有抽屉永不推送任何群聊。</InfoTip>
         </div>
         <div className="flex items-center gap-1.5">
           <Button variant="outline" size="xs" icon={<RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} strokeWidth={1.75} />} onClick={() => void load()}>刷新</Button>
@@ -198,20 +198,18 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
       </div>
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-medium text-[#333336]">今日已自动运行 {todayUsed} / {todayCap} 次</span>
-          <span className="text-[11px] text-[#8e8e93]">超过上限自动熔断，防批量上传烧爆模型</span>
+          <span className="flex items-center gap-1.5 font-medium text-[#333336]">今日已自动运行 {todayUsed} / {todayCap} 次 <InfoTip label="超过上限自动熔断，防批量上传烧爆模型">超过上限自动熔断，防批量上传烧爆模型</InfoTip></span>
         </div>
         <Progress value={budgetPct} tone={budgetPct >= 90 ? "amber" : "blue"} />
       </div>
       {readOnly && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-800"> 当前为只读视角：仅助手主人可创建、启停、试跑或删除巡检规则。 </div>
+        <div className="flex items-center gap-1.5 text-[11px] text-amber-800">当前为只读视角<InfoTip label="仅助手主人可创建、启停、试跑或删除巡检规则。">仅助手主人可创建、启停、试跑或删除巡检规则。</InfoTip></div>
       )}
       {loading ? (
         <p className="p-3 text-xs text-[#8e8e93]">加载规则中…</p>
       ) : rules.length === 0 ? (
         <Card className="p-5 text-center">
-          <p className="text-sm font-semibold text-[#333336]">还没有洞察规则</p>
-          <p className="mt-1 text-xs text-[#8e8e93]">用 4 句大白话创建第一条：什么时候触发 → 盯哪个抽屉 → 查什么/阈值 → 怎么通知你。</p>
+          <p className="flex items-center justify-center gap-1.5 text-sm font-semibold text-[#333336]">还没有洞察规则 <InfoTip label="用 4 句大白话创建第一条：什么时候触发 → 盯哪个抽屉 → 查什么/阈值 → 怎么通知你。">用 4 句大白话创建第一条：什么时候触发 → 盯哪个抽屉 → 查什么/阈值 → 怎么通知你。</InfoTip></p>
           {!readOnly && (
             <Button className="mt-2" size="xs" icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />} onClick={() => setWizardOpen(true)}>新建洞察规则</Button>
           )}
@@ -285,9 +283,9 @@ export function InsightRulesPanel({ token, mountId, accessibleDrawers, compact, 
       {!readOnly && wizardOpen && (
         <Modal onClose={() => { if (!saving) setWizardOpen(false); }} label="新建洞察规则" className="max-h-[90vh] max-w-2xl overflow-y-auto p-5">
           <div className="space-y-4">
-            <div>
-              <h3 className="ui-title flex items-center gap-1.5"><Bell className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 新建洞察规则（4 步白话向导）</h3>
-              <p className="ui-subtitle mt-1 text-xs">只有发现异常才提醒；无异常保持静默，不打扰你。</p>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <h3 className="ui-title flex items-center gap-1.5 whitespace-nowrap"><Bell className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 新建洞察规则</h3>
+              <InfoTip label="只有发现异常才提醒；无异常保持静默，不打扰你。">只有发现异常才提醒；无异常保持静默，不打扰你。</InfoTip>
             </div>
             {!mountId && (
               <Field label="负责核查的助手">

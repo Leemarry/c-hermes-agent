@@ -21,6 +21,8 @@
 | 13 | [13-ui-design-system.md](./13-ui-design-system.md) | UI 设计系统 v4（系统级设计语言）：Design Token、动效曲线、组件复用、去后台化负面清单与代码减量预算 |
 | 14 | [14-ui-layout-handoff/README.md](./14-ui-layout-handoff/README.md) | 界面壳体（一级 Rail / 二级导航 / 双排联动）现状与多断点验收证据 |
 | 15 | [15-workspace-feature-notes.md](./15-workspace-feature-notes.md) | 工作台后续功能池（本轮不实现） |
+| 16 | [16-hermes-full-capabilities-and-isolation-plan.md](./16-hermes-full-capabilities-and-isolation-plan.md) | Hermes 满血能力释放、公网/禁内网安全云电脑沙盒与 3 账号防串号实证验收 |
+| 17 | [17-collab-tasks-execution/README.md](./17-collab-tasks-execution/README.md) | **五会话并行总控包**：协作任务图（DAG/看板）、计划对比确认卡、`LangGraph` 编排、站内轻群聊（含契约规格、A–E 交接、03:40/06:00 复盘表与白皮书修订提案） |
 
 ## 规则
 

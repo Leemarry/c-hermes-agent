@@ -2,15 +2,16 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Brain, CalendarClock, ClipboardList, IdCard, RefreshCw, ShieldCheck, Sparkles, Trash2, Wrench } from "lucide-react";
 import { InsightRulesPanel } from "@/components/InsightRulesPanel";
-import { Badge, Button, Card, EmptyState, Input, Skeleton, cn, useToast, type IconType } from "@/components/ui";
+import { Badge, Button, Card, EmptyState, InfoTip, Input, Skeleton, cn, useToast, type IconType } from "@/components/ui";
 import { api } from "@/lib/api";
 import { accessRoleLabel } from "@/lib/displayLabels";
 import type { Drawer, User, WorkstationData } from "@/lib/types";
 import { drawerTypeLabel, mountScopeLabel, rolePresetLabel, runtimeLabel } from "@/components/stewardCenterLogic";
 type WorkstationTab = "identity" | "skills" | "schedules" | "memories" | "duty_logs";
 const TABS: Array<{ key: WorkstationTab; label: string }> = [
-  { key: "identity", label: "身份与范围" }, { key: "skills", label: "技能栏" }, { key: "schedules", label: "日程与巡检" },
-  { key: "memories", label: "记忆本" }, { key: "duty_logs", label: "值班日志" },
+  { key: "memories", label: "记忆本" },
+  { key: "schedules", label: "日程与巡检" },
+  { key: "duty_logs", label: "值班日志" },
 ];
 const SOURCE_LABEL: Record<string, string> = { builtin: "内置", cloned: "克隆", custom: "自定义" };
 const SOURCE_TONE: Record<string, string> = { builtin: "sky", cloned: "purple", custom: "gray" };
@@ -21,8 +22,10 @@ function SectionHeader({ icon: Icon, title, desc, children }: { icon: IconType; 
   return (
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0">
-        <h3 className="ui-title flex items-center gap-2"><Icon className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} />{title}</h3>
-        <p className="ui-subtitle mt-1">{desc}</p>
+        <h3 className="ui-title flex items-center gap-2 whitespace-nowrap">
+          <Icon className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} />{title}
+          {desc && <InfoTip label={desc}>{desc}</InfoTip>}
+        </h3>
       </div>
       {children && <div className="flex flex-wrap items-center gap-1.5">{children}</div>}
     </div>
@@ -41,7 +44,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState("");
-  const [tab, setTab] = useState<WorkstationTab>("identity");
+  const [tab, setTab] = useState<WorkstationTab>("memories");
   const [logFilter, setLogFilter] = useState<"all" | "web" | "agent" | "denied">("all");
   const [skillText, setSkillText] = useState("");
   const [savingSkills, setSavingSkills] = useState(false);
@@ -56,7 +59,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
       setSkillText((res.skills || []).map((item) => item.id).join(", "));
       setLoadError("");
     } catch (err) {
-      const msg = (err as Error).message || "加载白盒工位失败";
+      const msg = (err as Error).message || "加载助手记忆与自动化失败";
       setLoadError(msg);
       if (!silent) toast.error(msg);
     } finally {
@@ -136,9 +139,9 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
   const { identity, skills, schedules, memories, duty_logs } = data;
   const online = identity.status === "active" || identity.feishu_status.status === "connected";
   const visibleTabs = TABS.filter(({ key }) =>
-    key === "identity" || key === "duty_logs" || (key === "skills" && data.features.skill_install) ||
+    key === "duty_logs" ||
     (key === "memories" && data.features.memory_write) || (key === "schedules" && data.features.feishu_schedule));
-  const activeTab = visibleTabs.some(({ key }) => key === tab) ? tab : "identity";
+  const activeTab = visibleTabs.some(({ key }) => key === tab) ? tab : (visibleTabs[0]?.key ?? "duty_logs");
   return (
     <div className="space-y-3">
       <Card className="p-4">
@@ -153,9 +156,12 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
                 <Badge tone="indigo">{identity.isolation_level === "shared_hub" ? "共享助手" : "个人助手"}</Badge>
                 {data.is_owner ? <Badge tone="blue">主人视角</Badge> : <Badge tone="amber">只读查看</Badge>}
               </h2>
-              <p className="mt-0.5 text-[11px] text-slate-500">
-                助手信息 · 当前模型：{identity.model_label}{identity.model_source !== "none" ? `（${identity.model_source === "pool" ? "组织提供" : "助手专用"}）` : ""} · 记忆本仅主人本人可见
-              </p>
+              <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-slate-500">
+                <span className="truncate">模型：{identity.model_label}</span>
+                <InfoTip label={`助手信息 · 当前模型：${identity.model_label}${identity.model_source !== "none" ? `（${identity.model_source === "pool" ? "组织提供" : "助手专用"}）` : ""} · 记忆本仅主人本人可见`}>
+                  助手信息 · 当前模型：{identity.model_label}{identity.model_source !== "none" ? `（${identity.model_source === "pool" ? "组织提供" : "助手专用"}）` : ""} · 记忆本仅主人本人可见
+                </InfoTip>
+              </div>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -172,7 +178,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
       {activeTab === "identity" && (
         <div className="grid gap-3 xl:grid-cols-2">
           <Card className="p-4">
-            <h3 className="ui-title flex items-center gap-2"><IdCard className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 助手资料</h3>
+            <h3 className="ui-title flex items-center gap-2 whitespace-nowrap"><IdCard className="h-4 w-4 text-[#0071e3]" strokeWidth={1.75} /> 助手资料{identity.role_md_summary && <InfoTip label={identity.role_md_summary}>{identity.role_md_summary}</InfoTip>}</h3>
             <dl className="mt-1 divide-y divide-black/[0.05]">
               <Meta label="助手名称">{identity.name}</Meta>
               <Meta label="可访问范围">{mountScopeLabel(identity.mount_scope)}</Meta>
@@ -181,12 +187,14 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
               <Meta label="模型">{identity.model_label}</Meta>
               <Meta label="飞书机器人">{identity.feishu_status.status === "connected" ? `已接入 ${identity.feishu_status.app_id_masked || ""}` : "未接入"}</Meta>
             </dl>
-            {identity.role_md_summary && <p className="mt-2 text-[11px] leading-5 text-slate-500">{identity.role_md_summary}</p>}
             <p className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500"><ShieldCheck className="h-3.5 w-3.5 text-emerald-600" strokeWidth={1.75} />{Object.values(data.features).some(Boolean) ? "全能助手已连接" : "全能助手未连接"}</p>
           </Card>
           <Card className="p-4">
-            <h3 className="ui-title flex flex-wrap items-center gap-2"><ShieldCheck className="h-4 w-4 text-emerald-600" strokeWidth={1.75} /> 授权抽屉范围 <Badge tone={identity.drawers_constrained ? "blue" : "amber"}>{identity.drawers_constrained ? `已限定 ${identity.authorized_drawers.length} 个` : "未限定（按本人权限）"}</Badge></h3>
-            <p className="ui-subtitle mt-1"> {identity.drawers_constrained ? "仅展示已勾选授权给该助手、且你本人当前也有权查看的抽屉。" : "尚未单独勾选抽屉约束，因此按你本人当前有权查看的抽屉实时生效。"} </p>
+            <h3 className="ui-title flex flex-wrap items-center gap-2 whitespace-nowrap"><ShieldCheck className="h-4 w-4 text-emerald-600" strokeWidth={1.75} /> 授权抽屉范围
+              <InfoTip label={identity.drawers_constrained ? "仅展示已勾选授权给该助手、且你本人当前也有权查看的抽屉。" : "尚未单独勾选抽屉约束，因此按你本人当前有权查看的抽屉实时生效。"}>
+                {identity.drawers_constrained ? "仅展示已勾选授权给该助手、且你本人当前也有权查看的抽屉。" : "尚未单独勾选抽屉约束，因此按你本人当前有权查看的抽屉实时生效。"}
+              </InfoTip>
+              <Badge tone={identity.drawers_constrained ? "blue" : "amber"}>{identity.drawers_constrained ? `已限定 ${identity.authorized_drawers.length} 个` : "未限定（按本人权限）"}</Badge></h3>
             {identity.authorized_drawers.length === 0 ? (
               <EmptyState icon={ShieldCheck}><p className="text-xs text-slate-500">当前没有可见的授权抽屉</p></EmptyState>
             ) : (
@@ -290,11 +298,14 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
             <Badge tone={memories.external_memory_status === "not_connected" ? "gray" : "green"}>{memories.external_memory_status === "not_connected" ? "未连接" : "已连接"}</Badge>
           </SectionHeader>
           {memories.restricted ? (
-            <div className="rounded-xl border border-amber-200/70 bg-amber-50/50 px-3 py-2.5 text-xs text-amber-900">{memories.note || "记忆本仅助手主人本人可见"}（当前为受限只读态，无法查看或修改任何记忆条目）</div>
+            <div className="flex items-center gap-2 rounded-xl border border-amber-200/70 bg-amber-50/50 px-3 py-2.5 text-xs text-amber-900">
+              <InfoTip label="当前为受限只读态，无法查看或修改任何记忆条目">受限只读</InfoTip>
+              <span className="min-w-0 truncate">{memories.note || "记忆本仅助手主人本人可见"}</span>
+            </div>
           ) : (
             <>
               {memories.items.length === 0 ? (
-                <p className="text-xs text-slate-500">记忆本还是空的，告诉助手你的偏好与长期约定。</p>
+                <p className="text-xs text-slate-500">暂无记忆</p>
               ) : (
                 <ul className="divide-y divide-black/[0.05]">
                   {memories.items.map((memory) => (
@@ -334,7 +345,7 @@ export function AgentWorkstationPanel({ token, mountId, accessibleDrawers, onBac
         });
         return (
           <Card className="space-y-3 p-4">
-            <SectionHeader icon={ClipboardList} title="值班日志（本助手工作状态与操作记录）" desc="来自不可篡改审计账本，包含你本人在网页调整本助手的记录以及本助手代执行/拦截记录（按你可见抽屉脱敏）；全量企业记录请看后台「审计与血缘」。">
+            <SectionHeader icon={ClipboardList} title="值班日志" desc="来自不可篡改审计账本，包含你本人在网页调整本助手的记录以及本助手代执行/拦截记录（按你可见抽屉脱敏）；全量企业记录请看后台「审计与血缘」。">
               <Badge tone="blue">今日洞察运行 {duty_logs.today_insight_runs} 次</Badge><Badge tone="gray">今日估算用量 {duty_logs.today_estimated_usage}</Badge>
             </SectionHeader>
             <div className="flex flex-wrap gap-1">
