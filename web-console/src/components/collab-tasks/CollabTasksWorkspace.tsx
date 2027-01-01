@@ -7,10 +7,15 @@ import {
 } from "lucide-react";
 import { AiMark, Badge, Button, CloseButton, EmptyState, InfoTip, MenuSelect, Modal, Skeleton, Tabs, btnClass, cn, useToast } from "@/components/ui";
 import "./collab-tasks.css";
+import { PreviewWorkbench } from "@/components/preview/PreviewWorkbench";
+import {
+  closePreviewTab, detectPreviewKind, isTextPreviewKind,
+  openPreviewTab, updatePreviewTab, type PreviewTab,
+} from "@/components/preview/previewLogic";
 import { RunProgressCard } from "@/components/run-progress/RunProgressCard";
 import { useRunEventStream } from "@/components/run-progress/useRunEventStream";
 import { api as kernelApi, getStoredToken } from "@/lib/api";
-import { cancelHarnessRun, decideProposalAndResume, listHarnessRuns, resumeActionGate, startHarnessRun, type HarnessRunSummary } from "@/lib/space-chat-api";
+import { assetContentPath, cancelHarnessRun, decideProposalAndResume, listHarnessRuns, resumeActionGate, startHarnessRun, type HarnessRunSummary } from "@/lib/space-chat-api";
 import {
   createCollabTasksApi, type CollabFlowTemplate, type CollabGoal, type CollabTask, type CollabUserOption,
   type FlowTemplateApplyPayload, type GoalCreatePayload, type GoalGraph, type GoalStatus, type GoalUpdatePayload,
@@ -103,6 +108,25 @@ export function CollabTasksWorkspace({
   const client = useMemo(() => createCollabTasksApi({ token, drawerId }), [token, drawerId]);
   const [goals, setGoals] = useState<CollabGoal[]>([]);
   const [goalId, setGoalId] = useState("");
+  const [previewTabs, setPreviewTabs] = useState<PreviewTab[]>([]);
+  const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewMaximized, setPreviewMaximized] = useState(false);
+  const blobUrlsRef = useRef<Record<string, string>>({});
+
+  const revokePreviewBlob = useCallback((tabId: string) => {
+    const existing = blobUrlsRef.current[tabId];
+    if (existing) { URL.revokeObjectURL(existing); delete blobUrlsRef.current[tabId]; }
+  }, []);
+  const clearAllPreviewBlobs = useCallback(() => {
+    for (const url of Object.values(blobUrlsRef.current)) URL.revokeObjectURL(url);
+    blobUrlsRef.current = {};
+  }, []);
+  useEffect(() => () => clearAllPreviewBlobs(), [clearAllPreviewBlobs]);
+  useEffect(() => {
+    clearAllPreviewBlobs();
+    setPreviewTabs([]); setActivePreviewId(null); setPreviewOpen(false); setPreviewMaximized(false);
+  }, [drawerId, clearAllPreviewBlobs]);
   const [graph, setGraph] = useState<GoalGraph | null>(null);
   const [users, setUsers] = useState<CollabUserOption[]>([]);
   const [skills, setSkills] = useState<SkillOption[]>([]);
@@ -629,6 +653,81 @@ export function CollabTasksWorkspace({
     }
   }, [client, toast]);
 
+  const loadDeliverableTabContent = useCallback(async (tabId: string, assetId: string, fallbackTitle?: string | null) => {
+    if (!token) {
+      setPreviewTabs((p) => updatePreviewTab(p, tabId, { loading: false, error: "尚未登录，无法加载成品预览。" }));
+      return;
+    }
+    setPreviewTabs((p) => updatePreviewTab(p, tabId, { loading: true, error: null }));
+    try {
+      const resp = await fetch(assetContentPath(assetId), {
+        method: "GET",
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!resp.ok) {
+        let detail = `加载失败 (${resp.status})`;
+        try {
+          const body = (await resp.json()) as { detail?: unknown };
+          if (body?.detail) detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+        } catch { /* ignore */ }
+        throw new Error(detail);
+      }
+      const mimeType = resp.headers.get("Content-Type") || "";
+      const disp = resp.headers.get("Content-Disposition") || "";
+      const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(disp);
+      const plainMatch = /filename="?([^";]+)"?/i.exec(disp);
+      let headerTitle = "";
+      try { headerTitle = utf8Match ? decodeURIComponent(utf8Match[1]) : (plainMatch?.[1] || ""); } catch { headerTitle = plainMatch?.[1] || ""; }
+      const resolvedTitle = headerTitle.trim() || fallbackTitle || "成品预览";
+      const kind = detectPreviewKind(resolvedTitle, mimeType);
+      revokePreviewBlob(tabId);
+      if (isTextPreviewKind(kind)) {
+        const text = await resp.text();
+        setPreviewTabs((p) => updatePreviewTab(p, tabId, { title: resolvedTitle, kind, mimeType, content: text, blobUrl: null, loading: false, error: null }));
+      } else {
+        const url = URL.createObjectURL(await resp.blob());
+        blobUrlsRef.current[tabId] = url;
+        setPreviewTabs((p) => updatePreviewTab(p, tabId, { title: resolvedTitle, kind, mimeType, content: null, blobUrl: url, loading: false, error: null }));
+      }
+    } catch (err) {
+      setPreviewTabs((p) => updatePreviewTab(p, tabId, { loading: false, error: (err as Error)?.message || "成品加载失败，请稍后重试。" }));
+    }
+  }, [token, revokePreviewBlob]);
+
+  const handlePreviewDeliverable = useCallback((assetId: string, title?: string | null) => {
+    const tabId = `deliverable:${assetId}`;
+    const label = title?.trim() || "空间成品文件";
+    setDetailTaskId(null);
+    setPreviewTabs((p) => openPreviewTab(p, {
+      id: tabId,
+      title: label,
+      kind: detectPreviewKind(label),
+      sourceType: "asset",
+      assetId,
+      loading: true,
+      error: null,
+    }));
+    setActivePreviewId(tabId);
+    setPreviewOpen(true);
+    void loadDeliverableTabContent(tabId, assetId, label);
+  }, [loadDeliverableTabContent]);
+
+  const handleClosePreviewTab = useCallback((tabId: string) => {
+    revokePreviewBlob(tabId);
+    setPreviewTabs((prev) => {
+      const result = closePreviewTab(prev, activePreviewId, tabId);
+      setActivePreviewId(result.activeId);
+      if (result.tabs.length === 0) { setPreviewOpen(false); setPreviewMaximized(false); }
+      return result.tabs;
+    });
+  }, [activePreviewId, revokePreviewBlob]);
+
+  const handleRetryPreviewTab = useCallback((tab: PreviewTab) => {
+    if (!tab.assetId) return;
+    void loadDeliverableTabContent(tab.id, tab.assetId, tab.title);
+  }, [loadDeliverableTabContent]);
+
   const handleGoalStatus = useCallback(async (next: GoalStatus) => {
     if (!goal) return;
     try {
@@ -893,6 +992,7 @@ export function CollabTasksWorkspace({
               onCancelAiRun={handleCancelTaskRun}
               onSubmitDeliverable={handleSubmitDeliverable}
               onReviewTask={handleReviewTask}
+              onPreviewDeliverable={handlePreviewDeliverable}
             />
           )}
           {modal === "goal" && hasEditCapability && <CreateGoalModal onClose={() => setModal("none")} onCreate={handleCreateGoal} />}
@@ -923,6 +1023,24 @@ export function CollabTasksWorkspace({
     </div>
   );
 
-  if (embedded) return innerContent;
-  return <main className="min-h-screen bg-[var(--bg-canvas)]"><div className="mx-auto w-full max-w-[1920px] px-4 py-4 lg:px-6 lg:py-5">{innerContent}</div></main>;
+  const wrappedContent = previewOpen && previewTabs.length > 0 ? (
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(380px,46%)]">
+      <div className="min-w-0">{innerContent}</div>
+      <div className={cn("min-w-0", embedded ? "lg:h-[760px]" : "lg:sticky lg:top-4 lg:h-[calc(100vh-5rem)]")}>
+        <PreviewWorkbench
+          tabs={previewTabs}
+          activeTabId={activePreviewId}
+          maximized={previewMaximized}
+          onSelectTab={setActivePreviewId}
+          onCloseTab={handleClosePreviewTab}
+          onClosePane={() => { setPreviewOpen(false); setPreviewMaximized(false); }}
+          onToggleMaximize={() => setPreviewMaximized((v) => !v)}
+          onRetryTab={handleRetryPreviewTab}
+        />
+      </div>
+    </div>
+  ) : innerContent;
+
+  if (embedded) return wrappedContent;
+  return <main className="min-h-screen bg-[var(--bg-canvas)]"><div className="mx-auto w-full max-w-[1920px] px-4 py-4 lg:px-6 lg:py-5">{wrappedContent}</div></main>;
 }

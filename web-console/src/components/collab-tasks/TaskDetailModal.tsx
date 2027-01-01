@@ -63,6 +63,7 @@ export function TaskDetailModal({
   onCancelAiRun,
   onSubmitDeliverable,
   onReviewTask,
+  onPreviewDeliverable,
 }: {
   task: CollabTask;
   tasks: CollabTask[];
@@ -82,6 +83,7 @@ export function TaskDetailModal({
   onCancelAiRun?: (runId: string) => Promise<boolean>;
   onSubmitDeliverable?: (taskId: string, payload: TaskDeliverableSubmitPayload) => Promise<boolean>;
   onReviewTask?: (taskId: string, action: TaskReviewAction, note?: string) => Promise<boolean>;
+  onPreviewDeliverable?: (assetId: string, title?: string | null) => void;
 }) {
   const taskById = useMemo(() => new Map(tasks.map((item) => [item.id, item])), [tasks]);
   const userById = useMemo(() => new Map(users.map((user) => [user.id, user])), [users]);
@@ -491,15 +493,15 @@ export function TaskDetailModal({
                 {task.deliverable_note && <p className="whitespace-pre-wrap text-[var(--ink-secondary)]">{task.deliverable_note}</p>}
                 <div className="flex flex-wrap items-center gap-2">
                   {task.deliverable_asset_id && (
-                    <a
-                      href={`/api/v1/assets/${encodeURIComponent(task.deliverable_asset_id)}/content?download=false`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--fill-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--brand)] hover:bg-[var(--brand)]/10"
+                    <button
+                      type="button"
+                      data-testid="task-deliverable-preview-btn"
+                      onClick={() => onPreviewDeliverable?.(task.deliverable_asset_id!, task.deliverable_asset_title)}
+                      className="ui-press inline-flex items-center gap-1 rounded-lg border border-[var(--line)] bg-[var(--fill-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--brand)] hover:bg-[var(--brand)]/10"
                     >
                       <FileText className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                       {task.deliverable_asset_title || "查看空间成品文件"}
-                    </a>
+                    </button>
                   )}
                   {task.deliverable_link && /^https?:\/\//i.test(task.deliverable_link) && (
                     <a

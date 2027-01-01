@@ -86,6 +86,12 @@ test("W1 and W7 UI components satisfy UI v4 safety and workflow visibility rules
   assert.match(detailSrc, /task\.executor_kind === "cloud_ai" \|\| task\.executor_kind === "ai_assist"/);
   assert.match(detailSrc, /打回修改/);
   assert.match(detailSrc, /通过/);
+  assert.doesNotMatch(detailSrc, /href=\{`\/api\/v1\/assets\/\$\{encodeURIComponent\(task\.deliverable_asset_id\)\}\/content/);
+  assert.match(detailSrc, /onPreviewDeliverable/);
+
+  const wsSrc = fs.readFileSync(path.join(WEB_SRC, "components/collab-tasks/CollabTasksWorkspace.tsx"), "utf8");
+  assert.match(wsSrc, /PreviewWorkbench/);
+  assert.match(wsSrc, /Authorization:\s*`Bearer \$\{token\}`/);
 
   const tplSrc = fs.readFileSync(path.join(WEB_SRC, "components/collab-tasks/FlowTemplatePanel.tsx"), "utf8");
   assert.match(tplSrc, /MAX_SPACE_TEMPLATES = 5/);
