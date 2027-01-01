@@ -203,6 +203,7 @@ services:
       NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8100}
       NEXT_PUBLIC_HARNESS_BASE_URL: ${NEXT_PUBLIC_HARNESS_BASE_URL:-http://localhost:8200}
       INTERNAL_API_BASE_URL: http://api:8000
+      INTERNAL_HARNESS_BASE_URL: http://harness:8200
     ports:
       - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3100}:3000"
 
