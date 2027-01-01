@@ -113,7 +113,7 @@ export default function TherapistsPage({ token }: BizPageProps) {
             ))}
           </select>
           <input aria-label="技师姓名" className={inputCls} placeholder="姓名" value={name} onChange={(e) => setName(e.target.value)} />
-          <input aria-label="关联系统账号ID" className={inputCls} placeholder="关联系统账号用户ID（可选）" value={userId} onChange={(e) => setUserId(e.target.value)} />
+          <input aria-label="关联员工账号 ID" className={inputCls} placeholder="关联员工账号 ID（可选）" value={userId} onChange={(e) => setUserId(e.target.value)} />
           <input aria-label="入职日期" type="date" className={inputCls} value={hiredAt} onChange={(e) => setHiredAt(e.target.value)} />
 
           <div className="sm:col-span-2 rounded-lg border border-slate-200 p-2">

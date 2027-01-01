@@ -212,9 +212,9 @@ export default function TicketsPage({ token }: BizPageProps) {
                 {ticket.status === "open" && (
                   <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                     <input
-                      aria-label="维修人员用户ID"
+                      aria-label="维修人员账号 ID"
                       className={inputCls}
-                      placeholder="维修人员用户ID（留空指派给自己）"
+                      placeholder="维修人员账号 ID（留空指派给自己）"
                       value={assigneeDrafts[ticket.id] ?? ""}
                       onChange={(e) => setAssigneeDrafts((prev) => ({ ...prev, [ticket.id]: e.target.value }))}
                     />

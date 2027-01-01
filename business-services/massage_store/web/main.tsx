@@ -76,7 +76,7 @@ function App() {
             <span className="ms-brand-mark" aria-hidden="true">按</span>
             <div className="min-w-0">
               <h1 className="ms-brand-title">按摩门店管理</h1>
-              <p className="ms-brand-sub">独立业务服务 · 设备运维与门店经营</p>
+              <p className="ms-brand-sub">门店经营 · 设备运维</p>
             </div>
           </div>
           <a href="/" className="ms-back-link">返回工作台</a>
@@ -111,15 +111,15 @@ function App() {
               <div className="flex flex-col items-center gap-2">
                 <a href="/" className="ms-back-link">返回工作台登录</a>
                 <details className="text-xs text-[var(--ms-muted)]">
-                  <summary className="cursor-pointer">调试模式：手动填写 Token</summary>
+                  <summary className="cursor-pointer">手动填写登录密钥（调试用）</summary>
                   <div className="mt-2 flex items-center gap-2">
-                    <label className="sr-only" htmlFor="ms-token">登录 Token</label>
+                    <label className="sr-only" htmlFor="ms-token">登录密钥</label>
                     <input
                       id="ms-token"
                       type="password"
                       autoComplete="off"
                       className="ms-token-input"
-                      placeholder="粘贴登录 Token"
+                      placeholder="粘贴登录密钥"
                       value={manualToken}
                       onChange={(event) => setManualToken(event.target.value)}
                     />

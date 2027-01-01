@@ -166,7 +166,7 @@ export default function DevicesPage({ token }: BizPageProps) {
       {loading ? (
         <div className="text-sm text-slate-500">正在加载设备…</div>
       ) : devices.length === 0 ? (
-        <EmptyState text="暂无可见设备，请确认已加入对应门店抽屉或联系店长登记设备。" />
+        <EmptyState text="暂无可见设备，请确认已加入对应门店空间或联系店长登记设备。" />
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
           {devices.map((device) => {
