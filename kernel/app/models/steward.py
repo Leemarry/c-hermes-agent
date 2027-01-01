@@ -303,6 +303,18 @@ class WebChatSession(TenantScopedMixin, Base):
     title: Mapped[str] = mapped_column(
         String(200), nullable=False, default='新对话', server_default='新对话'
     )
+    context_summary: Mapped[str] = mapped_column(
+        Text, nullable=False, default='', server_default=''
+    )
+    compacted_through_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    compacted_turns_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default='0'
+    )
+    context_tokens_estimate: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default='0'
+    )
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text('now()')

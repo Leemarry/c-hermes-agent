@@ -239,7 +239,9 @@ export const api = {
     post<ChatSession>(t, "/chat/sessions", { drawer_ids: drawerIds, title: title || "新问题", all_accessible: options.allAccessible ?? false, mount_id: options.mountId ?? null, module_agent_id: options.moduleAgentId ?? null }),
   listChatMessages: (t: string, sessionId: string) => get<ChatMessage[]>(t, `/chat/sessions/${enc(sessionId)}/messages`),
   sendChatMessage: (t: string, sessionId: string, content: string) =>
-    post<{ session_title: string; user_message: ChatMessage; assistant_message: ChatMessage; model_label: string; status: string }>(t, `/chat/sessions/${enc(sessionId)}/messages`, { content }),
+    post<{ session_title: string; user_message: ChatMessage; assistant_message: ChatMessage; model_label: string; status: string; context_usage?: import("./types").ChatContextUsage; auto_compacted?: boolean }>(t, `/chat/sessions/${enc(sessionId)}/messages`, { content }),
+  compactChatSession: (t: string, sessionId: string, focus = "") =>
+    post<{ compacted: boolean; compacted_messages: number; summary_preview: string; context_usage: import("./types").ChatContextUsage; session: ChatSession }>(t, `/chat/sessions/${enc(sessionId)}/compact`, { focus }),
   autoNameChatSession: (t: string, sessionId: string) =>
     post<{ id: string; title: string; generated: boolean }>(t, `/chat/sessions/${enc(sessionId)}/auto-title`),
   updateChatSession: (t: string, sessionId: string, payload: { title?: string; archived?: boolean }) => patch<ChatSession>(t, `/chat/sessions/${enc(sessionId)}`, payload),

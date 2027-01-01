@@ -339,9 +339,19 @@ export interface ChatAssistantTag {
   kind: "builtin" | "mount" | "biz";
   name: string;
 }
+export interface ChatContextUsage {
+  used_tokens: number;
+  max_tokens: number;
+  ratio: number;
+  percent: number;
+  compacted_turns: number;
+  uncompacted_messages?: number;
+  has_summary?: boolean;
+}
 export interface ChatSession {
   id: string; drawer_ids: string[]; title: string; mount_id: string | null; module_agent_id: string | null;
   archived_at?: string | null; created_at: string; updated_at: string; assistant?: ChatAssistantTag;
+  context_usage?: ChatContextUsage;
 }
 export interface RecentChatSession extends ChatSession {
   /** 最近一条当前可见消息的摘要（聊天记录悬浮面板展示用）。 */

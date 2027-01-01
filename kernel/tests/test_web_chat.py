@@ -1061,16 +1061,26 @@ async def test_unified_quick_ask_never_borrows_mount_key_and_keeps_no_memory(
         call[0] == 'https://tenant.llm.local/v1' and call[1] == 'tenant-mock' for call in called
     )
     second_messages = called[1][2]['messages']
-    assert (
-        len(second_messages) == 2
-        and second_messages[0]['role'] == 'system'
-        and second_messages[1]['role'] == 'user'
+    assert second_messages[0]['role'] == 'system'
+    assert second_messages[-1]['role'] == 'user'
+    assert 'hello 第二问' in second_messages[-1]['content']
+    # User-confirmed multi-turn window: same session replays ACL-verified prior turns
+    assert any(m['role'] == 'user' and 'hello 第一问' in m['content'] for m in second_messages[1:-1])
+    assert 'sk-personal' not in str(called)
+    # Cross-session isolation: a brand-new Fast Ask session carries ZERO memory from the prior session
+    fresh = await client.post(
+        '/api/v1/chat/sessions', headers=headers, json={'drawer_ids': fx['drawer_ids']}
     )
-    assert (
-        'hello 第二问' in second_messages[1]['content']
-        and 'hello 第一问' not in second_messages[1]['content']
+    assert fresh.status_code == 201
+    third = await client.post(
+        f"/api/v1/chat/sessions/{fresh.json()['id']}/messages",
+        headers=headers,
+        json={'content': 'hello 新会话'},
     )
-    assert 'quick ok' not in str(second_messages) and 'sk-personal' not in str(called)
+    assert third.status_code == 200 and third.json()['status'] == 'ok'
+    third_messages = called[2][2]['messages']
+    assert len(third_messages) == 2
+    assert 'hello 第一问' not in str(third_messages) and 'quick ok' not in str(third_messages)
     assert second.json()['assistant_message']['model_label'] == 'UniTenantLLM'
     async with db_session_factory() as db:
         providers = (
@@ -1088,9 +1098,9 @@ async def test_unified_quick_ask_never_borrows_mount_key_and_keeps_no_memory(
         for provider in providers:
             provider.capability_slot = 'embedding'
         await db.commit()
-    third = await client.post(url, headers=headers, json={'content': 'hello 第三问'})
-    assert third.status_code == 200 and third.json()['status'] == 'fallback_search'
-    assert len(called) == 2
+    fourth = await client.post(url, headers=headers, json={'content': 'hello 第三问'})
+    assert fourth.status_code == 200 and fourth.json()['status'] == 'fallback_search'
+    assert len(called) == 3
 
 
 @pytest.mark.asyncio

@@ -107,6 +107,7 @@ test("统一对话：ChatPanel 只发对话与助手列表请求，不直接发�
   ).sort();
   assert.deepEqual(methods, [
     "api.autoNameChatSession",
+    "api.compactChatSession",
     "api.createChatSession",
     "api.deleteChatSession",
     "api.listChatAssistants",
@@ -125,5 +126,8 @@ test("统一对话：切换单空间范围时严格隔离多空间会话，绝�
   assert.match(chatSource, /matchesScope\(currentSession, scopeId\)/);
   assert.match(chatSource, /const renderAnswerContent = /);
   assert.match(chatSource, /来源 \$\{num\}：\$\{ref\.title\}/);
+  assert.match(chatSource, /aria-label="上下文占用"/);
+  assert.match(chatSource, /\/compact/);
+  assert.match(chatSource, /api\.compactChatSession/);
   assert.doesNotMatch(chatSource, /dangerouslySetInnerHTML/);
 });

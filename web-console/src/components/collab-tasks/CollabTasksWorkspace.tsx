@@ -107,6 +107,7 @@ export function CollabTasksWorkspace({
 
   const client = useMemo(() => createCollabTasksApi({ token, drawerId }), [token, drawerId]);
   const [goals, setGoals] = useState<CollabGoal[]>([]);
+  const [goalStatusFilter, setGoalStatusFilter] = useState<"active" | "completed" | "all">("active");
   const [goalId, setGoalId] = useState("");
   const [previewTabs, setPreviewTabs] = useState<PreviewTab[]>([]);
   const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
@@ -747,8 +748,33 @@ export function CollabTasksWorkspace({
   };
 
   const goalOptions = useMemo(() => goals.map((it) => ({ value: it.id, label: it.title, hint: goalStatusLabel(it.status) })), [goals]);
+  const activeGoalsCount = useMemo(() => goals.filter((g) => g.status === "active").length, [goals]);
+  const doneGoalsCount = useMemo(() => goals.filter((g) => g.status === "completed" || g.status === "archived").length, [goals]);
+  const filteredBarGoals = useMemo(() => {
+    if (goalStatusFilter === "all") return goals;
+    if (goalStatusFilter === "active") {
+      const act = goals.filter((g) => g.status === "active");
+      return act.length > 0 ? act : goals;
+    }
+    return goals.filter((g) => g.status === "completed" || g.status === "archived");
+  }, [goals, goalStatusFilter]);
+  const selectGoalById = useCallback((v: string) => {
+    if (v === goalId) return;
+    setDetailTaskId(null); setProposalFeedback([]); setGraphError(null); setGraph(null); setActiveRunId(null); lastRunSigRef.current = ""; setGoalId(v);
+  }, [goalId]);
   const showSkeleton = !ready || (loadingGoals && goals.length === 0);
   const allTasksDone = Boolean(goal && goal.status === "active" && tasks.length > 0 && tasks.every((t) => t.status === "done"));
+  const uncheckedCriteriaCount = useMemo(
+    () => (Array.isArray(goal?.acceptance_criteria) ? goal.acceptance_criteria.filter((c) => !c.done).length : 0),
+    [goal?.acceptance_criteria],
+  );
+  const handleCompleteGoalWithAllCriteria = useCallback(async () => {
+    if (!goal) return;
+    const nextCriteria = Array.isArray(goal.acceptance_criteria)
+      ? goal.acceptance_criteria.map((c) => ({ ...c, done: true }))
+      : [];
+    await applyGoalPatch({ status: "completed", acceptance_criteria: nextCriteria }, "已勾选全部结项项并将目标标记为已完成", "更新目标状态失败");
+  }, [applyGoalPatch, goal]);
 
   const goalContext = goals.length > 0 ? (
     <div className="collab-goal-context">
@@ -847,6 +873,55 @@ export function CollabTasksWorkspace({
                   </div>
                 </div>
               )}
+              <nav aria-label="空间协作目标列表" className="ui-card flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                  <div className="inline-flex items-center rounded-full border border-[var(--line)] bg-[var(--fill-subtle)] p-0.5 text-[11px]">
+                    {([
+                      ["active", `进行中 ${activeGoalsCount}`],
+                      ["completed", `已收尾 ${doneGoalsCount}`],
+                      ["all", `全部 ${goals.length}`],
+                    ] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setGoalStatusFilter(key)}
+                        className={cn(
+                          "rounded-full px-2 py-0.5 font-medium transition-colors",
+                          goalStatusFilter === key ? "bg-[var(--surface)] text-[var(--ink-primary)] shadow-sm" : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    {filteredBarGoals.map((g) => {
+                      const activeItem = g.id === goalId;
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          aria-current={activeItem ? "true" : undefined}
+                          onClick={() => selectGoalById(g.id)}
+                          className={cn(
+                            "ui-press inline-flex max-w-[220px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                            activeItem
+                              ? "border-[var(--brand)] bg-[var(--brand)]/10 text-[var(--brand)]"
+                              : "border-[var(--line)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:bg-[var(--fill-subtle)] hover:text-[var(--ink-primary)]",
+                          )}
+                        >
+                          <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", g.status === "completed" ? "bg-[var(--success)]" : g.status === "archived" ? "bg-[var(--ink-quaternary)]" : "bg-[var(--brand)]")} aria-hidden="true" />
+                          <span className="truncate">{g.title}</span>
+                        </button>
+                      );
+                    })}
+                    {filteredBarGoals.length === 0 && <span className="px-1 text-xs text-[var(--ink-tertiary)]">该分类下暂无目标</span>}
+                  </div>
+                </div>
+                {hasEditCapability && (
+                  <Button variant="outline" size="xs" icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />} onClick={() => setModal("goal")}>+ 新目标</Button>
+                )}
+              </nav>
               {goalLocked && (
                 <div role="status" className="ui-card flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs text-[var(--ink-secondary)]">
                   <span className="inline-flex items-center gap-2"><Archive className="h-4 w-4 shrink-0 text-[var(--ink-tertiary)]" strokeWidth={1.75} aria-hidden="true" />{hasEditCapability ? "目标已归档，任务和提案都是只读状态；恢复后才能新建、编辑、删除或处理提案。" : "目标已归档，任务和提案均为只读状态。"}</span>
@@ -874,8 +949,18 @@ export function CollabTasksWorkspace({
               )}
               {allTasksDone && hasEditCapability && (
                 <div className="ui-card flex flex-wrap items-center justify-between gap-3 border-[color-mix(in_srgb,var(--success)_35%,var(--line))] bg-[color-mix(in_srgb,var(--success)_6%,var(--surface))] px-4 py-3 text-xs">
-                  <span className="inline-flex items-center gap-2 font-medium text-[var(--ink-primary)]"><CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" strokeWidth={1.75} aria-hidden="true" />本目标下的 {tasks.length} 条任务已全部完成，可以收尾了。</span>
-                  <Button variant="primary" size="xs" onClick={() => void applyGoalPatch({ status: "completed" }, "目标已标记为已完成", "更新目标状态失败")}>将目标标为已完成</Button>
+                  <span className="inline-flex items-center gap-2 font-medium text-[var(--ink-primary)]">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" strokeWidth={1.75} aria-hidden="true" />
+                    本目标下的 {tasks.length} 条任务已全部完成{uncheckedCriteriaCount > 0 ? `，还有 ${uncheckedCriteriaCount} 项结项清单待确认` : "，可以收尾了"}。
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {uncheckedCriteriaCount > 0 && (
+                      <Button variant="primary" size="xs" onClick={() => void handleCompleteGoalWithAllCriteria()}>全选结项项并标记已完成</Button>
+                    )}
+                    <Button variant={uncheckedCriteriaCount > 0 ? "outline" : "primary"} size="xs" onClick={() => void applyGoalPatch({ status: "completed" }, "目标已标记为已完成", "更新目标状态失败")}>
+                      {uncheckedCriteriaCount > 0 ? "直接标记已完成" : "将目标标为已完成"}
+                    </Button>
+                  </div>
                 </div>
               )}
               {proposals.length > 0 && (

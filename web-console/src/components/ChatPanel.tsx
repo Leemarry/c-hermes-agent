@@ -6,7 +6,7 @@ import { AiMark, Button, Card, EmptyState, MenuSelect, SessionItem, Skeleton, cn
 import { ChatAssistantModelModal } from "@/components/ChatAssistantModelModal";
 import { ChatHistoryPanel } from "@/components/chat/ChatHistoryPanel";
 import { api } from "@/lib/api";
-import type { ChatAssistant, ChatCitation, ChatMessage, ChatSession, Drawer } from "@/lib/types";
+import type { ChatAssistant, ChatCitation, ChatContextUsage, ChatMessage, ChatSession, Drawer } from "@/lib/types";
 interface ChatPanelProps {
   token?: string; loading?: boolean; accessibleDrawers?: Drawer[]; discoverableDrawers?: Drawer[];
   onOpenDrawer?: (drawerId: string) => void; onApplyDrawer?: (drawer: Drawer) => void;
@@ -42,6 +42,59 @@ const STATUS_HINTS: Record<string, { label: string; tone: "amber" | "slate" | "r
 };
 const STATUS_TONE_CLS = { red: "bg-rose-50 text-rose-700", amber: "bg-amber-50/80 text-amber-800", slate: "bg-black/[0.05] text-[var(--ink-secondary)]" };
 type StreamState = { message: ChatMessage; full: string; shown: number } | null;
+
+function formatCompactTokens(n: number): string {
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`;
+  return String(n);
+}
+
+function ContextRingGauge({
+  usage,
+  compacting,
+  disabled,
+  onCompact,
+}: {
+  usage: ChatContextUsage;
+  compacting: boolean;
+  disabled: boolean;
+  onCompact: () => void;
+}) {
+  const pct = Math.max(0, Math.min(100, Math.round(usage.percent || 0)));
+  const r = 7;
+  const c = 2 * Math.PI * r;
+  const dashOffset = c * (1 - pct / 100);
+  const strokeColor = pct >= 85 ? "#e11d48" : pct >= 70 ? "#d97706" : "#0071e3";
+  const tip = `上下文占用 ${pct}%（约 ${formatCompactTokens(usage.used_tokens)} / ${formatCompactTokens(usage.max_tokens)} tokens）${usage.compacted_turns > 0 ? ` · 已压缩 ${usage.compacted_turns} 轮` : ""} · 点击立即压缩，或输入 /compact`;
+  return (
+    <button
+      type="button"
+      onClick={onCompact}
+      disabled={disabled || compacting}
+      aria-label="上下文占用"
+      title={tip}
+      className="inline-flex h-7 items-center gap-1.5 rounded-full border border-black/[0.08] bg-black/[0.02] px-2 text-[11.5px] font-medium tabular-nums text-[#3a3a3c] transition hover:border-[var(--brand)]/40 hover:bg-[var(--brand)]/5 hover:text-[#111112] disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <svg width="16" height="16" viewBox="0 0 20 20" className="shrink-0 -rotate-90" aria-hidden="true">
+        <circle cx="10" cy="10" r={r} fill="none" stroke="rgba(17,17,18,0.12)" strokeWidth="2.4" />
+        <circle
+          cx="10"
+          cy="10"
+          r={r}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={dashOffset}
+        />
+      </svg>
+      <span>{compacting ? "压缩中…" : `${pct}%`}</span>
+      {usage.compacted_turns > 0 && !compacting && (
+        <span className="hidden text-[10.5px] text-[var(--ink-tertiary)] sm:inline">已压{usage.compacted_turns}轮</span>
+      )}
+    </button>
+  );
+}
 export function ChatPanel({
   token, loading: loadingProp = false, accessibleDrawers = [], discoverableDrawers = [], onOpenDrawer, onApplyDrawer,
   onOpenAssistants, onOpenModelsAdmin, onCreateDrawer, variant = "page", context = null, onClearContext, openHistoryNonce = null,
@@ -61,6 +114,8 @@ export function ChatPanel({
   const [loadingMsgs, setLoadingMsgs] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [composerNotice, setComposerNotice] = useState<string | null>(null);
+  const [contextUsage, setContextUsage] = useState<ChatContextUsage | null>(null);
+  const [compacting, setCompacting] = useState(false);
   const [listening, setListening] = useState(false);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [sessionMenuPos, setSessionMenuPos] = useState<{ left: number; top: number } | null>(null);
@@ -118,7 +173,7 @@ export function ChatPanel({
   const resetConversationState = () => {
     cancelStream(false);
     scopeVersionRef.current += 1; sessionLoadVersionRef.current += 1; messageLoadVersionRef.current += 1;
-    setActiveSessionId(null); setMessages([]); setPendingUserText(null); setSending(false); setLoadingMsgs(false); setError(null); setComposerNotice(null);
+    setActiveSessionId(null); setMessages([]); setPendingUserText(null); setSending(false); setLoadingMsgs(false); setError(null); setComposerNotice(null); setContextUsage(null);
   };
   const changeScope = (nextScope: string) => {
     if (nextScope === selectedScopeId) return;
@@ -257,10 +312,41 @@ export function ChatPanel({
     };
     streamRef.current = { raf: requestAnimationFrame(tick), message: assistant };
   };
+  useEffect(() => {
+    setContextUsage(activeSession?.context_usage ?? null);
+  }, [activeSession?.id, activeSession?.context_usage]);
+  const handleCompact = async (focus = "") => {
+    if (!token || !activeSessionId || compacting || sending || streaming) {
+      if (!activeSessionId) setComposerNotice("当前还没有可压缩的对话记录，先聊几轮再试");
+      return;
+    }
+    setCompacting(true);
+    setError(null);
+    try {
+      const res = await api.compactChatSession(token, activeSessionId, focus);
+      setContextUsage(res.context_usage);
+      setSessions((cur) => cur.map((s) => (s.id === activeSessionId ? { ...s, context_usage: res.context_usage } : s)));
+      if (res.compacted) {
+        setComposerNotice(`上下文已压缩：前 ${res.compacted_messages} 条消息已浓缩为摘要，当前占用 ${res.context_usage.percent}%（保留最近对话原文）`);
+        toast.success(`已压缩上下文，当前占用 ${res.context_usage.percent}%`);
+      } else {
+        setComposerNotice("当前对话轮数较少，暂无需压缩（对话超过 3 条或达到阈值后即可压缩）");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "压缩上下文失败，请稍后重试");
+    } finally {
+      setCompacting(false);
+    }
+  };
   const handleStop = () => { if (streamRef.current) cancelStream(true); };
   const handleSend = async (rawText?: string) => {
     const content = (rawText ?? draft).trim();
-    if (!token || !selectedScopeId || sending || streaming || !content) return;
+    if (!token || !selectedScopeId || sending || streaming || compacting || !content) return;
+    if (content === "/compact" || content.startsWith("/compact ")) {
+      setDraft("");
+      await handleCompact(content.slice(8).trim());
+      return;
+    }
     const scopeId = selectedScopeId, assistant = selectedAssistant, scopeVersion = scopeVersionRef.current;
     setError(null); setComposerNotice(null); setHistoryOpen(false);
     if (listening) { speechRef.current?.stop(); setListening(false); }
@@ -282,7 +368,11 @@ export function ChatPanel({
       if (scopeVersion !== scopeVersionRef.current) return;
       if (createdSessionId) { skipNextLoadSessionRef.current = createdSessionId; setActiveSessionId(createdSessionId); }
       setSending(false);
-      setSessions((cur) => cur.map((s) => (s.id === sessionId ? { ...s, title: result.session_title, updated_at: result.assistant_message.created_at, archived_at: null } : s)));
+      if (result.context_usage) setContextUsage(result.context_usage);
+      if (result.auto_compacted) {
+        setComposerNotice(`长对话已自动压缩较早轮次，当前上下文占用 ${result.context_usage?.percent ?? 0}%`);
+      }
+      setSessions((cur) => cur.map((s) => (s.id === sessionId ? { ...s, title: result.session_title, updated_at: result.assistant_message.created_at, archived_at: null, context_usage: result.context_usage ?? s.context_usage } : s)));
       startReveal(result.user_message, result.assistant_message);
       if (createdSessionId && !contextSessionTitle) {
         const autoNameSessionId = createdSessionId, authToken = token;
@@ -448,7 +538,15 @@ export function ChatPanel({
       </Card>
     );
   }
-  const busy = sending || Boolean(streaming);
+  const effectiveUsage: ChatContextUsage = contextUsage ?? {
+    used_tokens: 0,
+    max_tokens: 64000,
+    ratio: 0,
+    percent: 0,
+    compacted_turns: 0,
+  };
+  const showSlashCompactHint = /^\/\S*$/.test(draft.trim()) && "/compact".startsWith(draft.trim().toLowerCase());
+  const busy = sending || Boolean(streaming) || compacting;
   const hasThread = messages.length > 0 || Boolean(pendingUserText) || Boolean(streaming);
   const voiceBtn = (
     <button type="button" onClick={toggleVoice} disabled={!hasScope || !token || busy} aria-label={listening ? "停止语音输入" : "开始语音输入"} title={listening ? "停止语音输入" : "语音输入"} className={cn("ui-icon-btn h-8 w-8 disabled:cursor-not-allowed disabled:opacity-40", listening && "bg-rose-50 text-rose-600")}>
@@ -598,10 +696,18 @@ export function ChatPanel({
               />
             )}
             <div className={cn("ui-composer flex flex-col rounded-[28px] border border-black/[0.12] bg-white px-2.5 pb-2 pt-1 shadow-[0_1px_2px_rgba(17,17,18,0.04),0_20px_48px_-28px_rgba(17,17,18,0.28)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand)] focus-within:[box-shadow:0_0_0_3px_rgba(0,113,227,0.12),0_18px_44px_-30px_rgba(17,17,18,0.25)]", historyOpen && "border-[var(--brand)] [box-shadow:0_0_0_3px_rgba(0,113,227,0.12),0_18px_44px_-30px_rgba(17,17,18,0.25)]")}>
-              <textarea ref={composerRef} rows={1} value={draft} disabled={!hasScope || !token || sending}
+              {showSlashCompactHint && (
+                <div className="mx-1.5 mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-blue-100 bg-blue-50/70 px-3 py-1.5 text-xs text-blue-800">
+                  <button type="button" onClick={() => { setDraft(""); void handleCompact(); }} className="flex min-w-0 flex-1 items-center gap-2 text-left hover:underline">
+                    <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-blue-700">/compact</code>
+                    <span className="truncate">压缩较早对话上下文，保留最近轮次（也可输入 /compact 保留重点）</span>
+                  </button>
+                </div>
+              )}
+              <textarea ref={composerRef} rows={1} value={draft} disabled={!hasScope || !token || sending || compacting}
                 onChange={(e) => { setDraft(e.target.value); if (composerNotice) setComposerNotice(null); }}
                 onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void handleSend(); } }}
-                placeholder={hasScope ? `给「${selectedAssistant.name}」发消息…` : "暂无可访问的知识库"} aria-label="输入问题" title={hasScope ? "Enter 发送，Shift + Enter 换行" : undefined}
+                placeholder={hasScope ? `给「${selectedAssistant.name}」发消息…` : "暂无可访问的知识库"} aria-label="输入问题" title={hasScope ? "Enter 发送，Shift + Enter 换行，输入 /compact 压缩上下文" : undefined}
                 className="ui-composer-input max-h-40 min-h-[50px] w-full flex-1 resize-none px-3 pb-1 pt-3 text-[15px] leading-6 text-[var(--ink-primary)] placeholder:text-[var(--ink-quaternary)] disabled:cursor-not-allowed" />
               <div className="flex flex-wrap items-center gap-0.5 px-0.5 pt-0.5">
                 <button type="button" onClick={startNewChat} aria-label="新对话" title="新对话" className="ui-icon-btn h-8 w-8 shrink-0 text-[#515154] disabled:opacity-40">
@@ -609,18 +715,22 @@ export function ChatPanel({
                 </button>
                 <span className="mx-0.5 h-4 w-px shrink-0 bg-black/[0.08]" aria-hidden="true" />
                 {pageControls}
+                <ContextRingGauge usage={effectiveUsage} compacting={compacting} disabled={!activeSessionId || !token || sending || Boolean(streaming)} onCompact={() => void handleCompact()} />
                 <div className="ml-auto flex shrink-0 items-center gap-1">{voiceBtn}{sendOrStopBtn}</div>
               </div>
             </div>
           </div>
         ) : (
           <div className={cn("ui-composer mx-auto flex w-full max-w-2xl items-end gap-1.5 py-1.5 pl-4 pr-2 transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand)] focus-within:[box-shadow:var(--focus-ring)]", listening && "border-[var(--brand)] [box-shadow:var(--focus-ring)]")}>
-            <textarea ref={composerRef} rows={1} value={draft} disabled={!hasScope || !token || sending}
+            <textarea ref={composerRef} rows={1} value={draft} disabled={!hasScope || !token || sending || compacting}
               onChange={(e) => { setDraft(e.target.value); if (composerNotice) setComposerNotice(null); }}
               onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void handleSend(); } }}
-              placeholder={hasScope ? "消息…" : "暂无可访问的知识库"} aria-label="输入问题" title={hasScope ? "Enter 发送，Shift + Enter 换行" : undefined}
+              placeholder={hasScope ? "消息…（/compact 压缩上下文）" : "暂无可访问的知识库"} aria-label="输入问题" title={hasScope ? "Enter 发送，Shift + Enter 换行" : undefined}
               className="ui-composer-input min-h-[24px] max-h-40 flex-1 resize-none py-1.5 text-base leading-6 text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] disabled:cursor-not-allowed sm:text-sm" />
-            <div className="flex shrink-0 items-center gap-0.5">{voiceBtn}{sendOrStopBtn}</div>
+            <div className="flex shrink-0 items-center gap-1">
+              <ContextRingGauge usage={effectiveUsage} compacting={compacting} disabled={!activeSessionId || !token || sending || Boolean(streaming)} onCompact={() => void handleCompact()} />
+              {voiceBtn}{sendOrStopBtn}
+            </div>
           </div>
         )}
       </form>

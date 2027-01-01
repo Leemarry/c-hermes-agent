@@ -963,6 +963,7 @@ test("快问页与新建向导：只读检索、来源跳转与真实成功门�
     ).sort(),
     [
       "api.autoNameChatSession",
+      "api.compactChatSession",
       "api.createChatSession",
       "api.deleteChatSession",
       "api.listChatAssistants",

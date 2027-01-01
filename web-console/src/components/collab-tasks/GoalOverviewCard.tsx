@@ -94,11 +94,12 @@ export function GoalOverviewCard({
 
         {criteria.length > 0 && (
           <div className="space-y-1.5 pt-0.5">
-            <div className="flex items-center gap-2 text-[11px] font-medium text-[var(--ink-secondary)]">
-              <span>验收标准</span>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-[var(--ink-secondary)]">
+              <span>目标结项清单</span>
               <span className="tabular-nums text-[var(--ink-tertiary)]">
                 {criteriaStats.done}/{criteriaStats.total} 已达成
               </span>
+              <span className="font-normal text-[var(--ink-tertiary)]">（供负责人最终把关勾选，任务全完成后可一键结项）</span>
             </div>
             <ul className="grid grid-cols-1 gap-1 sm:grid-cols-2">
               {criteria.map((item) => {

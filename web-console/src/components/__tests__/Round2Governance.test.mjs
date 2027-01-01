@@ -54,3 +54,14 @@ test("W12-2 AdminBizModulesPanel exposes Harness Registry (local_private / Herme
   assert.match(src, /api\.deleteHarnessRegistration/);
   assert.match(apiSrc, /\/harness-registry/);
 });
+
+test("Multi-goal switcher bar and clear goal completion checklist in CollabTasksWorkspace & GoalOverviewCard", () => {
+  const wsSrc = readSrc("components/collab-tasks/CollabTasksWorkspace.tsx");
+  const cardSrc = readSrc("components/collab-tasks/GoalOverviewCard.tsx");
+  assert.match(wsSrc, /aria-label="空间协作目标列表"/);
+  assert.match(wsSrc, /\+ 新目标/);
+  assert.match(wsSrc, /全选结项项并标记已完成/);
+  assert.match(cardSrc, /目标结项清单/);
+  assert.doesNotMatch(wsSrc, /dangerouslySetInnerHTML/);
+  assert.doesNotMatch(cardSrc, /dangerouslySetInnerHTML/);
+});

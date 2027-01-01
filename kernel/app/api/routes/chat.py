@@ -17,7 +17,18 @@ from app.models.steward import AgentAssignment, AgentPersona, StewardMount, WebC
 from app.models.tenant import Tenant
 from app.models.wiki_and_ai import AiModelProvider
 from app.services.admin_rbac_service import resolve_user_permissions
-from app.services.ask_ai_service import answer_once, run_ask_turn, visible_history
+from app.services.ask_ai_service import (
+    AUTO_COMPACT_RATIO,
+    AUTO_COMPACT_UNCOMPACTED_MSGS,
+    RECENT_HISTORY_MAX_TURNS,
+    answer_once,
+    compact_session_context,
+    compute_context_usage,
+    load_uncompacted_visible_messages,
+    run_ask_turn,
+    serialize_session_context_usage,
+    visible_history,
+)
 from app.services.audit_service import record_audit
 from app.services.chat_title_service import PLACEHOLDER_TITLES, fallback_session_title, generate_session_title
 from app.services.permission_service import AuthPrincipal
@@ -44,6 +55,10 @@ class ChatSessionUpdate(BaseModel):
     archived: bool | None = None
 
 
+class ChatCompactRequest(BaseModel):
+    focus: str = Field(default='', max_length=300)
+
+
 def _stored_drawer_ids(session: WebChatSession) -> list[str]:
     if not isinstance(session.drawer_ids_json, list):
         return []
@@ -53,8 +68,18 @@ def _stored_drawer_ids(session: WebChatSession) -> list[str]:
         return []
 
 
-def _serialize_session(row: WebChatSession, assistant: dict | None = None) -> dict:
-    data = {'id': str(row.id), 'drawer_ids': _stored_drawer_ids(row), 'title': row.title, 'mount_id': str(row.mount_id) if row.mount_id else None, 'module_agent_id': row.module_agent_id, 'archived_at': row.archived_at, 'created_at': row.created_at, 'updated_at': row.updated_at}
+def _serialize_session(row: WebChatSession, assistant: dict | None = None, *, context_usage: dict | None = None) -> dict:
+    data = {
+        'id': str(row.id),
+        'drawer_ids': _stored_drawer_ids(row),
+        'title': row.title,
+        'mount_id': str(row.mount_id) if row.mount_id else None,
+        'module_agent_id': row.module_agent_id,
+        'archived_at': row.archived_at,
+        'created_at': row.created_at,
+        'updated_at': row.updated_at,
+        'context_usage': context_usage if context_usage is not None else serialize_session_context_usage(row),
+    }
     if assistant is not None:
         data['assistant'] = assistant
     return data
@@ -358,10 +383,51 @@ async def send_chat_message(session_id: uuid.UUID, body: ChatMessageCreate, prin
         session.title = fallback_session_title(prompt_text)
     session.archived_at, session.updated_at = None, datetime.now(timezone.utc)
     await db.flush()
-    detail: dict = {'drawer_ids': drawer_ids}
+
+    # Load ACL-verified uncompacted prior messages; auto-compact long sessions before calling the model.
+    safe_prior_rows, acl_intact = await load_uncompacted_visible_messages(
+        db, user=principal.user, session=session, drawer_ids=drawer_ids, exclude_message_id=user_msg.id
+    )
+    active_summary = (session.context_summary or '').strip() if acl_intact else ''
+    prior_dicts = [{'role': m.role, 'content': m.content} for m in safe_prior_rows]
+    pre_usage = compute_context_usage(
+        context_summary=active_summary,
+        recent_messages=prior_dicts + [{'role': 'user', 'content': prompt_text}],
+        compacted_turns=session.compacted_turns_count,
+    )
+    auto_compacted = False
+    if len(safe_prior_rows) >= AUTO_COMPACT_UNCOMPACTED_MSGS or pre_usage['ratio'] >= AUTO_COMPACT_RATIO:
+        compact_res = await compact_session_context(
+            db,
+            user=principal.user,
+            session=session,
+            drawer_ids=drawer_ids,
+            mount=mount,
+            force=False,
+            exclude_message_id=user_msg.id,
+        )
+        if compact_res['compacted']:
+            auto_compacted = True
+            safe_prior_rows, acl_intact = await load_uncompacted_visible_messages(
+                db, user=principal.user, session=session, drawer_ids=drawer_ids, exclude_message_id=user_msg.id
+            )
+            active_summary = (session.context_summary or '').strip() if acl_intact else ''
+            prior_dicts = [{'role': m.role, 'content': m.content} for m in safe_prior_rows]
+
+    window_history = prior_dicts[-(RECENT_HISTORY_MAX_TURNS * 2):]
+    detail: dict = {'drawer_ids': drawer_ids, 'history_messages': len(window_history), 'auto_compacted': auto_compacted}
     if session.mount_id is not None:
         assert mount is not None and persona is not None
-        turn = await answer_once(db, user=principal.user, acl=acl or {}, prompt=prompt_text, mount=mount, system_prompt=(persona.system_prompt or '').strip() or None)
+        turn = await answer_once(
+            db,
+            user=principal.user,
+            acl=acl or {},
+            prompt=prompt_text,
+            mount=mount,
+            system_prompt=(persona.system_prompt or '').strip() or None,
+            history_messages=window_history,
+            context_summary=active_summary,
+        )
         detail['mount_id'] = str(mount.id)
     elif biz_mod_spec is not None:
         mod, spec = biz_mod_spec
@@ -371,20 +437,91 @@ async def send_chat_message(session_id: uuid.UUID, body: ChatMessageCreate, prin
                 biz_prompt = spec.prompt_path.read_text(encoding='utf-8')[:2000]
             except OSError:
                 biz_prompt = spec.description
-        turn = await run_ask_turn(db, user=principal.user, drawer_ids=drawer_ids, prompt=prompt_text, system_prompt=biz_prompt)
+        turn = await run_ask_turn(
+            db,
+            user=principal.user,
+            drawer_ids=drawer_ids,
+            prompt=prompt_text,
+            system_prompt=biz_prompt,
+            history_messages=window_history,
+            context_summary=active_summary,
+        )
         detail.update(module_agent_id=session.module_agent_id, biz_module_id=mod.id)
     else:
-        turn = await run_ask_turn(db, user=principal.user, drawer_ids=drawer_ids, prompt=prompt_text)
+        turn = await run_ask_turn(
+            db,
+            user=principal.user,
+            drawer_ids=drawer_ids,
+            prompt=prompt_text,
+            history_messages=window_history,
+            context_summary=active_summary,
+        )
     detail.update(model_label=turn['model_label'], status=turn['status'], citations_count=len(turn['citations']))
     audit_entry = await record_audit(db, action='web_chat.turn', target_type='web_chat_session', tenant_id=principal.tenant_id, actor_user_id=principal.user.id, auth_mode=AuthMode.WEB_SESSION.value, target_id=session.id, result='denied_scope' if turn['status'] == 'denied_consent' else 'success', detail_json=detail, ip_address=principal.ip_address)
     assistant_msg = WebChatMessage(tenant_id=principal.tenant_id, session_id=session.id, role='assistant', content=turn['content'], citations_json=turn['citations'], tool_calls_json=turn['tool_calls'], status=turn['status'], model_label=turn['model_label'], audit_log_id=audit_entry.id)
     db.add(assistant_msg)
+    post_usage = compute_context_usage(
+        context_summary=active_summary,
+        recent_messages=prior_dicts + [{'role': 'user', 'content': prompt_text}, {'role': 'assistant', 'content': turn['content']}],
+        compacted_turns=session.compacted_turns_count,
+    )
+    session.context_tokens_estimate = post_usage['used_tokens']
     await db.commit()
     return {
         'session_title': session.title,
         'user_message': {'id': str(user_msg.id), 'role': 'user', 'content': user_msg.content, 'citations': [], 'tool_calls': [], 'created_at': user_msg.created_at},
         'assistant_message': {'id': str(assistant_msg.id), 'role': 'assistant', 'content': assistant_msg.content, 'citations': assistant_msg.citations_json, 'tool_calls': assistant_msg.tool_calls_json, 'status': assistant_msg.status, 'model_label': assistant_msg.model_label, 'created_at': assistant_msg.created_at},
-        'model_label': turn['model_label'], 'status': turn['status'],
+        'model_label': turn['model_label'],
+        'status': turn['status'],
+        'context_usage': post_usage,
+        'auto_compacted': auto_compacted,
+    }
+
+
+@router.post('/sessions/{session_id}/compact')
+async def compact_chat_session(
+    session_id: uuid.UUID,
+    body: ChatCompactRequest = ChatCompactRequest(),
+    principal: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    """Manually compact older ACL-verified turns of a chat session (triggered by /compact or ring gauge)."""
+    session = await _get_session(db, principal, session_id)
+    drawer_ids = _stored_drawer_ids(session)
+    mount = None
+    if session.mount_id is not None:
+        mount, _ = await _load_chat_mount(db, principal, session.mount_id)
+    result = await compact_session_context(
+        db,
+        user=principal.user,
+        session=session,
+        drawer_ids=drawer_ids,
+        mount=mount,
+        focus=body.focus,
+        force=True,
+    )
+    await record_audit(
+        db,
+        action='web_chat.compact',
+        target_type='web_chat_session',
+        tenant_id=principal.tenant_id,
+        actor_user_id=principal.user.id,
+        auth_mode=AuthMode.WEB_SESSION.value,
+        target_id=session.id,
+        detail_json={
+            'compacted': result['compacted'],
+            'compacted_messages': result['compacted_messages'],
+            'used_tokens': result['context_usage']['used_tokens'],
+            'percent': result['context_usage']['percent'],
+        },
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    await db.refresh(session)
+    meta = await _assistant_meta_map(db, principal.tenant_id, [session])
+    return {
+        **result,
+        'session': _serialize_session(session, meta.get(session.id), context_usage=result['context_usage']),
     }
 
 
