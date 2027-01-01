@@ -118,6 +118,9 @@ export function harnessUrl(path: string, harnessBase = ""): string {
   const base = (harnessBase || "").replace(/\/+$/, "");
   return `${base}${path}`;
 }
+export function runsPath(): string {
+  return `${HARNESS_PREFIX}/runs`;
+}
 export function inboxPath(runId: string): string {
   return `${HARNESS_PREFIX}/runs/${enc(runId)}/inbox`;
 }
@@ -279,6 +282,33 @@ export async function decideProposalAndResume(
   } catch (err) {
     return { decision, resumed: false, resumeError: (err as Error)?.message || "恢复运行失败" };
   }
+}
+
+export interface StartHarnessRunBody {
+  drawer_id: string;
+  goal_id: string;
+  room_id?: string | null;
+  prompt: string;
+}
+
+export interface StartHarnessRunResult {
+  id: string;
+  status?: string;
+}
+
+export async function startHarnessRun(
+  token: string,
+  body: StartHarnessRunBody,
+  harnessBase = "",
+): Promise<StartHarnessRunResult> {
+  const raw = await request<unknown>(harnessUrl(runsPath(), harnessBase), token, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  const obj = asRecord(raw);
+  const runId = typeof obj.id === "string" ? obj.id : typeof obj.run_id === "string" ? obj.run_id : "";
+  if (!runId) throw new SpaceChatApiError(500, "协作助手运行启动失败，未返回 run_id");
+  return { id: runId, status: typeof obj.status === "string" ? obj.status : undefined };
 }
 
 /* 待发送队列（run_inbox） ---------------------------------------------------- */

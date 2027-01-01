@@ -232,9 +232,59 @@ export function wouldCreateCycle(edges: TaskEdge[], fromTaskId: string, toTaskId
 
 /* ---------- Dagre 自动分层布局 ---------- */
 
-export const TASK_NODE_WIDTH = 236;
-/** 节点固定高度要装得下：状态行（11px）+ 两行标题（2×18px）+ 负责人行（11px）+ 内边距与行距，实测约 94px，留 2px 余量。 */
-export const TASK_NODE_HEIGHT = 96;
+export const TASK_NODE_WIDTH = 256;
+/** 节点固定高度：顶部色条 + 状态/徽章行 + 两行标题 + 头像/日期底栏，留足呼吸感防止裁切。 */
+export const TASK_NODE_HEIGHT = 114;
+
+export interface DependencyChain {
+  focusedId: string;
+  upstreamNodeIds: Set<string>;
+  downstreamNodeIds: Set<string>;
+  upstreamEdgeIds: Set<string>;
+  downstreamEdgeIds: Set<string>;
+}
+
+/** 双向 BFS 追踪选中节点的全部上游来源与下游影响路径，供无限画布高亮流光。 */
+export function traceDependencyChain(focusedId: string, edges: TaskEdge[]): DependencyChain {
+  const upstreamNodeIds = new Set<string>();
+  const downstreamNodeIds = new Set<string>();
+  const upstreamEdgeIds = new Set<string>();
+  const downstreamEdgeIds = new Set<string>();
+  const incoming = new Map<string, TaskEdge[]>();
+  const outgoing = new Map<string, TaskEdge[]>();
+  for (const edge of edges) {
+    if (edge.from_task_id === edge.to_task_id) continue;
+    const inList = incoming.get(edge.to_task_id) ?? [];
+    inList.push(edge);
+    incoming.set(edge.to_task_id, inList);
+    const outList = outgoing.get(edge.from_task_id) ?? [];
+    outList.push(edge);
+    outgoing.set(edge.from_task_id, outList);
+  }
+  const upQueue = [focusedId];
+  while (upQueue.length > 0) {
+    const current = upQueue.shift() as string;
+    for (const edge of incoming.get(current) ?? []) {
+      upstreamEdgeIds.add(edge.id);
+      if (!upstreamNodeIds.has(edge.from_task_id) && edge.from_task_id !== focusedId) {
+        upstreamNodeIds.add(edge.from_task_id);
+        upQueue.push(edge.from_task_id);
+      }
+    }
+  }
+  const downQueue = [focusedId];
+  while (downQueue.length > 0) {
+    const current = downQueue.shift() as string;
+    for (const edge of outgoing.get(current) ?? []) {
+      downstreamEdgeIds.add(edge.id);
+      if (!downstreamNodeIds.has(edge.to_task_id) && edge.to_task_id !== focusedId) {
+        downstreamNodeIds.add(edge.to_task_id);
+        downQueue.push(edge.to_task_id);
+      }
+    }
+  }
+  return { focusedId, upstreamNodeIds, downstreamNodeIds, upstreamEdgeIds, downstreamEdgeIds };
+}
 
 export interface TaskGraphNodeLayout {
   id: string;
@@ -251,8 +301,8 @@ export interface TaskGraphLayout {
   height: number;
 }
 
-const GRAPH_NODE_SEP = 28;
-const GRAPH_RANK_SEP = 72;
+const GRAPH_NODE_SEP = 34;
+const GRAPH_RANK_SEP = 84;
 const GRAPH_MARGIN = 16;
 const SYNTHETIC_ROOT_ID = "__graph_root__";
 

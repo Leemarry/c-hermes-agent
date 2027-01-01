@@ -100,9 +100,10 @@ test("依赖许可：仅新增 @xyflow/react 与 @dagrejs/dagre（均为 MIT）�
   assert.doesNotMatch(lock, /"(AGPL|GPL|LGPL|EPL|SSPL)[^"]*"\s*:/, "lockfile 不应引入 AGPL/EPL 组件");
 });
 
-test("目录边界：任务页是独立子路由，未往 page.tsx 堆代码；组件只用 ui.tsx 的封装，无危险 HTML 注入", () => {
+test("目录边界：任务页支持独立深链，主工作台仅通过 CollabSpaceHub 轻量嵌入；组件只用 ui.tsx 封装，无危险 HTML 注入", () => {
   const page = read(srcRoot, "app", "page.tsx");
-  assert.doesNotMatch(page, /CollabTasks|collab-tasks/, "src/app/page.tsx 不得被改动");
+  assert.match(page, /CollabSpaceHub/, "src/app/page.tsx 应通过 CollabSpaceHub 内嵌协作办公");
+  assert.doesNotMatch(page, /TaskGraphView|KanbanView|TaskListView|CollabTasksWorkspace/, "src/app/page.tsx 不得直接堆砌任务视图实现");
 
   const route = read(srcRoot, "app", "spaces", "[drawerId]", "tasks", "page.tsx");
   assert.match(route, /CollabTasksWorkspace/);
@@ -143,6 +144,9 @@ test("技术选型：连线图用 @xyflow/react + @dagrejs/dagre；数据层严�
   assert.match(graphView, /elementsSelectable=\{false\}/);
   assert.match(graphView, /nodesFocusable=\{false\}/);
   assert.match(graphView, /layoutTaskGraph/);
+  assert.match(graphView, /traceDependencyChain/);
+  assert.match(graphView, /FlowingTaskEdge/);
+  assert.match(graphView, /MiniMap/);
   assert.match(graphView, /onNodeClick=/);
   assert.match(graphView, /Controls/);
   assert.match(graphView, /Background/);
@@ -184,6 +188,37 @@ test("技术选型：连线图用 @xyflow/react + @dagrejs/dagre；数据层严�
   assert.equal(isCollabMockEnabled("?drawer=1&mock=1&x=2"), true);
   assert.equal(isCollabMockEnabled("?mock=0"), false);
   assert.equal(isCollabMockEnabled(""), false);
+});
+
+test("光影画布依赖链追踪：点击中间节点准确高亮全部上游与下游节点和边", () => {
+  const edges = [
+    makeEdge("e1", "a", "b"),
+    makeEdge("e2", "b", "c"),
+    makeEdge("e3", "c", "d"),
+    makeEdge("e4", "x", "y"),
+  ];
+  const chain = logic.traceDependencyChain("c", edges);
+  assert.equal(chain.focusedId, "c");
+  assert.deepEqual([...chain.upstreamNodeIds].sort(), ["a", "b"]);
+  assert.deepEqual([...chain.downstreamNodeIds].sort(), ["d"]);
+  assert.deepEqual([...chain.upstreamEdgeIds].sort(), ["e1", "e2"]);
+  assert.deepEqual([...chain.downstreamEdgeIds].sort(), ["e3"]);
+});
+
+test("友好错误：后端 uuid_parsing（如误访问 /spaces/demo/tasks）转成中文指引", async () => {
+  const apiClient = createCollabTasksApi({
+    token: "tok",
+    drawerId: "demo",
+    mock: false,
+    fetchImpl: async () => ({
+      ok: false,
+      status: 422,
+      json: async () => ({
+        detail: [{ type: "uuid_parsing", loc: ["path", "drawer_id"], msg: "Input should be a valid UUID" }],
+      }),
+    }),
+  });
+  await assert.rejects(() => apiClient.listGoals(), /无效的协作空间 ID.*mock=1/);
 });
 
 /* ---------- 2. Mock 数据层契约 ---------- */

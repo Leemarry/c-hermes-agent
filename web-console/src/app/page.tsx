@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Activity, ArrowLeft, Bell, BellRing, Building2, Check, ClipboardCheck, ExternalLink, Eye, EyeOff, FolderLock,
-  FolderOpen, GitBranch, HardDrive, House, Library, Lightbulb, Lock, LogOut, MessageSquare,
+  FolderOpen, GitBranch, HardDrive, House, Library, Lightbulb, ListTodo, Lock, LogOut, MessageSquare, MessagesSquare,
   Plug, Plus, RefreshCw, Search, Settings, Shield, User as UserIcon, UserRound, Users,
 } from "lucide-react";
 import { AgentHubPanel } from "@/components/AgentHubPanel";
@@ -13,6 +13,7 @@ import { AdminStorage } from "@/components/AdminResources";
 import { AgentsConsole } from "@/components/AgentsConsole";
 import { ApprovalsPanel, OrgAuditPanel } from "@/components/ApprovalsAndAuditPanel";
 import { ChatPanel } from "@/components/ChatPanel";
+import { CollabSpaceHub, type CollabHubTab } from "@/components/collab-tasks/CollabSpaceHub";
 import { DrawerOverview } from "@/components/DrawerOverview";
 import { DrawerWorkspace } from "@/components/DrawerWorkspace";
 import { EcosystemPanel, GitSyncPanel, LocalDocumentsPanel } from "@/components/FigmaCenters";
@@ -41,7 +42,7 @@ import { api, formatBytes } from "@/lib/api";
 import { parseDrawerLink } from "@/components/drawerLink";
 import { eventTypeLabel, roleLabel } from "@/lib/displayLabels";
 import type { Department, Drawer, FeishuChat, NotificationInboxItem, NotificationSummary, SystemCapabilities, User, UserGroup } from "@/lib/types";
-type NavSection = "workbench" | "chat" | "approvals" | "assistants" | "skills" | "documents" | "git" | "ecosystem" | "biz" | "admin" | "ideas" | "feed";
+type NavSection = "workbench" | "collab" | "chat" | "approvals" | "assistants" | "skills" | "documents" | "git" | "ecosystem" | "biz" | "admin" | "ideas" | "feed";
 type NavItem = { key: NavSection; label: string; icon: IconType; sub?: boolean };
 type NavGroup = { label: string; items: NavItem[]; modules?: NonNullable<SystemCapabilities["biz_modules"]> };
 type WorkbenchTab = "overview" | "drawer" | "search";
@@ -121,6 +122,8 @@ export default function HomePage() {
   useEffect(() => { mainRef.current?.scrollTo({ top: 0, behavior: "auto" }); }, [section]);
   const [accessibleDrawers, setAccessibleDrawers] = useState<Drawer[]>([]); const [discoverableDrawers, setDiscoverableDrawers] = useState<Drawer[]>([]);
   const [selectedDrawerId, setSelectedDrawerId] = useState<string | null>(null);
+  const [selectedCollabId, setSelectedCollabId] = useState<string>("");
+  const [collabTab, setCollabTab] = useState<CollabHubTab>("tasks");
   const [wikiJumpTarget, setWikiJumpTarget] = useState<{ drawerId: string; pageId: string; nonce: number } | null>(null);
   const [assetJumpTarget, setAssetJumpTarget] = useState<{ drawerId: string; assetId: string } | null>(null);
   const [documentJumpCount, setDocumentJumpCount] = useState(0); const [users, setUsers] = useState<User[]>([]);
@@ -474,13 +477,19 @@ export default function HomePage() {
   const enterAdmin = () => { if (user.global_role === "super_admin") setAdminTab("overview"); setInboxOpen(false); setMobileL2Open(false); setSection("admin"); };
   const openSearch = () => { setSection("workbench"); setWorkbenchTab("search"); setSearchFocusNonce((n) => n + 1); setMobileL2Open(false); };
   const openSettings = (nextSection: SettingsSection = "account") => { setSettingsSection(nextSection); setSettingsOpen(true); };
-  const goPrimary = (key: "chat" | "files" | "approvals" | "assistants" | "ideas" | "feed") => {
+  const goPrimary = (key: "chat" | "collab" | "files" | "approvals" | "assistants" | "ideas" | "feed") => {
     if (key === "files") { setSection("workbench"); if (workbenchTab === "search") setWorkbenchTab("overview"); openL2IfNarrow(); return; }
+    if (key === "collab") {
+      const firstCollab = accessibleDrawers.find((d) => d.drawer_type === "collab");
+      if (!selectedCollabId && firstCollab) setSelectedCollabId(firstCollab.id);
+      setSection("collab"); openL2IfNarrow(); return;
+    }
     if (key === "ideas" || key === "feed" || key === "chat" || key === "assistants") { setMobileL2Open(false); setSection(key); return; }
     setSection(key); openL2IfNarrow();
   };
   const railItems: RailItem[] = [
     { key: "chat", label: navLabel("chat") || "对话", icon: MessageSquare, active: section === "chat", dot: unread > 0, onClick: () => goPrimary("chat") },
+    { key: "collab", label: "协作办公", icon: MessagesSquare, active: section === "collab", onClick: () => goPrimary("collab") },
     { key: "search", label: "搜索", icon: Search, active: section === "workbench" && workbenchTab === "search", onClick: openSearch },
     { key: "files", label: "文件", icon: FolderOpen, active: section === "workbench" && workbenchTab !== "search", onClick: () => goPrimary("files") },
     { key: "ideas", label: navLabel("ideas") || "灵感", icon: Lightbulb, active: section === "ideas", onClick: () => goPrimary("ideas") },
@@ -518,9 +527,11 @@ export default function HomePage() {
       </div>
     </div>
   );
-  const l2Active = section === "workbench" || section === "approvals" || isAssistantsGroup;
+  const collabDrawers = accessibleDrawers.filter((d) => d.drawer_type === "collab");
+  const activeCollabDrawer = collabDrawers.find((d) => d.id === selectedCollabId) ?? collabDrawers[0] ?? null;
+  const l2Active = section === "workbench" || section === "collab" || section === "approvals" || isAssistantsGroup;
   const l2Label =
-    section === "workbench" ? "文件导航" : section === "approvals" ? "待办导航" : "AI 助手导航";
+    section === "workbench" ? "文件导航" : section === "collab" ? "协作办公" : section === "approvals" ? "待办导航" : "AI 助手导航";
   const filesFooter = (
     <button type="button" onClick={() => openSettings("account")} title="查看配额与系统文件" className="flex w-full items-center gap-2.5 rounded-2xl bg-[#f5f5f7] px-3 py-2.5 text-left transition hover:bg-black/[0.06]">
       <HardDrive className="h-4 w-4 shrink-0 text-[#6e6e73]" />
@@ -643,6 +654,42 @@ export default function HomePage() {
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+{section === "collab" && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between px-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">协作空间</p>
+                  <button type="button" onClick={() => setShowCreateCollab(true)} title="从个人空间划出配额新建协作空间" aria-label="新建协作空间" className="ui-press inline-flex h-6 items-center gap-0.5 rounded-full bg-black/[0.05] px-1.5 text-[11px] font-medium text-[#6e6e73] transition hover:bg-black/[0.08]">
+                    <Plus className="h-3 w-3 shrink-0" strokeWidth={2} />
+                    <span>新建</span>
+                  </button>
+                </div>
+                <div className="space-y-0.5">
+                  {collabDrawers.length === 0 ? (
+                    <p className="px-2 py-1.5 text-[11px] text-[#86868b]">还没有协作空间，点右上角新建</p>
+                  ) : (
+                    collabDrawers.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => { setSelectedCollabId(d.id); setSection("collab"); setMobileL2Open(false); }}
+                        className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition", activeCollabDrawer?.id === d.id ? NAV_ON : NAV_OFF)}
+                      >
+                        <Users className="h-3.5 w-3.5 shrink-0 text-[#6e6e73]" />
+                        <span className="truncate">{d.name}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+                {activeCollabDrawer && (
+                  <div className="space-y-0.5 border-t border-black/[0.06] pt-2">
+                    <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">当前空间视图</p>
+                    <NavBtn active={collabTab === "tasks"} onClick={() => { setCollabTab("tasks"); setMobileL2Open(false); }} icon={ListTodo}>协作任务</NavBtn>
+                    <NavBtn active={collabTab === "chat"} onClick={() => { setCollabTab("chat"); setMobileL2Open(false); }} icon={MessageSquare}>空间轻群聊</NavBtn>
+                    <NavBtn active={false} onClick={() => { setSelectedDrawerId(activeCollabDrawer.id); setWorkbenchTab("drawer"); setSection("workbench"); setMobileL2Open(false); }} icon={FolderOpen}>空间文件</NavBtn>
+                  </div>
+                )}
               </div>
             )}
 {section === "approvals" && (
@@ -776,6 +823,17 @@ export default function HomePage() {
                 ) : <div className="ui-card p-6 text-sm text-slate-600">该业务模块的前端入口地址无效，请检查服务注册配置。</div>}
               </div>
             ) : <div className="ui-card p-6 text-sm text-slate-600">当前企业暂未开通该业务模块，或你没有访问权限。</div>}
+          </Pane>
+          <Pane active={section === "collab"} mounted={alive("collab")}>
+            <CollabSpaceHub
+              token={token}
+              currentUserId={user.id}
+              drawer={activeCollabDrawer}
+              tab={collabTab}
+              onTabChange={setCollabTab}
+              onOpenFiles={(id) => { setSelectedDrawerId(id); setWorkbenchTab("drawer"); setSection("workbench"); }}
+              onCreateCollab={() => setShowCreateCollab(true)}
+            />
           </Pane>
           <Pane active={section === "chat"} mounted={alive("chat")}>
             <ChatPanel token={token} accessibleDrawers={accessibleDrawers} discoverableDrawers={discoverableDrawers} onApplyDrawer={setApplyTarget} onOpenAssistants={() => setSection("assistants")} onOpenModelsAdmin={openModelsAdmin} onCreateDrawer={() => setShowCreateCollab(true)} />

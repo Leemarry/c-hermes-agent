@@ -45,6 +45,8 @@ export interface SpaceChatPanelProps {
   incomingMessages?: SpaceChatMessage[];
   /** 自动刷新最新消息的间隔（毫秒）；只在有 token 且未传 initialMessages 时生效，0 / 不传关闭。 */
   pollIntervalMs?: number;
+  /** 外部递增此数字时增量刷新最新消息，不卸载组件、不丢滚动位置与已缓存报告。 */
+  refreshNonce?: number;
   /** Harness 网关前缀（与 UnifiedComposer 同一参数）；透传给 decide 后的 resume 调用。 */
   harnessBase?: string;
   initialErrorStatus?: number | null;
@@ -80,6 +82,7 @@ export function SpaceChatPanel({
   initialNextCursor = null,
   incomingMessages,
   pollIntervalMs = 0,
+  refreshNonce = 0,
   harnessBase = "",
   initialErrorStatus = null,
   nowMs,
@@ -220,6 +223,11 @@ export function SpaceChatPanel({
       cancelled = true;
     };
   }, [controlledInitial, eligible, token, drawerId, loadRound]);
+
+  useEffect(() => {
+    if (refreshNonce <= 0 || controlledInitial || !eligible || !token || !drawerId) return;
+    void refreshMessages();
+  }, [refreshNonce, controlledInitial, eligible, token, drawerId, refreshMessages]);
 
   useEffect(() => {
     if (!pollIntervalMs || pollIntervalMs <= 0 || controlledInitial || !eligible || !token || !drawerId || errorStatus !== null) return;

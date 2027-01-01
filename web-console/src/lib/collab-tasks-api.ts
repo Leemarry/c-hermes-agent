@@ -235,7 +235,19 @@ async function httpRequest<T>(
     let msg = `请求失败 (${resp.status})`;
     try {
       const err = await resp.json();
-      if (err?.detail) msg = typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail);
+      if (typeof err?.detail === "string") {
+        msg = err.detail;
+      } else if (Array.isArray(err?.detail)) {
+        const badDrawer = err.detail.some(
+          (item: { type?: string; loc?: unknown[] }) =>
+            item?.type === "uuid_parsing" && Array.isArray(item?.loc) && item.loc.includes("drawer_id"),
+        );
+        msg = badDrawer
+          ? "无效的协作空间 ID：请从工作台左侧「协作办公」进入，或在地址末尾加上 ?mock=1 查看演示数据。"
+          : JSON.stringify(err.detail);
+      } else if (err?.detail) {
+        msg = JSON.stringify(err.detail);
+      }
     } catch {
       /* non-json error body */
     }

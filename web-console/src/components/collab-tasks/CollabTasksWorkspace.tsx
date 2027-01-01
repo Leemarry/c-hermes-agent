@@ -1,6 +1,6 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ArrowLeft, ListTodo, MessageSquare, Plus, RefreshCw, Target } from "lucide-react";
+import { AlertCircle, ArrowLeft, CheckCircle2, ListTodo, MessageSquare, Plus, RefreshCw, Target } from "lucide-react";
 import { Badge, Button, EmptyState, MenuSelect, PageHeader, Skeleton, Tabs, btnClass, useToast } from "@/components/ui";
 import { api as kernelApi } from "@/lib/api";
 import {
@@ -35,13 +35,33 @@ const VIEW_ITEMS: ReadonlyArray<{ key: CollabTaskView; label: string }> = [
  * 协作空间任务工作区（路由 /spaces/[drawerId]/tasks）：
  * 同一份 graph 状态喂给看板 / 连线图 / 列表三视图；待确认的 AI 计划变更以对比确认卡置顶展示。
  */
-export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { drawerId: string; mock?: boolean }) {
+export function CollabTasksWorkspace({
+  drawerId,
+  mock: mockProp = false,
+  embedded = false,
+  tokenProp = null,
+  drawerName,
+  onOpenChat,
+}: {
+  drawerId: string;
+  mock?: boolean;
+  embedded?: boolean;
+  tokenProp?: string | null;
+  drawerName?: string;
+  onOpenChat?: () => void;
+}) {
   const toast = useToast();
-  const [ready, setReady] = useState(false);
-  const [token, setToken] = useState<string | null>(null);
+  const [ready, setReady] = useState(Boolean(mockProp || (embedded && tokenProp)));
+  const [token, setToken] = useState<string | null>(tokenProp);
   const [mockMode, setMockMode] = useState(mockProp);
 
   useEffect(() => {
+    if (tokenProp) {
+      setToken(tokenProp);
+      if (!mockProp) setMockMode(isCollabMockEnabled());
+      setReady(true);
+      return;
+    }
     let saved: string | null = null;
     try {
       saved = window.localStorage.getItem("dh_jwt");
@@ -51,7 +71,7 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
     setToken(saved);
     if (!mockProp) setMockMode(isCollabMockEnabled());
     setReady(true);
-  }, [mockProp]);
+  }, [mockProp, tokenProp]);
 
   const client = useMemo(
     () => createCollabTasksApi({ token, drawerId, mock: mockMode || undefined }),
@@ -289,9 +309,22 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
   const needsLogin = ready && !mockMode && !token;
   const showSkeleton = !ready || (loadingGoals && goals.length === 0);
 
-  return (
-    <main className="min-h-screen bg-[var(--bg-canvas)]">
-      <div className="mx-auto w-full max-w-[1440px] space-y-4 px-4 py-5 lg:px-8 lg:py-6">
+  const allTasksDone = Boolean(goal && goal.status === "active" && tasks.length > 0 && tasks.every((task) => task.status === "done"));
+
+  const handleCompleteGoal = useCallback(async () => {
+    if (!goal) return;
+    try {
+      const updated = await client.updateGoal(goal.id, { status: "completed" });
+      setGoals((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setGraph((prev) => (prev && prev.goal.id === updated.id ? { ...prev, goal: updated } : prev));
+      toast.success("目标已标记为已完成");
+    } catch (err) {
+      toast.error((err as Error).message || "更新目标状态失败");
+    }
+  }, [goal, client, toast]);
+
+  const innerContent = (
+    <div className="space-y-4">
         {showSkeleton ? (
           <div className="space-y-4" aria-busy="true" aria-label="正在加载协作任务">
             <Skeleton className="h-6 w-48" />
@@ -312,50 +345,59 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
           </div>
         ) : (
           <>
-            <PageHeader
-              icon={ListTodo}
-              title="协作任务"
-              description="用看板、连线图和列表推进目标；AI 想改计划会先弹出改前与改后对比，等你确认。"
-            >
-              <div className="flex flex-wrap items-center gap-2">
-                <a href="/" className="ui-pill h-9 text-xs" aria-label="返回工作台">
-                  <ArrowLeft className="h-4 w-4 opacity-60" strokeWidth={1.75} aria-hidden="true" />
-                  工作台
-                </a>
-                <a
-                  href={`/spaces/${encodeURIComponent(drawerId)}/chat`}
-                  className="ui-pill h-9 text-xs"
-                  aria-label="打开协作空间轻群聊"
-                >
-                  <MessageSquare className="h-4 w-4 opacity-60" strokeWidth={1.75} aria-hidden="true" />
-                  轻群聊
-                </a>
-                {mockMode && <Badge tone="gray">演示数据</Badge>}
-                <button
-                  type="button"
-                  className="ui-pill h-9 w-9 justify-center px-0"
-                  aria-label="刷新任务"
-                  title="刷新"
-                  onClick={() => {
-                    setDetailTaskId(null);
-                    setProposalFeedback([]);
-                    if (goalId) {
-                      if (!graphRef.current) setGraphError(null);
-                      void refreshGraph();
-                    } else {
-                      setReloadNonce((value) => value + 1);
-                    }
-                  }}
-                >
-                  <RefreshCw className="h-4 w-4 opacity-70" strokeWidth={1.75} aria-hidden="true" />
-                </button>
-                {goal && graph && tasks.length > 0 && (
-                  <Button variant="primary" size="sm" icon={<Plus className="h-4 w-4" strokeWidth={1.75} />} onClick={() => setModal("task")}>
-                    新建任务
-                  </Button>
-                )}
-              </div>
-            </PageHeader>
+            {!embedded && (
+              <PageHeader
+                icon={ListTodo}
+                title={drawerName ? `${drawerName} · 协作任务` : "协作任务"}
+                description="用看板、光影流光连线图和列表推进目标；AI 想改计划会先弹出改前与改后对比，等你确认。"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <a href="/" className="ui-pill h-9 text-xs" aria-label="返回工作台">
+                    <ArrowLeft className="h-4 w-4 opacity-60" strokeWidth={1.75} aria-hidden="true" />
+                    工作台
+                  </a>
+                  {onOpenChat ? (
+                    <button type="button" onClick={onOpenChat} className="ui-pill h-9 text-xs" aria-label="打开协作空间轻群聊">
+                      <MessageSquare className="h-4 w-4 opacity-60" strokeWidth={1.75} aria-hidden="true" />
+                      轻群聊
+                    </button>
+                  ) : (
+                    <a
+                      href={`/spaces/${encodeURIComponent(drawerId)}/chat`}
+                      className="ui-pill h-9 text-xs"
+                      aria-label="打开协作空间轻群聊"
+                    >
+                      <MessageSquare className="h-4 w-4 opacity-60" strokeWidth={1.75} aria-hidden="true" />
+                      轻群聊
+                    </a>
+                  )}
+                  {mockMode && <Badge tone="gray">演示数据</Badge>}
+                  <button
+                    type="button"
+                    className="ui-pill h-9 w-9 justify-center px-0"
+                    aria-label="刷新任务"
+                    title="刷新"
+                    onClick={() => {
+                      setDetailTaskId(null);
+                      setProposalFeedback([]);
+                      if (goalId) {
+                        if (!graphRef.current) setGraphError(null);
+                        void refreshGraph();
+                      } else {
+                        setReloadNonce((value) => value + 1);
+                      }
+                    }}
+                  >
+                    <RefreshCw className="h-4 w-4 opacity-70" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  {goal && graph && tasks.length > 0 && (
+                    <Button variant="primary" size="sm" icon={<Plus className="h-4 w-4" strokeWidth={1.75} />} onClick={() => setModal("task")}>
+                      新建任务
+                    </Button>
+                  )}
+                </div>
+              </PageHeader>
+            )}
 
             {loadError && goals.length === 0 ? (
               <div className="ui-card flex flex-wrap items-center justify-between gap-3 p-5 text-sm text-[var(--ink-secondary)]">
@@ -363,9 +405,16 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
                   <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" strokeWidth={1.75} aria-hidden="true" />
                   {loadError}
                 </span>
-                <Button variant="outline" size="sm" onClick={() => setReloadNonce((value) => value + 1)}>
-                  重试
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!embedded && loadError.includes("无效的协作空间 ID") && (
+                    <a href="/spaces/demo/tasks?mock=1" className={btnClass("primary", "sm")}>
+                      查看演示数据
+                    </a>
+                  )}
+                  <Button variant="outline" size="sm" onClick={() => setReloadNonce((value) => value + 1)}>
+                    重试
+                  </Button>
+                </div>
               </div>
             ) : goals.length === 0 ? (
               <EmptyState icon={Target} className="ui-card py-14">
@@ -399,16 +448,55 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
                     </Badge>
                   )}
                   {goal?.description && <span className="min-w-0 truncate text-xs text-[var(--ink-secondary)]">{goal.description}</span>}
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    className="ml-auto"
-                    icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />}
-                    onClick={() => setModal("goal")}
-                  >
-                    添加目标
-                  </Button>
+                  <div className="ml-auto flex flex-wrap items-center gap-2">
+                    {embedded && mockMode && <Badge tone="gray">演示数据</Badge>}
+                    {embedded && (
+                      <button
+                        type="button"
+                        className="ui-pill h-8 w-8 justify-center px-0"
+                        aria-label="刷新任务"
+                        title="刷新"
+                        onClick={() => {
+                          setDetailTaskId(null);
+                          setProposalFeedback([]);
+                          if (goalId) {
+                            if (!graphRef.current) setGraphError(null);
+                            void refreshGraph();
+                          } else {
+                            setReloadNonce((value) => value + 1);
+                          }
+                        }}
+                      >
+                        <RefreshCw className="h-4 w-4 opacity-70" strokeWidth={1.75} aria-hidden="true" />
+                      </button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                      onClick={() => setModal("goal")}
+                    >
+                      添加目标
+                    </Button>
+                    {embedded && goal && graph && tasks.length > 0 && (
+                      <Button variant="primary" size="sm" icon={<Plus className="h-4 w-4" strokeWidth={1.75} />} onClick={() => setModal("task")}>
+                        新建任务
+                      </Button>
+                    )}
+                  </div>
                 </div>
+
+                {allTasksDone && (
+                  <div className="ui-card flex flex-wrap items-center justify-between gap-3 border-[color-mix(in_srgb,var(--success)_35%,var(--line))] bg-[color-mix(in_srgb,var(--success)_6%,var(--surface))] px-4 py-3 text-xs">
+                    <span className="inline-flex items-center gap-2 font-medium text-[var(--ink-primary)]">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" strokeWidth={1.75} aria-hidden="true" />
+                      本目标下的 {tasks.length} 条任务已全部完成，可以收尾了。
+                    </span>
+                    <Button variant="primary" size="xs" onClick={() => void handleCompleteGoal()}>
+                      将目标标为已完成
+                    </Button>
+                  </div>
+                )}
 
                 {proposals.length > 0 && (
                   <section aria-label="待确认的计划变更" className="space-y-2.5">
@@ -530,7 +618,14 @@ export function CollabTasksWorkspace({ drawerId, mock: mockProp = false }: { dra
             {modal === "task" && goal && <CreateTaskModal users={users} onClose={() => setModal("none")} onCreate={handleCreateTask} />}
           </>
         )}
-      </div>
+    </div>
+  );
+
+  if (embedded) return innerContent;
+
+  return (
+    <main className="min-h-screen bg-[var(--bg-canvas)]">
+      <div className="mx-auto w-full max-w-[1440px] px-4 py-5 lg:px-8 lg:py-6">{innerContent}</div>
     </main>
   );
 }
