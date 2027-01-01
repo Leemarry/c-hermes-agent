@@ -53,8 +53,50 @@ def _stored_drawer_ids(session: WebChatSession) -> list[str]:
         return []
 
 
-def _serialize_session(row: WebChatSession) -> dict:
-    return {'id': str(row.id), 'drawer_ids': _stored_drawer_ids(row), 'title': row.title, 'mount_id': str(row.mount_id) if row.mount_id else None, 'module_agent_id': row.module_agent_id, 'archived_at': row.archived_at, 'created_at': row.created_at, 'updated_at': row.updated_at}
+def _serialize_session(row: WebChatSession, assistant: dict | None = None) -> dict:
+    data = {'id': str(row.id), 'drawer_ids': _stored_drawer_ids(row), 'title': row.title, 'mount_id': str(row.mount_id) if row.mount_id else None, 'module_agent_id': row.module_agent_id, 'archived_at': row.archived_at, 'created_at': row.created_at, 'updated_at': row.updated_at}
+    if assistant is not None:
+        data['assistant'] = assistant
+    return data
+
+
+def _fallback_assistant(session: WebChatSession) -> dict:
+    if session.mount_id is not None:
+        return {'kind': 'mount', 'name': '我的助手'}
+    if session.module_agent_id:
+        return {'kind': 'biz', 'name': '业务 Agent'}
+    return {'kind': 'builtin', 'name': BUILTIN_ASSISTANT_NAME}
+
+
+async def _assistant_meta_map(db: AsyncSession, tenant_id: uuid.UUID, sessions: list[WebChatSession]) -> dict[uuid.UUID, dict]:
+    """为每个会话解析所属助手标签：快问 / 我的助手（挂载名）/ 业务 Agent（业务名）。"""
+    mount_ids = {s.mount_id for s in sessions if s.mount_id is not None}
+    mount_names: dict = {}
+    if mount_ids:
+        rows = (await db.execute(select(StewardMount.id, StewardMount.name).where(StewardMount.tenant_id == tenant_id, StewardMount.id.in_(mount_ids)))).all()
+        mount_names = {mid: name for mid, name in rows}
+    biz_names = {f'{mod.id}:{spec.id}': spec.name for mod, spec in all_biz_chat_agents()}
+    out: dict[uuid.UUID, dict] = {}
+    for session in sessions:
+        if session.mount_id is not None:
+            out[session.id] = {'kind': 'mount', 'name': mount_names.get(session.mount_id) or '我的助手'}
+        elif session.module_agent_id:
+            out[session.id] = {'kind': 'biz', 'name': biz_names.get(session.module_agent_id) or '业务 Agent'}
+        else:
+            out[session.id] = {'kind': 'builtin', 'name': BUILTIN_ASSISTANT_NAME}
+    return out
+
+
+def _snippet_around(text: str, keyword: str, width: int = 80) -> str:
+    clean = ' '.join((text or '').split())
+    if not clean:
+        return ''
+    idx = clean.casefold().find(keyword.casefold())
+    if idx < 0:
+        return clean[:width]
+    start = max(0, idx - 24)
+    end = min(len(clean), start + width)
+    return ('…' if start > 0 else '') + clean[start:end] + ('…' if end < len(clean) else '')
 
 
 async def _default_text_provider(db: AsyncSession, tenant_id: uuid.UUID) -> AiModelProvider | None:
@@ -165,12 +207,14 @@ async def list_chat_sessions(drawer_id: uuid.UUID | None = Query(default=None), 
             WebChatSession.drawer_ids_json.contains([str(drawer_id)]),
             func.jsonb_array_length(WebChatSession.drawer_ids_json) == 1,
         )
-    return [_serialize_session(r) for r in (await db.execute(stmt.order_by(WebChatSession.updated_at.desc()).limit(60))).scalars().all()]
+    rows = (await db.execute(stmt.order_by(WebChatSession.updated_at.desc()).limit(60))).scalars().all()
+    meta = await _assistant_meta_map(db, principal.tenant_id, list(rows))
+    return [_serialize_session(r, meta.get(r.id)) for r in rows]
 
 
 @router.get('/sessions/recent')
-async def list_recent_chat_sessions(limit: int = Query(default=8, ge=1, le=20), principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
-    """全局搜索弹窗的「最近聊天」记忆：按最近使用倒序返回，附最后一条当前可见消息摘要。"""
+async def list_recent_chat_sessions(limit: int = Query(default=10, ge=1, le=20), principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
+    """聊天记录悬浮面板的「最近聊天」记忆：按最近使用倒序返回，附最后一条当前可见消息摘要与所属助手标签。"""
     sessions = (await db.execute(
         select(WebChatSession).where(
             WebChatSession.tenant_id == principal.tenant_id,
@@ -178,6 +222,7 @@ async def list_recent_chat_sessions(limit: int = Query(default=8, ge=1, le=20), 
             WebChatSession.archived_at.is_(None),
         ).order_by(WebChatSession.updated_at.desc()).limit(limit)
     )).scalars().all()
+    meta = await _assistant_meta_map(db, principal.tenant_id, list(sessions))
     recent = []
     for session in sessions:
         rows = (await db.execute(
@@ -190,10 +235,47 @@ async def list_recent_chat_sessions(limit: int = Query(default=8, ge=1, le=20), 
         preview = next((" ".join((m.content or "").split())[:80] for m in visible if (m.content or "").strip()), "")
         if not preview:
             continue
-        item = _serialize_session(session)
+        item = _serialize_session(session, meta.get(session.id))
         item["preview"] = preview
         recent.append(item)
     return recent
+
+
+@router.get('/sessions/search')
+async def search_chat_sessions(q: str = Query(default='', max_length=80), limit: int = Query(default=10, ge=1, le=20), principal: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
+    """按标题或当前可见消息内容搜索本人会话（跨快问 / 我的助手 / 业务 Agent），隐私空间内容先经 visible_history 过滤。"""
+    keyword = q.strip()
+    if not keyword:
+        return []
+    sessions = (await db.execute(
+        select(WebChatSession).where(
+            WebChatSession.tenant_id == principal.tenant_id,
+            WebChatSession.user_id == principal.user.id,
+            WebChatSession.archived_at.is_(None),
+        ).order_by(WebChatSession.updated_at.desc()).limit(60)
+    )).scalars().all()
+    meta = await _assistant_meta_map(db, principal.tenant_id, list(sessions))
+    needle = keyword.casefold()
+    results = []
+    for session in sessions:
+        title_hit = needle in (session.title or '').casefold()
+        rows = (await db.execute(
+            select(WebChatMessage).where(
+                WebChatMessage.tenant_id == principal.tenant_id,
+                WebChatMessage.session_id == session.id,
+            ).order_by(WebChatMessage.created_at.desc()).limit(200)
+        )).scalars().all()
+        visible = await visible_history(db, principal.user, _stored_drawer_ids(session), list(rows))
+        matched = next((m for m in visible if needle in (m.content or '').casefold()), None)
+        if not title_hit and matched is None:
+            continue
+        preview = _snippet_around(matched.content if matched is not None else next((m.content for m in visible if (m.content or '').strip()), ""), keyword)
+        item = _serialize_session(session, meta.get(session.id))
+        item['preview'] = preview
+        results.append(item)
+        if len(results) >= limit:
+            break
+    return results
 
 
 @router.post('/sessions', status_code=status.HTTP_201_CREATED)
@@ -221,7 +303,8 @@ async def create_chat_session(body: ChatSessionCreate, principal: AuthPrincipal 
     db.add(session)
     await db.commit()
     await db.refresh(session)
-    return _serialize_session(session)
+    meta = await _assistant_meta_map(db, principal.tenant_id, [session])
+    return _serialize_session(session, meta.get(session.id))
 
 
 async def _get_session(db: AsyncSession, principal: AuthPrincipal, session_id: uuid.UUID) -> WebChatSession:
@@ -346,7 +429,8 @@ async def update_chat_session(session_id: uuid.UUID, body: ChatSessionUpdate, pr
     session.updated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(session)
-    return _serialize_session(session)
+    meta = await _assistant_meta_map(db, principal.tenant_id, [session])
+    return _serialize_session(session, meta.get(session.id))
 
 
 @router.delete('/sessions/{session_id}', status_code=status.HTTP_204_NO_CONTENT)

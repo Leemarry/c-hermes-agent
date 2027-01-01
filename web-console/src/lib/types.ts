@@ -335,12 +335,16 @@ export interface ChatAssistant {
   module_agent_id: string | null; module_id?: string | null; model_label: string | null; model_source: string;
   manageable: boolean; mount_scope?: string; runtime_type?: string;
 }
+export interface ChatAssistantTag {
+  kind: "builtin" | "mount" | "biz";
+  name: string;
+}
 export interface ChatSession {
   id: string; drawer_ids: string[]; title: string; mount_id: string | null; module_agent_id: string | null;
-  archived_at?: string | null; created_at: string; updated_at: string;
+  archived_at?: string | null; created_at: string; updated_at: string; assistant?: ChatAssistantTag;
 }
 export interface RecentChatSession extends ChatSession {
-  /** 最近一条当前可见消息的摘要（全局搜索弹窗「最近聊天」列表展示用）。 */
+  /** 最近一条当前可见消息的摘要（聊天记录悬浮面板展示用）。 */
   preview: string;
 }
 export interface ChatMessage {

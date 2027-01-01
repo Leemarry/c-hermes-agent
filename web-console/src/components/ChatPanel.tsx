@@ -1,9 +1,10 @@
 "use client";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, BookOpen, ChevronDown, FileText, FolderOpen, Link2, Loader2, MessagesSquare, Mic, Settings2, Square } from "lucide-react";
+import { ArrowUp, BookOpen, ChevronDown, FileText, FolderOpen, Link2, Loader2, MessagesSquare, Mic, Plus, Settings2, Square, SquarePen } from "lucide-react";
 import { AiMark, Button, Card, EmptyState, MenuSelect, SessionItem, Skeleton, cn, useToast } from "@/components/ui";
 import { ChatAssistantModelModal } from "@/components/ChatAssistantModelModal";
+import { ChatHistoryPanel } from "@/components/chat/ChatHistoryPanel";
 import { api } from "@/lib/api";
 import type { ChatAssistant, ChatCitation, ChatMessage, ChatSession, Drawer } from "@/lib/types";
 interface ChatPanelProps {
@@ -12,8 +13,8 @@ interface ChatPanelProps {
   onOpenAssistants?: () => void; onOpenModelsAdmin?: () => void; onCreateDrawer?: () => void;
   /** embedded：嵌入双排左排会话栏（无页级标题块，只保留助手/范围/会话控制行） */ variant?: "page" | "embedded";
   /** 条目引用的新会话上下文：首次发送时带入引用摘要 */ context?: { id: string; title: string; summary?: string } | null; onClearContext?: () => void;
-  /** 从全局搜索弹窗的「最近聊天」跳进来：按 nonce 只处理一次，自动切助手/范围并打开对应会话。 */
-  openSessionTarget?: { sessionId: string; nonce: number } | null;
+  /** 左栏「搜索」/ Ctrl+K：切到对话页并打开输入框旁的聊天记录悬浮面板（nonce 只处理一次）。 */
+  openHistoryNonce?: number | null;
 }
 const QUICK_QUESTIONS = ["报销标准是什么？", "总结最近更新的制度", "查找关于项目立项的资料"];
 const ALL_SCOPE = "__all__";
@@ -43,7 +44,7 @@ const STATUS_TONE_CLS = { red: "bg-rose-50 text-rose-700", amber: "bg-amber-50/8
 type StreamState = { message: ChatMessage; full: string; shown: number } | null;
 export function ChatPanel({
   token, loading: loadingProp = false, accessibleDrawers = [], discoverableDrawers = [], onOpenDrawer, onApplyDrawer,
-  onOpenAssistants, onOpenModelsAdmin, onCreateDrawer, variant = "page", context = null, onClearContext, openSessionTarget = null,
+  onOpenAssistants, onOpenModelsAdmin, onCreateDrawer, variant = "page", context = null, onClearContext, openHistoryNonce = null,
 }: ChatPanelProps) {
   const toast = useToast();
   const [selectedScopeId, setSelectedScopeId] = useState(accessibleDrawers.length > 0 ? ALL_SCOPE : "");
@@ -63,14 +64,16 @@ export function ChatPanel({
   const [listening, setListening] = useState(false);
   const [sessionMenuOpen, setSessionMenuOpen] = useState(false);
   const [sessionMenuPos, setSessionMenuPos] = useState<{ left: number; top: number } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const sessionBtnRef = useRef<HTMLButtonElement | null>(null), sessionPopRef = useRef<HTMLDivElement | null>(null);
+  const historyBtnRef = useRef<HTMLButtonElement | null>(null);
   const messageListRef = useRef<HTMLDivElement | null>(null), composerRef = useRef<HTMLTextAreaElement | null>(null);
   const speechRef = useRef<SpeechRec | null>(null), streamRef = useRef<{ raf: number; message: ChatMessage } | null>(null);
   const scopeVersionRef = useRef(0), sessionLoadVersionRef = useRef(0), messageLoadVersionRef = useRef(0);
   const skipNextLoadSessionRef = useRef<string | null>(null);
-  const handledOpenTargetRef = useRef(0);
-  const hasScope = Boolean(selectedScopeId), embedded = variant === "embedded";
+  const handledOpenHistoryRef = useRef(0);
+  const hasScope = Boolean(selectedScopeId), embedded = variant === "embedded", page = !embedded;
   const contextSessionTitle = context ? `关于「${context.title}」`.slice(0, 48) : null;
   const selectedAssistant = assistants.find((item) => item.id === selectedAssistantId) || assistants[0] || BUILTIN_ASSISTANT;
   const matchesAssistant = useCallback((s: ChatSession) =>
@@ -208,33 +211,38 @@ export function ChatPanel({
     const matched = target && assistants.find((a) => (a.mount_id || null) === (target.mount_id || null) && (a.module_agent_id || null) === (target.module_agent_id || null));
     if (matched && matched.id !== selectedAssistantId) setSelectedAssistantId(matched.id);
   };
-  // 全局搜索弹窗点「最近聊天」：不等当前范围/助手的列表筛选，直接定位会话并切到它所属助手与范围。
+  // 从聊天记录悬浮面板 / 左栏搜索定位会话：切到该会话所属助手与知识范围，载入原会话继续聊。
+  const openSessionById = useCallback(async (sessionId: string) => {
+    if (!token) return;
+    try {
+      const all = await api.listChatSessions(token, undefined, true);
+      const found = all.find((s) => s.id === sessionId);
+      if (!found) return;
+      const matched = assistants.find((a) => (a.mount_id || null) === (found.mount_id || null) && (a.module_agent_id || null) === (found.module_agent_id || null));
+      if (matched && matched.id !== selectedAssistantId) setSelectedAssistantId(matched.id);
+      const singleScope = found.drawer_ids?.length === 1 && accessibleDrawers.some((d) => d.id === found.drawer_ids[0]) ? found.drawer_ids[0] : ALL_SCOPE;
+      if (singleScope !== selectedScopeId) {
+        cancelStream(false);
+        scopeVersionRef.current += 1; sessionLoadVersionRef.current += 1; messageLoadVersionRef.current += 1;
+        setSelectedScopeId(singleScope);
+      }
+      setSessions((cur) => (cur.some((s) => s.id === found.id) ? cur.map((s) => (s.id === found.id ? { ...s, archived_at: null } : s)) : [found, ...cur]));
+      setSessionMenuOpen(false);
+      setHistoryOpen(false);
+      setActiveSessionId(found.id);
+    } catch { /* 打不开时保持当前对话 */ }
+  }, [token, assistants, accessibleDrawers, selectedAssistantId, selectedScopeId, cancelStream]);
   useEffect(() => {
-    const target = openSessionTarget;
-    if (!token || !target || handledOpenTargetRef.current === target.nonce) return;
-    handledOpenTargetRef.current = target.nonce;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const all = await api.listChatSessions(token, undefined, true);
-        if (cancelled) return;
-        const found = all.find((s) => s.id === target.sessionId);
-        if (!found) return;
-        const matched = assistants.find((a) => (a.mount_id || null) === (found.mount_id || null) && (a.module_agent_id || null) === (found.module_agent_id || null));
-        if (matched && matched.id !== selectedAssistantId) setSelectedAssistantId(matched.id);
-        const singleScope = found.drawer_ids?.length === 1 && accessibleDrawers.some((d) => d.id === found.drawer_ids[0]) ? found.drawer_ids[0] : ALL_SCOPE;
-        if (singleScope !== selectedScopeId) {
-          cancelStream(false);
-          scopeVersionRef.current += 1; sessionLoadVersionRef.current += 1; messageLoadVersionRef.current += 1;
-          setSelectedScopeId(singleScope);
-        }
-        setSessions((cur) => (cur.some((s) => s.id === found.id) ? cur.map((s) => (s.id === found.id ? { ...s, archived_at: null } : s)) : [found, ...cur]));
-        setSessionMenuOpen(false);
-        setActiveSessionId(found.id);
-      } catch { /* 打不开时保持当前对话 */ }
-    })();
-    return () => { cancelled = true; };
-  }, [openSessionTarget, token, assistants, accessibleDrawers, selectedAssistantId, selectedScopeId, cancelStream]);
+    if (embedded || !openHistoryNonce || handledOpenHistoryRef.current === openHistoryNonce) return;
+    if (!token || !selectedScopeId) return;
+    handledOpenHistoryRef.current = openHistoryNonce;
+    setHistoryOpen(true);
+  }, [openHistoryNonce, embedded, token, selectedScopeId]);
+  const startNewChat = () => {
+    resetConversationState();
+    setHistoryOpen(false);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
   const startReveal = (userMsg: ChatMessage, assistant: ChatMessage) => {
     cancelStream(false); setMessages((cur) => [...cur, userMsg]); setPendingUserText(null);
     const full = assistant.content || "";
@@ -254,7 +262,7 @@ export function ChatPanel({
     const content = (rawText ?? draft).trim();
     if (!token || !selectedScopeId || sending || streaming || !content) return;
     const scopeId = selectedScopeId, assistant = selectedAssistant, scopeVersion = scopeVersionRef.current;
-    setError(null); setComposerNotice(null);
+    setError(null); setComposerNotice(null); setHistoryOpen(false);
     if (listening) { speechRef.current?.stop(); setListening(false); }
     setSending(true); setDraft(""); setPendingUserText(content);
     let createdSessionId: string | null = null;
@@ -333,13 +341,13 @@ export function ChatPanel({
     });
   };
   const renderCitations = (citations: ChatCitation[]) => !citations?.length ? null : (
-    <div className="mt-2.5 flex flex-wrap gap-1.5">
+    <div className="mt-3.5 flex flex-wrap gap-2">
       {citations.map((c, i) => (
         <button key={`${c.hit_type}-${c.wiki_page_id || c.asset_id || i}`} type="button" onClick={() => c.drawer_id && onOpenDrawer?.(c.drawer_id)} title={c.excerpt || c.title}
-          className={cn("inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-700 transition", onOpenDrawer && c.drawer_id ? "cursor-pointer hover:bg-blue-100" : "cursor-default")}>
+          className={cn("inline-flex h-7 items-center gap-1.5 rounded-[9px] border border-[#e1ebf8] bg-[#f5f8fd] px-2.5 text-xs font-medium text-[#0062c4] transition", onOpenDrawer && c.drawer_id ? "cursor-pointer hover:bg-[#e9f1fc]" : "cursor-default")}>
           <span className="inline-flex h-4 min-w-4 items-center justify-center rounded bg-blue-600/15 px-1 text-[10px] font-semibold tabular-nums text-blue-700">{i + 1}</span>
           {c.hit_type === "wiki" ? <BookOpen className="h-3 w-3" /> : <FileText className="h-3 w-3" />}
-          <span className="max-w-[180px] truncate">{c.title}</span>{c.drawer_name && <span className="text-blue-500">· {c.drawer_name}</span>}
+          <span className="max-w-[180px] truncate">{c.title}</span>{c.drawer_name && <span className="font-normal text-[#6b8fc4]">· {c.drawer_name}</span>}
         </button>
       ))}
     </div>
@@ -369,40 +377,68 @@ export function ChatPanel({
   const assistantOptions = assistants.map((a) => ({ value: a.id, label: a.name, hint: a.kind === "builtin" ? "内置 · 只读" : a.kind === "biz" ? "业务助手" : "我的助手" }));
   const scopePickOptions = [{ value: ALL_SCOPE, label: "全部文件", hint: "全部有权限的文件柜，自动纳入前 20 个" }, ...accessibleDrawers.map((d) => ({ value: d.id, label: d.name }))];
   const modelTitle = selectedAssistant.model_label ? `由 ${selectedAssistant.model_label} 驱动` : "未配置默认模型";
-  const controls = (
+  const compactCtrlCls = "h-8 px-3 text-xs";
+  const composerCtrlCls = "h-8 gap-1.5 border-0 bg-transparent px-2.5 text-[12.5px] font-medium text-[#3a3a3c] shadow-none hover:bg-black/[0.055] hover:text-[#111112]";
+  const ctrlCls = embedded ? compactCtrlCls : composerCtrlCls;
+  const assistantControl = (
+    <div aria-label="选择对话助手" role="group" className="min-w-0 max-w-[176px]">
+      <MenuSelect value={selectedAssistantId} onChange={changeAssistant} options={assistantOptions} label="选择对话助手" icon={AiMark} menuWidth={240} className={ctrlCls} />
+    </div>
+  );
+  const scopeControl = accessibleDrawers.length > 0 && (
+    <div className="min-w-0 max-w-[168px]">
+      <MenuSelect value={selectedScopeId} onChange={(next) => changeScope(next || "")} options={scopePickOptions} label="选择知识库" icon={FolderOpen} menuWidth={290} className={ctrlCls} />
+    </div>
+  );
+  const modelControl = selectedAssistant.manageable && token && (
+    <button type="button" aria-label="调整当前助手模型" title={`调整模型 · ${modelTitle}`} onClick={() => setModelModalOpen(true)} className="ui-icon-btn h-8 w-8"><Settings2 className="h-4 w-4" strokeWidth={1.75} /></button>
+  );
+  const srSummary = <span className="sr-only">{selectedAssistant.name} · {modelTitle}</span>;
+  const sessionControl = selectedScopeId && (
     <>
-      <div aria-label="选择对话助手" role="group" className="min-w-0 max-w-[176px]">
-        <MenuSelect value={selectedAssistantId} onChange={changeAssistant} options={assistantOptions} label="选择对话助手" icon={AiMark} menuWidth={240} className="h-8 px-3 text-xs" />
-      </div>
-      {accessibleDrawers.length > 0 && (
-        <div className="min-w-0 max-w-[168px]">
-          <MenuSelect value={selectedScopeId} onChange={(next) => changeScope(next || "")} options={scopePickOptions} label="选择知识库" icon={FolderOpen} menuWidth={290} className="h-8 px-3 text-xs" />
-        </div>
+      <button ref={sessionBtnRef} type="button" onClick={toggleSessionMenu} aria-haspopup="listbox" aria-expanded={sessionMenuOpen} aria-label="选择最近问答" className={cn("ui-pill h-8 min-w-0 max-w-[196px] px-3 text-xs", sessionMenuOpen && "ui-pill-active")}>
+        <MessagesSquare className="h-4 w-4 shrink-0 opacity-60" aria-hidden="true" />
+        <span className="min-w-0 truncate">{activeSession?.title || "新对话"}</span>
+        <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 opacity-45 transition-transform duration-150", sessionMenuOpen && "rotate-180")} aria-hidden="true" />
+      </button>
+      {mounted && sessionMenuOpen && sessionMenuPos && createPortal(
+        <div ref={sessionPopRef} role="listbox" aria-label="会话列表" className="ui-menu ui-enter-scale fixed z-[70] max-h-[min(60vh,380px)] overflow-y-auto" style={{ left: sessionMenuPos.left, top: sessionMenuPos.top, width: Math.min(300, window.innerWidth - 16) }}>
+          <button type="button" onClick={() => handleSelectSession("")} className="ui-menu-item mb-1 font-medium text-[var(--brand)]"><MessagesSquare className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> 新对话</button>
+          {visibleSessions.length === 0 && <p className="px-2.5 py-2 text-xs text-[var(--ink-tertiary)]">还没有历史会话</p>}
+          {renderSessionRows(visibleSessions)}
+          {archivedSessions.length > 0 && <div className="mt-2 border-t border-[var(--line-soft)] pt-2"><p className="px-2.5 pb-1 text-[11px] font-medium text-[var(--ink-tertiary)]">已归档</p>{renderSessionRows(archivedSessions, true)}</div>}
+        </div>,
+        document.body,
       )}
-      {selectedScopeId && (
-        <>
-          <button ref={sessionBtnRef} type="button" onClick={toggleSessionMenu} aria-haspopup="listbox" aria-expanded={sessionMenuOpen} aria-label="选择最近问答" className={cn("ui-pill h-8 min-w-0 max-w-[196px] px-3 text-xs", sessionMenuOpen && "ui-pill-active")}>
-            <MessagesSquare className="h-4 w-4 shrink-0 opacity-60" aria-hidden="true" />
-            <span className="min-w-0 truncate">{activeSession?.title || "新对话"}</span>
-            <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 opacity-45 transition-transform duration-150", sessionMenuOpen && "rotate-180")} aria-hidden="true" />
-          </button>
-          {mounted && sessionMenuOpen && sessionMenuPos && createPortal(
-            <div ref={sessionPopRef} role="listbox" aria-label="会话列表" className="ui-menu ui-enter-scale fixed z-[70] max-h-[min(60vh,380px)] overflow-y-auto" style={{ left: sessionMenuPos.left, top: sessionMenuPos.top, width: Math.min(300, window.innerWidth - 16) }}>
-              <button type="button" onClick={() => handleSelectSession("")} className="ui-menu-item mb-1 font-medium text-[var(--brand)]"><MessagesSquare className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" /> 新对话</button>
-              {visibleSessions.length === 0 && <p className="px-2.5 py-2 text-xs text-[var(--ink-tertiary)]">还没有历史会话</p>}
-              {renderSessionRows(visibleSessions)}
-              {archivedSessions.length > 0 && <div className="mt-2 border-t border-[var(--line-soft)] pt-2"><p className="px-2.5 pb-1 text-[11px] font-medium text-[var(--ink-tertiary)]">已归档</p>{renderSessionRows(archivedSessions, true)}</div>}
-            </div>,
-            document.body,
-          )}
-        </>
-      )}
-      {selectedAssistant.manageable && token && (
-        <button type="button" aria-label="调整当前助手模型" title={`调整模型 · ${modelTitle}`} onClick={() => setModelModalOpen(true)} className="ui-icon-btn h-8 w-8"><Settings2 className="h-4 w-4" strokeWidth={1.75} /></button>
-      )}
-      <span className="sr-only">{selectedAssistant.name} · {modelTitle}</span>
     </>
   );
+  const controls = (
+    <>
+      {assistantControl}
+      {scopeControl}
+      {sessionControl}
+      {modelControl}
+      {srSummary}
+    </>
+  );
+  const pageControls = (
+    <>
+      {assistantControl}
+      {scopeControl}
+      {selectedScopeId && (
+        <button ref={historyBtnRef} type="button" onClick={() => setHistoryOpen((v) => !v)} aria-haspopup="dialog" aria-expanded={historyOpen} aria-label="聊天记录"
+          className={cn("inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[12.5px] font-medium text-[#3a3a3c] transition hover:bg-black/[0.055] hover:text-[#111112]", historyOpen && "bg-black/[0.055] text-[#111112]")}>
+          <MessagesSquare className="h-3.5 w-3.5 opacity-60" strokeWidth={1.75} aria-hidden="true" />
+          <span>聊天记录</span>
+          <ChevronDown className={cn("h-3 w-3 opacity-45 transition-transform duration-150", historyOpen && "rotate-180")} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      )}
+      {modelControl}
+      {srSummary}
+    </>
+  );
+  const archivedSlot = archivedSessions.length > 0 ? renderSessionRows(archivedSessions, true) : undefined;
+
   if (loadingProp) {
     return (
       <Card className="flex min-h-[620px] flex-col p-4 sm:p-5">
@@ -413,15 +449,41 @@ export function ChatPanel({
     );
   }
   const busy = sending || Boolean(streaming);
+  const hasThread = messages.length > 0 || Boolean(pendingUserText) || Boolean(streaming);
+  const voiceBtn = (
+    <button type="button" onClick={toggleVoice} disabled={!hasScope || !token || busy} aria-label={listening ? "停止语音输入" : "开始语音输入"} title={listening ? "停止语音输入" : "语音输入"} className={cn("ui-icon-btn h-8 w-8 disabled:cursor-not-allowed disabled:opacity-40", listening && "bg-rose-50 text-rose-600")}>
+      {listening ? <span className="h-2.5 w-2.5 rounded-[3px] bg-rose-500" /> : <Mic className="h-4 w-4" strokeWidth={1.75} />}
+    </button>
+  );
+  const sendOrStopBtn = streaming ? (
+    <button type="button" onClick={handleStop} aria-label="停止生成" title="停止生成" className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--ink-primary)] text-white transition hover:opacity-85"><Square className="h-3 w-3 fill-current" /></button>
+  ) : (
+    <button type="submit" aria-label="发送问题" disabled={!hasScope || !token || busy || !draft.trim()} className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--brand)] text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:bg-black/[0.06] disabled:text-[var(--ink-quaternary)]">
+      {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" strokeWidth={1.75} />}
+    </button>
+  );
+  const statusAndActions = (m: ChatMessage) => (
+    <>
+      {m.status && STATUS_HINTS[m.status] && <p className={cn("mt-2 rounded-xl px-2.5 py-1.5 text-[11px]", STATUS_TONE_CLS[STATUS_HINTS[m.status].tone])}>{STATUS_HINTS[m.status].label}</p>}
+      {m.status === "denied_consent" || m.content.includes("「我的助手」") ? onOpenAssistants && <Button size="xs" variant="primary-soft" className="mt-2" onClick={onOpenAssistants}>去我的助手确认权限</Button> : null}
+      {m.status === "fallback_search" && !selectedAssistant.model_label && onOpenModelsAdmin && <Button size="xs" variant="outline" className="mt-2" onClick={onOpenModelsAdmin}>去配置公司模型池</Button>}
+    </>
+  );
   return (
-    <div className={cn(embedded ? "flex h-full min-h-0 flex-col overflow-hidden bg-white" : "flex min-h-[620px] flex-col overflow-hidden lg:h-[calc(100vh-2rem)] xl:h-[calc(100vh-2.5rem)]")}>
-      {embedded ? (
-        <header className="flex min-w-0 flex-wrap items-center gap-1 border-b border-black/[0.05] px-3 py-2">{controls}</header>
-      ) : (
-        <header className="border-b border-black/[0.05] px-4 py-2.5 sm:px-6"><div className="mx-auto flex min-w-0 max-w-2xl flex-wrap items-center gap-1.5">{controls}</div></header>
+    <div className={cn(embedded ? "flex h-full min-h-0 flex-col overflow-hidden bg-white" : "flex min-h-[620px] flex-col overflow-hidden bg-white lg:h-[calc(100vh-2rem)] xl:h-[calc(100vh-2.5rem)]")}>
+      {embedded && <header className="flex min-w-0 flex-wrap items-center gap-1 border-b border-black/[0.05] px-3 py-2">{controls}</header>}
+      {page && hasThread && selectedScopeId && (
+        <div className="mx-auto flex w-full max-w-[820px] shrink-0 items-center justify-between gap-3 px-4 pt-4 sm:px-[30px] sm:pt-[18px]">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12.5px] font-semibold text-[#515154]"><AiMark className="h-3.5 w-3.5" />{selectedAssistant.name}</span>
+            <span className="text-[#c7c7cc]">/</span>
+            <span className="truncate text-[13px] font-semibold text-[var(--ink-primary)]">{activeSession?.title || "新对话"}</span>
+          </div>
+          <button type="button" onClick={startNewChat} aria-label="新对话" title="新对话" className="ui-icon-btn h-8 w-8 shrink-0"><SquarePen className="h-4 w-4" strokeWidth={1.75} /></button>
+        </div>
       )}
       {error && <div role="alert" className="mx-4 mt-3 rounded-2xl border border-rose-100 bg-rose-50/80 px-3.5 py-2.5 text-xs text-rose-700 sm:mx-6">{error}</div>}
-      <div ref={messageListRef} className={cn("min-h-0 flex-1 overflow-y-auto", embedded ? "px-3 py-4" : "px-4 py-6 sm:px-6")}>
+      <div ref={messageListRef} className={cn("min-h-0 flex-1 overflow-y-auto", embedded ? "px-3 py-4" : "px-4 py-4 sm:px-6")}>
         {!selectedScopeId ? (
           <EmptyState icon={BookOpen}>
             <p className="font-semibold text-[var(--ink-primary)]">还没有可用的知识范围</p>
@@ -434,15 +496,55 @@ export function ChatPanel({
             )}
           </EmptyState>
         ) : loadingMsgs ? (
-          <div className="mx-auto max-w-2xl space-y-2 py-4"><Skeleton className="h-10 w-2/3" /><Skeleton className="h-14 w-3/4" /></div>
-        ) : messages.length === 0 && !pendingUserText && !streaming ? (
-          <div className="mx-auto flex min-h-[300px] w-full max-w-2xl flex-col items-center justify-center py-4 text-center">
-            <AiMark className="mb-4 h-6 w-6 text-[var(--ink-quaternary)]" />
-            <h3 className={cn("font-semibold tracking-tight text-[var(--ink-primary)]", embedded ? "text-[21px]" : "text-[26px] sm:text-[30px]")}>你想从知识库了解什么？</h3>
-            <p className="mt-2 max-w-md text-[13px] leading-6 text-[var(--ink-secondary)]">只基于你有权限的文件回答，并附上出处。</p>
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-              {QUICK_QUESTIONS.map((q) => <button key={q} type="button" disabled={busy || !token} onClick={() => void handleSend(q)} className="ui-pill h-8 px-3.5 text-xs disabled:opacity-50">{q}</button>)}
+          <div className={cn("mx-auto space-y-2 py-4", page ? "max-w-[760px]" : "max-w-2xl")}><Skeleton className="h-10 w-2/3" /><Skeleton className="h-14 w-3/4" /></div>
+        ) : !hasThread ? (
+          page ? (
+            <div className={cn("mx-auto flex w-full max-w-[820px] flex-col items-center justify-start px-2 pt-6 text-center transition-opacity duration-200 sm:pt-10", historyOpen && "pointer-events-none opacity-0")}>
+              <span className="mb-3.5 flex h-[38px] w-[38px] items-center justify-center rounded-full bg-[var(--brand-soft)] text-[var(--brand)]"><AiMark className="h-[19px] w-[19px]" /></span>
+              <h1 className="text-[26px] font-semibold tracking-[-0.03em] text-[var(--ink-primary)] sm:text-[30px] sm:leading-[1.3]">你想从知识库了解什么？</h1>
+              <p className="mt-2 max-w-md text-sm text-[var(--ink-secondary)]">只基于你有权限的文件回答，并附上出处。</p>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+                {QUICK_QUESTIONS.map((q) => <button key={q} type="button" disabled={busy || !token} onClick={() => void handleSend(q)} className="inline-flex h-[34px] items-center rounded-full border border-black/[0.09] bg-white px-3.5 text-[13px] text-[#3a3a3c] shadow-[0_1px_2px_rgba(17,17,18,0.03)] transition hover:bg-black/[0.03] disabled:opacity-50">{q}</button>)}
+              </div>
             </div>
+          ) : (
+            <div className="mx-auto flex min-h-[300px] w-full max-w-2xl flex-col items-center justify-center py-4 text-center">
+              <AiMark className="mb-4 h-6 w-6 text-[var(--ink-quaternary)]" />
+              <h3 className="text-[21px] font-semibold tracking-tight text-[var(--ink-primary)]">你想从知识库了解什么？</h3>
+              <p className="mt-2 max-w-md text-[13px] leading-6 text-[var(--ink-secondary)]">只基于你有权限的文件回答，并附上出处。</p>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+                {QUICK_QUESTIONS.map((q) => <button key={q} type="button" disabled={busy || !token} onClick={() => void handleSend(q)} className="ui-pill h-8 px-3.5 text-xs disabled:opacity-50">{q}</button>)}
+              </div>
+            </div>
+          )
+        ) : page ? (
+          <div className="mx-auto max-w-[760px] space-y-6">
+            {messages.map((m) => m.role === "user" ? (
+              <div key={m.id} className="ui-msg-in flex justify-end">
+                <div className="max-w-[76%] whitespace-pre-wrap break-words rounded-[20px] rounded-br-[6px] bg-[#f3f4f5] px-4 py-2.5 text-[15px] leading-[1.6] text-[var(--ink-primary)]">{m.content}</div>
+              </div>
+            ) : (
+              <div key={m.id} className="ui-msg-in flex items-start gap-3">
+                <span className="mt-0.5 flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[9px] bg-[var(--brand-soft)] text-[var(--brand)]"><AiMark className="h-[13px] w-[13px]" /></span>
+                <div className="min-w-0 flex-1 pt-px text-[15px] leading-[1.78] text-[#1d1d1f]">
+                  <p className="whitespace-pre-wrap break-words">{renderAnswerContent(m.content, m.citations)}</p>
+                  {statusAndActions(m)}
+                  {renderCitations(m.citations)}
+                </div>
+              </div>
+            ))}
+            {pendingUserText && (
+              <>
+                <div className="ui-msg-in flex justify-end"><div className="max-w-[76%] whitespace-pre-wrap break-words rounded-[20px] rounded-br-[6px] bg-[#f3f4f5] px-4 py-2.5 text-[15px] leading-[1.6] text-[var(--ink-primary)] opacity-85">{pendingUserText}</div></div>
+                <div className="flex items-start gap-3"><span className="mt-0.5 flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[9px] bg-[var(--brand-soft)] text-[var(--brand)]"><AiMark className="h-[13px] w-[13px]" /></span><div className="inline-flex items-center gap-2 pt-1 text-xs text-[var(--ink-secondary)]"><Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--brand)]" /> 正在检索授权资料并生成回复…</div></div>
+              </>
+            )}
+            {streaming && (
+              <div className="ui-msg-in flex items-start gap-3">
+                <span className="mt-0.5 flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[9px] bg-[var(--brand-soft)] text-[var(--brand)]"><AiMark className="h-[13px] w-[13px]" /></span>
+                <div className="min-w-0 flex-1 pt-px text-[15px] leading-[1.78] text-[#1d1d1f]"><p className="whitespace-pre-wrap break-words">{streaming.full.slice(0, streaming.shown)}<span className="ui-typing-caret" aria-hidden="true" /></p></div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="mx-auto max-w-2xl space-y-2.5">
@@ -450,9 +552,7 @@ export function ChatPanel({
               <div key={m.id} className={cn("ui-msg-in flex items-end gap-2", m.role === "user" ? "justify-end" : "justify-start")}>
                 <div className={cn("max-w-[85%] text-sm", m.role === "user" ? "ui-bubble-user" : "ui-bubble-ai")}>
                   <p className="whitespace-pre-wrap break-words">{m.role === "assistant" ? renderAnswerContent(m.content, m.citations) : m.content}</p>
-                  {m.role === "assistant" && m.status && STATUS_HINTS[m.status] && <p className={cn("mt-2 rounded-xl px-2.5 py-1.5 text-[11px]", STATUS_TONE_CLS[STATUS_HINTS[m.status].tone])}>{STATUS_HINTS[m.status].label}</p>}
-                  {m.role === "assistant" && (m.status === "denied_consent" || m.content.includes("「我的助手」")) && onOpenAssistants && <Button size="xs" variant="primary-soft" className="mt-2" onClick={onOpenAssistants}>去我的助手确认权限</Button>}
-                  {m.role === "assistant" && m.status === "fallback_search" && !selectedAssistant.model_label && onOpenModelsAdmin && <Button size="xs" variant="outline" className="mt-2" onClick={onOpenModelsAdmin}>去配置公司模型池</Button>}
+                  {m.role === "assistant" && statusAndActions(m)}
                   {m.role === "assistant" && renderCitations(m.citations)}
                 </div>
               </div>
@@ -480,25 +580,48 @@ export function ChatPanel({
           </div>
         )}
         {composerNotice && <p className="mx-auto mb-2 w-full max-w-2xl rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">{composerNotice}</p>}
-        <div className={cn("ui-composer mx-auto flex w-full max-w-2xl items-end gap-1.5 py-1.5 pl-4 pr-2 transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand)] focus-within:[box-shadow:var(--focus-ring)]", listening && "border-[var(--brand)] [box-shadow:var(--focus-ring)]")}>
-          <textarea ref={composerRef} rows={1} value={draft} disabled={!hasScope || !token || sending}
-            onChange={(e) => { setDraft(e.target.value); if (composerNotice) setComposerNotice(null); }}
-            onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void handleSend(); } }}
-            placeholder={hasScope ? "消息…" : "暂无可访问的知识库"} aria-label="输入问题" title={hasScope ? "Enter 发送，Shift + Enter 换行" : undefined}
-            className="ui-composer-input min-h-[24px] max-h-40 flex-1 resize-none py-1.5 text-base leading-6 text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] disabled:cursor-not-allowed sm:text-sm" />
-          <div className="flex shrink-0 items-center gap-0.5">
-            <button type="button" onClick={toggleVoice} disabled={!hasScope || !token || busy} aria-label={listening ? "停止语音输入" : "开始语音输入"} title={listening ? "停止语音输入" : "语音输入"} className={cn("ui-icon-btn h-8 w-8 disabled:cursor-not-allowed disabled:opacity-40", listening && "bg-rose-50 text-rose-600")}>
-              {listening ? <span className="h-2.5 w-2.5 rounded-[3px] bg-rose-500" /> : <Mic className="h-4 w-4" strokeWidth={1.75} />}
-            </button>
-            {streaming ? (
-              <button type="button" onClick={handleStop} aria-label="停止生成" title="停止生成" className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--ink-primary)] text-white transition hover:opacity-85"><Square className="h-3 w-3 fill-current" /></button>
-            ) : (
-              <button type="submit" aria-label="发送问题" disabled={!hasScope || !token || busy || !draft.trim()} className="ui-press inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--brand)] text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:bg-black/[0.06] disabled:text-[var(--ink-quaternary)]">
-                {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" strokeWidth={1.75} />}
-              </button>
+        {page ? (
+          <div className="relative mx-auto w-full max-w-2xl sm:max-w-[820px]">
+            {token && selectedScopeId && (
+              <ChatHistoryPanel
+                token={token}
+                open={historyOpen}
+                triggerRef={historyBtnRef}
+                onClose={() => setHistoryOpen(false)}
+                onSelectSession={(sessionId) => { setHistoryOpen(false); void openSessionById(sessionId); }}
+                onNewChat={startNewChat}
+                archivedSlot={archivedSlot}
+                activeSessionTitle={activeSession?.title || null}
+                onRenameActive={activeSession ? (title) => void updateSession(activeSession.id, { title }) : undefined}
+                onArchiveActive={activeSession ? () => void updateSession(activeSession.id, { archived: true }) : undefined}
+                onDeleteActive={activeSession ? () => void handleDeleteSession(activeSession.id) : undefined}
+              />
             )}
+            <div className={cn("ui-composer flex flex-col rounded-[28px] border border-black/[0.12] bg-white px-2.5 pb-2 pt-2 shadow-[0_1px_2px_rgba(17,17,18,0.04),0_20px_48px_-28px_rgba(17,17,18,0.28)] transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand)] focus-within:[box-shadow:0_0_0_3px_rgba(0,113,227,0.12),0_18px_44px_-30px_rgba(17,17,18,0.25)]", historyOpen && "border-[var(--brand)] [box-shadow:0_0_0_3px_rgba(0,113,227,0.12),0_18px_44px_-30px_rgba(17,17,18,0.25)]")}>
+              <div className="flex flex-wrap items-center gap-0.5 px-0.5">{pageControls}</div>
+              <textarea ref={composerRef} rows={1} value={draft} disabled={!hasScope || !token || sending}
+                onChange={(e) => { setDraft(e.target.value); if (composerNotice) setComposerNotice(null); }}
+                onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void handleSend(); } }}
+                placeholder={hasScope ? `给「${selectedAssistant.name}」发消息…` : "暂无可访问的知识库"} aria-label="输入问题" title={hasScope ? "Enter 发送，Shift + Enter 换行" : undefined}
+                className="ui-composer-input max-h-40 min-h-[42px] w-full flex-1 resize-none px-2 py-2 text-[15px] leading-6 text-[var(--ink-primary)] placeholder:text-[var(--ink-quaternary)] disabled:cursor-not-allowed" />
+              <div className="flex items-center gap-1 px-0.5">
+                <button type="button" onClick={startNewChat} className="inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[12.5px] font-medium text-[#515154] transition hover:bg-black/[0.055] hover:text-[#111112]">
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />新对话
+                </button>
+                <div className="ml-auto flex items-center gap-1">{voiceBtn}{sendOrStopBtn}</div>
+              </div>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className={cn("ui-composer mx-auto flex w-full max-w-2xl items-end gap-1.5 py-1.5 pl-4 pr-2 transition-[border-color,box-shadow] duration-200 focus-within:border-[var(--brand)] focus-within:[box-shadow:var(--focus-ring)]", listening && "border-[var(--brand)] [box-shadow:var(--focus-ring)]")}>
+            <textarea ref={composerRef} rows={1} value={draft} disabled={!hasScope || !token || sending}
+              onChange={(e) => { setDraft(e.target.value); if (composerNotice) setComposerNotice(null); }}
+              onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void handleSend(); } }}
+              placeholder={hasScope ? "消息…" : "暂无可访问的知识库"} aria-label="输入问题" title={hasScope ? "Enter 发送，Shift + Enter 换行" : undefined}
+              className="ui-composer-input min-h-[24px] max-h-40 flex-1 resize-none py-1.5 text-base leading-6 text-[var(--ink-primary)] placeholder:text-[var(--ink-tertiary)] disabled:cursor-not-allowed sm:text-sm" />
+            <div className="flex shrink-0 items-center gap-0.5">{voiceBtn}{sendOrStopBtn}</div>
+          </div>
+        )}
       </form>
       {modelModalOpen && selectedAssistant.manageable && token && (
         <ChatAssistantModelModal token={token} assistant={selectedAssistant} onClose={() => setModelModalOpen(false)} onSaved={() => void loadAssistants()} onOpenModelsAdmin={onOpenModelsAdmin} />

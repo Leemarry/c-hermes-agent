@@ -233,7 +233,8 @@ export const api = {
   listAuditLogs: (t: string, filters: { drawer_id?: string; origin_id?: string; action?: string } = {}, limit = 500) => get<AuditEntry[]>(t, `/audit/logs${qs({ ...filters, limit: String(limit) })}`),
   listChatAssistants: (t: string) => get<{ assistants: ChatAssistant[] }>(t, "/chat/assistants"),
   listChatSessions: (t: string, drawerId?: string, includeArchived = false) => get<ChatSession[]>(t, `/chat/sessions${qs({ drawer_id: drawerId, include_archived: includeArchived ? "true" : undefined })}`),
-  listRecentChatSessions: (t: string, limit = 8) => get<RecentChatSession[]>(t, `/chat/sessions/recent${qs({ limit: String(limit) })}`),
+  listRecentChatSessions: (t: string, limit = 10) => get<RecentChatSession[]>(t, `/chat/sessions/recent${qs({ limit: String(limit) })}`),
+  searchChatSessions: (t: string, q: string, limit = 10) => get<RecentChatSession[]>(t, `/chat/sessions/search${qs({ q, limit: String(limit) })}`),
   createChatSession: (t: string, drawerIds: string[], title?: string, options: { allAccessible?: boolean; mountId?: string | null; moduleAgentId?: string | null } = {}) =>
     post<ChatSession>(t, "/chat/sessions", { drawer_ids: drawerIds, title: title || "新问题", all_accessible: options.allAccessible ?? false, mount_id: options.mountId ?? null, module_agent_id: options.moduleAgentId ?? null }),
   listChatMessages: (t: string, sessionId: string) => get<ChatMessage[]>(t, `/chat/sessions/${enc(sessionId)}/messages`),

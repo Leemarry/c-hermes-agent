@@ -22,7 +22,6 @@ import { ModelsAdminPanel } from "@/components/ModelsAdminPanel";
 import { PromptTemplatesCard } from "@/components/PromptTemplatesCard";
 import { RbacPermissionsCard } from "@/components/RbacPermissionsCard";
 import { canViewAdminPanel, resolveAdminTab, visibleAdminTabGroups, visibleAdminTabs, type AdminTabKey as AdminTab } from "@/components/rbacLogic";
-import { GlobalSearchModal } from "@/components/GlobalSearchModal";
 import { SkillLibraryPanel } from "@/components/SkillLibraryPanel";
 import { AdminShell } from "@/components/shell/AdminShell";
 import { FeedPanel } from "@/components/shell/FeedPanel";
@@ -133,13 +132,13 @@ export default function HomePage() {
   const [sseStatus, setSseStatus] = useState<"idle" | "connected" | "reconnecting">("idle"), [eventTick, setEventTick] = useState(0);
   const [inboxOpen, setInboxOpen] = useState(false), [permReqOpen, setPermReqOpen] = useState(false), [mobileL2Open, setMobileL2Open] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false), [isNarrowSurface, setIsNarrowSurface] = useState(false), [settingsSection, setSettingsSection] = useState<SettingsSection>("account");
-  const [searchOpen, setSearchOpen] = useState(false), [askOpen, setAskOpen] = useState(false);
-  const [chatJumpTarget, setChatJumpTarget] = useState<{ sessionId: string; nonce: number } | null>(null);
+  const [askOpen, setAskOpen] = useState(false);
+  const [chatHistoryRequest, setChatHistoryRequest] = useState(0);
   const [notifSummary, setNotifSummary] = useState<NotificationSummary>({ unread_count: 0, pending_approvals_count: 0, items: [] });
   useEffect(() => { if (section !== "workbench" || workbenchTab !== "overview") setAskOpen(false); }, [section, workbenchTab]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setSearchOpen((v) => !v); }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setMobileL2Open(false); setSection("chat"); setChatHistoryRequest(Date.now()); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -374,7 +373,7 @@ export default function HomePage() {
   const assistantNavItems = allNavItems.filter((i) => ["assistants", "skills", "git", "ecosystem"].includes(i.key));
   const openL2IfNarrow = () => { if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023.98px)").matches) setMobileL2Open(true); };
   const enterAdmin = () => { if (user.global_role === "super_admin") setAdminTab("overview"); setInboxOpen(false); setMobileL2Open(false); setSection("admin"); };
-  const openSearch = () => { setSearchOpen(true); setMobileL2Open(false); };
+  const openSearch = () => { setMobileL2Open(false); setSection("chat"); setChatHistoryRequest(Date.now()); };
   const openSettings = (next: SettingsSection = "account") => { setSettingsSection(next); setSettingsOpen(true); };
   const goPrimary = (key: "chat" | "collab" | "files" | "approvals" | "assistants" | "ideas" | "feed") => {
     if (key === "files") { setSection("workbench"); openL2IfNarrow(); return; }
@@ -385,7 +384,7 @@ export default function HomePage() {
   const railItems: RailItem[] = [
     { key: "chat", label: navLabel("chat") || "对话", icon: MessageSquare, active: section === "chat", dot: unread > 0, onClick: () => goPrimary("chat") },
     { key: "collab", label: "协作办公", icon: MessagesSquare, active: section === "collab", onClick: () => goPrimary("collab") },
-    { key: "search", label: "搜索", icon: Search, active: searchOpen, onClick: openSearch },
+    { key: "search", label: "搜索", icon: Search, active: false, onClick: openSearch },
     { key: "files", label: "文件", icon: FolderOpen, active: section === "workbench", onClick: () => goPrimary("files") },
     { key: "ideas", label: navLabel("ideas") || "灵感", icon: Lightbulb, active: section === "ideas", onClick: () => goPrimary("ideas") },
     { key: "feed", label: navLabel("feed") || "动态", icon: Activity, active: section === "feed", onClick: () => goPrimary("feed") },
@@ -528,14 +527,6 @@ export default function HomePage() {
       ) : undefined}
     >
       {permReqOpen && <PermissionRequestModal token={token} onClose={() => setPermReqOpen(false)} />}
-      {searchOpen && (
-        <GlobalSearchModal
-          token={token}
-          onClose={() => setSearchOpen(false)}
-          onOpenSession={(sessionId) => { setSearchOpen(false); setChatJumpTarget({ sessionId, nonce: Date.now() }); setSection("chat"); }}
-          onOpenDrawer={(drawerId) => { setSearchOpen(false); openDrawer(drawerId); }}
-        />
-      )}
       {inboxOpen && (
         <div className="ui-slide-up fixed bottom-16 left-3 right-3 z-50 w-auto rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl lg:bottom-16 lg:left-[74px] lg:right-auto lg:w-[min(360px,calc(100vw-5.5rem))]">
           <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
@@ -612,7 +603,7 @@ export default function HomePage() {
               onJumpToWiki={(drawerId, pageId) => { setWikiJumpTarget({ drawerId, pageId, nonce: Date.now() }); openDrawer(drawerId); }}
             />
           </Pane>
-          <Pane active={section === "chat"} mounted={alive("chat")}><ChatPanel token={token} accessibleDrawers={accessibleDrawers} discoverableDrawers={discoverableDrawers} onApplyDrawer={setApplyTarget} onOpenAssistants={() => setSection("assistants")} onOpenModelsAdmin={openModelsAdmin} onCreateDrawer={() => setShowCreateCollab(true)} openSessionTarget={chatJumpTarget} /></Pane>
+          <Pane active={section === "chat"} mounted={alive("chat")}><ChatPanel token={token} accessibleDrawers={accessibleDrawers} discoverableDrawers={discoverableDrawers} onApplyDrawer={setApplyTarget} onOpenAssistants={() => setSection("assistants")} onOpenModelsAdmin={openModelsAdmin} onCreateDrawer={() => setShowCreateCollab(true)} openHistoryNonce={chatHistoryRequest} /></Pane>
           <Pane active={section === "ideas"} mounted={alive("ideas")}><IdeasPanel {...commonFeedProps} /></Pane>
           <Pane active={section === "feed"} mounted={alive("feed")}><FeedPanel {...commonFeedProps} notifItems={notifSummary.items} onOpenNotificationItem={(item) => void handleOpenNotificationItem(item)} /></Pane>
           <Pane active={section === "approvals"} mounted={alive("approvals")}>
