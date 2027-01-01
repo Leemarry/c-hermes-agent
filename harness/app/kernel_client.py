@@ -1,6 +1,7 @@
 """HTTP-only client to Kernel. Harness never imports Kernel code or connects to Kernel DB."""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx
@@ -22,13 +23,16 @@ class KernelClient:
         self.timeout = timeout or settings.request_timeout_seconds
 
     async def _request(self, method: str, path: str, *, token: str, json: dict[str, Any] | None = None,
-                       internal: bool = False, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        headers = {'Authorization': f'Bearer {token}'}
+                       internal: bool = False, params: dict[str, Any] | None = None,
+                       headers: dict[str, str] | None = None) -> dict[str, Any]:
+        request_headers = {'Authorization': f'Bearer {token}'}
         if internal:
-            headers['X-Service-Token'] = self.internal_token
+            request_headers['X-Service-Token'] = self.internal_token
+        if headers:
+            request_headers.update(headers)
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                resp = await client.request(method, f'{self.base_url}{path}', headers=headers, json=json, params=params)
+                resp = await client.request(method, f'{self.base_url}{path}', headers=request_headers, json=json, params=params)
         except httpx.HTTPError as exc:
             raise KernelClientError(f'Kernel 服务连接失败：{type(exc).__name__}') from exc
         if resp.status_code >= 400:
@@ -59,6 +63,93 @@ class KernelClient:
 
     async def model_config(self, token: str) -> dict[str, Any]:
         return await self._request('GET', '/api/v1/internal/harness/model-config', token=token, internal=True)
+
+    # --- Collaboration endpoints (frozen contract: 01-contracts-spec.md) ---
+
+    async def get_collab_goal_graph(self, token: str, drawer_id: str, goal_id: str) -> dict[str, Any]:
+        path = f'/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}/graph'
+        return await self._request('GET', path, token=token)
+
+    async def create_proposal(self, token: str, drawer_id: str, *, payload: dict[str, Any],
+                              idempotency_key: str) -> dict[str, Any]:
+        body = dict(payload)
+        body.setdefault('idempotency_key', idempotency_key)
+        path = f'/api/v1/drawers/{drawer_id}/collab/proposals'
+        return await self._request('POST', path, token=token, json=body,
+                                   headers={'Idempotency-Key': idempotency_key})
+
+    async def list_proposals(self, token: str, drawer_id: str, *, goal_id: str | None = None,
+                             status: str | None = None) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {}
+        if goal_id:
+            params['goal_id'] = goal_id
+        if status:
+            params['status'] = status
+        path = f'/api/v1/drawers/{drawer_id}/collab/proposals'
+        payload = await self._request('GET', path, token=token, params=params or None)
+        if isinstance(payload, list):
+            return payload
+        if isinstance(payload, dict):
+            items = payload.get('items') or payload.get('proposals') or []
+            return list(items) if isinstance(items, list) else []
+        return []
+
+    async def decide_proposal(self, token: str, drawer_id: str, proposal_id: str, *, action: str,
+                              counter_note: str | None = None,
+                              idempotency_key: str | None = None) -> dict[str, Any]:
+        body: dict[str, Any] = {'action': action}
+        if counter_note is not None:
+            body['counter_note'] = counter_note
+        headers = {'Idempotency-Key': idempotency_key} if idempotency_key else None
+        path = f'/api/v1/drawers/{drawer_id}/collab/proposals/{proposal_id}/decide'
+        return await self._request('POST', path, token=token, json=body, headers=headers)
+
+    async def post_chat_message(self, token: str, drawer_id: str, *, msg_type: str, content_text: str,
+                                payload_json: dict[str, Any] | None = None,
+                                reply_to_message_id: str | None = None,
+                                idempotency_key: str | None = None) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            'msg_type': msg_type,
+            'content_text': content_text,
+            'payload_json': dict(payload_json or {}),
+            # Harness writes progress/artifact cards as agent messages; Kernel allows this only with a valid service token.
+            'sender_type': 'agent',
+        }
+        if reply_to_message_id:
+            body['reply_to_message_id'] = reply_to_message_id
+        headers = {'Idempotency-Key': idempotency_key} if idempotency_key else None
+        path = f'/api/v1/drawers/{drawer_id}/chat/messages'
+        return await self._request('POST', path, token=token, json=body, headers=headers, internal=True)
+
+    async def upload_asset(self, token: str, drawer_id: str, *, filename: str, content: bytes,
+                           mime_type: str = 'application/octet-stream',
+                           commit_message: str = '上传文件', tags: list[str] | None = None,
+                           idempotency_key: str | None = None) -> dict[str, Any]:
+        """Upload an asset through Kernel's existing ACL-checked asset API (never bypasses ACL)."""
+        headers = {'Authorization': f'Bearer {token}'}
+        if idempotency_key:
+            headers['Idempotency-Key'] = idempotency_key
+        data = {
+            'commit_message': commit_message,
+            'tags_json': json.dumps(list(tags or []), ensure_ascii=False),
+        }
+        files = {'file': (filename, content, mime_type)}
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.post(
+                    f'{self.base_url}/api/v1/drawers/{drawer_id}/assets',
+                    headers=headers, data=data, files=files,
+                )
+        except httpx.HTTPError as exc:
+            raise KernelClientError(f'Kernel 服务连接失败：{type(exc).__name__}') from exc
+        if resp.status_code >= 400:
+            detail = ''
+            try:
+                detail = str(resp.json().get('detail') or '')
+            except Exception:
+                detail = resp.text[:200]
+            raise KernelClientError(detail or f'Kernel HTTP {resp.status_code}', status_code=resp.status_code)
+        return resp.json()
 
 
 def http_client_factory(transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:

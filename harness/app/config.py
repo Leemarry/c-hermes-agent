@@ -21,6 +21,30 @@ class HarnessSettings(BaseSettings):
     llm_model_id: str = ''
     llm_timeout_seconds: float = 45.0
 
+    # Collaboration run orchestration (LangGraph + AsyncPostgresSaver).
+    # The checkpointer may only connect to the Harness-owned database above, never Kernel DB.
+    harness_checkpointer_pool_size: int = 5
+    # Fail fast if PostgreSQL checkpointer is unreachable; set HARNESS_ALLOW_INMEMORY_CHECKPOINTER=1
+    # only for local unit/dev runs that explicitly accept losing checkpoints on restart.
+    harness_allow_inmemory_checkpointer: bool = False
+    collab_proposal_ttl_minutes: int = 30
+    collab_max_tasks: int = 12
+    # SSE live stream heartbeat / persisted-event poll interval (also the worst-case
+    # cross-worker delivery latency when no in-process bus wake-up arrives).
+    collab_sse_heartbeat_seconds: float = 15.0
+
+    def harness_psycopg_dsn(self) -> str:
+        """Return a psycopg-v3 DSN for the Harness-owned database only.
+
+        ``HARNESS_DATABASE_URL`` is SQLAlchemy/asyncpg flavoured (``postgresql+asyncpg://``).
+        LangGraph's ``AsyncPostgresSaver`` uses psycopg v3, so strip the driver suffix.
+        """
+        url = (self.harness_database_url or '').strip()
+        for prefix in ('postgresql+asyncpg://', 'postgresql+psycopg://', 'postgres+psycopg://'):
+            if url.startswith(prefix):
+                return 'postgresql://' + url[len(prefix):]
+        return url
+
 
 @lru_cache
 def get_harness_settings() -> HarnessSettings:
