@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const REQ_HEADERS = ["authorization", "content-type", "accept", "x-agent-channel"];
-const RES_HEADERS = ["content-type", "content-disposition", "cache-control", "x-accel-buffering"];
+const RES_HEADERS = ["content-type", "content-disposition", "cache-control", "x-accel-buffering", "x-visual-qa"];
 function pick(from: Headers, keys: string[]) {
   const h = new Headers();
   keys.forEach((k) => { const v = from.get(k); if (v) h.set(k, v); });

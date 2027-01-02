@@ -32,12 +32,18 @@ test("Phase 3: EcosystemPanel mounts DesktopBridgePanel and uses updated shared-
   assert.doesNotMatch(figma, /packages\/drawer-git-sync|plugins\/workbuddy-connector/);
 });
 
-test("Phase 2 refinement: CollabTasksWorkspace wires visualQa into PreviewWorkbench and CollabSpaceHub exposes direct download", () => {
+test("Phase 2 refinement: CollabTasksWorkspace wires visualQa via X-Visual-Qa header and proxies forward x-visual-qa / x-device-token", () => {
   const ws = readSrc("components/collab-tasks/CollabTasksWorkspace.tsx");
-  assert.match(ws, /visual-qa:pass/);
+  assert.match(ws, /X-Visual-Qa/);
   assert.match(ws, /visualQa/);
 
   const hub = readSrc("components/collab-tasks/CollabSpaceHub.tsx");
   assert.match(hub, /visual-qa:pass/);
   assert.match(hub, /downloadAsset/);
+
+  const apiProxy = readSrc("app/api/v1/[...path]/route.ts");
+  assert.match(apiProxy, /x-visual-qa/);
+
+  const harnessProxy = readSrc("app/api/harness/[...path]/route.ts");
+  assert.match(harnessProxy, /x-device-token/);
 });

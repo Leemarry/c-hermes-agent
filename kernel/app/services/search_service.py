@@ -711,6 +711,16 @@ async def federated_hybrid_search(
             v_desc = meta.get('vision_description') or ''
             v_ocr = meta.get('ocr_text') or ''
             chunk_preview = first_chunk_by_asset.get(asset.id) or ''
+            if not chunk_preview and not v_desc and not v_ocr and ver and ver.minio_object_key and (ver.size_bytes or 0) <= 5 * 1024 * 1024:
+                try:
+                    from app.services.pipeline_service import extract_text_from_blob
+                    from app.services.storage_service import read_object_bytes
+
+                    raw_blob = await read_object_bytes(ver.minio_object_key)
+                    if raw_blob:
+                        chunk_preview = extract_text_from_blob(raw_blob, asset.title, asset.mime_type) or ''
+                except Exception:
+                    chunk_preview = ''
             excerpt = (
                 f'{v_desc} {v_ocr}'.strip()[:300]
                 or (_extract_relevant_excerpt(chunk_preview, terms, max_len=900) if chunk_preview else '')

@@ -381,3 +381,41 @@ async def test_p3_4_multi_account_full_chain_e2e_closure(client, db_session_fact
     caps = await client.get('/api/v1/system/capabilities', headers=admin_h)
     assert caps.status_code == 200
     assert 'biz_modules' in caps.json()
+
+    # Step 7: Security lock - FastAPI 422 validation errors MUST redact api_key/secrets
+    fake_secret = 'sk-never-echo-in-422-payload-999999'
+    bad_model = await client.post(
+        '/api/v1/admin/models',
+        headers=admin_h,
+        json={
+            'provider': 'custom_test_redact',
+            'display_name': 'test',
+            'base_url': 'https://api.example.com/v1',
+            'api_key': fake_secret,
+            'model_id': 'test-model',
+            'capability_slot': 'text_llm',
+        },
+    )
+    assert bad_model.status_code == 422
+    assert fake_secret not in bad_model.text
+
+    # Step 8: Immediate zero-wait upload-to-search lock (reads current blob on-the-fly before worker embeds)
+    instant_marker = f'INSTANT_FACT_{suffix}_8899'
+    up_inst = await client.post(
+        f'/api/v1/drawers/{drawer_id}/assets',
+        headers=editor_h,
+        data={'title': f'即时检索文档-{suffix}.txt'},
+        files={'file': (f'instant-{suffix}.txt', f'华东区即时核心指标 {instant_marker}'.encode('utf-8'), 'text/plain')},
+    )
+    assert up_inst.status_code in (200, 201), up_inst.text
+    inst_search = await client.post(
+        '/api/v1/internal/harness/search',
+        headers={
+            'Authorization': f'Bearer {editor_tok}',
+            'X-Service-Token': settings.internal_service_token,
+        },
+        json={'query': f'instant-{suffix}', 'drawer_id': drawer_id, 'limit': 5},
+    )
+    assert inst_search.status_code == 200, inst_search.text
+    hits = inst_search.json().get('hits') or []
+    assert any(instant_marker in str(h.get('excerpt') or '') for h in hits), hits

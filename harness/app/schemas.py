@@ -52,7 +52,7 @@ class RunCreateRequest(BaseModel):
     task_id: str | None = Field(default=None, max_length=64)
     assignee_user_id: str | None = Field(default=None, max_length=64)
     executor_kind: Literal['cloud_ai', 'ai_assist', 'human'] | None = None
-    output_format: Literal['txt', 'md', 'html', 'svg', 'png'] | None = None
+    output_format: Literal['txt', 'md', 'html', 'svg', 'png', 'docx', 'xlsx', 'pdf', 'xmind', 'pptx'] | None = None
     permission_tier: Literal['read_only', 'ask_before_write', 'auto_write'] = 'ask_before_write'
     skill_ids: list[str] = Field(default_factory=list, max_length=20)
     prompt: str = Field(

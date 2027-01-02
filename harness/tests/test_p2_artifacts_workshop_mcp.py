@@ -156,3 +156,17 @@ def test_p2_3_harness_external_mcp_tool_pruning():
     )
     assert blocked['tools'] == []
     assert blocked['privacy_blocked'] is True
+
+
+def test_p2_harness_run_create_schema_accepts_all_10_output_formats():
+    from app.schemas import RunCreateRequest
+
+    for fmt in ('txt', 'md', 'html', 'svg', 'png', 'docx', 'xlsx', 'pdf', 'xmind', 'pptx'):
+        parsed = RunCreateRequest(
+            drawer_id='00000000-0000-0000-0000-000000000010',
+            goal_id='00000000-0000-0000-0000-000000000020',
+            prompt='test',
+            mode='task_execute',
+            output_format=fmt,
+        )
+        assert parsed.output_format == fmt

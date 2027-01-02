@@ -1,7 +1,10 @@
 import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from app.api.routes import (
     agents,
     agents_hub,
@@ -35,6 +38,7 @@ from app.api.routes import (
     workstation,
 )
 from app.core.config import get_settings
+from app.core.redaction import redact_secrets
 from app.db.session import AsyncSessionLocal
 from app.services.bootstrap_service import bootstrap_initial_data
 from app.services.storage_service import ensure_bucket
@@ -52,6 +56,18 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def _redacted_validation_exception_handler(_: Request, exc: RequestValidationError):
+    """Never echo api_key/password/token values inside FastAPI 422 validation error payloads."""
+    sanitized = []
+    for err in exc.errors():
+        item = dict(err)
+        if 'input' in item:
+            item['input'] = redact_secrets(item['input'])
+        sanitized.append(item)
+    return JSONResponse(status_code=422, content={'detail': jsonable_encoder(sanitized)})
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,

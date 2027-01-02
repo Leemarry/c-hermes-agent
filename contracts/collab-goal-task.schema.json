@@ -57,7 +57,7 @@
     },
     "CollabTaskOutputFormat": {
       "type": "string",
-      "enum": ["txt", "md", "html", "svg", "png"]
+      "enum": ["txt", "md", "html", "svg", "png", "docx", "xlsx", "pdf", "xmind", "pptx"]
     },
     "CollabGoal": {
       "type": "object",

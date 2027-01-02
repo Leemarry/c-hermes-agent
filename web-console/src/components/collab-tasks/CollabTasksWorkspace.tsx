@@ -714,23 +714,12 @@ export function CollabTasksWorkspace({
       try { headerTitle = utf8Match ? decodeURIComponent(utf8Match[1]) : (plainMatch?.[1] || ""); } catch { headerTitle = plainMatch?.[1] || ""; }
       const resolvedTitle = headerTitle.trim() || fallbackTitle || "成品预览";
       const kind = detectPreviewKind(resolvedTitle, mimeType);
-      let visualQa: PreviewTab["visualQa"] = null;
-      try {
-        const metaResp = await fetch(`/api/v1/assets/${encodeURIComponent(assetId)}`, {
-          method: "GET",
-          headers: { Authorization: `Bearer ${token}` },
-          cache: "no-store",
-        });
-        if (metaResp.ok) {
-          const meta = (await metaResp.json()) as { tags_json?: string[] };
-          const tags = Array.isArray(meta?.tags_json) ? meta.tags_json : [];
-          if (tags.includes("visual-qa:pass")) {
-            visualQa = { passed: true, summary: "交付物已通过排版与几何视觉自检" };
-          } else if (tags.includes("visual-qa:warn")) {
-            visualQa = { passed: false, summary: "视觉自检提示存在潜在排版拥挤，建议下载后复核" };
-          }
-        }
-      } catch { /* 元数据不可用时不阻塞正文预览 */ }
+      const vqaHeader = (resp.headers.get("X-Visual-Qa") || "").trim().toLowerCase();
+      const visualQa: PreviewTab["visualQa"] = vqaHeader === "pass"
+        ? { passed: true, summary: "交付物已通过排版与几何视觉自检" }
+        : vqaHeader === "warn"
+          ? { passed: false, summary: "视觉自检提示存在潜在排版拥挤，建议下载后复核" }
+          : null;
       revokePreviewBlob(tabId);
       if (isTextPreviewKind(kind)) {
         const text = await resp.text();

@@ -481,7 +481,13 @@ async def get_asset_content(asset_id: uuid.UUID, download: bool = Query(default=
     content = await read_object_bytes((await _current_version(db, node)).minio_object_key)
     await _audit_asset(db, principal, 'asset.download' if download else 'asset.preview', node, drawer_id=drawer.id, grant=ag_grant)
     await db.commit()
-    return Response(content=content, media_type=node.mime_type, headers={'Content-Disposition': f"{'attachment' if download else 'inline'}; filename*=UTF-8''{quote(node.title)}"})
+    tags = node.tags_json or []
+    headers = {'Content-Disposition': f"{'attachment' if download else 'inline'}; filename*=UTF-8''{quote(node.title)}"}
+    if 'visual-qa:pass' in tags:
+        headers['X-Visual-Qa'] = 'pass'
+    elif 'visual-qa:warn' in tags:
+        headers['X-Visual-Qa'] = 'warn'
+    return Response(content=content, media_type=node.mime_type, headers=headers)
 
 
 @router.get('/assets/{asset_id}/thumbnail')

@@ -30,7 +30,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\verify-all.ps1 `
 
 ## 2. 核心功能锁台账
 
-最近一次全量实跑：**2027-01-02**，QA 容器 PostgreSQL `cplead1218-db-1:15433` 的专用测试库 `cp_regression_test` + `drawer_hub_harness_test` 与 Redis `127.0.0.1:16380/15`；`scripts/verify-all.ps1` 共 13 档 **`PASS=13 FAIL=0 SKIP=0`，exit `0`**（Kernel 全量 `307 passed`、Harness 含真 PG `69 passed`、业务服务 `10 passed`、web-console `270 passed`；另加 `desktop/src-tauri` `cargo test` `6 passed`）。
+最近一次全量实跑：**2027-01-02**，QA 容器 PostgreSQL `cplead1218-db-1:15433` 的专用测试库 `cp_regression_test` + `drawer_hub_harness_test` 与 Redis `127.0.0.1:16380/15`；`scripts/verify-all.ps1` 共 13 档 **`PASS=13 FAIL=0 SKIP=0`，exit `0`**（Kernel 全量 `307 passed`、Harness 含真 PG `70 passed`、业务服务 `10 passed`、web-console `270 passed`；另加 `desktop/src-tauri` `cargo test` `6 passed`）。
 
 | 功能 | 守它的最小脚本 / 测试文件 | 最小命令 | 最近一次实跑结果（2027-01-01） |
 | --- | --- | --- | --- |

@@ -2348,7 +2348,7 @@ async def apply_collab_flow_template(
         if exec_kind not in ('cloud_ai', 'ai_assist', 'human'):
             exec_kind = 'human'
         out_fmt = str(step.get('output_format') or 'html')
-        if out_fmt not in ('txt', 'md', 'html', 'svg', 'png'):
+        if out_fmt not in ('txt', 'md', 'html', 'svg', 'png', 'docx', 'xlsx', 'pdf', 'xmind', 'pptx'):
             out_fmt = 'html'
         task = CollabTask(
             tenant_id=principal.tenant_id,

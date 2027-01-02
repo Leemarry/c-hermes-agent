@@ -334,9 +334,9 @@ async def answer_once(
                         allowed_drawer_ids=set(acl),
                         agent=False,
                     )
-                    if sliced.get('total_chunks', 0) > 1 and sliced.get('slices'):
+                    if sliced.get('slices'):
                         full_excerpt = '\n'.join(s['content'] for s in sliced['slices'])
-                        if len(full_excerpt) > len(str(h.get('excerpt') or '')):
+                        if len(full_excerpt) > len(str(h.get('excerpt') or '')) or str(h.get('excerpt') or '').startswith('文件命中（'):
                             h['excerpt'] = full_excerpt[:2400]
                 except Exception:
                     continue

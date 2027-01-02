@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const REQ_HEADERS = ["authorization", "content-type", "accept", "last-event-id"];
+const REQ_HEADERS = ["authorization", "content-type", "accept", "last-event-id", "x-device-token"];
 const RES_HEADERS = ["content-type", "cache-control", "x-accel-buffering", "connection"];
 
 function pick(from: Headers, keys: string[]) {
