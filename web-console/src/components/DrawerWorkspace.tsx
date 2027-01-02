@@ -1,18 +1,24 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Archive, Bell, BellOff, BookOpen, Download, Edit3, Eye, FileText, FolderPlus, GitBranch, GitCommit, Grid,
-  Image as ImageIcon, List, Lock, Search, Send, Share2, Shield, Sparkles, Trash2, Unlock, Upload, UserMinus, UserPlus,
+  Bell, BellOff, BookOpen, FileText, FolderPlus, GitBranch, GitCommit, Grid,
+  List, Search, Shield, Trash2, Upload, UserMinus, UserPlus,
 } from "lucide-react";
 import {
-  Badge, Button, Card, CloseButton, EmptyState, Field, Input, Modal, Progress, Select, Skeleton, Spinner, Textarea,
+  Badge, Button, Card, CloseButton, EmptyState, Field, Input, Progress, Select, Skeleton, Spinner,
   btnClass, cn, useBusy, useToast,
 } from "@/components/ui";
 import { api, formatBytes } from "@/lib/api";
 import { canMoveAsset } from "@/components/drawerMoveLogic";
 import { CollectionPermissions } from "@/components/CollectionPermissions";
-import { WikiReviewPanel } from "@/components/WikiReviewPanel";
 import { statusLabel } from "@/lib/displayLabels";
+import {
+  DissolveDrawerModal, MoveAssetsModal, PreviewModal, PromoteAssetModal,
+} from "@/components/drawer/DrawerSecondaryModals";
+import { DrawerAssetViews, DrawerSubmissionsSection } from "@/components/drawer/DrawerFileViews";
+import { DrawerWikiTab } from "@/components/drawer/DrawerWikiTab";
+import { LineageModal } from "@/components/drawer/DrawerLineageModal";
+import { ForkDrawerModal, RelayAssetModal } from "@/components/drawer/DrawerRelayForkModals";
 import type {
   Asset, Collection, Department, Drawer, DrawerGrant, LineageInfo, PromoteCheckResult, User, UserGroup,
   WikiPageDetail, WikiPageSummary,
@@ -41,146 +47,10 @@ const COLLECTION_KIND_LABEL: Record<string, string> = { general: "通用", galle
 const DERIVATION_LABEL: Record<string, string> = { original: "原始上传", promoted_to_public: "投递到公共空间", shared_copy: "共享副本", moved: "移动", copied: "副本", cloned: "克隆", fork: "空间派生 (Fork)", offboarding_handover: "离职交接" };
 const RELAY_STATUS_TEXT: Record<string, string> = { sent: "待处理", adopted: "已采纳", changes_requested: "已提修改意见", forwarded: "已转发", retracted: "已撤回" };
 const RELAY_MODE_LABEL: Record<string, string> = { temp_share: "限时共享（查看/下载受控）", dept_handoff: "部门交接（可下载留存）", public_promote: "推荐入公共库" };
-const STAGE_BADGE: Record<string, [string, string]> = { pending_stage1: ["待初审", "amber"], pending_stage2: ["待终审", "orange"], rejected: ["已驳回", "red"], retracted: ["已撤回", "gray"] };
-const MODAL_CLS = "max-w-md r4 bw p-6";
 type IconCmp = React.ComponentType<{ className?: string; strokeWidth?: number; "aria-hidden"?: boolean | "true" | "false" }>;
 const ico = (Icon: IconCmp, cls = "h-3.5 w-3.5") => <Icon className={cls} strokeWidth={1.75} aria-hidden="true" />;
-const verBadge = (n: number) => <Badge tone="gray" className="px-1.5 py-0.5 font-mono text-[11px]">v{n}</Badge>;
-const stageBadge = (status: string) => (STAGE_BADGE[status] ? <Badge tone={STAGE_BADGE[status][1]}>{STAGE_BADGE[status][0]}</Badge> : null);
-const TagChips = ({ tags, max, className }: { tags: string[]; max?: number; className?: string }) => (
-  <div className={cn("flex flex-wrap gap-1", className)}>
-    {(max ? tags.slice(0, max) : tags).map((tag) => <span key={tag} className="rounded bg-black/[0.055] px-1.5 py-0.5 text-[11px] text-slate-700">#{tag}</span>)}
-  </div>
-);
-const ModalHead = ({ title, label, disabled, onClose }: { title: React.ReactNode; label: string; disabled?: boolean; onClose: () => void }) => (
-  <div className="flex items-center justify-between"><h4 className="font-bold text-slate-900">{title}</h4><CloseButton onClick={onClose} disabled={disabled} label={label} /></div>
-);
-function PreviewModal({ asset, previewText, previewTextLoading, previewImgLoaded, onImgLoad, onClose }: {
-  asset: Asset; previewText: string | null; previewTextLoading: boolean; previewImgLoaded: boolean; onImgLoad: () => void; onClose: () => void;
-}) {
-  const meta = asset.extracted_metadata_json, vc = meta?.vision_compression;
-  return (
-    <Modal label={`预览 ${asset.title}`} onClose={onClose} className="flex max-h-[90vh] max-w-4xl flex-col overflow-hidden rounded-2xl bg-white">
-      <div className="flex items-center justify-between border-b border-black/[0.06] px-5 py-3">
-        <div><h4 className="text-[15px] font-semibold text-slate-900">{asset.title}</h4><p className="text-xs text-slate-500">v{asset.current_version_num} · {asset.mime_type}</p></div>
-        <CloseButton onClick={onClose} label="关闭预览" />
-      </div>
-      <div className="flex-1 overflow-auto bg-slate-50 p-5">
-        {asset.mime_type.startsWith("image/") ? (
-          <div className="space-y-4">
-            <div className="relative flex min-h-[240px] items-center justify-center">
-              {!previewImgLoaded && <div className="absolute inset-0 flex items-center justify-center"><Spinner className="h-6 w-6 text-slate-500" /></div>}
-              <img src={api.assetPreviewUrl(asset)} alt={asset.title} onLoad={onImgLoad} className={cn("mx-auto max-h-[55vh] rounded-xl transition-opacity duration-300", previewImgLoaded ? "opacity-100" : "opacity-0")} />
-            </div>
-            {(meta?.vision_description || meta?.ocr_text || asset.tags_json.length > 0) && (
-              <div className="space-y-2 border-t border-black/[0.06] pt-4 text-xs">
-                <div className="font-semibold text-slate-800">AI 视觉理解与 OCR 提取结果（白盒可见）</div>
-                {vc && <p className="text-[11px] text-emerald-700"><b>识图传输压缩：</b>原图 {vc.original_dimensions || "-"} ({formatBytes(vc.original_bytes)}) → 送视觉模型副本 {vc.vision_dimensions || "-"} ({formatBytes(vc.vision_bytes)})，MinIO 原图保持无损。</p>}
-                {meta?.vision_description && <p className="text-slate-700"><b>画面内容：</b>{meta.vision_description}</p>}
-                {meta?.ocr_text && <div className="whitespace-pre-wrap rounded-lg bg-slate-100 p-2.5 text-slate-800"><b>OCR 提取文字：</b>{meta.ocr_text}</div>}
-                {asset.tags_json.length > 0 && <TagChips tags={asset.tags_json} />}
-              </div>
-            )}
-          </div>
-        ) : previewTextLoading ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-slate-500"><Spinner className="h-5 w-5" /> 正在加载文本预览…</div>
-          : previewText !== null ? <pre className="ui-fade-in whitespace-pre-wrap rounded-xl border border-black/[0.06] bg-white p-4 text-xs text-slate-800">{previewText}</pre>
-          : asset.mime_type === "application/pdf" ? <iframe src={api.assetPreviewUrl(asset)} className="h-[70vh] w-full rounded-xl border border-black/[0.06]" title={asset.title} />
-          : <div className="py-12 text-center text-sm text-slate-500">该格式暂不支持浏览器内嵌渲染，{asset.can_download ? "请点击下载原文件查看。" : "当前角色为仅预览权限。"}</div>}
-      </div>
-    </Modal>
-  );
-}
-function LineageModal({ loading, lineageData, busy, onRollback, onClose }: {
-  loading: boolean; lineageData: LineageInfo | null; busy: string | null; onRollback: (assetId: string, version: number) => void; onClose: () => void;
-}) {
-  const rowBadge = (t: string) => <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-900 text-sm font-bold text-white">{t}</span>;
-  return (
-    <Modal label="最源头血缘溯源" onClose={onClose} className="max-h-[90vh] max-w-3xl overflow-auto rounded-2xl bg-white p-6">
-      <div className="flex items-center justify-between border-b border-black/[0.06] pb-3">
-        <div className="flex items-center gap-2"><GitBranch className="h-5 w-5 text-[#0071e3]" strokeWidth={1.75} /><h4 className="text-lg font-bold text-slate-900">最源头血缘溯源 & Git 版本日志</h4></div>
-        <CloseButton onClick={onClose} disabled={loading} label="关闭溯源" />
-      </div>
-      {loading || !lineageData ? (
-        <div className="space-y-3 py-6">
-          <div className="flex items-center justify-center gap-2 text-sm text-slate-500"><Spinner /> 正在追溯最源头血缘与版本日志…</div>
-          <Skeleton className="h-24 w-full rounded-xl" /><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /><Skeleton className="h-20 w-full rounded-lg" />
-        </div>
-      ) : (
-        <div className="ui-fade-in">
-          <div className="mt-4 rounded-xl bg-[#0071e3]/[0.06] p-4">
-            <div className="text-xs font-semibold text-[#0062c4]">不可篡改最源头记录（OriginRecord）</div>
-            <div className="mt-2 grid grid-cols-2 gap-2 text-xs text-slate-700">
-              <div>原始文件：{lineageData.origin_filename}</div><div>最源头上传人：{lineageData.origin_uploader_name}</div>
-              <div>最初空间：{lineageData.origin_drawer_name}</div><div>接入通道：{lineageData.origin_channel}</div>
-              <div className="col-span-2 font-mono text-[11px] text-slate-500">SHA-256: {lineageData.origin_sha256}</div>
-            </div>
-          </div>
-          <h5 className="mt-5 text-sm font-semibold text-slate-800">跨空间流转血缘链</h5>
-          <div className="mt-2 space-y-2">
-            {lineageData.ancestry_chain.map((step, i) => (
-              <div key={step.asset_id} className="ui-row flex items-center gap-3 p-2.5 text-xs">
-                {rowBadge(String(i + 1))}
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-slate-900">{step.drawer_name} / {step.title}</div>
-                  <div className="text-slate-500">操作人：{step.actor_name} · 类型：{DERIVATION_LABEL[step.derivation_type] || "文件"} · 当前 v{step.version_num}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-          {(lineageData.downstream_nodes?.length || 0) > 0 && (
-            <>
-              <h5 className="mt-5 text-sm font-semibold text-slate-800">向下流转与接力状态（同源下游分支）</h5>
-              <div className="mt-2 space-y-2">
-                {(lineageData.downstream_nodes || []).map((n) => (
-                  <div key={n.asset_id} className="ui-row flex items-center gap-3 p-2.5 text-xs">
-                    <div className="min-w-0 flex-1">
-                      <div className="font-semibold text-slate-900">{n.drawer_name} / {n.title} {!n.can_view && <Badge tone="amber">受隐私保护</Badge>}</div>
-                      <div className="text-slate-500">操作人：{n.actor_name} · 类型：{DERIVATION_LABEL[n.derivation_type] || "文件"} · v{n.version_num}{n.publish_status ? ` · ${statusLabel(n.publish_status)}` : ""}</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-          {(lineageData.relays?.length || 0) > 0 && (
-            <>
-              <h5 className="mt-5 text-sm font-semibold text-slate-800">接力推荐记录</h5>
-              <div className="mt-2 space-y-2">
-                {(lineageData.relays || []).map((r) => (
-                  <div key={r.id} className="ui-row flex items-center gap-3 p-2.5 text-xs">
-                    {rowBadge("#")}
-                    <div className="min-w-0 flex-1">
-                      <div className="font-semibold text-slate-900">#{r.short_code} · {r.source_asset_title} <Badge tone={r.status === "adopted" || r.status === "forwarded" ? "green" : r.status === "retracted" ? "gray" : "amber"}>{RELAY_STATUS_TEXT[r.status] || r.status}</Badge></div>
-                      <div className="text-slate-500">{r.sender_name} → {r.recipient_name} · 风险 {r.risk_level} · {new Date(r.created_at).toLocaleString()}</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-          <h5 className="mt-5 text-sm font-semibold text-slate-800">版本与改动记录</h5>
-          <div className="mt-2 space-y-2">
-            {lineageData.versions.map((v, idx) => (
-              <div key={v.id} className="ui-row p-3 text-xs">
-                <div className="flex justify-between font-semibold text-slate-900">
-                  <span>v{v.version_num} — {v.commit_message}</span>
-                  <span className="font-normal text-slate-500">{v.editor_name} · {new Date(v.created_at).toLocaleString()}</span>
-                </div>
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <p className="text-slate-600">{v.via_agent_id ? "助手代改 · " : ""}{v.diff_summary}</p>
-                  {idx === 0 ? <span className="text-slate-500">当前版本</span> : lineageData.can_rollback && (
-                    <Button size="xs" variant="outline" disabled={!!busy} loading={busy === `restore-${v.version_num}`} onClick={() => onRollback(lineageData.asset_id, v.version_num)}>恢复为新版本</Button>
-                  )}
-                </div>
-                {v.diff_patch && <pre className="mt-2 max-h-40 oa rd s9 p-2.5 t1 ce3">{v.diff_patch}</pre>}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </Modal>
-  );
-}
+// LineageModal (lineageData.relays / downstream_nodes) extracted to @/components/drawer/DrawerLineageModal.
+void statusLabel;
 export function DrawerWorkspace({
   token, currentUser, drawer, allAccessibleDrawers, users, departments, groups,
   eventTick = 0, initialTab = "files", initialWikiPageId = null, initialAssetId, onAssetJumpHandled, onJumpToWiki, onRefreshAll, embedded = false,
@@ -681,226 +551,77 @@ export function DrawerWorkspace({
                 <div className="text-sm text-slate-500">{canUpload ? "当前分类暂无文件，可直接拖拽或点击右上角“上传图片 / 文档”。" : "当前分类暂无文件（你当前只有查看权限）。"}</div>
                 {!drawer.auto_compile_wiki && <div className="mt-1 text-xs text-slate-500">（默认开启轻量省流：自动压缩大图送 AI 识图 + 自动分类/新建子分类 + 自动打标，不自动消耗 Token 编译 Wiki）</div>}
               </EmptyState>
-            ) : viewMode === "gallery" ? (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-                {assets.map((a) => (
-                  <div key={a.id} className="ui-card ui-lift group overflow-hidden">
-                    <div onClick={() => void openPreview(a)} className="relative flex h-36 cursor-pointer items-center justify-center overflow-hidden bg-slate-50">
-                      {a.has_thumbnail ? <img src={api.assetThumbUrl(a)} alt={a.title} className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]" /> : <FileText className="h-10 w-10 text-slate-400 transition-transform duration-300 group-hover:scale-110" strokeWidth={1.75} />}
-                      <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-900/0 text-sm font-medium text-white opacity-0 transition-all duration-200 group-hover:bg-slate-900/35 group-hover:opacity-100"><Eye className="mr-1 h-4 w-4" strokeWidth={1.75} /> 点击预览</span>
-                    </div>
-                    <div className="p-2.5">
-                      <p className="truncate text-sm font-medium text-slate-800" title={a.title}>{a.title}</p>
-                      <div className="mt-1 flex items-center justify-between gap-1">
-                        <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] text-blue-700">{a.collection_id ? colNameById.get(a.collection_id) || "已归类" : "未分类"}</span>
-                        <span className="text-[11px] text-slate-500">v{a.current_version_num} · {formatBytes(a.size_bytes)}</span>
-                      </div>
-                      {a.tags_json.length > 0 && <TagChips tags={a.tags_json} max={3} className="mt-1.5" />}
-                      <div className="mt-1.5 flex justify-end">
-                        {canMoveAsset(a, drawer, currentUser.id) && <button type="button" onClick={() => openMoveModal([a])} className="ui-press rounded px-1.5 py-0.5 text-[11px] font-medium text-blue-600 transition hover:bg-blue-50">移动</button>}
-                        <button type="button" onClick={() => void openLineage(a.id)} className="ui-press rounded px-1.5 py-0.5 text-[11px] font-medium text-blue-600 transition hover:bg-blue-50">溯源</button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
             ) : (
-              <div className="divide-y divide-black/[0.05]">
-                {assets.map((a) => {
-                  const meta = a.extracted_metadata_json, clsMeta = meta?.classification, visComp = meta?.vision_compression;
-                  const isAutoCls = clsMeta?.mode?.startsWith("ai_") || clsMeta?.mode === "rule_created";
-                  const colLabel = a.collection_id ? colNameById.get(a.collection_id) || clsMeta?.collection_name || "已归类" : "未分类";
-                  const moveable = canMoveAsset(a, drawer, currentUser.id);
-                  return (
-                    <div key={a.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-black/[0.03]">
-                      <div className="flex min-w-0 items-center gap-3">
-                        {moveable && <input type="checkbox" aria-label={`选择文件 ${a.title}`} checked={selectedAssetIds.includes(a.id)} onChange={(e) => setSelectedAssetIds((sel) => (e.target.checked ? [...sel, a.id] : sel.filter((id) => id !== a.id)))} />}
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-100">
-                          {a.has_thumbnail ? <img src={api.assetThumbUrl(a)} alt={a.title} className="h-full w-full object-cover" /> : a.mime_type.startsWith("image/") ? <ImageIcon className="h-5 w-5 text-blue-500" strokeWidth={1.75} /> : <FileText className="h-5 w-5 text-slate-500" strokeWidth={1.75} />}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-[15px] font-medium text-slate-900">{a.title}</span>{verBadge(a.current_version_num)}<Badge tone="blue">分类：{colLabel}</Badge>
-                            {isAutoCls && <Badge tone="purple">{clsMeta?.mode === "ai_created" || clsMeta?.mode === "rule_created" ? "AI自动新建分类" : "AI自动归类"}</Badge>}
-                            {visComp?.compressed && <Badge tone="green">识图压缩 {formatBytes(visComp.vision_bytes)} (原图 {formatBytes(visComp.original_bytes)})</Badge>}
-                            {stageBadge(a.publish_status)}
-                          </div>
-                          <p className="text-xs text-slate-500">{formatBytes(a.size_bytes)} · 创建人 {a.creator_name} · 来源 {DERIVATION_LABEL[a.derivation_type] || "文件"}{clsMeta?.reason ? ` · 归类依据：${clsMeta.reason}` : ""}</p>
-                          {(a.tags_json.length > 0 || meta?.vision_description || meta?.ocr_text || (a.related_wiki_refs?.length || 0) > 0) && (
-                            <div className="mt-1 space-y-1">
-                              {a.tags_json.length > 0 && <TagChips tags={a.tags_json} />}
-                              {(a.related_wiki_refs?.length || 0) > 0 && (
-                                <div className="flex flex-wrap gap-1">
-                                  {(a.related_wiki_refs || []).map((ref) => (
-                                    <button key={ref.wiki_page_id} type="button" onClick={() => openWikiRef(ref)}
-                                      className={cn("ui-press rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors", ref.is_same_drawer ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100" : "bg-[#0071e3]/10 text-[#0062c4] hover:bg-[#0071e3]/15")}
-                                      title={ref.is_same_drawer ? "点击在本空间打开对应 Wiki 知识页" : `点击跳转到【${ref.drawer_name}】查看已编译的 Wiki，无需重复编译`}>
-                                      {ref.is_same_drawer ? `已编入本库 Wiki：${ref.title}` : `已在【${ref.drawer_name}】编入 Wiki（点此直达）`}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                              {meta?.vision_description && <p className="truncate text-[11px] text-slate-600">AI 识图：{meta.vision_description}</p>}
-                              {meta?.ocr_text && <p className="truncate text-[11px] text-[#0062c4]">OCR 文字：{meta.ocr_text}</p>}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {canUpload && collections.length > 0 && (
-                          <Select aria-label="调整分类" title="手动调整所属子分类" value={a.collection_id || ""} disabled={busy === `reclass-${a.id}`} onChange={(e) => void handleReclassifyAsset(a, e.target.value)} className="ui-input-sm w-auto py-1 text-xs">
-                            <option value="">未分类</option>{collections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                          </Select>
-                        )}
-                        <Button size="xs" variant="outline" icon={ico(Eye)} onClick={() => void openPreview(a)}>预览</Button>
-                        {a.can_download ? <a href={api.assetDownloadUrl(a) || undefined} target="_blank" rel="noreferrer" className={btnClass("outline", "xs")}><Download className="h-3.5 w-3.5" strokeWidth={1.75} /> 下载</a> : <span className="rounded bg-slate-100 px-2 py-1 text-[11px] text-slate-500">禁下载</span>}
-                        {canUpload && (
-                          <>
-                            {versionUpload(a, busy === `version-${a.id}`, "传新版")}
-                            {a.publish_status === "published" && (a.related_wiki_refs?.some((r) => r.is_same_drawer) ? <span className="rounded bg-emerald-50 px-2 py-1 text-[11px] text-emerald-700">已入编 v{a.current_version_num}</span> : <Button size="xs" variant="purple-soft" loading={busy === `ingest-${a.id}`} icon={ico(Sparkles)} onClick={() => void handleTriggerIngest(a)}>编译 Wiki</Button>)}
-                          </>
-                        )}
-                        {a.can_download && <Button size="xs" variant="primary-soft" icon={ico(Share2)} onClick={() => openPromoteModal(a)}>投递到公共空间</Button>}
-                        {moveable && <Button size="xs" variant="outline" icon={ico(FolderPlus)} onClick={() => openMoveModal([a])}>移动</Button>}
-                        {a.can_download && <Button size="xs" variant="outline" icon={ico(Send)} onClick={() => openRelayModal(a)}>接力推荐</Button>}
-                        <Button size="xs" variant="indigo-soft" loading={lineageAssetId === a.id} icon={ico(GitBranch)} onClick={() => void openLineage(a.id)}>追寻最源头</Button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <DrawerAssetViews
+                assets={assets}
+                viewMode={viewMode}
+                drawer={drawer}
+                currentUser={currentUser}
+                collections={collections}
+                colNameById={colNameById}
+                canUpload={canUpload}
+                busy={busy}
+                lineageAssetId={lineageAssetId}
+                selectedAssetIds={selectedAssetIds}
+                onToggleSelect={(id, checked) => setSelectedAssetIds((sel) => (checked ? [...sel, id] : sel.filter((x) => x !== id)))}
+                onOpenPreview={(a) => void openPreview(a)}
+                onOpenLineage={(id) => void openLineage(id)}
+                onOpenMoveModal={openMoveModal}
+                onOpenPromoteModal={openPromoteModal}
+                onOpenRelayModal={openRelayModal}
+                onOpenWikiRef={openWikiRef}
+                onReclassifyAsset={(a, colId) => void handleReclassifyAsset(a, colId)}
+                onTriggerIngest={(a) => void handleTriggerIngest(a)}
+                renderVersionUpload={versionUpload}
+              />
             )}
           </Card>
-          {submissions.length > 0 && (
-            <div className="mt-4 border-t border-amber-200/70 pt-3 lg:col-span-4">
-              <button type="button" onClick={() => setShowSubmissions((v) => !v)} className="flex w-full items-center justify-between gap-2 text-left text-sm font-semibold text-amber-900">
-                <span>我的投稿 / 审核中与已驳回（{submissions.length}）— 仅上传人与审批管理员可见，不会混入公共列表</span>
-                <span className="text-xs">{showSubmissions ? "收起" : "展开"}</span>
-              </button>
-              {showSubmissions && (
-                <div className="mt-2.5 divide-y divide-black/[0.05]">
-                  {submissions.map((s) => {
-                    const rev = s.extracted_metadata_json?.review, isAdminOrOwner = currentUser.global_role === "super_admin" || drawer.owner_user_id === currentUser.id;
-                    const canEditDraft = s.created_by === currentUser.id || isAdminOrOwner;
-                    const canDeleteDraft = (s.created_by === currentUser.id && ["pending_stage1", "rejected", "retracted"].includes(s.publish_status)) || isAdminOrOwner;
-                    return (
-                      <div key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2"><span className="truncate text-[15px] font-medium text-slate-900">{s.title}</span>{verBadge(s.current_version_num)}{stageBadge(s.publish_status)}</div>
-                          <p className="mt-1 text-xs text-slate-500">{formatBytes(s.size_bytes)} · 投稿人 {s.creator_name}{rev?.decider_name ? ` · 处理人 ${rev.decider_name}` : ""}{rev?.note ? ` · 备注：${rev.note}` : ""}</p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Button size="xs" variant="outline" icon={ico(Eye)} onClick={() => void openPreview(s)}>预览</Button>
-                          {canEditDraft && versionUpload(s, busy === `version-${s.id}`, "传新版重审", "primary-soft")}
-                          {canDeleteDraft && <Button size="xs" variant="danger-outline" loading={busy === `del-${s.id}`} icon={ico(Trash2)} onClick={() => void handleDeleteDraft(s)}>删除草稿</Button>}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
+          <DrawerSubmissionsSection
+            submissions={submissions}
+            showSubmissions={showSubmissions}
+            currentUser={currentUser}
+            drawer={drawer}
+            busy={busy}
+            onToggleShow={() => setShowSubmissions((v) => !v)}
+            onOpenPreview={(a) => void openPreview(a)}
+            onDeleteDraft={(a) => void handleDeleteDraft(a)}
+            renderVersionUpload={versionUpload}
+          />
         </div>
       )}
+      {/* wikiDetail.backlinks & 引用本页的知识页 rendered inside DrawerWikiTab */}
       {!embedded && tab === "wiki" && (
-        <div className="ui-fade-in grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(12rem,0.29fr)_minmax(0,1fr)]">
-          <aside className="min-w-0 space-y-4" aria-label="知识页目录和引用">
-            <Card className="p-4">
-              <h3 className="ui-group-label">知识页目录</h3>
-              {canUpload && <Button variant="purple-soft" className="mt-2.5 w-full" loading={busy === "compile-wiki"} icon={ico(Sparkles)} onClick={() => void handleCompileDrawerWiki()}>一键整理未编译文件</Button>}
-              <div className="mt-3 space-y-3">
-                {loading ? <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-11 w-full rounded-xl" />)}</div>
-                  : !wikiGroups.length ? <p className="py-4 text-center text-xs leading-relaxed text-slate-500">{canUpload ? "当前没有知识页。可以整理空间里已发布的文件，按分类生成知识页。" : "当前没有可查看的知识页。"}</p>
-                  : wikiGroups.map((grp) => (
-                    <div key={grp.label}>
-                      <div className="ui-group-label mb-1 px-1">{grp.label} ({grp.items.length})</div>
-                      <div className="space-y-1">
-                        {grp.items.map((w) => (
-                          <button key={w.id} type="button" aria-current={selectedWikiId === w.id ? "page" : undefined} onClick={() => void loadWikiDetail(w.id)}
-                            className={cn("ui-row flex w-full items-center justify-between gap-2 p-3 text-left text-sm", selectedWikiId === w.id ? "bg-[#0071e3]/10 font-semibold text-[#0062c4]" : "text-slate-700")}>
-                            <div className="min-w-0"><div className="truncate">{w.title}</div>{w.collection_name && <div className="text-[11px] text-slate-500">分类：{w.collection_name}</div>}</div>
-                            <div className="flex shrink-0 items-center gap-1">{w.locked_by_human && <Lock className="h-3 w-3 text-amber-600" strokeWidth={1.75} />}{w.pending_candidates > 0 && <span className="rounded-full bg-amber-100 px-1.5 text-[11px] font-bold text-amber-800">{w.pending_candidates}</span>}</div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-              </div>
-            </Card>
-            {!wikiLoading && wikiDetail && (
-              <>
-                {(wikiDetail.backlinks?.length || 0) > 0 && (
-                  <Card className="p-4">
-                    <h4 className="ui-group-label">引用本页的知识页</h4>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {(wikiDetail.backlinks || []).map((b) => (
-                        <button key={b.id} type="button" onClick={() => void loadWikiDetail(b.id)} className="rounded-full border border-black/[0.06] px-2.5 py-1 text-xs text-slate-700 transition hover:border-[#0071e3]/40 hover:text-[#0062c4]">{b.title} <code className="ml-1 text-[11px] text-slate-500">/{b.slug}</code></button>
-                      ))}
-                    </div>
-                  </Card>
-                )}
-                {wikiDetail.citations.length > 0 && (
-                  <Card className="p-4">
-                    <h4 className="ui-group-label">溯源引用</h4>
-                    <div className="mt-2 space-y-2">
-                      {wikiDetail.citations.map((c) => (
-                        <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.05] p-2.5 text-xs">
-                          <div><span className="font-semibold text-slate-800">《{c.asset_title}》</span><span className="ml-2 text-slate-500">最源头上传人：{c.origin_uploader_name}</span><span className="ml-2 text-[11px] text-slate-500">源头编号 {c.origin_id.slice(0, 8)}</span></div>
-                          <Button variant="ghost" size="xs" className="text-[#0062c4] hover:bg-[#0071e3]/10" loading={lineageAssetId === c.asset_id} onClick={() => void openLineage(c.asset_id)}>追寻源头链</Button>
-                        </div>
-                      ))}
-                    </div>
-                  </Card>
-                )}
-              </>
-            )}
-          </aside>
-          <div className="min-w-0 space-y-4">
-            {wikiLoading ? (
-              <div className="space-y-4" aria-label="正在加载知识页">
-                <Card className="space-y-3 p-5">
-                  <div className="flex items-center justify-between"><Skeleton className="h-5 w-1/3" /><Skeleton className="h-7 w-32" /></div>
-                  <Skeleton className="h-3 w-40" /><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-11/12" /><Skeleton className="h-3 w-4/5" /><Skeleton className="h-24 w-full rounded-xl" />
-                </Card>
-                <Card className="space-y-2 p-4"><Skeleton className="h-3 w-24" /><Skeleton className="h-10 w-full" /></Card>
-              </div>
-            ) : !wikiDetail ? <Card className="p-12 text-center text-sm text-slate-500">请从目录选择一篇知识页。</Card> : (
-              <>
-                <Card className="ui-fade-in p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-lg font-semibold text-slate-900">{wikiDetail.title}</h3><code className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">/{wikiDetail.slug}</code>
-                        {wikiDetail.locked_by_human && <Badge tone="amber"><Lock className="h-3 w-3" strokeWidth={1.75} /> 已人工锁定，助手修订需审校</Badge>}
-                      </div>
-                      <p className="mt-0.5 text-xs text-slate-500">最近更新：{new Date(wikiDetail.updated_at).toLocaleString()}</p>
-                    </div>
-                    {wikiDetail.can_edit && (
-                      <div className="flex items-center gap-2">
-                        <Button variant="outline" loading={busy === "wiki-lock"} disabled={editingWiki || (busy !== null && busy !== "wiki-lock")} icon={wikiDetail.locked_by_human ? ico(Unlock) : ico(Lock)} onClick={() => void handleToggleWikiLock()}>{wikiDetail.locked_by_human ? "解锁 AI 编译" : "锁定防覆盖"}</Button>
-                        <Button variant="dark" icon={ico(Edit3)} disabled={busy !== null} onClick={() => { setWikiDraftMd(wikiDetail.content_md); setWikiLockDraft(wikiDetail.locked_by_human); setWikiSummaryDraft(""); setEditingWiki(!editingWiki); }}>{editingWiki ? "取消编辑" : "在线编辑"}</Button>
-                      </div>
-                    )}
-                  </div>
-                </Card>
-                <WikiReviewPanel key={wikiDetail.id} page={wikiDetail} busy={busy} onDecide={handleWikiCandidateDecision} onRollback={handleWikiRollback}
-                  editor={editingWiki && wikiDetail.can_edit ? (
-                    <div className="ui-fade-in space-y-3">
-                      <Textarea aria-label="编辑知识页正文" rows={14} value={wikiDraftMd} onChange={(e) => setWikiDraftMd(e.target.value)} className="rounded-xl p-4 font-mono text-sm text-slate-800" />
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <label className="flex items-center gap-1.5 text-xs text-slate-700"><input type="checkbox" checked={wikiLockDraft} onChange={(e) => setWikiLockDraft(e.target.checked)} /> 保存并开启人工锁定</label>
-                          <Input value={wikiSummaryDraft} onChange={(e) => setWikiSummaryDraft(e.target.value)} aria-label="修订备注" placeholder="修订备注" className="ui-input-sm w-44" />
-                        </div>
-                        <Button loading={busy === "wiki-save"} onClick={() => void handleSaveWikiEdit()}>保存新版本</Button>
-                      </div>
-                    </div>
-                  ) : undefined} />
-              </>
-            )}
-          </div>
-        </div>
+        <DrawerWikiTab
+          loading={loading}
+          canUpload={canUpload}
+          busy={busy}
+          wikiGroups={wikiGroups}
+          selectedWikiId={selectedWikiId}
+          wikiLoading={wikiLoading}
+          wikiDetail={wikiDetail}
+          lineageAssetId={lineageAssetId}
+          editingWiki={editingWiki}
+          wikiDraftMd={wikiDraftMd}
+          wikiLockDraft={wikiLockDraft}
+          wikiSummaryDraft={wikiSummaryDraft}
+          onCompileDrawerWiki={() => void handleCompileDrawerWiki()}
+          onSelectWiki={(id) => void loadWikiDetail(id)}
+          onOpenLineage={(id) => void openLineage(id)}
+          onToggleWikiLock={() => void handleToggleWikiLock()}
+          onToggleEdit={() => {
+            if (!wikiDetail) return;
+            setWikiDraftMd(wikiDetail.content_md);
+            setWikiLockDraft(wikiDetail.locked_by_human);
+            setWikiSummaryDraft("");
+            setEditingWiki(!editingWiki);
+          }}
+          onChangeDraftMd={setWikiDraftMd}
+          onChangeLockDraft={setWikiLockDraft}
+          onChangeSummaryDraft={setWikiSummaryDraft}
+          onSaveWikiEdit={() => void handleSaveWikiEdit()}
+          onCandidateDecision={handleWikiCandidateDecision}
+          onRollback={handleWikiRollback}
+        />
       )}
       {!embedded && tab === "members" && (
         <div className="ui-fade-in grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -1007,138 +728,50 @@ export function DrawerWorkspace({
       {previewAsset && <PreviewModal asset={previewAsset} previewText={previewText} previewTextLoading={previewTextLoading} previewImgLoaded={previewImgLoaded} onImgLoad={() => setPreviewImgLoaded(true)} onClose={() => setPreviewAsset(null)} />}
       {(lineageLoading || lineageData) && <LineageModal loading={lineageLoading} lineageData={lineageData} busy={busy} onRollback={rollbackAsset} onClose={() => { if (!lineageLoading) setLineageData(null); }} />}
       {moveTargets.length > 0 && (
-        <Modal label="移动文件到其他空间" onClose={() => { if (busy !== "move-assets") setMoveTargets([]); }} className={MODAL_CLS}>
-          <ModalHead title="移动到其他空间" label="关闭移动窗口" disabled={busy === "move-assets"} onClose={() => setMoveTargets([])} />
-          <p className="mt-1 text-xs leading-relaxed text-slate-500">将移动 {moveTargets.length} 个文件并保留原始血缘。原分享授权会失效。目标空间设有内容审批时，文件会进入待审状态。</p>
-          <div className="mt-3 max-h-24 space-y-1 overflow-auto text-xs text-slate-600">{moveTargets.map((a) => <div key={a.id} className="truncate">{a.title}</div>)}</div>
-          <div className="space-y-3">
-            <Field label="目标空间">
-              <Select value={moveDrawerId} disabled={busy === "move-assets" || moveColsLoading} onChange={(e) => void loadMoveCols(e.target.value)}>
-                <option value="">选择有写入权限的目标空间</option>{searchableDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}（{d.drawer_type}）</option>)}
-              </Select>
-            </Field>
-            {allAccessibleDrawers.find((d) => d.id === moveDrawerId)?.publish_policy === "pre_audit" && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">目标空间需要审批。移动后文件进入待审队列，审批期间不能撤销，也不会参与知识库检索。</div>}
-            <Field label="目标子分类">
-              <Select value={moveColId} disabled={!moveDrawerId || moveColsLoading || busy === "move-assets"} onChange={(e) => setMoveColId(e.target.value)}>
-                {moveColsLoading ? <option value="">正在加载分类…</option> : <><option value="">未分类</option>{moveCols.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</>}
-              </Select>
-            </Field>
-            <Button variant="primary" size="md" className="w-full" loading={busy === "move-assets"} disabled={!moveDrawerId || moveColsLoading || !moveTargets.length} icon={ico(FolderPlus, "h-4 w-4")} onClick={() => void handleMoveSubmit()}>确认移动</Button>
-          </div>
-        </Modal>
+        <MoveAssetsModal
+          targets={moveTargets} busy={busy} moveDrawerId={moveDrawerId} moveColId={moveColId}
+          moveCols={moveCols} moveColsLoading={moveColsLoading} searchableDrawers={searchableDrawers}
+          allAccessibleDrawers={allAccessibleDrawers} onChangeDrawer={(id) => void loadMoveCols(id)}
+          onChangeCol={setMoveColId} onSubmit={() => void handleMoveSubmit()} onClose={() => setMoveTargets([])}
+        />
       )}
       {promoteTarget && (
-        <Modal label="投递分支快照" onClose={() => { if (busy !== "promote") setPromoteTarget(null); }} className={MODAL_CLS}>
-          <ModalHead title="投递分支快照到公共/其他空间" label="关闭投递" disabled={busy === "promote"} onClose={() => setPromoteTarget(null)} />
-          <p className="mt-1 text-xs leading-relaxed text-slate-500">文件《{promoteTarget.title}》将作为独立分支快照流转，保留原始源头血缘，之后在原空间改草稿不会误覆盖公共版。</p>
-          <div className="mt-4 space-y-3">
-            <Field label="目标空间">
-              <Select value={promoteDrawerId} disabled={busy === "promote"} onChange={(e) => void loadPromoteCols(e.target.value)}>
-                <option value="">-- 选择有上传权限的目标空间 --</option>{searchableDrawers.map((d) => <option key={d.id} value={d.id}>{d.name} ({d.drawer_type})</option>)}
-              </Select>
-            </Field>
-            {promoteCheck && promoteCheck.status !== "clear" && (
-              <div className={cn("rounded-xl border p-3 text-xs leading-relaxed", promoteCheck.status === "origin_upgradeable" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800")}>
-                {promoteCheck.status === "identical_exists" && (
-                  <div><b>防重复提醒：</b>目标空间已存在完全相同的《{promoteCheck.existing_title}》v{promoteCheck.existing_version_num}（位于【{promoteCheck.existing_collection_name || "未分类"}】）。{identicalDiffCol ? "当前修改了目标分类，点击下方按钮将仅移动现有文件分类，不新建重复卡片。" : "请勿重复投递；如需调整归类，可在下方选择不同子分类。"}</div>
-                )}
-                {promoteCheck.status === "origin_upgradeable" && <div><b>同源升版提示：</b>检测到目标空间已存在同源旧版 v{promoteCheck.existing_version_num}。本次投递将自动合并升版为 v{(promoteCheck.existing_version_num || 1) + 1} 并保留 Git Diff！</div>}
-                {promoteCheck.status === "title_conflict" && (
-                  <div className="space-y-1.5">
-                    <div><b>同名不同源冲突：</b>目标空间已有同名《{promoteCheck.existing_title}》v{promoteCheck.existing_version_num}，请选择处理策略：</div>
-                    <div className="flex gap-3">
-                      <label className="flex cursor-pointer items-center gap-1"><input type="radio" name="pstrat" checked={promoteStrategy === "merge_version"} onChange={() => setPromoteStrategy("merge_version")} /> 合并为现有文件新版</label>
-                      <label className="flex cursor-pointer items-center gap-1"><input type="radio" name="pstrat" checked={promoteStrategy === "keep_both"} onChange={() => setPromoteStrategy("keep_both")} /> 另存独立副本（加来源后缀）</label>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-            <Field label="目标子分类">
-              <Select value={promoteColId} disabled={promoteColsLoading || busy === "promote"} onChange={(e) => setPromoteColId(e.target.value)}>
-                {promoteColsLoading ? <option value="">正在加载分类…</option> : promoteCols.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </Select>
-            </Field>
-            <Field label="提交说明（Commit Message）"><Input value={promoteMsg} disabled={busy === "promote"} onChange={(e) => setPromoteMsg(e.target.value)} /></Field>
-            <Button variant="primary" size="md" className="w-full" loading={busy === "promote"} disabled={!promoteDrawerId || promoteColsLoading || (promoteCheck?.status === "identical_exists" && !identicalDiffCol)} icon={ico(Archive, "h-4 w-4")} onClick={() => void handlePromoteSubmit()}>
-              {busy === "promote" ? "正在处理投递…" : promoteCheck?.status === "identical_exists" ? (identicalDiffCol ? "仅将目标现有文件移至此分类" : "目标已存在相同文件（防重复）") : promoteCheck?.status === "origin_upgradeable" ? "确认同源合并升版" : "确认投递"}
-            </Button>
-          </div>
-        </Modal>
+        <PromoteAssetModal
+          target={promoteTarget} busy={busy} promoteDrawerId={promoteDrawerId} promoteColId={promoteColId}
+          promoteCols={promoteCols} promoteColsLoading={promoteColsLoading} promoteCheck={promoteCheck}
+          promoteStrategy={promoteStrategy} promoteMsg={promoteMsg} identicalDiffCol={identicalDiffCol}
+          searchableDrawers={searchableDrawers} onChangeDrawer={(id) => void loadPromoteCols(id)}
+          onChangeCol={setPromoteColId} onChangeStrategy={setPromoteStrategy} onChangeMsg={setPromoteMsg}
+          onSubmit={() => void handlePromoteSubmit()} onClose={() => setPromoteTarget(null)}
+        />
       )}
+      {/* 高风险提醒 & origin_id 血缘说明位于 DrawerRelayForkModals */}
       {relayTarget && (
-        <Modal label="接力推荐" onClose={() => { if (busy !== "relay") setRelayTarget(null); }} className="max-h-[90vh] max-w-lg overflow-y-auto rounded-2xl bg-white p-6">
-          <ModalHead title={<span className="text-base">接力推荐《{relayTarget.title}》</span>} label="关闭接力推荐" disabled={busy === "relay"} onClose={() => setRelayTarget(null)} />
-          <p className="mt-1 text-xs text-slate-500">发送后生成唯一短码与限时分享，接收人可采纳、反馈修改意见或一键转发到本部门空间；转发始终保留最源头 Origin 血缘。</p>
-          {drawer.drawer_type === "personal" && (
-            <div className="mt-2 rounded-xl border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
-              <b>高风险提醒：</b>当前是个人私有空间。推荐给他人会创建限时访问分享，请确认文件不含敏感信息；撤回后分享立即失效。
-              <label className="mt-1.5 flex items-center gap-1.5 font-semibold"><input type="checkbox" checked={relayRiskConfirm} onChange={(e) => setRelayRiskConfirm(e.target.checked)} /> 我已确认风险并授权本次接力</label>
-            </div>
-          )}
-          <div className="mt-3 space-y-3">
-            <Field label={`选择接收人（${relayUserIds.length} 人已选）`}>
-              <div className="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-black/[0.08] p-2">
-                {!relayCandidates.length ? <p className="text-xs text-slate-500">暂无可选同事</p> : relayCandidates.map((u) => (
-                  <label key={u.id} className="ui-row flex cursor-pointer items-center gap-2 px-1 py-0.5 text-xs text-slate-700">
-                    <input type="checkbox" checked={relayUserIds.includes(u.id)} onChange={(e) => setRelayUserIds((p) => (e.target.checked ? Array.from(new Set([...p, u.id])) : p.filter((x) => x !== u.id)))} />
-                    <span className="truncate">{u.display_name} (@{u.username})</span>
-                  </label>
-                ))}
-              </div>
-            </Field>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <Field label="接力方式">
-                <Select className="ui-input-sm" value={relayMode} disabled={busy === "relay"} onChange={(e) => setRelayMode(e.target.value as typeof relayMode)}>
-                  {Object.entries(RELAY_MODE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                </Select>
-              </Field>
-              <Field label="限时有效天数（1–90）"><Input className="ui-input-sm" type="number" min={1} max={90} value={relayExpires} onChange={(e) => setRelayExpires(e.target.value)} disabled={busy === "relay"} /></Field>
-            </div>
-            <Field label="推荐语（可选，最多 500 字）"><Textarea className="ui-input-sm min-h-[64px] w-full" maxLength={500} value={relayNoteText} onChange={(e) => setRelayNoteText(e.target.value)} placeholder="说明为什么推荐给对方，例如：请查收最新报价，重点看付款条款。" disabled={busy === "relay"} /></Field>
-            <Button className="w-full" size="md" loading={busy === "relay"} icon={ico(Send, "h-4 w-4")} disabled={!relayUserIds.length || (drawer.drawer_type === "personal" && !relayRiskConfirm)} onClick={handleRelaySubmit}>确认发出接力推荐</Button>
-          </div>
-        </Modal>
+        <RelayAssetModal
+          relayTarget={relayTarget} drawer={drawer} busy={busy} relayUserIds={relayUserIds}
+          relayCandidates={relayCandidates} relayMode={relayMode} relayExpires={relayExpires}
+          relayNoteText={relayNoteText} relayRiskConfirm={relayRiskConfirm}
+          onToggleUser={(uid, checked) => setRelayUserIds((p) => (checked ? Array.from(new Set([...p, uid])) : p.filter((x) => x !== uid)))}
+          onChangeMode={setRelayMode} onChangeExpires={setRelayExpires} onChangeNote={setRelayNoteText}
+          onChangeRiskConfirm={setRelayRiskConfirm} onSubmit={handleRelaySubmit} onClose={() => setRelayTarget(null)}
+        />
       )}
       {forkOpen && (
-        <Modal label="派生空间 (Fork)" onClose={() => { if (busy !== "fork-drawer") setForkOpen(false); }} className="max-w-md rounded-2xl bg-white p-6">
-          <ModalHead title={<span className="text-base">派生空间 (Fork)：{drawer.name}</span>} label="关闭派生空间" disabled={busy === "fork-drawer"} onClose={() => setForkOpen(false)} />
-          <p className="mt-1 text-xs leading-relaxed text-slate-500">基于当前空间派生独立协同空间，从您的个人主配额池划拨独立容量；已发布资料的复制自动保留不可变 <code>origin_id</code> 血缘，支持独立成员权限与隐私模式。</p>
-          <form onSubmit={handleForkSubmit} className="mt-3 space-y-3">
-            <Field label="新空间名称"><Input value={forkName} onChange={(e) => setForkName(e.target.value)} required disabled={busy === "fork-drawer"} /></Field>
-            <Field label="空间说明"><Input value={forkDesc} onChange={(e) => setForkDesc(e.target.value)} disabled={busy === "fork-drawer"} /></Field>
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="划拨配额 (MB)"><Input type="number" min={10} value={forkQuotaMb} onChange={(e) => setForkQuotaMb(e.target.value)} disabled={busy === "fork-drawer"} /></Field>
-              <Field label="AI 隐私模式">
-                <Select value={forkPrivacy} onChange={(e) => setForkPrivacy(e.target.value as Drawer["ai_privacy_mode"])} disabled={busy === "fork-drawer"}>
-                  <option value="cloud_allowed">允许云端模型</option>
-                  <option value="local_only">仅本地模型</option>
-                  <option value="disabled">停用 AI</option>
-                </Select>
-              </Field>
-            </div>
-            <div className="flex flex-wrap gap-4 text-xs text-slate-700">
-              <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={forkIncludeAssets} onChange={(e) => setForkIncludeAssets(e.target.checked)} disabled={busy === "fork-drawer"} /> 派生已发布文件（保留 Origin）</label>
-              <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={forkIncludeWiki} onChange={(e) => setForkIncludeWiki(e.target.checked)} disabled={busy === "fork-drawer"} /> 派生知识页</label>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="outline" disabled={busy === "fork-drawer"} onClick={() => setForkOpen(false)}>取消</Button>
-              <Button type="submit" variant="primary" loading={busy === "fork-drawer"} icon={ico(GitBranch)}>确认派生空间</Button>
-            </div>
-          </form>
-        </Modal>
+        <ForkDrawerModal
+          drawer={drawer} busy={busy} forkName={forkName} forkDesc={forkDesc} forkQuotaMb={forkQuotaMb}
+          forkPrivacy={forkPrivacy} forkIncludeAssets={forkIncludeAssets} forkIncludeWiki={forkIncludeWiki}
+          onChangeName={setForkName} onChangeDesc={setForkDesc} onChangeQuotaMb={setForkQuotaMb}
+          onChangePrivacy={setForkPrivacy} onChangeIncludeAssets={setForkIncludeAssets}
+          onChangeIncludeWiki={setForkIncludeWiki} onSubmit={handleForkSubmit} onClose={() => setForkOpen(false)}
+        />
       )}
       {confirmDissolve && (
-        <Modal label="确认解散协同空间" onClose={() => { if (busy !== "dissolve") setConfirmDissolve(false); }} className="max-w-sm rounded-2xl bg-white p-6">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600"><Trash2 className="h-5 w-5" strokeWidth={1.75} /></div>
-            <div><h4 className="font-bold text-slate-900">解散协同空间？</h4><p className="mt-1 text-xs leading-relaxed text-slate-500">确定解散【{drawer.name}】并将划拨空间退回您的个人主池吗？解散后成员将立即失去访问权限，此操作不可撤销。</p></div>
-          </div>
-          <div className="mt-5 flex justify-end gap-2">
-            <Button variant="outline" disabled={busy === "dissolve"} onClick={() => setConfirmDissolve(false)}>再想想</Button>
-            <Button variant="danger" loading={busy === "dissolve"} onClick={() => void handleDissolveConfirm()}>确认解散并回收</Button>
-          </div>
-        </Modal>
+        <DissolveDrawerModal
+          drawerName={drawer.name}
+          busy={busy}
+          onConfirm={() => void handleDissolveConfirm()}
+          onClose={() => setConfirmDissolve(false)}
+        />
       )}
     </div>
   );

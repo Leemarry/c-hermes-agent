@@ -1088,8 +1088,16 @@ test("看板视图：五列齐全、计数正确、已解锁任务高亮并带�
   assert.equal((readonlyHtml.match(/<article[^>]*draggable="true"/g) || []).length, 0, "只读时所有卡片都不可拖起");
 });
 
+const readWorkspaceBundle = () =>
+  [
+    read(collabDir, "CollabTasksWorkspace.tsx"),
+    read(collabDir, "useCollabTaskActions.ts"),
+    read(collabDir, "CollabWorkspaceModals.tsx"),
+    read(collabDir, "CollabHeaderMenu.tsx"),
+  ].join("\n");
+
 test("稳定性门禁：切换目标竞态保护、完成自动重拉、边数变化重拟合、可继续添加目标、错误可重试、无演示数据残留", () => {
-  const workspaceSource = read(collabDir, "CollabTasksWorkspace.tsx");
+  const workspaceSource = readWorkspaceBundle();
   assert.match(workspaceSource, /goalIdRef\.current !== movingGoalId/);
   assert.match(workspaceSource, /goalIdRef\.current !== decideGoalId/);
   assert.match(workspaceSource, /to_status === "done"\)\) await refreshGraph\(\)/);
@@ -1215,7 +1223,7 @@ test("任务详情弹窗（真 CRUD 源码门禁）：编辑带 expected_version
   assert.match(modalSource, /AssigneePicker/);
   assert.match(modalSource, /checkDependency\(edges/);
 
-  const workspaceSource = read(collabDir, "CollabTasksWorkspace.tsx");
+  const workspaceSource = readWorkspaceBundle();
   assert.match(workspaceSource, /client\.updateTask\(taskId, \{ \.\.\.payload, expected_version: current\.version \}\)/, "编辑必须带 expected_version 乐观锁");
   assert.match(workspaceSource, /toast\.success\("任务已更新"\)/);
   assert.match(workspaceSource, /status === 409 \|\| status === 404\) void refreshGraph\(\)/, "版本冲突 / 任务不存在时如实提示并重拉最新数据");
@@ -1258,7 +1266,7 @@ test("多负责人选择器：胶囊可点选、aria-pressed 表达选中、支�
 });
 
 test("AI 拆解入口：任务页可直接触发 Harness 运行并订阅真实进度，失败如实报错", () => {
-  const workspaceSource = read(collabDir, "CollabTasksWorkspace.tsx");
+  const workspaceSource = readWorkspaceBundle();
   assert.match(workspaceSource, /import \{[^}]*decideProposalAndResume[^}]*startHarnessRun[^}]*\} from "@\/lib\/space-chat-api"/);
   assert.match(workspaceSource, /startHarnessRun\(token, \{ drawer_id: drawerId, goal_id: goalId, room_id: null, prompt \}\)/);
   assert.match(workspaceSource, /useRunEventStream\(\{/);
@@ -1305,7 +1313,7 @@ test("目标编辑与归档：编辑弹窗字段齐全、归档后只读且可�
   assert.match(editHtml, />保存修改<\/button>/);
   assert.match(editHtml, /type="datetime-local"/);
 
-  const workspaceSource = read(collabDir, "CollabTasksWorkspace.tsx");
+  const workspaceSource = readWorkspaceBundle();
   assert.match(workspaceSource, /<EditGoalModal key=\{goal\.id\} goal=\{goal\} users=\{users\}/);
   assert.match(workspaceSource, /client\.updateGoal\(goal\.id, payload\)/);
   assert.match(workspaceSource, /client\.updateGoal\(goal\.id, \{ status: next \}\)/);
@@ -1330,7 +1338,7 @@ test("目标编辑与归档：编辑弹窗字段齐全、归档后只读且可�
 });
 
 test("只读成员能力守卫：无 edit_own 能力时不展示任何会 403 的写入口，提案卡也只读", () => {
-  const workspaceSource = read(collabDir, "CollabTasksWorkspace.tsx");
+  const workspaceSource = readWorkspaceBundle();
   // 目标级写入口（编辑 / 归档 / 恢复 / 添加目标 / 完成目标 / 新建目标）都以 hasEditCapability 守卫：
   // 页头「更多」菜单里的目标操作与空态 / 弹窗共用同一套能力判定。
   assert.match(workspaceSource, /const hasEditCapability = canEdit \?\? capabilityCanEdit \?\? true;/);
@@ -1426,7 +1434,7 @@ test("画布搜索与状态筛选：关键词匹配标题/说明，叠加状态�
 });
 
 test("画布真接后端接口：工作区调 addEdge / deleteEdge 并回传 canEdit，空间壳透传编辑权能", () => {
-  const workspaceSource = read(collabDir, "CollabTasksWorkspace.tsx");
+  const workspaceSource = readWorkspaceBundle();
   assert.match(
     workspaceSource,
     /client\.addEdge\(targetGoalId, \{ from_task_id: fromTaskId, to_task_id: toTaskId \}\)/,
@@ -1447,7 +1455,7 @@ test("画布真接后端接口：工作区调 addEdge / deleteEdge 并回传 can
 });
 
 test("任务页确认提案会恢复 Harness 运行，并在页签激活/轮询时自动刷新待确认提案", () => {
-  const workspaceSource = read(collabDir, "CollabTasksWorkspace.tsx");
+  const workspaceSource = readWorkspaceBundle();
   assert.match(workspaceSource, /decideProposalAndResume\(token, drawerId, proposalId, action/);
   assert.match(workspaceSource, /runId: target\.run_id/);
   assert.match(workspaceSource, /通知 AI 继续执行失败/);

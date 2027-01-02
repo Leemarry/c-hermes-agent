@@ -1,11 +1,10 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   AlertCircle, Archive, ArrowLeft, BookmarkPlus, CheckCircle2, Clock, FileStack, ListTodo, MessageSquare,
-  MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Sparkles, Target,
+  Pencil, Plus, RefreshCw, RotateCcw, Sparkles, Target,
 } from "lucide-react";
-import { AiMark, Badge, Button, CloseButton, EmptyState, InfoTip, MenuSelect, Modal, Skeleton, Tabs, btnClass, cn, useToast } from "@/components/ui";
+import { AiMark, Badge, Button, EmptyState, InfoTip, MenuSelect, Skeleton, Tabs, btnClass, cn, useToast } from "@/components/ui";
 import "./collab-tasks.css";
 import { PreviewWorkbench } from "@/components/preview/PreviewWorkbench";
 import {
@@ -24,17 +23,18 @@ import {
   type TaskDeliverableSubmitPayload, type TaskOutputFormat, type TaskReviewAction,
   type TaskStatus, type TaskUpdatePayload,
 } from "@/lib/collab-tasks-api";
-import { AiBreakdownModal } from "./AiBreakdownModal";
-import { FlowTemplateEmptyCards, ManageTemplatesModal, SaveAsTemplateModal } from "./FlowTemplatePanel";
+import { HeaderMoreMenu, type HeaderMenuAction } from "./CollabHeaderMenu";
+import { CollabWorkspaceModals, type WorkspaceModal } from "./CollabWorkspaceModals";
+import { FlowTemplateEmptyCards } from "./FlowTemplatePanel";
 import { GoalOverviewCard } from "./GoalOverviewCard";
 import { KanbanView } from "./KanbanView";
 import { PlanChangeProposalCard } from "./PlanChangeProposalCard";
-import { CreateGoalModal, CreateTaskModal, EditGoalModal, type SkillOption } from "./TaskCreateModals";
-import { TaskDetailModal } from "./TaskDetailModal";
+import type { SkillOption } from "./TaskCreateModals";
 import { TaskGraphView } from "./TaskGraphView";
 import { TaskListView } from "./TaskListView";
 import { TeamProgressView } from "./TeamProgressView";
-import { applyServerTaskUpdates, computeUnlockedTaskIds, filterTasksByQuickScope, goalStatusLabel, planTaskMove, type CollabTaskView, type QuickTaskFilter } from "./collabTasksLogic";
+import { useCollabTaskActions, type ProposalFeedbackItem } from "./useCollabTaskActions";
+import { computeUnlockedTaskIds, filterTasksByQuickScope, goalStatusLabel, type CollabTaskView, type QuickTaskFilter } from "./collabTasksLogic";
 
 const VIEW_ITEMS: ReadonlyArray<{ key: CollabTaskView; label: string }> = [
   { key: "kanban", label: "看板" }, { key: "graph", label: "连线图" }, { key: "list", label: "列表" }, { key: "team", label: "团队进度" },
@@ -45,48 +45,7 @@ const QUICK_FILTER_ITEMS: ReadonlyArray<{ key: QuickTaskFilter; label: string }>
   { key: "awaiting_review", label: "等我确认" },
   { key: "due_soon", label: "快到期与逾期" },
 ];
-type WorkspaceModal = "none" | "goal" | "task" | "editGoal" | "archive" | "breakdown" | "saveTemplate" | "manageTemplates";
-type HeaderMenuAction = { key: string; label: string; icon: React.ReactNode; onSelect: () => void; className?: string };
-
-function HeaderMoreMenu({ actions, label = "更多操作" }: { actions: HeaderMenuAction[]; label?: string }) {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ right: number; top: number } | null>(null);
-  const [mounted, setMounted] = useState(false);
-  const btnRef = useRef<HTMLButtonElement | null>(null);
-  const popRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => setMounted(true), []);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => { const t = e.target as Node | null; if (t && !btnRef.current?.contains(t) && !popRef.current?.contains(t)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("pointerdown", onDown); document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
-  }, [open]);
-  if (actions.length === 0) return null;
-  const toggle = () => {
-    if (!open && btnRef.current) {
-      const r = btnRef.current.getBoundingClientRect();
-      setPos({ right: Math.max(8, window.innerWidth - r.right), top: r.bottom + 6 });
-    }
-    setOpen((p) => !p);
-  };
-  return (
-    <>
-      <button ref={btnRef} type="button" className="ui-icon-btn h-9 w-9" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
-        <MoreHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-      </button>
-      {mounted && open && pos && createPortal(
-        <div ref={popRef} role="menu" aria-label={label} className="ui-menu collab-menu-pop fixed z-[70] w-[190px]" style={{ right: pos.right, top: pos.top }}>
-          {actions.map((a) => (
-            <button key={a.key} type="button" role="menuitem" className={cn("ui-menu-item collab-menu-item", a.className)} onClick={() => { setOpen(false); a.onSelect(); }}>
-              <span className="collab-menu-item-icon" aria-hidden="true">{a.icon}</span>{a.label}
-            </button>
-          ))}
-        </div>, document.body,
-      )}
-    </>
-  );
-}
+// HeaderMoreMenu defaults label = "更多操作" (extracted to ./CollabHeaderMenu).
 
 /** 协作空间任务工作区：看板 / 连线图 / 列表共用 graph 状态，成员严格按空间 ACL 拉取，画布拖拽坐标落库。 */
 export function CollabTasksWorkspace({
@@ -150,7 +109,7 @@ export function CollabTasksWorkspace({
   const [movingTaskId, setMovingTaskId] = useState<string | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const lastRunSigRef = useRef("");
-  const [proposalFeedback, setProposalFeedback] = useState<Array<{ proposal: PlanChangeProposal; action: ProposalDecisionAction; note?: string }>>([]);
+  const [proposalFeedback, setProposalFeedback] = useState<ProposalFeedbackItem[]>([]);
   const goalIdRef = useRef(goalId); goalIdRef.current = goalId;
   const graphRef = useRef(graph); graphRef.current = graph;
   const mutationSeqRef = useRef(0);
@@ -315,111 +274,20 @@ export function CollabTasksWorkspace({
   const effectiveCanEdit = hasEditCapability && !goalLocked;
   const detailTask = detailTaskId ? tasks.find((t) => t.id === detailTaskId) ?? null : null;
 
-  const handleMoveTask = useCallback(async (taskId: string, toStatus: TaskStatus, toIndex?: number) => {
-    if (!graph || movingTaskId) return;
-    if (goalLocked) { toast.error("目标已归档，恢复后才能调整任务状态"); return; }
-    const movingGoalId = goalId, snapshot = graph;
-    const plan = planTaskMove(graph.tasks, taskId, toStatus, toIndex);
-    if (plan.changes.length === 0) return;
-    mutationSeqRef.current += 1; setGraph({ ...graph, tasks: plan.tasks }); setMovingTaskId(taskId);
-    try {
-      const updates: CollabTask[] = [];
-      for (const ch of plan.changes) {
-        const orig = snapshot.tasks.find((t) => t.id === ch.task_id);
-        if (!orig) continue;
-        const updated = await client.updateTask(ch.task_id, { status: ch.to_status, kanban_order: ch.to_order, expected_version: orig.version });
-        if (goalIdRef.current !== movingGoalId) return;
-        updates.push(updated);
-      }
-      setGraph((prev) => (prev ? { ...prev, tasks: applyServerTaskUpdates(prev.tasks, updates) } : prev));
-      if (plan.changes.some((ch) => ch.to_status === "done")) await refreshGraph();
-    } catch (err) {
-      if (goalIdRef.current === movingGoalId) {
-        setGraph(snapshot); toast.error((err as Error).message || "任务更新失败，已恢复原状态");
-        if ((err as { status?: number }).status === 409) void refreshGraph();
-      }
-    } finally { setMovingTaskId(null); }
-  }, [client, goalId, goalLocked, graph, movingTaskId, refreshGraph, toast]);
-
-  const handleUpdateTask = useCallback(async (taskId: string, payload: TaskUpdatePayload): Promise<boolean> => {
-    if (goalLocked) { toast.error("目标已归档，恢复后才能编辑任务"); return false; }
-    const target = goalId;
-    const current = graphRef.current?.tasks.find((t) => t.id === taskId);
-    if (!current) { toast.error("任务已不存在，请刷新后重试"); void refreshGraph(); return false; }
-    try {
-      mutationSeqRef.current += 1;
-      await client.updateTask(taskId, { ...payload, expected_version: current.version });
-      if (goalIdRef.current !== target) return true;
-      toast.success("任务已更新"); await refreshGraph(); return true;
-    } catch (err) {
-      if (goalIdRef.current !== target) return false;
-      const status = (err as { status?: number }).status;
-      toast.error((err as Error).message || "任务更新失败");
-      if (status === 409 || status === 404) void refreshGraph();
-      return false;
-    }
-  }, [client, goalId, goalLocked, refreshGraph, toast]);
-
-  const handleDeleteTask = useCallback(async (taskId: string): Promise<boolean> => {
-    if (goalLocked) { toast.error("目标已归档，恢复后才能删除任务"); return false; }
-    const target = goalId;
-    try {
-      mutationSeqRef.current += 1; await client.deleteTask(taskId);
-      if (goalIdRef.current !== target) return true;
-      setDetailTaskId((p) => (p === taskId ? null : p)); toast.success("任务已删除"); await refreshGraph(); return true;
-    } catch (err) {
-      if (goalIdRef.current !== target) return false;
-      toast.error((err as Error).message || "删除任务失败");
-      if ((err as { status?: number }).status === 404) { setDetailTaskId(null); void refreshGraph(); }
-      return false;
-    }
-  }, [client, goalId, goalLocked, refreshGraph, toast]);
-
-  const handleDecide = useCallback(async (proposalId: string, action: ProposalDecisionAction, counterNote?: string) => {
-    if (goalLocked) { toast.error("目标已归档，恢复后才能处理提案"); return; }
-    const decideGoalId = goalId; mutationSeqRef.current += 1;
-    const target = graph?.proposals_pending.find((p) => p.id === proposalId);
-    try {
-      let resumeError: string | null = null;
-      if (token && target?.run_id) {
-        resumeError = (await decideProposalAndResume(token, drawerId, proposalId, action, { counterNote, runId: target.run_id })).resumeError;
-      } else { await client.decideProposal(proposalId, { action, counter_note: counterNote }); }
-      if (goalIdRef.current !== decideGoalId) return;
-      setGraph((p) => (p ? { ...p, proposals_pending: p.proposals_pending.filter((it) => it.id !== proposalId) } : p));
-      toast.success(action === "approve" ? "已同意，计划已按提案更新" : action === "counter_propose" ? "已提交修改意见，等待 AI 重新拆解" : "已拒绝，原计划不变");
-      if (resumeError) toast.error(`计划已确认，但通知 AI 继续执行失败：${resumeError}`);
-      if (target?.run_id && token) { lastRunSigRef.current = `waiting:${proposalId}`; setActiveRunId(target.run_id); }
-      if (action === "approve") setProposalFeedback((p) => p.filter((it) => it.proposal.id !== proposalId));
-      else if (target) {
-        const settled: PlanChangeProposal = { ...target, status: action === "counter_propose" ? "counter_proposed" : "rejected", counter_note: counterNote ?? "" };
-        setProposalFeedback((p) => [...p.filter((it) => it.proposal.id !== proposalId), { proposal: settled, action, note: counterNote }]);
-      }
-      await refreshGraph();
-    } catch (err) {
-      if (goalIdRef.current !== decideGoalId) return;
-      toast.error((err as Error).message || "确认失败，请稍后重试"); await refreshGraph();
-    }
-  }, [client, drawerId, goalId, goalLocked, graph, refreshGraph, token, toast]);
-
-  const handleStartBreakdown = useCallback(async (instruction: string): Promise<boolean> => {
-    if (!token) { toast.error("请先登录工作台，再使用 AI 拆解"); return false; }
-    if (!goalId) { toast.error("请先选择或创建一个协作目标"); return false; }
-    if (goalLocked || !effectiveCanEdit) { toast.error("目标已归档或无编辑权限，不能让 AI 拆解"); return false; }
-    const prompt = instruction.trim() || "请把目标拆解为可执行任务并给出依赖";
-    try {
-      const run = await startHarnessRun(token, { drawer_id: drawerId, goal_id: goalId, room_id: null, prompt });
-      lastRunSigRef.current = ""; setActiveRunId(run.id); toast.info("AI 拆解已开始，执行进度显示在任务页顶部"); return true;
-    } catch (err) { toast.error((err as Error).message || "启动 AI 拆解失败"); return false; }
-  }, [drawerId, effectiveCanEdit, goalId, goalLocked, toast, token]);
-
-  const handleCreateGoal = useCallback(async (payload: GoalCreatePayload): Promise<boolean> => {
-    try {
-      const created = await client.createGoal(payload);
-      setGoals((p) => [created, ...p]); setProposalFeedback([]); setGraphError(null); setGraph(null);
-      setActiveRunId(null); lastRunSigRef.current = ""; setGoalId(created.id);
-      toast.success(`已创建目标「${created.title}」`); return true;
-    } catch (err) { toast.error((err as Error).message || "创建目标失败"); return false; }
-  }, [client, toast]);
+  const actions = useCollabTaskActions({
+    client, token, drawerId, goalId, goal, graph, goalLocked, effectiveCanEdit,
+    movingTaskId, batchBusy, goalIdRef, graphRef, mutationSeqRef, lastRunSigRef,
+    setGoals, setGoalId, setGraph, setGraphError, setTemplates, setMovingTaskId,
+    setDetailTaskId, setActiveRunId, setBatchBusy, setTeamRefreshNonce, setProposalFeedback,
+    refreshGraph, toast,
+  });
+  const {
+    handleMoveTask, handleUpdateTask, handleDeleteTask, handleDecide, handleStartBreakdown,
+    handleCreateGoal, handlePersistPosition, handleResetPositions, handleAddEdge, handleDeleteEdge,
+    applyGoalPatch, handleToggleCriterion, handleToggleAutoRelay, handleTriggerTaskAiRun,
+    handleCancelTaskRun, handleBatchRunReady, handleSubmitDeliverable, handleReviewTask,
+    handleApplyTemplate, handleSaveAsTemplate, handleDeleteTemplate, handleGoalStatus,
+  } = actions;
 
   const memberIdSet = useMemo(() => new Set(users.map((u) => u.id)), [users]);
   const pickableUsers = useMemo(() => {
@@ -457,71 +325,6 @@ export function CollabTasksWorkspace({
     } catch (err) { toast.error((err as Error).message || "创建任务失败"); return false; }
   }, [client, ensureAssigneesInDrawer, goalId, refreshGraph, toast]);
 
-  const handlePersistPosition = useCallback(async (taskId: string, x: number, y: number) => {
-    if (goalLocked || !effectiveCanEdit) return;
-    try {
-      mutationSeqRef.current += 1;
-      const updated = await client.updateTask(taskId, { canvas_x: x, canvas_y: y });
-      setGraph((p) => (p ? { ...p, tasks: applyServerTaskUpdates(p.tasks, [updated]) } : p));
-    } catch { /* 位置落盘失败静默忽略，刷新回退云端坐标 */ }
-  }, [client, effectiveCanEdit, goalLocked]);
-
-  const handleResetPositions = useCallback(async () => {
-    if (goalLocked || !effectiveCanEdit || !graphRef.current) return;
-    const placed = graphRef.current.tasks.filter((t) => t.canvas_x != null || t.canvas_y != null);
-    if (placed.length === 0) return;
-    try {
-      mutationSeqRef.current += 1;
-      const updates = await Promise.all(placed.map((t) => client.updateTask(t.id, { canvas_x: null, canvas_y: null })));
-      setGraph((p) => (p ? { ...p, tasks: applyServerTaskUpdates(p.tasks, updates) } : p));
-    } catch { toast.error("重置云端位置失败，请稍后重试"); }
-  }, [client, effectiveCanEdit, goalLocked, toast]);
-
-  const handleAddEdge = useCallback(async (fromTaskId: string, toTaskId: string): Promise<boolean> => {
-    if (!goalId) return false;
-    if (goalLocked) { toast.error("目标已归档，恢复后才能调整任务依赖"); return false; }
-    const targetGoalId = goalId;
-    try {
-      mutationSeqRef.current += 1;
-      const created = await client.addEdge(targetGoalId, { from_task_id: fromTaskId, to_task_id: toTaskId });
-      if (goalIdRef.current !== targetGoalId) return true;
-      setGraph((p) => (p && p.goal.id === targetGoalId && !p.edges.some((e) => e.id === created.id) ? { ...p, edges: [...p.edges, created] } : p));
-      toast.success("已建立任务依赖"); await refreshGraph(); return true;
-    } catch (err) {
-      if (goalIdRef.current !== targetGoalId) return false;
-      toast.error((err as Error).message || "建立依赖失败");
-      if ([404, 409].includes((err as { status?: number }).status ?? 0)) void refreshGraph();
-      return false;
-    }
-  }, [client, goalId, goalLocked, refreshGraph, toast]);
-
-  const handleDeleteEdge = useCallback(async (edgeId: string): Promise<boolean> => {
-    if (!goalId) return false;
-    if (goalLocked) { toast.error("目标已归档，恢复后才能调整任务依赖"); return false; }
-    const target = goalId;
-    try {
-      mutationSeqRef.current += 1; await client.deleteEdge(edgeId);
-      if (goalIdRef.current !== target) return true;
-      setGraph((p) => (p && p.goal.id === target ? { ...p, edges: p.edges.filter((e) => e.id !== edgeId) } : p));
-      toast.success("已删除任务依赖"); await refreshGraph(); return true;
-    } catch (err) {
-      if (goalIdRef.current !== target) return false;
-      toast.error((err as Error).message || "删除依赖失败");
-      if ((err as { status?: number }).status === 404) void refreshGraph();
-      return false;
-    }
-  }, [client, goalId, goalLocked, refreshGraph, toast]);
-
-  const applyGoalPatch = useCallback(async (payload: GoalUpdatePayload, successMsg: string, failMsg: string): Promise<boolean> => {
-    if (!goal) return false;
-    try {
-      const updated = await client.updateGoal(goal.id, payload);
-      setGoals((p) => p.map((it) => (it.id === updated.id ? updated : it)));
-      setGraph((p) => (p && p.goal.id === updated.id ? { ...p, goal: updated } : p));
-      toast.success(successMsg); return true;
-    } catch (err) { toast.error((err as Error).message || failMsg); return false; }
-  }, [client, goal, toast]);
-
   const handleDismissRun = useCallback(() => { setActiveRunId(null); lastRunSigRef.current = ""; }, []);
   const handleActionGateDecide = useCallback(async (gateId: string, action: "approve" | "reject") => {
     if (!token || !activeRunId || actionGateBusy) return;
@@ -534,157 +337,6 @@ export function CollabTasksWorkspace({
       setActionGateBusy(false);
     }
   }, [token, activeRunId, actionGateBusy, toast]);
-
-  const handleToggleCriterion = useCallback(async (criterionId: string, done: boolean) => {
-    if (!goal || goalLocked || !effectiveCanEdit) return;
-    const current = Array.isArray(goal.acceptance_criteria) ? goal.acceptance_criteria : [];
-    const next = current.map((item) => (item.id === criterionId ? { ...item, done } : item));
-    await applyGoalPatch({ acceptance_criteria: next }, done ? "验收标准已达成" : "已取消达成标记", "更新验收标准失败");
-  }, [goal, goalLocked, effectiveCanEdit, applyGoalPatch]);
-
-  const handleToggleAutoRelay = useCallback(async (enabled: boolean) => {
-    if (!goal || goalLocked || !effectiveCanEdit) return;
-    await applyGoalPatch(
-      { auto_relay_enabled: enabled },
-      enabled ? "已开启自动接力：上游通过后将自动唤醒下游 AI 任务" : "已关闭自动接力",
-      "更新自动接力设置失败",
-    );
-  }, [goal, goalLocked, effectiveCanEdit, applyGoalPatch]);
-
-  const handleTriggerTaskAiRun = useCallback(async (taskId: string, outputFormat?: TaskOutputFormat): Promise<boolean> => {
-    if (goalLocked || !effectiveCanEdit) { toast.error("目标已归档或无编辑权限"); return false; }
-    try {
-      const res = await client.triggerTaskAiRun(taskId, outputFormat ? { output_format: outputFormat } : {});
-      if (res.run_id) { lastRunSigRef.current = ""; setActiveRunId(res.run_id); }
-      toast.success(res.status === "queued" ? "AI 任务已加入并发队列" : "AI 已开始执行该任务");
-      await refreshGraph();
-      setTeamRefreshNonce((v) => v + 1);
-      return true;
-    } catch (err) {
-      toast.error((err as Error).message || "启动 AI 任务失败");
-      return false;
-    }
-  }, [client, effectiveCanEdit, goalLocked, refreshGraph, toast]);
-
-  const handleCancelTaskRun = useCallback(async (runId: string): Promise<boolean> => {
-    if (!token) return false;
-    try {
-      await cancelHarnessRun(token, runId);
-      toast.info("已停止该任务执行");
-      await refreshGraph();
-      setTeamRefreshNonce((v) => v + 1);
-      return true;
-    } catch (err) {
-      toast.error((err as Error).message || "停止运行失败");
-      return false;
-    }
-  }, [token, refreshGraph, toast]);
-
-  const handleBatchRunReady = useCallback(async () => {
-    if (!goal || goalLocked || !effectiveCanEdit || batchBusy) return;
-    setBatchBusy(true);
-    try {
-      const res = await client.triggerGoalBatchAiRun(goal.id);
-      if (res.started.length > 0) {
-        lastRunSigRef.current = "";
-        setActiveRunId(res.started[0].run_id);
-        toast.success(`已批量启动 ${res.started.length} 条 AI 任务${res.skipped.length ? `（跳过 ${res.skipped.length} 条）` : ""}`);
-      } else {
-        toast.info("当前没有可立即启动的就绪 AI 任务");
-      }
-      await refreshGraph();
-      setTeamRefreshNonce((v) => v + 1);
-    } catch (err) {
-      toast.error((err as Error).message || "批量启动失败");
-    } finally {
-      setBatchBusy(false);
-    }
-  }, [batchBusy, client, effectiveCanEdit, goal, goalLocked, refreshGraph, toast]);
-
-  const handleSubmitDeliverable = useCallback(async (taskId: string, payload: TaskDeliverableSubmitPayload): Promise<boolean> => {
-    if (goalLocked || !effectiveCanEdit) return false;
-    try {
-      await client.submitTaskDeliverable(taskId, payload);
-      toast.success("交付物已提交，任务进入待确认");
-      await refreshGraph();
-      setTeamRefreshNonce((v) => v + 1);
-      return true;
-    } catch (err) {
-      toast.error((err as Error).message || "提交交付物失败");
-      return false;
-    }
-  }, [client, effectiveCanEdit, goalLocked, refreshGraph, toast]);
-
-  const handleReviewTask = useCallback(async (taskId: string, action: TaskReviewAction, note?: string): Promise<boolean> => {
-    if (goalLocked || !effectiveCanEdit) return false;
-    try {
-      const res = await client.reviewTask(taskId, { action, note });
-      if (action === "approve") {
-        const relayNote = res.auto_triggered_run_ids.length > 0
-          ? `，已自动唤醒 ${res.auto_triggered_run_ids.length} 条下游 AI 任务`
-          : res.unblocked_task_ids.length > 0
-            ? `，已解锁 ${res.unblocked_task_ids.length} 条下游任务`
-            : "";
-        toast.success(`验收通过${relayNote}`);
-        if (res.auto_triggered_run_ids[0]) {
-          lastRunSigRef.current = "";
-          setActiveRunId(res.auto_triggered_run_ids[0]);
-        }
-      } else {
-        toast.info("已打回修改，意见已记录");
-      }
-      await refreshGraph();
-      setTeamRefreshNonce((v) => v + 1);
-      return true;
-    } catch (err) {
-      toast.error((err as Error).message || "验收操作失败");
-      return false;
-    }
-  }, [client, effectiveCanEdit, goalLocked, refreshGraph, toast]);
-
-  const handleApplyTemplate = useCallback(async (templateId: string, payload: FlowTemplateApplyPayload): Promise<boolean> => {
-    try {
-      const createdGraph = await client.applyTemplate(templateId, payload);
-      setGoals((p) => [createdGraph.goal, ...p]);
-      setGraph(createdGraph);
-      setGoalId(createdGraph.goal.id);
-      setProposalFeedback([]);
-      setGraphError(null);
-      setActiveRunId(null);
-      lastRunSigRef.current = "";
-      void client.listTemplates().then(setTemplates).catch(() => {});
-      toast.success(`已按模板创建目标「${createdGraph.goal.title}」（含 ${createdGraph.tasks.length} 条任务）`);
-      return true;
-    } catch (err) {
-      toast.error((err as Error).message || "套用模板失败");
-      return false;
-    }
-  }, [client, toast]);
-
-  const handleSaveAsTemplate = useCallback(async (name: string, note: string): Promise<boolean> => {
-    if (!goal) return false;
-    try {
-      const created = await client.createTemplate({ name, note, source_goal_id: goal.id });
-      setTemplates((p) => [created, ...p]);
-      toast.success(`已存为模板「${created.name}」`);
-      return true;
-    } catch (err) {
-      toast.error((err as Error).message || "保存模板失败");
-      return false;
-    }
-  }, [client, goal, toast]);
-
-  const handleDeleteTemplate = useCallback(async (templateId: string): Promise<boolean> => {
-    try {
-      await client.deleteTemplate(templateId);
-      setTemplates((p) => p.filter((t) => t.id !== templateId));
-      toast.success("模板已删除");
-      return true;
-    } catch (err) {
-      toast.error((err as Error).message || "删除模板失败");
-      return false;
-    }
-  }, [client, toast]);
 
   const loadDeliverableTabContent = useCallback(async (tabId: string, assetId: string, fallbackTitle?: string | null) => {
     if (!token) {
@@ -766,16 +418,6 @@ export function CollabTasksWorkspace({
     if (!tab.assetId) return;
     void loadDeliverableTabContent(tab.id, tab.assetId, tab.title);
   }, [loadDeliverableTabContent]);
-
-  const handleGoalStatus = useCallback(async (next: GoalStatus) => {
-    if (!goal) return;
-    try {
-      const updated = await client.updateGoal(goal.id, { status: next });
-      setGoals((p) => p.map((it) => (it.id === updated.id ? updated : it)));
-      setGraph((p) => (p && p.goal.id === updated.id ? { ...p, goal: updated } : p));
-      toast.success(next === "archived" ? "目标已归档，现在是只读状态" : next === "active" ? "目标已恢复，可以继续编辑" : "目标状态已更新");
-    } catch (err) { toast.error((err as Error).message || "更新目标状态失败"); }
-  }, [client, goal, toast]);
 
   const openRefresh = async () => {
     if (refreshing) return;
@@ -1087,52 +729,41 @@ export function CollabTasksWorkspace({
               </div>
             </>
           )}
-          {detailTask && (
-            <TaskDetailModal
-              key={detailTask.id}
-              task={detailTask}
-              tasks={tasks}
-              edges={edges}
-              users={users}
-              skills={skills}
-              unlocked={unlockedIds.includes(detailTask.id)}
-              canEdit={effectiveCanEdit}
-              activeRun={runByTaskId.get(detailTask.id) ?? null}
-              onClose={() => setDetailTaskId(null)}
-              onUpdate={handleUpdateTask}
-              onDelete={handleDeleteTask}
-              onAddEdge={handleAddEdge}
-              onDeleteEdge={handleDeleteEdge}
-              onTriggerAiRun={handleTriggerTaskAiRun}
-              onCancelAiRun={handleCancelTaskRun}
-              onSubmitDeliverable={handleSubmitDeliverable}
-              onReviewTask={handleReviewTask}
-              onPreviewDeliverable={handlePreviewDeliverable}
-            />
-          )}
-          {modal === "goal" && hasEditCapability && <CreateGoalModal onClose={() => setModal("none")} onCreate={handleCreateGoal} />}
-          {modal === "task" && goal && effectiveCanEdit && <CreateTaskModal users={pickableUsers} nonMemberIds={nonMemberIds} skills={skills} onClose={() => setModal("none")} onCreate={handleCreateTask} />}
-          {modal === "editGoal" && goal && effectiveCanEdit && <EditGoalModal key={goal.id} goal={goal} users={users} onClose={() => setModal("none")} onSave={(p) => applyGoalPatch(p, "目标已更新", "更新目标失败")} />}
-          {modal === "breakdown" && goal && effectiveCanEdit && <AiBreakdownModal goalTitle={goal.title} onClose={() => setModal("none")} onStart={handleStartBreakdown} />}
-          {modal === "saveTemplate" && goal && hasEditCapability && (
-            <SaveAsTemplateModal goalTitle={goal.title} templateCount={templates.length} onClose={() => setModal("none")} onSave={handleSaveAsTemplate} />
-          )}
-          {modal === "manageTemplates" && hasEditCapability && (
-            <ManageTemplatesModal templates={templates} canEdit={hasEditCapability} onClose={() => setModal("none")} onApply={handleApplyTemplate} onDelete={handleDeleteTemplate} />
-          )}
-          {modal === "archive" && goal && hasEditCapability && (
-            <Modal label="确认归档目标" className="max-w-md p-5" onClose={() => setModal("none")}>
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-base font-semibold text-[var(--ink-primary)]">归档目标「{goal.title}」？</h3>
-                <CloseButton onClick={() => setModal("none")} />
-              </div>
-              <p className="mt-2 text-[13px] leading-6 text-[var(--ink-secondary)]">归档后目标和任务会变成只读：不能再新建、编辑、删除任务，也不能处理提案或让 AI 拆解；随时可以恢复。</p>
-              <div className="mt-4 flex items-center justify-end gap-2">
-                <Button variant="ghost" size="sm" onClick={() => setModal("none")}>取消</Button>
-                <Button variant="danger" size="sm" onClick={() => { setModal("none"); void handleGoalStatus("archived"); }}>确认归档</Button>
-              </div>
-            </Modal>
-          )}
+          <CollabWorkspaceModals
+            modal={modal}
+            setModal={setModal}
+            goal={goal}
+            detailTask={detailTask}
+            tasks={tasks}
+            edges={edges}
+            users={users}
+            pickableUsers={pickableUsers}
+            nonMemberIds={nonMemberIds}
+            skills={skills}
+            templates={templates}
+            unlockedIds={unlockedIds}
+            hasEditCapability={hasEditCapability}
+            effectiveCanEdit={effectiveCanEdit}
+            runByTaskId={runByTaskId}
+            onCloseDetail={() => setDetailTaskId(null)}
+            onUpdate={handleUpdateTask}
+            onDelete={handleDeleteTask}
+            onAddEdge={handleAddEdge}
+            onDeleteEdge={handleDeleteEdge}
+            onTriggerAiRun={handleTriggerTaskAiRun}
+            onCancelAiRun={handleCancelTaskRun}
+            onSubmitDeliverable={handleSubmitDeliverable}
+            onReviewTask={handleReviewTask}
+            onPreviewDeliverable={handlePreviewDeliverable}
+            onCreateGoal={handleCreateGoal}
+            onCreateTask={handleCreateTask}
+            onSaveGoal={(p) => applyGoalPatch(p, "目标已更新", "更新目标失败")}
+            onStartBreakdown={handleStartBreakdown}
+            onSaveAsTemplate={handleSaveAsTemplate}
+            onApplyTemplate={handleApplyTemplate}
+            onDeleteTemplate={handleDeleteTemplate}
+            onArchiveGoal={(st) => void handleGoalStatus(st)}
+          />
         </>
       )}
     </div>
