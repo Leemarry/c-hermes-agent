@@ -50,6 +50,7 @@ class RunCreateRequest(BaseModel):
     room_id: str | None = Field(default=None, max_length=64)
     mode: Literal['breakdown', 'progress_report', 'action_gate', 'task_execute'] = 'breakdown'
     task_id: str | None = Field(default=None, max_length=64)
+    assignee_user_id: str | None = Field(default=None, max_length=64)
     executor_kind: Literal['cloud_ai', 'ai_assist', 'human'] | None = None
     output_format: Literal['txt', 'md', 'html', 'svg', 'png'] | None = None
     permission_tier: Literal['read_only', 'ask_before_write', 'auto_write'] = 'ask_before_write'

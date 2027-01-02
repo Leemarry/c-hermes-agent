@@ -137,6 +137,7 @@ async def trigger_harness_task_run(
     task: CollabTask,
     prompt: str = '',
     output_format: str | None = None,
+    assignee_user_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """Trigger Harness ``mode='task_execute'`` over HTTP (strict three-layer isolation)."""
     settings = get_settings()
@@ -150,6 +151,7 @@ async def trigger_harness_task_run(
         'Authorization': f'Bearer {bearer_token}',
         'X-Service-Token': settings.internal_service_token or '',
     }
+    effective_assignee = assignee_user_id or getattr(task, 'assignee_user_id', None)
     payload = {
         'drawer_id': str(drawer_id),
         'goal_id': str(goal_id),
@@ -159,6 +161,7 @@ async def trigger_harness_task_run(
         'output_format': output_format or getattr(task, 'output_format', 'html') or 'html',
         'skill_ids': [str(task.skill_package_id)] if getattr(task, 'skill_package_id', None) else [],
         'prompt': (prompt or f'执行任务：{task.title}').strip()[:4000],
+        **({'assignee_user_id': str(effective_assignee)} if effective_assignee is not None else {}),
     }
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:

@@ -10,6 +10,7 @@ No silent fallback: missing model config or failed/invalid model output raises `
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import re
 import time
@@ -63,7 +64,7 @@ class PrivacyGateError(CollabRunError):
 
 
 class CollabRunState(TypedDict, total=False):
-    run_id: str; thread_id: str; tenant_id: str; user_id: str; drawer_id: str; goal_id: str
+    run_id: str; thread_id: str; tenant_id: str; user_id: str; assignee_user_id: str; drawer_id: str; goal_id: str
     room_id: str | None; mode: str; instruction: str
     task_id: str | None; executor_kind: str; output_format: str
     target_task: dict[str, Any]; upstream_notes: list[str]
@@ -174,13 +175,37 @@ def _clean_step_code(value: Any) -> str | None:
     return text or None
 
 
+def _effective_act_as_uid(state: CollabRunState) -> str | None:
+    """Return task assignee user ID for cross-user task_execute calls; None for self-execution."""
+    if state.get('mode') != 'task_execute':
+        return None
+    assignee_uid = str(state.get('assignee_user_id') or '').strip()
+    caller_uid = str(state.get('user_id') or '').strip()
+    if assignee_uid and assignee_uid != caller_uid:
+        return assignee_uid
+    return None
+
+
+def _act_as_kwargs(fn: Any, act_as_uid: str | None) -> dict[str, Any]:
+    if not act_as_uid:
+        return {}
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return {}
+    if 'act_as_user_id' in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return {'act_as_user_id': act_as_uid}
+    return {}
+
+
 async def _emit_tools_ready(ctx: RunContext, state: CollabRunState, started: float) -> int:
     fetcher = getattr(ctx.kernel, 'list_authorized_tools', None)
     tools: list[dict[str, Any]] = []
     privacy_mode = 'unknown'
     if fetcher is not None:
         try:
-            payload = await fetcher(ctx.token, state['drawer_id'])
+            act_as = _effective_act_as_uid(state)
+            payload = await fetcher(ctx.token, state['drawer_id'], **_act_as_kwargs(fetcher, act_as))
             raw_tools = payload.get('tools') if isinstance(payload, dict) else []
             tools = [t for t in (raw_tools or []) if isinstance(t, dict) and t.get('allowed', True)]
             privacy_mode = str(payload.get('privacy_mode') or 'unknown') if isinstance(payload, dict) else 'unknown'
@@ -271,18 +296,20 @@ async def _search_drawer(
     drawer_id: str | None = None,
     model_source: str = 'kernel_default',
     fallback_recent: bool = False,
+    act_as_user_id: str | None = None,
 ) -> dict[str, Any]:
-    """Call kernel.search with optional fallback_recent while staying compatible with legacy test doubles."""
+    """Call kernel.search with optional fallback_recent and act_as_user_id while staying compatible with legacy test doubles."""
     kwargs: dict[str, Any] = {'limit': limit, 'drawer_id': drawer_id}
     if model_source != 'kernel_default':
         kwargs['model_source'] = model_source
+    kwargs.update(_act_as_kwargs(kernel.search, act_as_user_id))
     if fallback_recent:
         try:
             return await kernel.search(token, query, fallback_recent=True, **kwargs)
         except TypeError:
             pass
     try:
-        return await kernel.search(token, query, model_source=model_source, limit=limit, drawer_id=drawer_id)
+        return await kernel.search(token, query, model_source=model_source, **kwargs)
     except TypeError:
         return await kernel.search(token, query, limit=limit, drawer_id=drawer_id)
 
@@ -1044,9 +1071,13 @@ async def step_task_research(state: CollabRunState, runtime: Any) -> dict[str, A
     emitter, kernel = ctx.emitter, ctx.kernel
     async with emitter.step(STEP_TASK_RESEARCH, '任务上下文与资料收集', evidence_tier='verified') as step:
         started = time.perf_counter()
+        act_as = _effective_act_as_uid(state)
         tool_count = await _emit_tools_ready(ctx, state, started)
         try:
-            graph = await kernel.get_collab_goal_graph(ctx.token, state['drawer_id'], state['goal_id'])
+            graph = await kernel.get_collab_goal_graph(
+                ctx.token, state['drawer_id'], state['goal_id'],
+                **_act_as_kwargs(kernel.get_collab_goal_graph, act_as),
+            )
         except KernelClientError as exc:
             if exc.status_code == 403:
                 raise PrivacyGateError(f'协作空间访问或隐私闸门拒绝：{exc}') from exc
@@ -1058,6 +1089,11 @@ async def step_task_research(state: CollabRunState, runtime: Any) -> dict[str, A
         target_task = next((dict(t) for t in tasks if str(t.get('id')) == task_id), None)
         if target_task is None:
             raise CollabRunError('找不到要执行的协作任务，可能已被删除')
+        resolved_assignee = str(
+            state.get('assignee_user_id') or target_task.get('assignee_user_id') or state.get('user_id') or ''
+        ).strip()
+        if resolved_assignee and resolved_assignee != str(state.get('user_id') or '').strip():
+            act_as = resolved_assignee
         await _emit_tool(
             emitter, STEP_TASK_RESEARCH, '任务上下文与资料收集', started,
             'kernel.get_collab_goal_graph', f'已加载任务「{target_task.get("title", "")}」与 {len(tasks)} 条关联任务',
@@ -1079,6 +1115,7 @@ async def step_task_research(state: CollabRunState, runtime: Any) -> dict[str, A
                 limit=min(6, ctx.settings.max_search_hits),
                 drawer_id=state['drawer_id'],
                 fallback_recent=True,
+                act_as_user_id=act_as,
             )
             if isinstance(res, dict) and res.get('privacy_blocked'):
                 raise PrivacyGateError(str(res.get('blocked_reason') or '当前空间禁止 AI 读取。'))
@@ -1107,6 +1144,7 @@ async def step_task_research(state: CollabRunState, runtime: Any) -> dict[str, A
             'goal': goal, 'existing_tasks': tasks, 'existing_edges': edges, 'target_task': target_task,
             'upstream_notes': upstream_notes, 'research_hits': hits, 'evidence': evidence,
             'executor_kind': effective_executor, 'output_format': effective_format, 'tool_count': tool_count,
+            'assignee_user_id': resolved_assignee or str(state.get('user_id') or ''),
         }
 
 
@@ -1135,7 +1173,10 @@ async def _try_execute_task_via_hermes(
         caps = await adapter.check_capabilities()
         if not caps.get('mcp'):
             return None
-        mctx = await mount_resolver(ctx.token, drawer_id=state['drawer_id'])
+        act_as = _effective_act_as_uid(state)
+        mctx = await mount_resolver(
+            ctx.token, drawer_id=state['drawer_id'], **_act_as_kwargs(mount_resolver, act_as)
+        )
         if not mctx.get('available'):
             return None
         turn = await adapter.execute_turn(
@@ -1346,11 +1387,13 @@ async def step_task_publish(state: CollabRunState, runtime: Any) -> dict[str, An
                 evidence=list(state.get('evidence') or []),
                 executor_kind=executor_kind,
             )
+        act_as = _effective_act_as_uid(state)
         uploaded = await kernel.upload_asset(
             ctx.token, state['drawer_id'], filename=filename, content=content_bytes, mime_type=mime_type,
             commit_message=f'AI 任务交付物：{target.get("title", "")}'[:200],
             tags=['collab-deliverable', f'format:{output_format}'],
             idempotency_key=f'task-artifact:{state["run_id"]}'[:160],
+            **_act_as_kwargs(kernel.upload_asset, act_as),
         )
         asset_id = str(uploaded.get('id') or uploaded.get('asset_id') or '')
         await _emit_tool(
@@ -1365,6 +1408,7 @@ async def step_task_publish(state: CollabRunState, runtime: Any) -> dict[str, An
                 deliverable_note=str(state.get('task_summary') or f'已生成交付文件 {filename}'),
                 deliverable_asset_id=asset_id or None,
                 keep_status=(executor_kind == 'ai_assist'),
+                **_act_as_kwargs(submitter, act_as),
             )
             await _emit_tool(
                 emitter, STEP_TASK_PUBLISH, '打包轻成品并挂载任务交付物', started,
@@ -1402,6 +1446,7 @@ async def step_task_report(state: CollabRunState, runtime: Any) -> dict[str, Any
         poster = getattr(kernel, 'post_chat_message', None)
         if poster is not None:
             try:
+                act_as = _effective_act_as_uid(state)
                 await poster(
                     ctx.token, state['drawer_id'], msg_type='report_card', content_text=chat_text,
                     payload_json={
@@ -1411,6 +1456,7 @@ async def step_task_report(state: CollabRunState, runtime: Any) -> dict[str, Any
                         'output_format': report.get('output_format'),
                     },
                     idempotency_key=f'task-report-card:{state["run_id"]}'[:160],
+                    **_act_as_kwargs(poster, act_as),
                 )
             except Exception as exc:  # noqa: BLE001
                 await _emit_tool(

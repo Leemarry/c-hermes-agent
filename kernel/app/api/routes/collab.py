@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_principal, require_internal_service
+from app.api.deps import get_current_principal, require_internal_service, resolve_act_as_principal
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.collab import (
@@ -96,7 +96,7 @@ from app.services.collab_service import (
     validate_published_skill_id,
 )
 from app.services.event_service import get_redis_client, publish_event, resolve_related_recipients
-from app.services.permission_service import AuthPrincipal
+from app.services.permission_service import AuthPrincipal, resolve_drawer_access
 
 router = APIRouter(prefix='/drawers/{drawer_id}/collab', tags=['Collab Tasks'])
 logger = logging.getLogger(__name__)
@@ -148,6 +148,16 @@ async def _audit(
     detail: dict,
     origin_id: uuid.UUID | None = None,
 ) -> None:
+    triggered_by = getattr(principal, 'triggered_by_user_id', None)
+    audit_detail = (
+        {
+            **detail,
+            'triggered_by_user_id': str(triggered_by),
+            'execution_identity': 'collab_task_assignee',
+        }
+        if triggered_by is not None
+        else detail
+    )
     await record_audit(
         db,
         action=action,
@@ -160,9 +170,65 @@ async def _audit(
         target_id=target_id,
         drawer_id=ctx.drawer.id,
         origin_id=origin_id,
-        detail_json=detail,
+        detail_json=audit_detail,
         ip_address=principal.ip_address,
     )
+
+
+async def _resolve_and_authorize_task_assignee(
+    db: AsyncSession,
+    *,
+    drawer,
+    goal: CollabGoal,
+    task: CollabTask,
+    caller_principal: AuthPrincipal,
+    caller_access,
+    enforce_peer_guard: bool = True,
+) -> uuid.UUID:
+    """Resolve a task's authoritative human assignee and verify live drawer access (no privilege escalation)."""
+    assignee_ids = await resolve_task_assignee_ids(
+        db, tenant_id=caller_principal.tenant_id, task=task
+    )
+    assignee_id = assignee_ids[0] if assignee_ids else None
+    if assignee_id is None:
+        assignee_id = task.created_by_user_id or goal.owner_user_id or caller_principal.user.id
+        task.assignee_user_id = assignee_id
+        await sync_task_assignees(
+            db, task=task, user_ids=[assignee_id], actor_user_id=caller_principal.user.id
+        )
+        await db.flush()
+    if enforce_peer_guard and caller_principal.user.id not in set(assignee_ids or [assignee_id]):
+        can_manage_others = (
+            goal.owner_user_id == caller_principal.user.id
+            or drawer.owner_user_id == caller_principal.user.id
+            or caller_principal.user.global_role == 'super_admin'
+            or caller_access.allows('edit_any')
+            or caller_access.allows('invite_member')
+        )
+        if not can_manage_others:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail='仅任务负责人、目标负责人或空间管理员可启动他人负责的 AI 任务',
+            )
+    assignee_user = await db.scalar(
+        select(User).where(
+            User.tenant_id == drawer.tenant_id,
+            User.id == assignee_id,
+            User.status == 'active',
+        )
+    )
+    if assignee_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail='任务负责人账号不存在或已停用，无法执行 AI 任务',
+        )
+    assignee_access = await resolve_drawer_access(db, assignee_user, drawer)
+    if not assignee_access.allows('edit_own') or assignee_access.via_audit_ticket:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail='任务负责人已不在协作空间或缺少编辑权限，无法执行 AI 任务',
+        )
+    return assignee_id
 
 
 @router.get('/members', response_model=list[CollabMemberOut])
@@ -368,7 +434,11 @@ async def get_collab_goal_graph(
     db: AsyncSession = Depends(get_db),
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
+    x_act_as_user_id: str | None = Header(default=None, alias='X-Act-As-User-Id'),
 ):
+    principal = await resolve_act_as_principal(
+        db, principal=principal, x_service_token=x_service_token, x_act_as_user_id=x_act_as_user_id
+    )
     ctx = await _auth(
         db,
         principal,
@@ -503,6 +573,8 @@ async def create_collab_task(
         if body.assignee_user_ids is not None
         else ([body.assignee_user_id] if body.assignee_user_id is not None else [])
     )
+    if not raw_ids and body.executor_kind in ('cloud_ai', 'ai_assist'):
+        raw_ids = [principal.user.id]
     assignee_ids = await validate_assignee_ids(db, principal.tenant_id, raw_ids) if raw_ids else []
     origin_id = (
         await resolve_parent_asset_origin(
@@ -575,7 +647,11 @@ async def update_collab_task(
     db: AsyncSession = Depends(get_db),
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
+    x_act_as_user_id: str | None = Header(default=None, alias='X-Act-As-User-Id'),
 ):
+    principal = await resolve_act_as_principal(
+        db, principal=principal, x_service_token=x_service_token, x_act_as_user_id=x_act_as_user_id
+    )
     ctx = await _auth(
         db,
         principal,
@@ -765,11 +841,21 @@ async def _try_auto_relay_downstream(
     changed = False
     for d_task in downstream_ai:
         try:
+            assignee_id = await _resolve_and_authorize_task_assignee(
+                db,
+                drawer=ctx.drawer,
+                goal=goal,
+                task=d_task,
+                caller_principal=principal,
+                caller_access=ctx.access,
+                enforce_peer_guard=False,
+            )
             run_info = await trigger_harness_task_run(
                 bearer_token=bearer,
                 drawer_id=ctx.drawer.id,
                 goal_id=goal.id,
                 task=d_task,
+                assignee_user_id=assignee_id,
             )
             run_id = str(run_info.get('run_id') or run_info.get('id') or '')
             if run_id:
@@ -841,7 +927,11 @@ async def submit_task_deliverable(
     db: AsyncSession = Depends(get_db),
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
+    x_act_as_user_id: str | None = Header(default=None, alias='X-Act-As-User-Id'),
 ):
+    principal = await resolve_act_as_principal(
+        db, principal=principal, x_service_token=x_service_token, x_act_as_user_id=x_act_as_user_id
+    )
     ctx = await _auth(
         db,
         principal,
@@ -952,7 +1042,17 @@ async def review_collab_task(
     db: AsyncSession = Depends(get_db),
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
+    x_act_as_user_id: str | None = Header(default=None, alias='X-Act-As-User-Id'),
 ):
+    if body.action == 'approve' and (
+        principal.agent_token is not None
+        or (isinstance(x_service_token, str) and bool(x_service_token.strip()))
+        or (isinstance(x_act_as_user_id, str) and bool(x_act_as_user_id.strip()))
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail='验收通过必须由真人登录网页端确认，禁止 AI 助手、外部令牌或内部服务自审通过',
+        )
     ctx = await _auth(
         db,
         principal,
@@ -1121,6 +1221,15 @@ async def trigger_collab_task_ai_run(
     bearer = _extract_bearer_token(request)
     if not bearer:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='缺少有效身份凭证')
+    assignee_id = await _resolve_and_authorize_task_assignee(
+        db,
+        drawer=ctx.drawer,
+        goal=goal,
+        task=task,
+        caller_principal=principal,
+        caller_access=ctx.access,
+        enforce_peer_guard=True,
+    )
     run_info = await trigger_harness_task_run(
         bearer_token=bearer,
         drawer_id=ctx.drawer.id,
@@ -1128,6 +1237,7 @@ async def trigger_collab_task_ai_run(
         task=task,
         prompt=body.prompt,
         output_format=body.output_format,
+        assignee_user_id=assignee_id,
     )
     run_id = str(run_info.get('run_id') or run_info.get('id') or '')
     run_status = str(run_info.get('status') or 'queued')
@@ -1150,6 +1260,8 @@ async def trigger_collab_task_ai_run(
             'goal_id': str(goal.id),
             'executor_kind': task.executor_kind,
             'output_format': task.output_format,
+            'assignee_user_id': str(assignee_id),
+            'triggered_by_user_id': str(principal.user.id),
             'run_id': run_id,
             'run_status': run_status,
         },
@@ -1242,11 +1354,21 @@ async def trigger_goal_ready_ai_runs(
             skipped.append({'task_id': str(task.id), 'title': task.title, 'reason': '前置任务未完成'})
             continue
         try:
+            assignee_id = await _resolve_and_authorize_task_assignee(
+                db,
+                drawer=ctx.drawer,
+                goal=goal,
+                task=task,
+                caller_principal=principal,
+                caller_access=ctx.access,
+                enforce_peer_guard=True,
+            )
             run_info = await trigger_harness_task_run(
                 bearer_token=bearer,
                 drawer_id=ctx.drawer.id,
                 goal_id=goal.id,
                 task=task,
+                assignee_user_id=assignee_id,
             )
             run_id = str(run_info.get('run_id') or run_info.get('id') or '')
             run_status = str(run_info.get('status') or 'queued')
@@ -1614,7 +1736,11 @@ async def list_authorized_collab_tools(
     db: AsyncSession = Depends(get_db),
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
+    x_act_as_user_id: str | None = Header(default=None, alias='X-Act-As-User-Id'),
 ):
+    principal = await resolve_act_as_principal(
+        db, principal=principal, x_service_token=x_service_token, x_act_as_user_id=x_act_as_user_id
+    )
     ctx = await _auth(
         db,
         principal,

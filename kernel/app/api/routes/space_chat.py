@@ -11,7 +11,7 @@ import uuid
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_principal
+from app.api.deps import get_current_principal, resolve_act_as_principal
 from app.db.session import get_db
 from app.models.collab import SpaceChatMessage
 from app.schemas.collab import SpaceChatMessageCreate, SpaceChatMessageListOut, SpaceChatMessageOut
@@ -85,7 +85,11 @@ async def post_space_chat_message(
     db: AsyncSession = Depends(get_db),
     x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
     x_model_source: str | None = Header(default=None, alias='X-Model-Source'),
+    x_act_as_user_id: str | None = Header(default=None, alias='X-Act-As-User-Id'),
 ):
+    principal = await resolve_act_as_principal(
+        db, principal=principal, x_service_token=x_service_token, x_act_as_user_id=x_act_as_user_id
+    )
     triggers_ai = bool(body.mentions_assistant or body.msg_type == 'ai_command')
     ctx = await authorize_collab_drawer(
         db,
@@ -172,6 +176,14 @@ async def post_space_chat_message(
             'sender_type': sender_type,
             'msg_type': effective_msg_type,
             'mentions_assistant': bool(cleaned_payload.get('mentions_assistant')),
+            **(
+                {
+                    'triggered_by_user_id': str(getattr(principal, 'triggered_by_user_id', None)),
+                    'execution_identity': 'collab_task_assignee',
+                }
+                if getattr(principal, 'triggered_by_user_id', None) is not None
+                else {}
+            ),
         },
         ip_address=principal.ip_address,
     )

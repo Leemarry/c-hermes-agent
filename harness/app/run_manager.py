@@ -116,7 +116,8 @@ class RunManager:
         goal_id: str, room_id: str | None, prompt: str, mode: str = 'breakdown',
         permission_tier: str = 'ask_before_write', skill_ids: list[str] | None = None,
         action_request: dict[str, Any] | None = None, parent_run_id: str | None = None,
-        task_id: str | None = None, executor_kind: str | None = None, output_format: str | None = None,
+        task_id: str | None = None, assignee_user_id: str | None = None,
+        executor_kind: str | None = None, output_format: str | None = None,
     ) -> dict[str, Any]:
         if mode == 'action_gate' and not action_request:
             raise RunValidationError('高危外部动作确认模式需要提供 action_request')
@@ -152,6 +153,7 @@ class RunManager:
             await self._emit_queue_event(run, {'action': 'task_queued', 'task_id': clean_task_id, 'run_id': actual_run_id})
         graph_input = {
             'run_id': actual_run_id, 'thread_id': thread_id, 'tenant_id': tenant_id, 'user_id': user_id,
+            'assignee_user_id': (str(assignee_user_id).strip() if assignee_user_id else user_id),
             'drawer_id': drawer_id, 'goal_id': goal_id, 'room_id': room_id, 'mode': mode,
             'task_id': clean_task_id, 'executor_kind': executor_kind or 'cloud_ai', 'output_format': output_format or 'html',
             'target_task': {}, 'upstream_notes': [], 'task_output_text': '', 'task_summary': '', 'deliverable_asset_id': '',

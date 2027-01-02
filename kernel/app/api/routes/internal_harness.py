@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_principal, require_internal_service
+from app.api.deps import get_current_principal, require_internal_service, resolve_act_as_principal
 from app.core.security import decrypt_secret
 from app.db.session import get_db
 from app.models.drawer import Drawer
@@ -96,6 +96,32 @@ class HarnessSliceToolRequest(BaseModel):
     model_source: Literal['kernel_default', 'external'] = 'kernel_default'
 
 
+async def get_harness_effective_principal(
+    principal: AuthPrincipal = Depends(get_current_principal),
+    x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
+    x_act_as_user_id: str | None = Header(default=None, alias='X-Act-As-User-Id'),
+    db: AsyncSession = Depends(get_db),
+) -> AuthPrincipal:
+    """Resolve effective execution principal for Harness calls (supports X-Act-As-User-Id for collab tasks)."""
+    return await resolve_act_as_principal(
+        db,
+        principal=principal,
+        x_service_token=x_service_token,
+        x_act_as_user_id=x_act_as_user_id,
+    )
+
+
+def _with_triggered_by(principal: AuthPrincipal, detail: dict) -> dict:
+    triggered_by = getattr(principal, 'triggered_by_user_id', None)
+    if triggered_by is None:
+        return detail
+    return {
+        **detail,
+        'triggered_by_user_id': str(triggered_by),
+        'execution_identity': 'collab_task_assignee',
+    }
+
+
 async def _choose_default_text_provider(db: AsyncSession, tenant_id: uuid.UUID) -> AiModelProvider | None:
     providers = (await db.execute(
         select(AiModelProvider).where(
@@ -143,7 +169,7 @@ async def get_harness_model_config(
 async def harness_privacy_gated_search(
     body: HarnessSearchRequest,
     harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(get_harness_effective_principal),
     db: AsyncSession = Depends(get_db),
 ):
     """Privacy-gated knowledge search for the independent Harness service.
@@ -235,16 +261,19 @@ async def harness_privacy_gated_search(
         agent_token_id=principal.agent_token.id if principal.agent_token else None,
         drawer_id=body.drawer_id,
         result='denied_privacy' if privacy_blocked else 'success',
-        detail_json={
-            'query': body.query,
-            'model_source': body.model_source,
-            'max_privacy_mode': max_privacy_mode,
-            'is_local_private': is_local_private,
-            'privacy_blocked': privacy_blocked,
-            'hit_count': len(hits),
-            'harness_registration_id': str(harness_reg.id) if harness_reg else None,
-            'harness_type': harness_reg.harness_type if harness_reg else None,
-        },
+        detail_json=_with_triggered_by(
+            principal,
+            {
+                'query': body.query,
+                'model_source': body.model_source,
+                'max_privacy_mode': max_privacy_mode,
+                'is_local_private': is_local_private,
+                'privacy_blocked': privacy_blocked,
+                'hit_count': len(hits),
+                'harness_registration_id': str(harness_reg.id) if harness_reg else None,
+                'harness_type': harness_reg.harness_type if harness_reg else None,
+            },
+        ),
         ip_address=principal.ip_address,
     )
     await db.commit()
@@ -298,7 +327,7 @@ async def _resolve_effective_privacy(
 async def harness_validate_refs(
     body: HarnessValidateRefsRequest,
     harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(get_harness_effective_principal),
     db: AsyncSession = Depends(get_db),
 ):
     """Pre-turn authoritative ACL, privacy-mode and version gate for Harness compacted state cards."""
@@ -324,12 +353,15 @@ async def harness_validate_refs(
         actor_user_id=principal.user.id,
         auth_mode=principal.auth_mode,
         agent_token_id=principal.agent_token.id if principal.agent_token else None,
-        detail_json={
-            'checked': len(results),
-            'revoked': revoked_count,
-            'stale': stale_count,
-            'max_privacy_mode': max_privacy_mode,
-        },
+        detail_json=_with_triggered_by(
+            principal,
+            {
+                'checked': len(results),
+                'revoked': revoked_count,
+                'stale': stale_count,
+                'max_privacy_mode': max_privacy_mode,
+            },
+        ),
         ip_address=principal.ip_address,
     )
     await db.commit()
@@ -345,7 +377,7 @@ async def harness_validate_refs(
 @router.post('/mount-context')
 async def harness_resolve_mount_context(
     body: HarnessMountContextRequest,
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(get_harness_effective_principal),
     db: AsyncSession = Depends(get_db),
 ):
     """Resolve active personal hosted StewardMount metadata (token hash only, never raw token) for Hermes dispatch."""
@@ -400,7 +432,7 @@ async def harness_resolve_mount_context(
 async def harness_tool_list_catalog(
     body: HarnessCatalogToolRequest,
     harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(get_harness_effective_principal),
     db: AsyncSession = Depends(get_db),
 ):
     max_privacy_mode, _, _ = await _resolve_effective_privacy(
@@ -418,7 +450,7 @@ async def harness_tool_list_catalog(
     await record_audit(
         db, action='harness.tool.list_catalog', target_type='search',
         actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
-        drawer_id=body.drawer_id, detail_json={'total': res['total'], 'max_privacy_mode': max_privacy_mode},
+        drawer_id=body.drawer_id, detail_json=_with_triggered_by(principal, {'total': res['total'], 'max_privacy_mode': max_privacy_mode}),
         ip_address=principal.ip_address,
     )
     await db.commit()
@@ -429,7 +461,7 @@ async def harness_tool_list_catalog(
 async def harness_tool_search_hybrid(
     body: HarnessSearchRequest,
     harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(get_harness_effective_principal),
     db: AsyncSession = Depends(get_db),
 ):
     max_privacy_mode, _, _ = await _resolve_effective_privacy(
@@ -447,7 +479,7 @@ async def harness_tool_search_hybrid(
     await record_audit(
         db, action='harness.tool.search_hybrid', target_type='search',
         actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
-        drawer_id=body.drawer_id, detail_json={'query': body.query, 'total': res['total'], 'max_privacy_mode': max_privacy_mode},
+        drawer_id=body.drawer_id, detail_json=_with_triggered_by(principal, {'query': body.query, 'total': res['total'], 'max_privacy_mode': max_privacy_mode}),
         ip_address=principal.ip_address,
     )
     await db.commit()
@@ -458,7 +490,7 @@ async def harness_tool_search_hybrid(
 async def harness_tool_search_exact(
     body: HarnessExactSearchToolRequest,
     harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(get_harness_effective_principal),
     db: AsyncSession = Depends(get_db),
 ):
     max_privacy_mode, _, _ = await _resolve_effective_privacy(
@@ -477,7 +509,7 @@ async def harness_tool_search_exact(
     await record_audit(
         db, action='harness.tool.search_exact', target_type='search',
         actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
-        drawer_id=body.drawer_id, detail_json={'pattern': body.pattern[:60], 'total': res['total'], 'max_privacy_mode': max_privacy_mode},
+        drawer_id=body.drawer_id, detail_json=_with_triggered_by(principal, {'pattern': body.pattern[:60], 'total': res['total'], 'max_privacy_mode': max_privacy_mode}),
         ip_address=principal.ip_address,
     )
     await db.commit()
@@ -488,7 +520,7 @@ async def harness_tool_search_exact(
 async def harness_tool_get_asset_outline(
     body: HarnessOutlineToolRequest,
     harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(get_harness_effective_principal),
     db: AsyncSession = Depends(get_db),
 ):
     max_privacy_mode, _, _ = await _resolve_effective_privacy(
@@ -504,7 +536,7 @@ async def harness_tool_get_asset_outline(
     await record_audit(
         db, action='harness.tool.get_asset_outline', target_type='asset',
         target_id=body.asset_id, actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
-        detail_json={'total_chunks': res['total_chunks'], 'max_privacy_mode': max_privacy_mode},
+        detail_json=_with_triggered_by(principal, {'total_chunks': res['total_chunks'], 'max_privacy_mode': max_privacy_mode}),
         ip_address=principal.ip_address,
     )
     await db.commit()
@@ -515,7 +547,7 @@ async def harness_tool_get_asset_outline(
 async def harness_tool_read_asset_slice(
     body: HarnessSliceToolRequest,
     harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
-    principal: AuthPrincipal = Depends(get_current_principal),
+    principal: AuthPrincipal = Depends(get_harness_effective_principal),
     db: AsyncSession = Depends(get_db),
 ):
     max_privacy_mode, _, _ = await _resolve_effective_privacy(
@@ -535,7 +567,7 @@ async def harness_tool_read_asset_slice(
     await record_audit(
         db, action='harness.tool.read_asset_slice', target_type='asset',
         target_id=body.asset_id, actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
-        detail_json={'slices': len(res['slices']), 'max_privacy_mode': max_privacy_mode},
+        detail_json=_with_triggered_by(principal, {'slices': len(res['slices']), 'max_privacy_mode': max_privacy_mode}),
         ip_address=principal.ip_address,
     )
     await db.commit()

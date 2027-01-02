@@ -212,6 +212,65 @@ async def _resolve_principal(
         )
 
 
+async def resolve_act_as_principal(
+    db: AsyncSession,
+    *,
+    principal: AuthPrincipal,
+    x_service_token: str | None,
+    x_act_as_user_id: str | None,
+) -> AuthPrincipal:
+    """Resolve an internal service request acting strictly as a collab task assignee.
+
+    Fail-closed: rejects any X-Act-As-User-Id header unless accompanied by a valid
+    INTERNAL_SERVICE_TOKEN and an active target user in the same tenant.
+    """
+    raw = x_act_as_user_id.strip() if isinstance(x_act_as_user_id, str) else ''
+    if not raw:
+        return principal
+    svc_tok = x_service_token if isinstance(x_service_token, str) else None
+    if not service_token_matches(svc_tok):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail='仅内部服务可使用任务负责人执行身份',
+        )
+    if principal.agent_token is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail='外部 Agent Token 不可使用任务负责人代执身份',
+        )
+    try:
+        target_uid = uuid.UUID(raw)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail='无效的任务负责人 ID',
+        ) from exc
+    if target_uid == principal.user.id:
+        return principal
+    target_user = (
+        await db.execute(
+            select(User).where(
+                User.tenant_id == principal.tenant_id,
+                User.id == target_uid,
+                User.status == 'active',
+            )
+        )
+    ).scalar_one_or_none()
+    if target_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail='任务负责人账号不存在或已停用',
+        )
+    return AuthPrincipal(
+        user=target_user,
+        auth_mode=AuthMode.WEB_SESSION.value,
+        agent_token=None,
+        ip_address=principal.ip_address,
+        tenant_id=principal.tenant_id,
+        triggered_by_user_id=principal.user.id,
+    )
+
+
 async def get_current_principal(
     request: Request,
     creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),

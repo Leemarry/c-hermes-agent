@@ -51,6 +51,20 @@ class KernelClient:
         """List drawers visible to the caller with their real-time capabilities (used for ACL checks)."""
         return await self._request('GET', '/api/v1/drawers', token=token)
 
+    @staticmethod
+    def _act_as_headers(
+        act_as_user_id: str | None,
+        headers: dict[str, str] | None = None,
+        *,
+        internal: bool = False,
+    ) -> tuple[dict[str, str] | None, bool]:
+        merged = dict(headers) if headers else {}
+        clean = (act_as_user_id or '').strip()
+        if clean:
+            merged['X-Act-As-User-Id'] = clean
+            internal = True
+        return (merged or None), internal
+
     async def search(
         self,
         token: str,
@@ -61,19 +75,21 @@ class KernelClient:
         model_source: str = 'kernel_default',
         fallback_recent: bool = False,
         harness_key: str | None = None,
+        act_as_user_id: str | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {'query': query, 'limit': limit, 'model_source': model_source}
         if drawer_id:
             body['drawer_id'] = drawer_id
         if fallback_recent:
             body['fallback_recent'] = True
-        extra_headers = {'X-Harness-Key': harness_key} if harness_key else None
+        base_headers = {'X-Harness-Key': harness_key} if harness_key else None
+        extra_headers, use_internal = self._act_as_headers(act_as_user_id, base_headers, internal=True)
         return await self._request(
             'POST',
             '/api/v1/internal/harness/search',
             token=token,
             json=body,
-            internal=True,
+            internal=use_internal,
             headers=extra_headers,
         )
 
@@ -87,14 +103,16 @@ class KernelClient:
         *,
         model_source: str = 'kernel_default',
         harness_key: str | None = None,
+        act_as_user_id: str | None = None,
     ) -> dict[str, Any]:
-        extra_headers = {'X-Harness-Key': harness_key} if harness_key else None
+        base_headers = {'X-Harness-Key': harness_key} if harness_key else None
+        extra_headers, use_internal = self._act_as_headers(act_as_user_id, base_headers, internal=True)
         return await self._request(
             'POST',
             '/api/v1/internal/harness/validate-refs',
             token=token,
             json={'refs': list(refs or []), 'model_source': model_source},
-            internal=True,
+            internal=use_internal,
             headers=extra_headers,
         )
 
@@ -104,14 +122,16 @@ class KernelClient:
         *,
         mount_id: str | None = None,
         drawer_id: str | None = None,
+        act_as_user_id: str | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {}
         if mount_id:
             body['mount_id'] = mount_id
         if drawer_id:
             body['drawer_id'] = drawer_id
+        extra_headers, use_internal = self._act_as_headers(act_as_user_id, internal=True)
         return await self._request(
-            'POST', '/api/v1/internal/harness/mount-context', token=token, json=body, internal=True
+            'POST', '/api/v1/internal/harness/mount-context', token=token, json=body, internal=use_internal, headers=extra_headers
         )
 
     async def tool_list_catalog(
@@ -122,13 +142,15 @@ class KernelClient:
         query: str | None = None,
         limit: int = 30,
         model_source: str = 'kernel_default',
+        act_as_user_id: str | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {'limit': limit, 'model_source': model_source}
         if drawer_id:
             body['drawer_id'] = drawer_id
         if query:
             body['query'] = query
-        return await self._request('POST', '/api/v1/internal/harness/tools/list_catalog', token=token, json=body, internal=True)
+        extra_headers, use_internal = self._act_as_headers(act_as_user_id, internal=True)
+        return await self._request('POST', '/api/v1/internal/harness/tools/list_catalog', token=token, json=body, internal=use_internal, headers=extra_headers)
 
     async def tool_search_hybrid(
         self,
@@ -138,11 +160,13 @@ class KernelClient:
         drawer_id: str | None = None,
         limit: int = 12,
         model_source: str = 'kernel_default',
+        act_as_user_id: str | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {'query': query, 'limit': limit, 'model_source': model_source}
         if drawer_id:
             body['drawer_id'] = drawer_id
-        return await self._request('POST', '/api/v1/internal/harness/tools/search_hybrid', token=token, json=body, internal=True)
+        extra_headers, use_internal = self._act_as_headers(act_as_user_id, internal=True)
+        return await self._request('POST', '/api/v1/internal/harness/tools/search_hybrid', token=token, json=body, internal=use_internal, headers=extra_headers)
 
     async def tool_search_exact(
         self,
@@ -153,11 +177,13 @@ class KernelClient:
         drawer_id: str | None = None,
         limit: int = 20,
         model_source: str = 'kernel_default',
+        act_as_user_id: str | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {'pattern': pattern, 'is_regex': is_regex, 'limit': limit, 'model_source': model_source}
         if drawer_id:
             body['drawer_id'] = drawer_id
-        return await self._request('POST', '/api/v1/internal/harness/tools/search_exact', token=token, json=body, internal=True)
+        extra_headers, use_internal = self._act_as_headers(act_as_user_id, internal=True)
+        return await self._request('POST', '/api/v1/internal/harness/tools/search_exact', token=token, json=body, internal=use_internal, headers=extra_headers)
 
     async def tool_get_asset_outline(
         self,
@@ -165,13 +191,16 @@ class KernelClient:
         asset_id: str,
         *,
         model_source: str = 'kernel_default',
+        act_as_user_id: str | None = None,
     ) -> dict[str, Any]:
+        extra_headers, use_internal = self._act_as_headers(act_as_user_id, internal=True)
         return await self._request(
             'POST',
             '/api/v1/internal/harness/tools/get_asset_outline',
             token=token,
             json={'asset_id': asset_id, 'model_source': model_source},
-            internal=True,
+            internal=use_internal,
+            headers=extra_headers,
         )
 
     async def tool_read_asset_slice(
@@ -184,6 +213,7 @@ class KernelClient:
         line_start: int | None = None,
         line_end: int | None = None,
         model_source: str = 'kernel_default',
+        act_as_user_id: str | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             'asset_id': asset_id,
@@ -195,13 +225,17 @@ class KernelClient:
             body['line_start'] = line_start
         if line_end is not None:
             body['line_end'] = line_end
-        return await self._request('POST', '/api/v1/internal/harness/tools/read_asset_slice', token=token, json=body, internal=True)
+        extra_headers, use_internal = self._act_as_headers(act_as_user_id, internal=True)
+        return await self._request('POST', '/api/v1/internal/harness/tools/read_asset_slice', token=token, json=body, internal=use_internal, headers=extra_headers)
 
     # --- Collaboration endpoints (frozen contract: 01-contracts-spec.md) ---
 
-    async def get_collab_goal_graph(self, token: str, drawer_id: str, goal_id: str) -> dict[str, Any]:
+    async def get_collab_goal_graph(
+        self, token: str, drawer_id: str, goal_id: str, *, act_as_user_id: str | None = None
+    ) -> dict[str, Any]:
+        headers, use_internal = self._act_as_headers(act_as_user_id, internal=False)
         path = f'/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}/graph'
-        return await self._request('GET', path, token=token)
+        return await self._request('GET', path, token=token, internal=use_internal, headers=headers)
 
     async def create_proposal(self, token: str, drawer_id: str, *, payload: dict[str, Any],
                               idempotency_key: str) -> dict[str, Any]:
@@ -240,7 +274,8 @@ class KernelClient:
     async def post_chat_message(self, token: str, drawer_id: str, *, msg_type: str, content_text: str,
                                 payload_json: dict[str, Any] | None = None,
                                 reply_to_message_id: str | None = None,
-                                idempotency_key: str | None = None) -> dict[str, Any]:
+                                idempotency_key: str | None = None,
+                                act_as_user_id: str | None = None) -> dict[str, Any]:
         body: dict[str, Any] = {
             'msg_type': msg_type,
             'content_text': content_text,
@@ -250,14 +285,18 @@ class KernelClient:
         }
         if reply_to_message_id:
             body['reply_to_message_id'] = reply_to_message_id
-        headers = {'Idempotency-Key': idempotency_key} if idempotency_key else None
+        base_headers = {'Idempotency-Key': idempotency_key} if idempotency_key else None
+        headers, use_internal = self._act_as_headers(act_as_user_id, base_headers, internal=True)
         path = f'/api/v1/drawers/{drawer_id}/chat/messages'
-        return await self._request('POST', path, token=token, json=body, headers=headers, internal=True)
+        return await self._request('POST', path, token=token, json=body, headers=headers, internal=use_internal)
 
-    async def list_authorized_tools(self, token: str, drawer_id: str) -> dict[str, Any]:
+    async def list_authorized_tools(
+        self, token: str, drawer_id: str, *, act_as_user_id: str | None = None
+    ) -> dict[str, Any]:
         """Fetch real ACL/privacy/delegation-filtered tools callable on a collab drawer."""
+        headers, use_internal = self._act_as_headers(act_as_user_id, internal=False)
         path = f'/api/v1/drawers/{drawer_id}/collab/tools'
-        return await self._request('GET', path, token=token)
+        return await self._request('GET', path, token=token, internal=use_internal, headers=headers)
 
     async def execute_action_gate(self, token: str, drawer_id: str, *, gate_id: str, action_type: str,
                                   title: str, summary: str, target_label: str, message: str = '',
@@ -284,11 +323,16 @@ class KernelClient:
     async def upload_asset(self, token: str, drawer_id: str, *, filename: str, content: bytes,
                            mime_type: str = 'application/octet-stream',
                            commit_message: str = '上传文件', tags: list[str] | None = None,
-                           idempotency_key: str | None = None) -> dict[str, Any]:
+                           idempotency_key: str | None = None,
+                           act_as_user_id: str | None = None) -> dict[str, Any]:
         """Upload an asset through Kernel's existing ACL-checked asset API (never bypasses ACL)."""
         headers = {'Authorization': f'Bearer {token}'}
         if idempotency_key:
             headers['Idempotency-Key'] = idempotency_key
+        clean_act_as = (act_as_user_id or '').strip()
+        if clean_act_as:
+            headers['X-Service-Token'] = self.internal_token
+            headers['X-Act-As-User-Id'] = clean_act_as
         data = {
             'commit_message': commit_message,
             'tags_json': json.dumps(list(tags or []), ensure_ascii=False),
@@ -321,6 +365,7 @@ class KernelClient:
         deliverable_asset_id: str | None = None,
         deliverable_link: str | None = None,
         keep_status: bool = False,
+        act_as_user_id: str | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             'deliverable_note': deliverable_note,
@@ -328,15 +373,18 @@ class KernelClient:
             'deliverable_link': deliverable_link,
             'keep_status': keep_status,
         }
+        headers, use_internal = self._act_as_headers(act_as_user_id, internal=True)
         path = f'/api/v1/drawers/{drawer_id}/collab/tasks/{task_id}/submit-deliverable'
-        return await self._request('POST', path, token=token, json=body, internal=True)
+        return await self._request('POST', path, token=token, json=body, internal=use_internal, headers=headers)
 
     async def update_task_progress(
-        self, token: str, drawer_id: str, task_id: str, *, progress_note: str
+        self, token: str, drawer_id: str, task_id: str, *, progress_note: str,
+        act_as_user_id: str | None = None,
     ) -> dict[str, Any]:
+        headers, use_internal = self._act_as_headers(act_as_user_id, internal=True)
         path = f'/api/v1/drawers/{drawer_id}/collab/tasks/{task_id}'
         return await self._request(
-            'PATCH', path, token=token, json={'progress_note': progress_note[:500]}, internal=True
+            'PATCH', path, token=token, json={'progress_note': progress_note[:500]}, internal=use_internal, headers=headers
         )
 
 

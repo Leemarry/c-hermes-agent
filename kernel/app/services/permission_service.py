@@ -214,6 +214,7 @@ class AuthPrincipal:
     tool_drawer_ids: set[uuid.UUID] | None = None
     tenant_id: uuid.UUID | None = None
     mount_context: MountContext | None = None
+    triggered_by_user_id: uuid.UUID | None = None
 
     def __post_init__(self) -> None:
         if self.tenant_id is None:

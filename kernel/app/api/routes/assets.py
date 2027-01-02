@@ -6,12 +6,12 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from urllib.parse import quote
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth_modes import AuthMode
-from app.api.deps import get_current_principal, require_web_session
+from app.api.deps import get_current_principal, require_web_session, resolve_act_as_principal
 from app.db.session import get_db
 from app.models.asset import AssetNode, AssetShare, AssetVersion, Collection, OriginRecord, PromotionRequest
 from app.models.drawer import Drawer
@@ -40,12 +40,20 @@ def _can_edit_asset(acc, node: AssetNode, user_id: uuid.UUID) -> bool:
 
 
 async def _audit_asset(db: AsyncSession, principal: AuthPrincipal, action: str, node: AssetNode, *, drawer_id: uuid.UUID | None = None, grant=None, detail_json: dict | None = None) -> None:
+    final_detail = detail_json
+    triggered_by = getattr(principal, 'triggered_by_user_id', None)
+    if triggered_by is not None:
+        final_detail = {
+            **(detail_json or {}),
+            'triggered_by_user_id': str(triggered_by),
+            'execution_identity': 'collab_task_assignee',
+        }
     await record_audit(
         db, action=action, target_type='asset', actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
         agent_token_id=principal.agent_token.id if principal.agent_token else None,
         delegation_grant_id=grant.id if grant else None, target_id=node.id,
         drawer_id=drawer_id or node.drawer_id, origin_id=node.origin_id,
-        detail_json=detail_json, ip_address=principal.ip_address,
+        detail_json=final_detail, ip_address=principal.ip_address,
     )
 
 
@@ -176,7 +184,10 @@ async def list_drawer_assets(drawer_id: uuid.UUID, collection_id: uuid.UUID | No
 
 
 @router.post('/drawers/{drawer_id}/assets', response_model=AssetOut, status_code=status.HTTP_201_CREATED)
-async def upload_asset(drawer_id: uuid.UUID, file: UploadFile = File(...), collection_id: uuid.UUID | None = Form(default=None), tags_json: str = Form(default='[]'), commit_message: str = Form(default='上传新文件'), notify_mode: str = Form(default='members'), principal: AuthPrincipal = Depends(get_current_principal), db: AsyncSession = Depends(get_db)):
+async def upload_asset(drawer_id: uuid.UUID, file: UploadFile = File(...), collection_id: uuid.UUID | None = Form(default=None), tags_json: str = Form(default='[]'), commit_message: str = Form(default='上传新文件'), notify_mode: str = Form(default='members'), principal: AuthPrincipal = Depends(get_current_principal), db: AsyncSession = Depends(get_db), x_service_token: str | None = Header(default=None, alias='X-Service-Token'), x_act_as_user_id: str | None = Header(default=None, alias='X-Act-As-User-Id')):
+    principal = await resolve_act_as_principal(
+        db, principal=principal, x_service_token=x_service_token, x_act_as_user_id=x_act_as_user_id
+    )
     drawer = await _get_drawer(db, drawer_id)
     acc = await resolve_collection_access(db, principal.user, drawer, collection_id)
     if not acc.allows('upload'):

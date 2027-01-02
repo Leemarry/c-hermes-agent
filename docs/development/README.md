@@ -26,6 +26,10 @@
 | 26 | [26-auth-gate-simplification-discussion.md](./26-auth-gate-simplification-discussion.md) | 认证门禁简化讨论、8 项议题拍板与阶段 A–F 落地结果 |
 | 27 | [27-video-feature-progress-and-handover.md](./27-video-feature-progress-and-handover.md) | **原视频对标功能进度总览与会话交接单（2027-01-01）**：15 项能力真实进度、待办优先级与防踩坑交接 |
 | 28 | [28-ai-agency-progress-and-template-discussion.md](./28-ai-agency-progress-and-template-discussion.md) | **总目标与全量施工图（一次性做完）**：终局目标 + 4 张流程图（总流程 / 云电脑 vs 本机 / 任务状态机 / 施工顺序）+ W0–W12 全量清单（AI 真去干活、交付验收、模板、**W8 连接器先做**（WorkBuddy / 豆包）、W9 桌面端本机 Harness 后期不做、外部同步、P3/P4）+ 工程授权 + 执行回执（图在 `28-assets/`） |
+| 29 | [29-round1-execution-plan.md](./29-round1-execution-plan.md) | 第一轮全量闭环施工计划与执行日志（对照开发 28 第一轮，已完成） |
+| 30 | [30-round2-execution-plan.md](./30-round2-execution-plan.md) | 第二轮施工计划与执行日志（W11 企业治理四项 + W12 Harness 独立收口与 P4 生态，已完成） |
+| 31 | [31-enterprise-harness-memory-retrieval-and-acl-ux.md](./31-enterprise-harness-memory-retrieval-and-acl-ux.md) | **薄调度壳 + 四端满血开源 Hermes + 200 人并发扩容 + 千万级底座检索与权限精简（最终蓝图）**：开源 Hermes 零魔改四端拉齐（我的助手三端合一+协作干活）、快问快车道与后期临时云电脑预留、80–200 人并发扩容与真账、200 轮结构化压缩+实时 ACL/版本核验、底座千万级可插拔检索与 API↔本地双轨向量/精排、权限三档+高级微调、M1–M3 路线与白皮书逐字修订提案草稿 |
+| 32 | [32-master-product-and-engineering-plan.md](./32-master-product-and-engineering-plan.md) | **全项目产品纠偏与超强 Agent 分阶段开发总计划（可编辑定稿版）**：全项目 7 大短板体检、AI 按任务负责人最小权限执行安全纠偏（Phase 0）、登录/对话闭环+删灵感动态+协作项目 0 预占按量走企业池与管理员 2 开关+待办 4 组+防幻觉支柱（Phase 1）、真成品引擎与自建技能飞轮+全站搜索（Phase 2）、Tauri 桌面端安全反向桥（Phase 3）、白皮书 3 处拟微调草案与拍板表 |
 
 ## 规则
 

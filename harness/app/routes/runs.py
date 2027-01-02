@@ -13,6 +13,8 @@ Harness-specific supporting endpoints (documented in lane-b-harness.md):
 """
 from __future__ import annotations
 
+import hmac
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
@@ -80,8 +82,21 @@ async def list_runs(
 
 
 @router.post('/runs', status_code=status.HTTP_201_CREATED)
-async def create_run(body: RunCreateRequest, request: Request, caller: Caller = Depends(get_caller)):
+async def create_run(
+    body: RunCreateRequest,
+    request: Request,
+    caller: Caller = Depends(get_caller),
+    x_service_token: str | None = Header(default=None, alias='X-Service-Token'),
+):
     manager = _manager(request)
+    clean_assignee = (body.assignee_user_id or '').strip() or None
+    if clean_assignee and clean_assignee != caller.user_id:
+        expected = (getattr(manager.settings, 'internal_service_token', '') or '').strip()
+        if not expected or not hmac.compare_digest(x_service_token or '', expected):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail='跨用户指定任务负责人执行身份仅允许内部服务调用',
+            )
     try:
         run = await manager.start_run(
             token=caller.token,
@@ -96,6 +111,7 @@ async def create_run(body: RunCreateRequest, request: Request, caller: Caller = 
             skill_ids=body.skill_ids,
             action_request=body.action_request.model_dump() if body.action_request else None,
             task_id=body.task_id,
+            assignee_user_id=clean_assignee,
             executor_kind=body.executor_kind,
             output_format=body.output_format,
         )
