@@ -25,7 +25,7 @@ TASK_STATUSES = ('todo', 'in_progress', 'waiting_approval', 'done', 'blocked')
 TASK_PRIORITIES = ('low', 'medium', 'high', 'urgent')
 TASK_SOURCE_KINDS = ('manual', 'ai_breakdown')
 TASK_EXECUTOR_KINDS = ('cloud_ai', 'ai_assist', 'human')
-TASK_OUTPUT_FORMATS = ('txt', 'md', 'html', 'svg', 'png')
+TASK_OUTPUT_FORMATS = ('txt', 'md', 'html', 'svg', 'png', 'docx', 'xlsx', 'pdf', 'xmind', 'pptx')
 PROPOSAL_STATUSES = ('pending', 'approved', 'counter_proposed', 'rejected', 'expired')
 PROPOSAL_OPS = ('create_task', 'update_task', 'delete_task', 'add_edge', 'remove_edge')
 SPACE_CHAT_SENDER_TYPES = ('user', 'agent', 'system')
@@ -64,7 +64,10 @@ class CollabTask(TenantScopedMixin, Base):
         CheckConstraint("priority IN ('low','medium','high','urgent')", name='ck_collab_tasks_priority'),
         CheckConstraint("source_kind IN ('manual','ai_breakdown')", name='ck_collab_tasks_source_kind'),
         CheckConstraint("executor_kind IN ('cloud_ai','ai_assist','human')", name='ck_collab_tasks_executor_kind'),
-        CheckConstraint("output_format IN ('txt','md','html','svg','png')", name='ck_collab_tasks_output_format'),
+        CheckConstraint(
+            "output_format IN ('txt','md','html','svg','png','docx','xlsx','pdf','xmind','pptx')",
+            name='ck_collab_tasks_output_format',
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

@@ -35,7 +35,7 @@ import {
 
 const PRIORITY_VALUES: TaskPriority[] = ["low", "medium", "high", "urgent"];
 const EXECUTOR_VALUES: TaskExecutorKind[] = ["cloud_ai", "ai_assist", "human"];
-const OUTPUT_FORMAT_VALUES: TaskOutputFormat[] = ["html", "txt", "md", "svg", "png"];
+const OUTPUT_FORMAT_VALUES: TaskOutputFormat[] = ["html", "docx", "xlsx", "pdf", "pptx", "xmind", "md", "txt", "svg", "png"];
 
 function sameIds(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);

@@ -5,6 +5,7 @@ import { ArrowUp, BookOpen, ChevronDown, FileText, FolderOpen, Link2, Loader2, M
 import { AiMark, Button, Card, EmptyState, MenuSelect, SessionItem, Skeleton, cn, useToast } from "@/components/ui";
 import { ChatAssistantModelModal } from "@/components/ChatAssistantModelModal";
 import { ChatHistoryPanel } from "@/components/chat/ChatHistoryPanel";
+import { ChatSkillWorkshopModal } from "@/components/chat/ChatSkillWorkshopModal";
 import { SaveChatArtifactModal } from "@/components/chat/SaveChatArtifactModal";
 import { api } from "@/lib/api";
 import type { ChatAssistant, ChatCitation, ChatContextUsage, ChatMessage, ChatSession, Drawer } from "@/lib/types";
@@ -16,6 +17,8 @@ interface ChatPanelProps {
   /** 条目引用的新会话上下文：首次发送时带入引用摘要 */ context?: { id: string; title: string; summary?: string } | null; onClearContext?: () => void;
   /** 左栏「搜索」/ Ctrl+K：切到对话页并打开输入框旁的聊天记录悬浮面板（nonce 只处理一次）。 */
   openHistoryNonce?: number | null;
+  /** 从全站统一搜索直达指定历史会话。 */
+  openSessionRequest?: { sessionId: string; nonce: number } | null;
 }
 const QUICK_QUESTIONS = ["报销标准是什么？", "总结最近更新的制度", "查找关于项目立项的资料"];
 const ALL_SCOPE = "__all__";
@@ -98,7 +101,7 @@ function ContextRingGauge({
 }
 export function ChatPanel({
   token, loading: loadingProp = false, accessibleDrawers = [], discoverableDrawers = [], onOpenDrawer, onApplyDrawer,
-  onOpenAssistants, onOpenModelsAdmin, onCreateDrawer, variant = "page", context = null, onClearContext, openHistoryNonce = null,
+  onOpenAssistants, onOpenModelsAdmin, onCreateDrawer, variant = "page", context = null, onClearContext, openHistoryNonce = null, openSessionRequest = null,
 }: ChatPanelProps) {
   const toast = useToast();
   const [selectedScopeId, setSelectedScopeId] = useState(accessibleDrawers.length > 0 ? ALL_SCOPE : "");
@@ -123,6 +126,8 @@ export function ChatPanel({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [saveTarget, setSaveTarget] = useState<{ content: string; title: string; messageId?: string } | null>(null);
+  const [workshopTarget, setWorkshopTarget] = useState<{ content: string; title: string } | null>(null);
+  const handledOpenSessionRef = useRef<number | null>(null);
   const sessionBtnRef = useRef<HTMLButtonElement | null>(null), sessionPopRef = useRef<HTMLDivElement | null>(null);
   const historyBtnRef = useRef<HTMLButtonElement | null>(null);
   const messageListRef = useRef<HTMLDivElement | null>(null), composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -295,6 +300,12 @@ export function ChatPanel({
     handledOpenHistoryRef.current = openHistoryNonce;
     setHistoryOpen(true);
   }, [openHistoryNonce, embedded, token, selectedScopeId]);
+  useEffect(() => {
+    if (embedded || !openSessionRequest?.sessionId || handledOpenSessionRef.current === openSessionRequest.nonce) return;
+    if (!token) return;
+    handledOpenSessionRef.current = openSessionRequest.nonce;
+    void openSessionById(openSessionRequest.sessionId);
+  }, [openSessionRequest, embedded, token, openSessionById]);
   const startNewChat = () => {
     resetConversationState();
     setHistoryOpen(false);
@@ -654,7 +665,7 @@ export function ChatPanel({
                   {statusAndActions(m)}
                   {renderCitations(m.citations)}
                   {token && m.content.trim().length >= 40 && m.status !== "no_hits" && m.status !== "denied_consent" && (
-                    <div className="mt-2.5 flex items-center gap-2">
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => setSaveTarget({ content: m.content, title: activeSession?.title || "对话产物", messageId: m.id })}
@@ -662,6 +673,14 @@ export function ChatPanel({
                       >
                         <Save className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
                         保存到…
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWorkshopTarget({ content: m.content, title: activeSession?.title || "自建岗位技能" })}
+                        className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#3a3a3c] transition hover:border-[#0071e3]/35 hover:bg-[#0071e3]/5 hover:text-[#0062c4]"
+                      >
+                        <Sparkles className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                        打包为技能
                       </button>
                     </div>
                   )}
@@ -784,6 +803,14 @@ export function ChatPanel({
           accessibleDrawers={accessibleDrawers}
           onClose={() => setSaveTarget(null)}
           onSaved={(drawerId) => onOpenDrawer?.(drawerId)}
+        />
+      )}
+      {workshopTarget && token && (
+        <ChatSkillWorkshopModal
+          token={token}
+          initialName={workshopTarget.title}
+          initialSopText={workshopTarget.content}
+          onClose={() => setWorkshopTarget(null)}
         />
       )}
     </div>

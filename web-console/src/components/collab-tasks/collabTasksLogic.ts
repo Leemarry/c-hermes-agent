@@ -38,8 +38,13 @@ export const EXECUTOR_KIND_SHORT: Record<TaskExecutorKind, string> = {
 
 export const OUTPUT_FORMAT_LABELS: Record<TaskOutputFormat, string> = {
   html: "交互网页 HTML",
-  txt: "纯文本 TXT",
+  docx: "Word 文档 (.docx)",
+  xlsx: "Excel 表格 (.xlsx)",
+  pdf: "PDF 文档 (.pdf)",
+  pptx: "PPT 演示稿 (.pptx)",
+  xmind: "XMind 思维导图 (.xmind)",
   md: "Markdown 文档",
+  txt: "纯文本 TXT",
   svg: "矢量简图 SVG",
   png: "轻量图片 PNG",
 };

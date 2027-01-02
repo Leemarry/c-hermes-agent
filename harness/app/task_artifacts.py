@@ -295,7 +295,20 @@ def _render_task_html(
     )
 
 
-def build_task_artifact(
+from app.office_artifacts import (
+    OFFICE_MIME_TYPES,
+    build_docx_bytes,
+    build_pdf_bytes,
+    build_pptx_bytes,
+    build_xlsx_bytes,
+    build_xmind_bytes,
+    visual_self_check_deliverable,
+)
+
+SUPPORTED_OUTPUT_FORMATS = ('txt', 'md', 'html', 'svg', 'png', 'docx', 'xlsx', 'pdf', 'xmind', 'pptx')
+
+
+def _build_artifact_with_meta(
     *,
     task_title: str,
     goal_title: str,
@@ -306,14 +319,53 @@ def build_task_artifact(
     evidence: list[dict[str, Any]] | None = None,
     executor_kind: str = 'cloud_ai',
     raw_png_bytes: bytes | None = None,
-) -> tuple[str, bytes, str]:
-    """Return ``(filename, content_bytes, mime_type)`` for the requested lightweight deliverable format."""
+    max_bullets_per_slide: int = 6,
+    max_line_em: float = 34.0,
+) -> tuple[str, bytes, str, dict[str, Any]]:
+    """Return ``(filename, content_bytes, mime_type, layout_meta)`` for all 10 supported formats."""
     fmt = (output_format or 'html').strip().lower()
-    if fmt not in ('txt', 'md', 'html', 'svg', 'png'):
+    if fmt not in SUPPORTED_OUTPUT_FORMATS:
         fmt = 'html'
     checks = list(acceptance_checks or [])
     ev = list(evidence or [])
     base = f'{_slug(task_title)}-{_stamp()}'
+
+    if fmt == 'docx':
+        data, meta = build_docx_bytes(
+            task_title=task_title, goal_title=goal_title, summary=summary,
+            content_text=content_text, acceptance_checks=checks, evidence=ev, executor_kind=executor_kind,
+        )
+        return f'{base}.docx', data, OFFICE_MIME_TYPES['docx'], meta
+
+    if fmt == 'xlsx':
+        data, meta = build_xlsx_bytes(
+            task_title=task_title, goal_title=goal_title, summary=summary,
+            content_text=content_text, acceptance_checks=checks, evidence=ev, executor_kind=executor_kind,
+        )
+        return f'{base}.xlsx', data, OFFICE_MIME_TYPES['xlsx'], meta
+
+    if fmt == 'pptx':
+        data, meta = build_pptx_bytes(
+            task_title=task_title, goal_title=goal_title, summary=summary,
+            content_text=content_text, acceptance_checks=checks, evidence=ev, executor_kind=executor_kind,
+            max_bullets_per_slide=max_bullets_per_slide, max_line_em=max_line_em,
+        )
+        return f'{base}.pptx', data, OFFICE_MIME_TYPES['pptx'], meta
+
+    if fmt == 'xmind':
+        data, meta = build_xmind_bytes(
+            task_title=task_title, goal_title=goal_title, summary=summary,
+            content_text=content_text, acceptance_checks=checks, evidence=ev, executor_kind=executor_kind,
+        )
+        return f'{base}.xmind', data, OFFICE_MIME_TYPES['xmind'], meta
+
+    if fmt == 'pdf':
+        data, meta = build_pdf_bytes(
+            task_title=task_title, goal_title=goal_title, summary=summary,
+            content_text=content_text, acceptance_checks=checks, evidence=ev, executor_kind=executor_kind,
+            max_line_em=max_line_em + 6.0,
+        )
+        return f'{base}.pdf', data, OFFICE_MIME_TYPES['pdf'], meta
 
     if fmt == 'txt':
         lines = [
@@ -329,7 +381,7 @@ def build_task_artifact(
             for c in checks:
                 mark = '通过' if c.get('passed') else '待确认'
                 lines.append(f'- [{mark}] {c.get("label")}: {c.get("detail")}')
-        return f'{base}.txt', '\n'.join(lines).encode('utf-8'), 'text/plain; charset=utf-8'
+        return f'{base}.txt', '\n'.join(lines).encode('utf-8'), 'text/plain; charset=utf-8', {'sections': 1}
 
     if fmt == 'md':
         lines = [
@@ -346,7 +398,7 @@ def build_task_artifact(
             for c in checks:
                 box = 'x' if c.get('passed') else ' '
                 lines.append(f'- [{box}] **{c.get("label")}**：{c.get("detail")}')
-        return f'{base}.md', '\n'.join(lines).encode('utf-8'), 'text/markdown; charset=utf-8'
+        return f'{base}.md', '\n'.join(lines).encode('utf-8'), 'text/markdown; charset=utf-8', {'sections': 1}
 
     if fmt == 'svg':
         match = re.search(r'<svg\b[^>]*>.*?</svg>', content_text or '', re.IGNORECASE | re.DOTALL)
@@ -355,11 +407,11 @@ def build_task_artifact(
             svg_src = _render_vector_svg(
                 task_title=task_title, goal_title=goal_title, summary=summary, content_text=content_text,
             )
-        return f'{base}.svg', svg_src.encode('utf-8'), 'image/svg+xml'
+        return f'{base}.svg', svg_src.encode('utf-8'), 'image/svg+xml', {'sections': 1}
 
     if fmt == 'png':
         png_bytes = raw_png_bytes if (raw_png_bytes and raw_png_bytes.startswith(b'\x89PNG\r\n\x1a\n')) else _render_lightweight_png()
-        return f'{base}.png', png_bytes, 'image/png'
+        return f'{base}.png', png_bytes, 'image/png', {'sections': 1}
 
     embedded_html = _extract_embedded_html(content_text)
     html_doc = embedded_html or _render_task_html(
@@ -371,4 +423,88 @@ def build_task_artifact(
         evidence=ev,
         executor_kind=executor_kind,
     )
-    return f'{base}.html', html_doc.encode('utf-8'), 'text/html; charset=utf-8'
+    return f'{base}.html', html_doc.encode('utf-8'), 'text/html; charset=utf-8', {'sections': 1}
+
+
+def build_task_artifact(
+    *,
+    task_title: str,
+    goal_title: str,
+    output_format: str,
+    content_text: str,
+    summary: str,
+    acceptance_checks: list[dict[str, Any]] | None = None,
+    evidence: list[dict[str, Any]] | None = None,
+    executor_kind: str = 'cloud_ai',
+    raw_png_bytes: bytes | None = None,
+) -> tuple[str, bytes, str]:
+    """Return ``(filename, content_bytes, mime_type)`` for any supported deliverable format."""
+    filename, data, mime, _meta = _build_artifact_with_meta(
+        task_title=task_title,
+        goal_title=goal_title,
+        output_format=output_format,
+        content_text=content_text,
+        summary=summary,
+        acceptance_checks=acceptance_checks,
+        evidence=evidence,
+        executor_kind=executor_kind,
+        raw_png_bytes=raw_png_bytes,
+    )
+    return filename, data, mime
+
+
+def build_and_verify_task_artifact(
+    *,
+    task_title: str,
+    goal_title: str,
+    output_format: str,
+    content_text: str,
+    summary: str,
+    acceptance_checks: list[dict[str, Any]] | None = None,
+    evidence: list[dict[str, Any]] | None = None,
+    executor_kind: str = 'cloud_ai',
+    raw_png_bytes: bytes | None = None,
+    initial_max_bullets: int = 6,
+    initial_max_line_em: float = 34.0,
+) -> tuple[str, bytes, str, dict[str, Any]]:
+    """Build deliverable and run visual/layout self-check with up to 1 automatic reflow repair."""
+    fmt = (output_format or 'html').strip().lower()
+    if fmt not in SUPPORTED_OUTPUT_FORMATS:
+        fmt = 'html'
+    filename, data, mime, meta = _build_artifact_with_meta(
+        task_title=task_title,
+        goal_title=goal_title,
+        output_format=fmt,
+        content_text=content_text,
+        summary=summary,
+        acceptance_checks=acceptance_checks,
+        evidence=evidence,
+        executor_kind=executor_kind,
+        raw_png_bytes=raw_png_bytes,
+        max_bullets_per_slide=initial_max_bullets,
+        max_line_em=initial_max_line_em,
+    )
+    qa = visual_self_check_deliverable(output_format=fmt, content_bytes=data, layout_meta=meta)
+    attempts = 1
+    auto_repaired = False
+    if not qa['passed'] and fmt in ('pptx', 'pdf'):
+        # Auto-reflow with tighter line width & fewer bullets per slide
+        attempts = 2
+        filename, data, mime, meta = _build_artifact_with_meta(
+            task_title=task_title,
+            goal_title=goal_title,
+            output_format=fmt,
+            content_text=content_text,
+            summary=summary,
+            acceptance_checks=acceptance_checks,
+            evidence=evidence,
+            executor_kind=executor_kind,
+            raw_png_bytes=raw_png_bytes,
+            max_bullets_per_slide=min(4, max(1, initial_max_bullets - 2)),
+            max_line_em=min(28.0, max(18.0, initial_max_line_em - 6.0)),
+        )
+        qa = visual_self_check_deliverable(output_format=fmt, content_bytes=data, layout_meta=meta)
+        auto_repaired = bool(qa['passed'])
+    qa['attempts'] = attempts
+    qa['auto_repaired'] = auto_repaired
+    return filename, data, mime, qa

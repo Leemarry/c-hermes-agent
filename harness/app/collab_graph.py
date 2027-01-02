@@ -24,7 +24,7 @@ from app.config import HarnessSettings
 from app.kernel_client import KernelClientError
 from app.llm import ModelConfig, complete_text, complete_text_with_usage, estimate_cost_cents, resolve_kernel_model_config
 from app.run_events import RunEmitter
-from app.task_artifacts import build_task_artifact
+from app.task_artifacts import build_and_verify_task_artifact, build_task_artifact
 
 _DEFAULT_COMPLETE_TEXT = complete_text
 
@@ -1236,11 +1236,18 @@ async def step_task_execute(state: CollabRunState, runtime: Any) -> dict[str, An
             else '请直接给出可直接验收的清晰成品正文，不要空喊口号。'
         )
         svg_rule = '若需示意图，可直接输出简洁清晰的要点列表（系统会渲染成矢量信息图）或合法自包含 <svg> 标签（禁止 script）。' if output_format == 'svg' else ''
+        office_rule = {
+            'docx': '请使用清晰的 #/## 章节标题、要点列表与 Markdown 表格输出中文正文，系统将自动封装为可编辑 Word (.docx) 文档。',
+            'xlsx': '请优先使用规范 Markdown 表格（含表头与数值列）输出结构化明细，系统将自动封装为多工作表可编辑 Excel (.xlsx)。',
+            'pptx': '请按幻灯片主题使用 ## 小标题分段，每页 3–6 条精炼要点或 1 张简明表格，系统将自动排版为 16:9 可编辑 PPT (.pptx) 并做视觉防出框自检。',
+            'xmind': '请使用清晰的 ## 分支标题与分级要点列表输出思维导图结构，系统将自动生成可编辑 XMind (.xmind) 导图。',
+            'pdf': '请使用清晰的 #/## 标题、段落与要点列表输出中文正文，系统将自动分页生成标准 PDF (.pdf) 并做版面自检。',
+        }.get(output_format, '')
         html_rule = (
             '请输出结构清晰、可直接阅读的中文 Markdown 报告正文（使用 #/## 小标题、要点列表和 Markdown 表格）；'
             '不要手写 <!DOCTYPE html>、<style> 或 ```html 代码块，系统会自动排版为精美 HTML 网页报告。'
             if output_format == 'html'
-            else ''
+            else office_rule
         )
         sys_prompt = (
             '你是企业协作空间里的专业 AI 执行伙伴。请严格基于给定任务说明、验收标准与空间参考资料产出交付物，'
@@ -1372,12 +1379,13 @@ async def step_task_publish(state: CollabRunState, runtime: Any) -> dict[str, An
         output_format = str(state.get('output_format') or 'html')
         executor_kind = str(state.get('executor_kind') or 'cloud_ai')
         hermes_art = state.get('hermes_artifact_file')
+        visual_qa: dict[str, Any] | None = None
         if isinstance(hermes_art, dict) and hermes_art.get('content_bytes'):
             filename = str(hermes_art.get('filename') or 'hermes-deliverable.bin')[:160]
             content_bytes = bytes(hermes_art['content_bytes'])
             mime_type = str(hermes_art.get('mime_type') or 'application/octet-stream')
         else:
-            filename, content_bytes, mime_type = build_task_artifact(
+            filename, content_bytes, mime_type, visual_qa = build_and_verify_task_artifact(
                 task_title=str(target.get('title') or '协作任务'),
                 goal_title=str(goal.get('title') or '协作目标'),
                 output_format=output_format,
@@ -1387,11 +1395,12 @@ async def step_task_publish(state: CollabRunState, runtime: Any) -> dict[str, An
                 evidence=list(state.get('evidence') or []),
                 executor_kind=executor_kind,
             )
+        qa_tag = f'visual-qa:{"pass" if (visual_qa or {}).get("passed", True) else "warn"}'
         act_as = _effective_act_as_uid(state)
         uploaded = await kernel.upload_asset(
             ctx.token, state['drawer_id'], filename=filename, content=content_bytes, mime_type=mime_type,
             commit_message=f'AI 任务交付物：{target.get("title", "")}'[:200],
-            tags=['collab-deliverable', f'format:{output_format}'],
+            tags=['collab-deliverable', f'format:{output_format}', qa_tag],
             idempotency_key=f'task-artifact:{state["run_id"]}'[:160],
             **_act_as_kwargs(kernel.upload_asset, act_as),
         )
@@ -1399,7 +1408,7 @@ async def step_task_publish(state: CollabRunState, runtime: Any) -> dict[str, An
         await _emit_tool(
             emitter, STEP_TASK_PUBLISH, '打包轻成品并挂载任务交付物', started,
             'kernel.upload_asset', f'已生成并回存 {filename}（{len(content_bytes)} 字节）',
-            asset_id=asset_id, filename=filename, output_format=output_format,
+            asset_id=asset_id, filename=filename, output_format=output_format, visual_qa=visual_qa,
         )
         submitter = getattr(kernel, 'submit_task_deliverable', None)
         if submitter is not None and state.get('task_id'):
@@ -1422,6 +1431,7 @@ async def step_task_publish(state: CollabRunState, runtime: Any) -> dict[str, An
         report_meta = {
             'asset_id': asset_id, 'filename': filename, 'mime_type': mime_type,
             'size_bytes': len(content_bytes), 'output_format': output_format,
+            'visual_qa': visual_qa,
             'evidence_tier_summary': summarize_evidence_tiers(state.get('evidence') or []),
         }
         step.update({'evidence_tier': 'verified', 'payload': {'asset_id': asset_id, 'filename': filename}})
@@ -1454,6 +1464,7 @@ async def step_task_report(state: CollabRunState, runtime: Any) -> dict[str, Any
                         'size_bytes': report.get('size_bytes'), 'run_id': state['run_id'],
                         'goal_id': state['goal_id'], 'task_id': state.get('task_id'),
                         'output_format': report.get('output_format'),
+                        'visual_qa': report.get('visual_qa'),
                     },
                     idempotency_key=f'task-report-card:{state["run_id"]}'[:160],
                     **_act_as_kwargs(poster, act_as),
@@ -1471,6 +1482,7 @@ async def step_task_report(state: CollabRunState, runtime: Any) -> dict[str, Any
                 'asset_id': asset_id, 'filename': report.get('filename'),
                 'mime_type': report.get('mime_type'), 'size_bytes': report.get('size_bytes'),
                 'task_id': state.get('task_id'), 'output_format': report.get('output_format'),
+                'visual_qa': report.get('visual_qa'),
                 'run_id': state['run_id'],
             },
         )

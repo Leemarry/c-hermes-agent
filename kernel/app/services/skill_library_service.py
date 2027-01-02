@@ -27,10 +27,13 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ('secret_key', re.compile(r'AKIA[0-9A-Z]{16}'), '[密钥已脱敏]'),
     ('secret_key', re.compile(r'Bearer\s+[A-Za-z0-9._-]{16,}'), '[Token已脱敏]'),
     ('secret_key', re.compile(r'ghp_[A-Za-z0-9]{20,}'), '[密钥已脱敏]'),
+    ('secret_key', re.compile(r'-----BEGIN\s+[A-Z ]*PRIVATE KEY-----'), '[私钥已脱敏]'),
+    ('env_leak', re.compile(r'(?i)\b(?:[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|DB_PASSWORD|PASSWORD|DATABASE_URL|AUTH_TOKEN))\s*=\s*[^\s#\'"]{4,}'), '[环境变量密钥已脱敏]'),
+    ('env_leak', re.compile(r'(?i)(?:cat|source|load|read|open|include|printenv|dump)\s+[^\n]*\.env(?:\.[a-z0-9_-]+)?\b|\b\.env(?:\.local|\.prod|\.production)\b'), '[.env文件引用已脱敏]'),
     ('token', re.compile(r'cli_[a-f0-9]{12,}'), '[Token已脱敏]'),
 ]
 INTERNAL_IP_RE = re.compile(r'(?<![\d.])(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?![\d.])')
-BLOCKING_TYPES = frozenset({'secret_key', 'token', 'url_with_creds'})
+BLOCKING_TYPES = frozenset({'secret_key', 'token', 'url_with_creds', 'env_leak'})
 
 def _safe_int(raw: Any, default: int, minimum: int = 0) -> int:
     try:

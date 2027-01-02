@@ -19,6 +19,7 @@ from app.routes.byo import router as byo_router
 from app.routes.chat import router as chat_router
 from app.routes.internal_runtime import router as internal_runtime_router
 from app.routes.runs import router as runs_router
+from app.routes.skill_workshop import router as skill_workshop_router
 from app.run_store import RunStore, SqlRunStore
 from app.store import ChatStore, SqlChatStore
 
@@ -153,6 +154,7 @@ def create_app(
 
     app.include_router(chat_router, prefix=settings.api_v1_prefix)
     app.include_router(byo_router, prefix=settings.api_v1_prefix)
+    app.include_router(skill_workshop_router, prefix=settings.api_v1_prefix)
     app.include_router(internal_runtime_router)
     app.include_router(runs_router)
     return app

@@ -298,6 +298,26 @@ class KernelClient:
         path = f'/api/v1/drawers/{drawer_id}/collab/tools'
         return await self._request('GET', path, token=token, internal=use_internal, headers=headers)
 
+    async def list_authorized_external_mcp_tools(
+        self,
+        token: str,
+        *,
+        mount_id: str | None = None,
+        drawer_id: str | None = None,
+        act_as_user_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Fetch grant-pruned external MCP tools for the effective user/mount."""
+        body: dict[str, Any] = {}
+        if mount_id:
+            body['mount_id'] = mount_id
+        if drawer_id:
+            body['drawer_id'] = drawer_id
+        headers, _ = self._act_as_headers(act_as_user_id, internal=True)
+        return await self._request(
+            'POST', '/api/v1/internal/harness/tools/authorized-mcp',
+            token=token, json=body, internal=True, headers=headers,
+        )
+
     async def execute_action_gate(self, token: str, drawer_id: str, *, gate_id: str, action_type: str,
                                   title: str, summary: str, target_label: str, message: str = '',
                                   recipient_user_ids: list[str] | None = None,

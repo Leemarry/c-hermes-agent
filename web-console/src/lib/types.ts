@@ -366,7 +366,7 @@ export interface SkillPackage {
   id: string; slug: string; name: string; category: string; summary: string; source_mount_id: string | null;
   author_user_id: string; author_name: string; role_preset: string; role_md_template: string;
   skills_json: SkillPackageSkill[]; quick_prompts_json: string[]; patrol_templates_json: SkillPatrolTemplate[];
-  recommended_model_slot: string; redaction_report_json: Record<string, unknown>; status: SkillPackageStatus;
+  recommended_model_slot: string; redaction_report_json: Record<string, unknown>; engineering_spec_json?: Record<string, unknown>; status: SkillPackageStatus;
   reviewer_user_id: string | null; review_note: string; version_num: number; clone_count: number; tags_json: string[];
   created_at: string; updated_at: string; published_at: string | null;
 }
@@ -504,4 +504,66 @@ export interface CollabProjectPolicy {
 export interface SaveChatArtifactResult {
   asset_id: string; origin_id: string; drawer_id: string; drawer_name: string;
   title: string; size_bytes: number; publish_status: string;
+}
+export interface SkillWorkshopPreflight {
+  valid: boolean;
+  errors: string[];
+  entrypoint_lines: number;
+  required_scopes: string[];
+  has_blocking_secret: boolean;
+  manifest: { schema_version: string; slug: string; version_num: number; bundle_sha256: string; files: Array<{ path: string; sha256: string; bytes: number }> };
+  eval_report: { passed: number; total: number; positive_passed: number; positive_total: number; negative_passed: number; negative_total: number; all_passed: boolean };
+}
+export interface SkillWorkshopScaffoldResult {
+  draft: {
+    name: string; category: string; summary: string; role_preset: string; role_md_template: string;
+    skills_json: SkillPackageSkill[]; quick_prompts_json: string[]; tags_json: string[];
+    engineering_spec: { entrypoint_md: string; required_scopes: string[]; evals: { positive_cases: string[]; negative_cases: string[] } };
+  };
+  preflight: SkillWorkshopPreflight;
+}
+export interface SkillTrialResult {
+  package_id: string; name: string; status: string; version_num: number; scope: string;
+  spec_valid: boolean; bundle_sha256: string;
+  results: Array<{ query: string; triggered: boolean; reason: string }>;
+}
+export interface ExternalMcpToolSummary {
+  name: string; description: string; server_id?: string; server_name?: string; required_scope?: string;
+}
+export interface ExternalMcpServerItem {
+  id: string; owner_scope: "org_shared" | "user_personal"; owner_user_id: string | null;
+  name: string; endpoint_url: string; transport: "streamable_http" | "sse";
+  auth_type: "none" | "bearer" | "api_key_header"; auth_header_name: string;
+  has_credential: boolean; credential_masked: string | null;
+  required_scope: string; allowed_tool_names: string[];
+  discovered_tools: ExternalMcpToolSummary[];
+  last_probe_status: "untested" | "ok" | "error"; last_probe_error: string; last_probed_at: string | null;
+  is_enabled: boolean; created_at: string; updated_at: string;
+}
+export interface UnifiedSearchFileHit {
+  kind: "asset" | "wiki"; id: string; drawer_id: string; drawer_name: string; title: string; snippet: string;
+}
+export interface UnifiedSearchCollabHit {
+  kind: "project" | "goal" | "task"; id: string; drawer_id: string; drawer_name: string; goal_id?: string | null; task_id?: string | null; title: string; snippet: string; status?: string;
+}
+export interface UnifiedSearchChatHit {
+  session_id: string; title: string; assistant_name: string; snippet: string; updated_at: string | null;
+}
+export interface UnifiedSearchTodoHit {
+  kind: "task_assigned" | "ai_draft_waiting" | "plan_proposal"; id: string; drawer_id: string; drawer_name: string; goal_id?: string | null; title: string; status: string; due_at?: string | null;
+}
+export interface UnifiedSearchMemberHit {
+  user_id: string; username: string; display_name: string; department_name?: string | null; global_role: string; contact_masked: boolean;
+}
+export interface UnifiedSearchResponse {
+  query: string;
+  total: number;
+  groups: {
+    files: UnifiedSearchFileHit[];
+    collab: UnifiedSearchCollabHit[];
+    chats: UnifiedSearchChatHit[];
+    todos: UnifiedSearchTodoHit[];
+    members: UnifiedSearchMemberHit[];
+  };
+  counts: { files: number; collab: number; chats: number; todos: number; members: number };
 }

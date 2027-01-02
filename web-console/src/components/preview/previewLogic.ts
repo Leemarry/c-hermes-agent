@@ -3,6 +3,13 @@ import type { EvidenceTier } from "@/components/run-progress/runProgressLogic";
 export type PreviewFileKind = "html" | "markdown" | "text" | "image" | "video" | "pdf" | "binary";
 export type PreviewViewMode = "preview" | "source";
 
+export interface VisualQaSummary {
+  passed: boolean;
+  attempts?: number;
+  auto_repaired?: boolean;
+  summary?: string;
+}
+
 export interface PreviewTab {
   id: string;
   title: string;
@@ -16,6 +23,7 @@ export interface PreviewTab {
   loading?: boolean;
   error?: string | null;
   evidenceSummary?: Partial<Record<EvidenceTier, number>> | null;
+  visualQa?: VisualQaSummary | null;
   saving?: boolean;
   saved?: boolean;
 }
@@ -86,6 +94,16 @@ export function previewKindLabel(kind: PreviewFileKind, sourceType?: "report" | 
   if (kind === "video") return "视频";
   if (kind === "pdf") return "PDF 文档";
   return "文件";
+}
+
+export function officeDeliverableLabel(title: string, mimeType?: string | null): string | null {
+  const ext = fileExtension(title);
+  const mime = (mimeType || "").split(";")[0].trim().toLowerCase();
+  if (ext === "docx" || mime.includes("wordprocessingml")) return "可编辑 Word 文档 (.docx)";
+  if (ext === "xlsx" || mime.includes("spreadsheetml")) return "可编辑 Excel 表格 (.xlsx)";
+  if (ext === "pptx" || mime.includes("presentationml")) return "可编辑 PPT 演示稿 (.pptx)";
+  if (ext === "xmind" || mime.includes("xmind")) return "可编辑 XMind 思维导图 (.xmind)";
+  return null;
 }
 
 export function isTextPreviewKind(kind: PreviewFileKind): boolean {

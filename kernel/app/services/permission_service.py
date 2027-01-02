@@ -101,6 +101,12 @@ AGENT_CAPABILITY_SCOPES = [
         'default_enabled': False,
     },
     {
+        'scope_key': 'mcp:external:call',
+        'label': '调用已登记并获准的外部 MCP 工具',
+        'risk': 'high',
+        'default_enabled': False,
+    },
+    {
         'scope_key': 'kb:search',
         'label': '检索我有权限的知识库与文件目录',
         'risk': 'low',

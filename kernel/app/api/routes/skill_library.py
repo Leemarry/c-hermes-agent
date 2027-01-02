@@ -61,6 +61,38 @@ class CloneRequest(BaseModel):
     preferred_model_id: uuid.UUID | None = None
 
 
+class WorkshopScaffoldRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    sop_text: str = Field(..., min_length=1, max_length=20000)
+    category: str = 'general'
+    required_scopes: list[str] = Field(default_factory=lambda: ['kb:search'], max_length=16)
+    positive_cases: list[str] = Field(default_factory=list, max_length=10)
+    negative_cases: list[str] = Field(default_factory=list, max_length=10)
+
+
+class WorkshopPreflightRequest(BaseModel):
+    slug: str = Field(default='draft-skill', min_length=1, max_length=120)
+    version_num: int = Field(default=1, ge=1, le=999)
+    entrypoint_md: str = Field(default='', max_length=12000)
+    role_md_template: str = Field(default='', max_length=20000)
+    skills_json: list[dict] = Field(default_factory=list)
+    required_scopes: list[str] = Field(default_factory=list, max_length=20)
+    evals: dict = Field(default_factory=dict)
+
+
+class SkillTrialRequest(BaseModel):
+    test_queries: list[str] = Field(default_factory=list, max_length=10)
+
+
+class NewVersionRequest(BaseModel):
+    summary: str | None = Field(default=None, max_length=400)
+    role_md_template: str | None = Field(default=None, max_length=20000)
+    skills_json: list[dict] | None = None
+    engineering_spec: dict | None = None
+    confirm_redacted: bool = False
+    submit_for_review: bool = False
+
+
 async def _can_review(db: AsyncSession, principal: AuthPrincipal) -> bool:
     return 'skill.library.review' in set(await resolve_user_permissions(db, principal.user))
 
@@ -90,6 +122,54 @@ async def _ensure_unique_slug(db: AsyncSession, tenant_id: uuid.UUID, raw: str |
 async def _stripped_fields_for_mount(db: AsyncSession, mount: StewardMount, persona: AgentPersona | None) -> list[str]:
     has_acc = bool((await db.execute(select(AgentChannelAccount.id).where(AgentChannelAccount.tenant_id == mount.tenant_id, AgentChannelAccount.mount_id == mount.id))).scalars().all())
     return [*(['default_drawer_ids_json'] if persona and persona.default_drawer_ids_json else []), *(['model_override_json'] if mount.model_override_json else []), 'service_agent_token_id', 'agent_tokens', *(['feishu_credentials'] if has_acc else []), 'workstation_memories']
+
+
+@router.post('/workshop/scaffold')
+async def workshop_scaffold(
+    body: WorkshopScaffoldRequest,
+    principal: AuthPrincipal = Depends(require_permission('skill.library.submit')),
+    _: AuthPrincipal = Depends(require_web_session),
+):
+    from app.services.skill_spec_service import build_and_validate_skill_spec, scaffold_skill_draft
+
+    draft = scaffold_skill_draft(
+        name=body.name,
+        sop_text=body.sop_text,
+        category=body.category,
+        required_scopes=body.required_scopes,
+        positive_cases=body.positive_cases,
+        negative_cases=body.negative_cases,
+    )
+    es = draft['engineering_spec']
+    preflight = build_and_validate_skill_spec(
+        slug=re.sub(r'[^a-z0-9]+', '-', body.name.lower()).strip('-')[:60] or 'draft-skill',
+        version_num=1,
+        entrypoint_md=es['entrypoint_md'],
+        skills_json=draft['skills_json'],
+        evals=es['evals'],
+        required_scopes=es['required_scopes'],
+        extra_texts=[draft['role_md_template']],
+    )
+    return {'draft': draft, 'preflight': preflight}
+
+
+@router.post('/workshop/preflight')
+async def workshop_preflight(
+    body: WorkshopPreflightRequest,
+    principal: AuthPrincipal = Depends(require_permission('skill.library.submit')),
+    _: AuthPrincipal = Depends(require_web_session),
+):
+    from app.services.skill_spec_service import build_and_validate_skill_spec
+
+    return build_and_validate_skill_spec(
+        slug=body.slug,
+        version_num=body.version_num,
+        entrypoint_md=body.entrypoint_md,
+        skills_json=body.skills_json,
+        evals=body.evals,
+        required_scopes=body.required_scopes,
+        extra_texts=[body.role_md_template],
+    )
 
 
 @router.post('/distill-preview')
@@ -145,13 +225,16 @@ async def create_or_submit_package(body: PackageWrite, principal: AuthPrincipal 
             entrypoint_md=str(body.engineering_spec.get('entrypoint_md') or ''),
             skills_json=cleaned.get('skills_json'),
             evals=body.engineering_spec.get('evals') if isinstance(body.engineering_spec.get('evals'), dict) else None,
+            required_scopes=list(body.engineering_spec.get('required_scopes') or []) if isinstance(body.engineering_spec.get('required_scopes'), list) else None,
+            extra_texts=[cleaned.get('role_md_template') or ''],
         )
         if body.submit_for_review and not spec_result['valid']:
             raise HTTPException(
                 status_code=400,
                 detail='技能工程化四件套校验未通过：' + '；'.join(spec_result['errors']),
             )
-        spec_json = spec_result
+        prev_history = list((spec_json or {}).get('version_history') or [])
+        spec_json = {**spec_result, 'version_history': prev_history}
     if existing_pkg is not None:
         pkg = existing_pkg
         for k, v in cleaned.items():
@@ -216,9 +299,25 @@ async def review_package(package_id: uuid.UUID, body: ReviewRequest, principal: 
     if body.decision in ('approve', 'reject'):
         if pkg.status != 'pending_review':
             raise HTTPException(status_code=409, detail=f'仅待审核（pending_review）状态可审批；当前状态：{pkg.status}')
-        pkg.status = 'published' if body.decision == 'approve' else 'rejected'
         if body.decision == 'approve':
+            spec_now = dict(pkg.engineering_spec_json or {})
+            if spec_now:
+                if not spec_now.get('valid'):
+                    raise HTTPException(status_code=400, detail='该技能包未通过静态安全与工程化体检，禁止上架')
+                manifest = spec_now.get('manifest') if isinstance(spec_now.get('manifest'), dict) else {}
+                locked_sha = str(manifest.get('bundle_sha256') or '')
+                history = list(spec_now.get('version_history') or [])
+                history.append({
+                    'version_num': int(pkg.version_num),
+                    'bundle_sha256': locked_sha,
+                    'published_at': datetime.now(timezone.utc).isoformat(),
+                    'reviewer_user_id': str(principal.user.id),
+                })
+                spec_now['locked_sha256'] = locked_sha
+                spec_now['version_history'] = history[-20:]
+                pkg.engineering_spec_json = spec_now
             pkg.published_at = datetime.now(timezone.utc)
+        pkg.status = 'published' if body.decision == 'approve' else 'rejected'
         audit_action = 'skill.package_review'
     else:
         if pkg.status == 'archived':
@@ -285,6 +384,140 @@ async def clone_package(package_id: uuid.UUID, body: CloneRequest, principal: Au
     await _audit_pkg(db, principal, 'skill.package_clone', 'steward_mount', mount.id, {'package_id': str(pkg.id), 'clone_count': pkg.clone_count, 'zero_inheritance': True, 'default_drawer_ids': [], 'delegation_grants': 0, 'draft_rule_ids': created_rule_ids}, agent_token_id=token.id)
     await db.commit()
     return {'mount_id': str(mount.id), 'package_id': str(pkg.id), 'assistant_name': mount.name, 'clone_count': pkg.clone_count, 'draft_rule_ids': created_rule_ids, 'next_steps': [{'key': 'drawers', 'label': '去选授权抽屉'}, {'key': 'feishu', 'label': '去绑飞书'}, {'key': 'insights', 'label': '去开启巡检'}]}
+
+
+@router.post('/packages/{package_id}/trial')
+async def trial_own_package(
+    package_id: uuid.UUID,
+    body: SkillTrialRequest,
+    principal: AuthPrincipal = Depends(require_permission('skill.library.submit')),
+    _: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    """Author-only personal local trial of a draft/rejected/pending skill package before company publish."""
+    from app.services.skill_spec_service import evaluate_skill_routing_evals, parse_entrypoint_sections
+
+    pkg = await db.scalar(
+        select(SkillPackage).where(SkillPackage.tenant_id == principal.tenant_id, SkillPackage.id == package_id)
+    )
+    if pkg is None:
+        raise HTTPException(status_code=404, detail='技能包不存在')
+    if pkg.author_user_id != principal.user.id and pkg.status != 'published':
+        raise HTTPException(status_code=403, detail='未上架的个人草稿仅作者本人可试跑')
+
+    spec = dict(pkg.engineering_spec_json or {})
+    entrypoint_md = str(spec.get('entrypoint_md') or '')
+    _, sections = parse_entrypoint_sections(entrypoint_md)
+    queries = [q.strip() for q in body.test_queries if q and q.strip()]
+    if not queries:
+        evals = spec.get('evals') if isinstance(spec.get('evals'), dict) else {}
+        queries = [str(x).strip() for x in (evals.get('positive_cases') or []) if str(x).strip()][:3]
+    results = []
+    for q in queries:
+        ev = evaluate_skill_routing_evals(sections, {'positive_cases': [q], 'negative_cases': []})
+        results.append({
+            'query': q,
+            'triggered': ev['positive_passed'] == 1,
+            'reason': '命中「用于/仅当」且未触发「不要用于」' if ev['positive_passed'] == 1 else (ev['failures'][0]['reason'] if ev['failures'] else '未命中触发词'),
+        })
+    await _audit_pkg(
+        db, principal, 'skill.package_trial', 'skill_package', pkg.id,
+        {'status': pkg.status, 'version_num': pkg.version_num, 'queries_tested': len(results)},
+    )
+    await db.commit()
+    return {
+        'package_id': str(pkg.id),
+        'name': pkg.name,
+        'status': pkg.status,
+        'version_num': pkg.version_num,
+        'scope': 'personal_trial_only',
+        'spec_valid': bool(spec.get('valid')) if spec else True,
+        'bundle_sha256': str((spec.get('manifest') or {}).get('bundle_sha256') or ''),
+        'results': results,
+    }
+
+
+@router.post('/packages/{package_id}/new-version')
+async def bump_package_version(
+    package_id: uuid.UUID,
+    body: NewVersionRequest,
+    principal: AuthPrincipal = Depends(require_permission('skill.library.submit')),
+    _: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    """Create next version draft/PR on an existing author-owned package, preserving SHA-256 history."""
+    from app.services.skill_spec_service import build_and_validate_skill_spec
+
+    pkg = await db.scalar(
+        select(SkillPackage).where(
+            SkillPackage.tenant_id == principal.tenant_id,
+            SkillPackage.id == package_id,
+            SkillPackage.author_user_id == principal.user.id,
+        ).with_for_update()
+    )
+    if pkg is None:
+        raise HTTPException(status_code=404, detail='技能包不存在或无权发布新版本')
+    if pkg.status not in ('published', 'rejected'):
+        raise HTTPException(status_code=409, detail='仅已上架或已驳回的技能包可发起新版本迭代')
+
+    prev_spec = dict(pkg.engineering_spec_json or {})
+    history = list(prev_spec.get('version_history') or [])
+    prev_sha = str((prev_spec.get('manifest') or {}).get('bundle_sha256') or '')
+    if prev_sha and not any(int(h.get('version_num') or 0) == int(pkg.version_num) for h in history):
+        history.append({
+            'version_num': int(pkg.version_num),
+            'bundle_sha256': prev_sha,
+            'archived_at': datetime.now(timezone.utc).isoformat(),
+        })
+
+    next_ver = int(pkg.version_num or 1) + 1
+    if body.summary is not None:
+        pkg.summary = body.summary.strip()[:400]
+    if body.role_md_template is not None:
+        pkg.role_md_template = body.role_md_template[:20000]
+    if body.skills_json is not None:
+        cleaned_partial = sanitize_package_payload({'name': pkg.name, 'skills_json': body.skills_json})
+        pkg.skills_json = cleaned_partial['skills_json']
+
+    keywords = await get_tenant_extra_keywords(db, principal.tenant_id)
+    findings = scan_package_payload(
+        {'role_md_template': pkg.role_md_template, 'skills_json': pkg.skills_json, 'quick_prompts_json': pkg.quick_prompts_json, 'patrol_templates_json': pkg.patrol_templates_json},
+        keywords,
+    )
+    if body.submit_for_review:
+        if has_blocking_secret(findings):
+            raise HTTPException(status_code=400, detail='检测到疑似密钥 / .env 泄露，禁止提交新版本审核')
+        if not body.confirm_redacted:
+            raise HTTPException(status_code=400, detail='请先确认已核对脱敏结果（confirm_redacted=true）')
+
+    spec_in = body.engineering_spec if isinstance(body.engineering_spec, dict) else prev_spec
+    if spec_in and spec_in.get('entrypoint_md'):
+        spec_result = build_and_validate_skill_spec(
+            slug=pkg.slug,
+            version_num=next_ver,
+            entrypoint_md=str(spec_in.get('entrypoint_md') or ''),
+            skills_json=list(pkg.skills_json or []),
+            evals=spec_in.get('evals') if isinstance(spec_in.get('evals'), dict) else None,
+            required_scopes=list(spec_in.get('required_scopes') or []) if isinstance(spec_in.get('required_scopes'), list) else None,
+            extra_texts=[pkg.role_md_template or ''],
+        )
+        if body.submit_for_review and not spec_result['valid']:
+            raise HTTPException(status_code=400, detail='新版本体检未通过：' + '；'.join(spec_result['errors']))
+        pkg.engineering_spec_json = {**spec_result, 'version_history': history[-20:]}
+    else:
+        prev_spec['version_history'] = history[-20:]
+        pkg.engineering_spec_json = prev_spec
+
+    pkg.version_num = next_ver
+    pkg.status = 'pending_review' if body.submit_for_review else 'draft'
+    pkg.review_note = ''
+    await db.flush()
+    await _audit_pkg(
+        db, principal, 'skill.package_new_version', 'skill_package', pkg.id,
+        {'version_num': next_ver, 'status': pkg.status},
+    )
+    await db.commit()
+    return serialize_package(pkg, author_name=principal.user.display_name)
 
 
 @router.delete('/packages/{package_id}')

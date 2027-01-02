@@ -65,17 +65,17 @@ test("聊天记录悬浮面板：贴输入框左上悬浮、默认最近 10 条�
   assert.match(html, /↑↓ 选择 · ↵ 打开/);
 });
 
-test("搜索入口不跳页：左栏搜索与 Ctrl+K 只切到对话页并打开输入框旁的聊天记录悬浮面板", () => {
+test("搜索入口升级为全站统一搜索弹窗（Ctrl+K / 左栏搜索），不跳整页且保留输入框聊天记录悬浮面板", () => {
   const page = sourceOf("app", "page.tsx");
-  assert.doesNotMatch(page, /GlobalSearchModal/, "旧居中搜索弹窗已移除");
   assert.doesNotMatch(page, /<SearchPanel/, "整页搜索视图必须已从主工作台移除");
   assert.doesNotMatch(page, /workbenchTab === "search"|setWorkbenchTab\("search"\)/, "搜索不得再切 workbenchTab 跳页");
-  assert.match(page, /const openSearch = \(\) => \{ setMobileL2Open\(false\); setSection\("chat"\); setChatHistoryRequest\(Date\.now\(\)\); \}/, "点搜索图标切到对话页并请求打开悬浮面板");
-  assert.match(page, /openHistoryNonce=\{chatHistoryRequest\}/, "ChatPanel 接收打开悬浮面板的请求");
+  assert.match(page, /const openSearch = \(\) => \{ setMobileL2Open\(false\); setUnifiedSearchOpen\(true\); \}/, "点搜索图标打开全站统一搜索弹窗");
+  assert.match(page, /<UnifiedSearchModal/, "page.tsx 挂载全站统一搜索弹窗");
+  assert.match(page, /openHistoryNonce=\{chatHistoryRequest\}/, "ChatPanel 仍接收打开悬浮面板的请求");
   const chat = sourceOf("components", "ChatPanel.tsx");
   assert.match(chat, /<ChatHistoryPanel/, "ChatPanel 接入贴输入框的悬浮面板");
   assert.match(chat, /openSessionById/, "点击结果按会话所属助手与范围重新打开原会话继续聊");
-  assert.match(chat, /openHistoryNonce/, "聊天页处理左栏搜索/Ctrl+K 打开面板");
+  assert.match(chat, /openHistoryNonce/, "聊天页处理打开聊天记录悬浮面板");
 });
 
 test("会话名自动生成：前端不再截断首问当标题，首轮后请求自动命名；后端有 recent/search 与 auto-title 接口", () => {

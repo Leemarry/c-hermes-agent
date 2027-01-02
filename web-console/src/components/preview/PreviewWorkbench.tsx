@@ -24,6 +24,7 @@ import {
   defaultMimeForKind,
   formatPreviewText,
   isTextPreviewKind,
+  officeDeliverableLabel,
   previewKindLabel,
   safeDownloadFileName,
   supportsSourceToggle,
@@ -218,7 +219,22 @@ export function PreviewWorkbench({
           <span className="truncate text-[13px] font-semibold text-[var(--ink-primary)]" title={activeTab.title}>
             {activeTab.title}
           </span>
-          <span className="ui-chip shrink-0">{previewKindLabel(activeTab.kind, activeTab.sourceType)}</span>
+          <span className="ui-chip shrink-0">
+            {officeDeliverableLabel(activeTab.title, activeTab.mimeType) || previewKindLabel(activeTab.kind, activeTab.sourceType)}
+          </span>
+          {activeTab.visualQa && (
+            <span
+              className={cn(
+                "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                activeTab.visualQa.passed ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800",
+              )}
+              title={activeTab.visualQa.summary || undefined}
+            >
+              {activeTab.visualQa.passed
+                ? (activeTab.visualQa.auto_repaired ? "视觉自检已自动修复通过" : "视觉自检通过")
+                : "视觉自检待复核"}
+            </span>
+          )}
           {activeTab.originId && (
             <span className="ui-chip shrink-0" title={`来源 origin_id：${activeTab.originId}`}>
               来源 {activeTab.originId.slice(0, 8)}
@@ -407,7 +423,18 @@ export function PreviewWorkbench({
           )
         ) : (
           <div className="flex h-full min-h-[260px] flex-col items-center justify-center gap-3 px-6 text-center text-sm text-[var(--ink-secondary)]">
-            <p>该文件格式暂不支持浏览器内嵌渲染，请下载后查看。</p>
+            {officeDeliverableLabel(activeTab.title, activeTab.mimeType) ? (
+              <>
+                <p className="font-semibold text-[var(--ink-primary)]">
+                  {officeDeliverableLabel(activeTab.title, activeTab.mimeType)}
+                </p>
+                <p className="max-w-sm text-xs leading-5 text-[var(--ink-tertiary)]">
+                  该成品为标准可编辑办公文件（已保留来源血缘），点击下方按钮直接下载并在本地软件中打开编辑。
+                </p>
+              </>
+            ) : (
+              <p>该文件格式暂不支持浏览器内嵌渲染，请下载后查看。</p>
+            )}
             <Button variant="primary" size="sm" icon={<Download className="h-3.5 w-3.5" />} onClick={handleDownload}>
               下载文件
             </Button>

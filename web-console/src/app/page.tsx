@@ -32,6 +32,7 @@ import { SplitWorkspaceShell } from "@/components/shell/SplitWorkspaceShell";
 import { WorkspaceShell } from "@/components/shell/WorkspaceShell";
 import { StewardCenter } from "@/components/StewardCenter";
 import { TenantOrgPanel } from "@/components/TenantOrgPanel";
+import { UnifiedSearchModal } from "@/components/UnifiedSearchModal";
 import {
   AiMark, Badge, Button, CloseButton, Field, InfoTip, Input, Modal, PageHeader, Select, Skeleton, Spinner, Tabs, Textarea, cn, useToast, type IconType,
 } from "@/components/ui";
@@ -132,7 +133,9 @@ export default function HomePage() {
   const [inboxOpen, setInboxOpen] = useState(false), [permReqOpen, setPermReqOpen] = useState(false), [mobileL2Open, setMobileL2Open] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false), [isNarrowSurface, setIsNarrowSurface] = useState(false), [settingsSection, setSettingsSection] = useState<SettingsSection>("account");
   const [askOpen, setAskOpen] = useState(false);
+  const [unifiedSearchOpen, setUnifiedSearchOpen] = useState(false);
   const [chatHistoryRequest, setChatHistoryRequest] = useState(0);
+  const [chatSessionJump, setChatSessionJump] = useState<{ sessionId: string; nonce: number } | null>(null);
   const [notifSummary, setNotifSummary] = useState<NotificationSummary>({ unread_count: 0, pending_approvals_count: 0, items: [] });
   const [collabTodoCount, setCollabTodoCount] = useState(0);
   const ensuredDefaultTokenRef = useRef<string | null>(null);
@@ -145,7 +148,7 @@ export default function HomePage() {
   useEffect(() => { if (section !== "workbench" || workbenchTab !== "overview") setAskOpen(false); }, [section, workbenchTab]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setMobileL2Open(false); setSection("chat"); setChatHistoryRequest(Date.now()); }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setMobileL2Open(false); setUnifiedSearchOpen(true); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -419,7 +422,7 @@ export default function HomePage() {
   const assistantNavItems = allNavItems.filter((i) => ["assistants", "skills", "git", "ecosystem"].includes(i.key));
   const openL2IfNarrow = () => { if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023.98px)").matches) setMobileL2Open(true); };
   const enterAdmin = () => { if (user.global_role === "super_admin") setAdminTab("overview"); setInboxOpen(false); setMobileL2Open(false); setSection("admin"); };
-  const openSearch = () => { setMobileL2Open(false); setSection("chat"); setChatHistoryRequest(Date.now()); };
+  const openSearch = () => { setMobileL2Open(false); setUnifiedSearchOpen(true); };
   const openSettings = (next: SettingsSection = "account") => { setSettingsSection(next); setSettingsOpen(true); };
   const goPrimary = (key: "chat" | "collab" | "files" | "approvals" | "assistants") => {
     if (key === "files") { setSection("workbench"); openL2IfNarrow(); return; }
@@ -649,7 +652,7 @@ export default function HomePage() {
               onJumpToWiki={(drawerId, pageId) => { setWikiJumpTarget({ drawerId, pageId, nonce: Date.now() }); openDrawer(drawerId); }}
             />
           </Pane>
-          <Pane active={section === "chat"} mounted={alive("chat")}><ChatPanel token={token} accessibleDrawers={accessibleDrawers} discoverableDrawers={discoverableDrawers} onOpenDrawer={openDrawer} onApplyDrawer={setApplyTarget} onOpenAssistants={() => setSection("assistants")} onOpenModelsAdmin={openModelsAdmin} onCreateDrawer={can("collab.project.create") ? () => setShowCreateCollab(true) : undefined} openHistoryNonce={chatHistoryRequest} /></Pane>
+          <Pane active={section === "chat"} mounted={alive("chat")}><ChatPanel token={token} accessibleDrawers={accessibleDrawers} discoverableDrawers={discoverableDrawers} onOpenDrawer={openDrawer} onApplyDrawer={setApplyTarget} onOpenAssistants={() => setSection("assistants")} onOpenModelsAdmin={openModelsAdmin} onCreateDrawer={can("collab.project.create") ? () => setShowCreateCollab(true) : undefined} openHistoryNonce={chatHistoryRequest} openSessionRequest={chatSessionJump} /></Pane>
           <Pane active={section === "approvals"} mounted={alive("approvals")}>
             <div className="space-y-4">
               <PageHeader title="待办" description="统一处理派给我的协作任务、AI 待确认草稿、计划审批与跨部门接力。" />
@@ -669,7 +672,7 @@ export default function HomePage() {
               onOpenAsset={(drawerId, assetId) => { setWikiJumpTarget(null); setAssetJumpTarget({ drawerId, assetId }); setDocumentJumpCount((v) => v + 1); openDrawer(drawerId); }} />
           </Pane>
           <Pane active={section === "git"} mounted={alive("git")}><GitSyncPanel drawers={accessibleDrawers} selectedDrawerId={selectedDrawerId} onSelectDrawer={setSelectedDrawerId} onOpenAssistants={() => setSection("assistants")} /></Pane>
-          <Pane active={section === "ecosystem"} mounted={alive("ecosystem")}><EcosystemPanel capabilities={systemCaps} onOpenAssistants={() => setSection("assistants")} /></Pane>
+          <Pane active={section === "ecosystem"} mounted={alive("ecosystem")}><EcosystemPanel token={token} currentUser={user} capabilities={systemCaps} onOpenAssistants={() => setSection("assistants")} /></Pane>
         </div>
       </main>
       <nav className="ui-mobile-nav" aria-label="移动端主导航">
@@ -685,6 +688,46 @@ export default function HomePage() {
       </nav>
       {settingsOpen && (
         <SettingsModal token={token} user={user} roleLabelText={roleLabel(user.global_role)} quota={quota} initialSection={settingsSection} sseStatusText={statusText} sseConnected={sseStatus === "connected"} refreshing={refreshing} onRefresh={() => void refreshAll()} onLogout={() => { setSettingsOpen(false); handleLogout(); }} onClose={() => setSettingsOpen(false)} />
+      )}
+      {token && (
+        <UnifiedSearchModal
+          token={token}
+          open={unifiedSearchOpen}
+          onClose={() => setUnifiedSearchOpen(false)}
+          onJumpFile={(hit) => {
+            if (!hit.drawer_id) return;
+            if (hit.kind === "wiki") {
+              setWikiJumpTarget({ drawerId: hit.drawer_id, pageId: hit.id, nonce: Date.now() });
+            } else {
+              setWikiJumpTarget(null);
+              setAssetJumpTarget({ drawerId: hit.drawer_id, assetId: hit.id });
+              setDocumentJumpCount((v) => v + 1);
+            }
+            openDrawer(hit.drawer_id);
+          }}
+          onJumpCollab={(hit) => {
+            setSelectedCollabId(hit.drawer_id);
+            setCollabTab("tasks");
+            setSection("collab");
+          }}
+          onJumpChat={(hit) => {
+            setSection("chat");
+            setChatSessionJump({ sessionId: hit.session_id, nonce: Date.now() });
+          }}
+          onJumpTodo={(hit) => {
+            if (hit.drawer_id) {
+              setSelectedCollabId(hit.drawer_id);
+              setCollabTab("tasks");
+              setSection("collab");
+            } else {
+              setSection("approvals");
+            }
+          }}
+          onOpenChatHistory={() => {
+            setSection("chat");
+            setChatHistoryRequest(Date.now());
+          }}
+        />
       )}
       {showCreateCollab && (
         <Modal label="新建协作项目" className="max-w-lg rounded-2xl bg-white p-6" onClose={() => { if (!creatingCollab) setShowCreateCollab(false); }}>

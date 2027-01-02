@@ -640,3 +640,40 @@ async def harness_tool_org_dept_members(
     )
     await db.commit()
     return res
+
+
+class HarnessAuthorizedMcpToolsRequest(BaseModel):
+    mount_id: uuid.UUID | None = None
+    drawer_id: uuid.UUID | None = None
+
+
+@router.post('/tools/authorized-mcp')
+async def harness_tool_authorized_mcp(
+    body: HarnessAuthorizedMcpToolsRequest,
+    principal: AuthPrincipal = Depends(get_harness_effective_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.api.routes.external_mcp import resolve_authorized_external_mcp_tools
+
+    res = await resolve_authorized_external_mcp_tools(
+        db, principal=principal, mount_id=body.mount_id, drawer_id=body.drawer_id
+    )
+    await record_audit(
+        db,
+        action='harness.tool.authorized_mcp',
+        target_type='external_mcp_server',
+        actor_user_id=principal.user.id,
+        auth_mode=principal.auth_mode,
+        drawer_id=body.drawer_id,
+        detail_json=_with_triggered_by(
+            principal,
+            {
+                'allowed_count': len(res['tools']),
+                'pruned_count': res['pruned_count'],
+                'privacy_blocked': res['privacy_blocked'],
+            },
+        ),
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return res

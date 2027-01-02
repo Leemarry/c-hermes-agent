@@ -30,7 +30,7 @@ import {
 const PRIORITY_VALUES: TaskPriority[] = ["low", "medium", "high", "urgent"];
 const GOAL_TYPE_VALUES: GoalType[] = ["completion", "milestone", "ongoing"];
 const EXECUTOR_VALUES: TaskExecutorKind[] = ["cloud_ai", "ai_assist", "human"];
-const OUTPUT_FORMAT_VALUES: TaskOutputFormat[] = ["html", "txt", "md", "svg", "png"];
+const OUTPUT_FORMAT_VALUES: TaskOutputFormat[] = ["html", "docx", "xlsx", "pdf", "pptx", "xmind", "md", "txt", "svg", "png"];
 
 export interface SkillOption {
   id: string;

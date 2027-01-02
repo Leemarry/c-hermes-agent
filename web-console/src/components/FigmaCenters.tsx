@@ -2,8 +2,9 @@
 import { useEffect, useState } from "react";
 import { ArrowDownToLine, ArrowUpRight, Check, Copy, Database, Download, GitBranch, Plug, Search, Sparkles } from "lucide-react";
 import { AiMark, Badge, Button, Card, CloseButton, Modal, PageHeader, copyToClipboard } from "@/components/ui";
+import { ExternalMcpPanel } from "@/components/ExternalMcpPanel";
 import { api, formatBytes } from "@/lib/api";
-import type { Asset, Drawer, SystemCapabilities } from "@/lib/types";
+import type { Asset, Drawer, SystemCapabilities, User } from "@/lib/types";
 export function LocalDocumentsPanel({ token, drawers, selectedDrawerId, eventTick, onSelectDrawer, onOpenGit, onOpenAsset }: {
   token: string; drawers: Drawer[]; selectedDrawerId: string | null; eventTick: number;
   onSelectDrawer: (id: string) => void; onOpenGit: () => void; onOpenAsset: (drawerId: string, assetId: string) => void;
@@ -143,7 +144,7 @@ const integrations = [
   { key: "muse", name: "通用 MCP 客户端", tag: "MCP + SSE", description: "使用通用 MCP 与消息推送接入。自行部署的客户端需在授权页绑定独立密钥。", action: "查看连接方式", icon: Sparkles },
   { key: "doubao", name: "豆包", tag: "手动导出", description: "仅接收你主动导出的 Markdown 或文本文件，不读取会话、浏览器 Cookie 或账号信息。", action: "查看连接方式", icon: Download },
 ] as const;
-export function EcosystemPanel({ capabilities, onOpenAssistants }: { capabilities: SystemCapabilities | null; onOpenAssistants: () => void; }) {
+export function EcosystemPanel({ token, currentUser, capabilities, onOpenAssistants }: { token?: string; currentUser?: User; capabilities: SystemCapabilities | null; onOpenAssistants: () => void; }) {
   const [copied, setCopied] = useState(false);
   const [guideKey, setGuideKey] = useState<(typeof integrations)[number]["key"] | null>(null);
   const endpoint = typeof window === "undefined" ? "/api/v1/mcp" : window.location.origin + "/api/v1/mcp";
@@ -174,6 +175,7 @@ export function EcosystemPanel({ capabilities, onOpenAssistants }: { capabilitie
             </div></Card>
         ))}
       </div>
+      {token && currentUser && <ExternalMcpPanel token={token} currentUser={currentUser} />}
       <details className="rounded-2xl border border-black/[0.06] bg-white px-4 py-3">
         <summary className="cursor-pointer text-sm font-semibold text-[#111112]">开发者接入参数 · MCP 服务地址与消息推送地址</summary>
         <div className={capabilities?.channel_runtime_enabled ? "mt-3 border-t border-emerald-200 pt-3" : "mt-3 border-t border-black/[0.06] pt-3"}>

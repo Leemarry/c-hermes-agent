@@ -14,6 +14,7 @@ from app.api.routes import (
     collab,
     identity,
     drawers,
+    external_mcp,
     governance,
     harness_registry,
     insights,
@@ -91,6 +92,7 @@ app.include_router(channel_runtime.router, prefix=api_prefix)
 app.include_router(chat.router, prefix=api_prefix)
 app.include_router(identity.router, prefix=api_prefix)
 app.include_router(mcp.router, prefix=api_prefix)
+app.include_router(external_mcp.router, prefix=api_prefix)
 app.include_router(skill_library.router, prefix=api_prefix)
 app.include_router(insights.router, prefix=api_prefix)
 app.include_router(relays.router, prefix=api_prefix)

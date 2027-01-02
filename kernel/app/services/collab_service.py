@@ -2102,6 +2102,22 @@ async def build_authorized_collab_tools(
             '执行前必须经过人工确认闸门' if can_edit else '当前账号仅有只读权限',
         ),
     ]
+    if ai_read_allowed:
+        from app.api.routes.external_mcp import resolve_authorized_external_mcp_tools
+
+        ext_res = await resolve_authorized_external_mcp_tools(
+            db, principal=principal, drawer_id=drawer.id
+        )
+        for ext_tool in ext_res.get('tools') or []:
+            candidates.append(
+                _item(
+                    str(ext_tool.get('qualified_name') or ext_tool.get('name')),
+                    f"外部 MCP · {ext_tool.get('server_name')}: {ext_tool.get('name')}",
+                    'high_risk',
+                    True,
+                    '已通过外部 MCP 委托与安全策略校验',
+                )
+            )
     allowed_count = sum(1 for item in candidates if item.allowed)
     return CollabToolsOut(
         drawer_id=drawer.id,

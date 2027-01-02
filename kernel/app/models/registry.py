@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -139,6 +139,63 @@ class HarnessRegistration(TenantScopedMixin, Base):
         UUID(as_uuid=True), ForeignKey('users.id'), nullable=False
     )
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text('now()')
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow, server_default=text('now()')
+    )
+
+
+class ExternalMcpServer(TenantScopedMixin, Base):
+    """Registered personal or enterprise external MCP tool servers with SSRF & delegation governance."""
+
+    __tablename__ = 'external_mcp_servers'
+    __table_args__ = (
+        CheckConstraint("owner_scope IN ('org_shared','user_personal')", name='ck_ext_mcp_owner_scope'),
+        CheckConstraint("transport IN ('streamable_http','sse')", name='ck_ext_mcp_transport'),
+        CheckConstraint("auth_type IN ('none','bearer','api_key_header')", name='ck_ext_mcp_auth_type'),
+        CheckConstraint("last_probe_status IN ('untested','ok','error')", name='ck_ext_mcp_probe_status'),
+        Index('ix_ext_mcp_tenant_scope_enabled', 'tenant_id', 'owner_scope', 'is_enabled'),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_scope: Mapped[str] = mapped_column(
+        String(24), nullable=False, default='user_personal', server_default='user_personal'
+    )
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey('users.id', ondelete='CASCADE'), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    endpoint_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    transport: Mapped[str] = mapped_column(
+        String(24), nullable=False, default='streamable_http', server_default='streamable_http'
+    )
+    auth_type: Mapped[str] = mapped_column(
+        String(24), nullable=False, default='none', server_default='none'
+    )
+    auth_header_name: Mapped[str] = mapped_column(
+        String(64), nullable=False, default='Authorization', server_default='Authorization'
+    )
+    credential_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    required_scope: Mapped[str] = mapped_column(
+        String(64), nullable=False, default='mcp:external:call', server_default='mcp:external:call'
+    )
+    allowed_tool_names_json: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    discovered_tools_json: Mapped[list] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
+    last_probe_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default='untested', server_default='untested'
+    )
+    last_probe_error: Mapped[str] = mapped_column(Text, nullable=False, default='', server_default='')
+    last_probed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text('true'))
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey('users.id'), nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, server_default=text('now()')
     )

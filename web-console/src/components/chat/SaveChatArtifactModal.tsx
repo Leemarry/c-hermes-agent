@@ -40,19 +40,40 @@ export function SaveChatArtifactModal({
   const personalDrawer = writableDrawers.find((d) => d.drawer_type === "personal") || writableDrawers[0] || null;
   const [targetDrawerId, setTargetDrawerId] = useState(personalDrawer?.id || "");
   const cleanDefaultName = (defaultTitle || "对话产物").replace(/[\\/:*?"<>|\r\n]+/g, "_").slice(0, 40) || "对话产物";
+  const [format, setFormat] = useState<"md" | "docx" | "xlsx" | "pdf" | "pptx" | "xmind" | "html" | "txt">("md");
   const [filename, setFilename] = useState(`${cleanDefaultName}.md`);
   const [saving, setSaving] = useState(false);
+
+  const FORMAT_OPTIONS: ReadonlyArray<{ value: typeof format; label: string; mime: string }> = [
+    { value: "md", label: "Markdown (.md)", mime: "text/markdown" },
+    { value: "docx", label: "Word 文档 (.docx)", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+    { value: "xlsx", label: "Excel 表格 (.xlsx)", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+    { value: "pdf", label: "PDF 文档 (.pdf)", mime: "application/pdf" },
+    { value: "pptx", label: "PPT 演示稿 (.pptx)", mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation" },
+    { value: "xmind", label: "XMind 思维导图 (.xmind)", mime: "application/vnd.xmind.workbook" },
+    { value: "html", label: "网页报告 (.html)", mime: "text/html" },
+    { value: "txt", label: "纯文本 (.txt)", mime: "text/plain" },
+  ];
+
+  const handleFormatChange = (next: typeof format) => {
+    setFormat(next);
+    setFilename((prev) => {
+      const stem = prev.replace(/\.[^.]+$/, "").trim() || cleanDefaultName;
+      return `${stem}.${next}`;
+    });
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetDrawerId || !filename.trim() || saving) return;
     setSaving(true);
     try {
+      const activeMime = FORMAT_OPTIONS.find((item) => item.value === format)?.mime || "text/markdown";
       const res = await api.saveChatArtifactToDrawer(token, {
         drawer_id: targetDrawerId,
         filename: filename.trim(),
         content,
-        mime_type: "text/markdown",
+        mime_type: activeMime,
         session_id: sessionId || null,
         message_id: messageId || null,
       });
@@ -85,6 +106,13 @@ export function SaveChatArtifactModal({
           <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">当前没有可写入的空间，请先获得空间编辑权限。</p>
         ) : (
           <>
+            <Field label="成品格式">
+              <Select value={format} onChange={(e) => handleFormatChange(e.target.value as typeof format)} disabled={saving}>
+                {FORMAT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </Select>
+            </Field>
             <Field label="文件名">
               <Input value={filename} onChange={(e) => setFilename(e.target.value)} disabled={saving} maxLength={120} required autoFocus />
             </Field>

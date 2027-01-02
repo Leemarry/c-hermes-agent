@@ -16,10 +16,126 @@ REQUIRED_SECTIONS: tuple[tuple[str, str], ...] = (
     ('only_when', '仅当'),
     ('do_not_use_for', '不要用于'),
 )
+FORBIDDEN_SCOPES = frozenset({'admin.models.manage', 'admin.rbac.manage', '*', 'all', 'superuser'})
+HIGH_RISK_SCOPES = frozenset({'collab:write', 'governance:approve_content', 'member:manage_owned', 'mcp:external:call'})
 _SECTION_RE = re.compile(
     r'^\s*(?:#{1,4}\s*|[-*]\s*)?(?:\*\*)?(用于|仅当|不要用于)(?:\*\*)?\s*[：:]?(.*)$'
 )
 _TOKEN_SPLIT_RE = re.compile(r'[\s,，、；;。！？!?/()（）\[\]【】"\'：:·|]+')
+_SECRET_LEAK_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ('secret_key', re.compile(r'sk-[A-Za-z0-9_-]{16,}')),
+    ('secret_key', re.compile(r'AKIA[0-9A-Z]{16}')),
+    ('secret_key', re.compile(r'ghp_[A-Za-z0-9]{20,}')),
+    ('secret_key', re.compile(r'Bearer\s+[A-Za-z0-9._-]{16,}')),
+    ('secret_key', re.compile(r'-----BEGIN\s+[A-Z ]*PRIVATE KEY-----')),
+    ('url_with_creds', re.compile(r'https?://[^:/\s]+:[^@/\s]+@[^\s]+')),
+    ('env_leak', re.compile(r'(?i)\b(?:[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|DB_PASSWORD|PASSWORD|DATABASE_URL|AUTH_TOKEN))\s*=\s*[^\s#\'"]{4,}')),
+    ('env_leak', re.compile(r'(?i)(?:cat|source|load|read|open|include|printenv|dump)\s+[^\n]*\.env(?:\.[a-z0-9_-]+)?\b|\b\.env(?:\.local|\.prod|\.production)\b')),
+)
+
+
+def scan_skill_secrets(text: str) -> list[dict[str, Any]]:
+    """Scan skill draft text for secret keys, credentialed URLs, private keys, or .env leaks."""
+    findings: list[dict[str, Any]] = []
+    if not text:
+        return findings
+    for kind, pat in _SECRET_LEAK_RES:
+        for m in pat.finditer(text):
+            line = text.count('\n', 0, m.start()) + 1
+            raw = m.group(0).strip()
+            masked = (raw[:4] + '***' + raw[-2:]) if len(raw) > 8 else (raw[:2] + '***')
+            findings.append({'type': kind, 'line': line, 'excerpt': masked})
+    return findings
+
+
+def scaffold_skill_draft(
+    *,
+    name: str,
+    sop_text: str,
+    category: str = 'general',
+    required_scopes: list[str] | None = None,
+    positive_cases: list[str] | None = None,
+    negative_cases: list[str] | None = None,
+) -> dict[str, Any]:
+    """Generate a compliant 4-piece skill draft from conversation SOP text."""
+    clean_name = (name or '自建岗位技能').strip()[:80] or '自建岗位技能'
+    lines = [ln.strip() for ln in (sop_text or '').splitlines() if ln.strip()]
+    summary = lines[0][:140] if lines else f'按规范执行「{clean_name}」流程'
+    phrases = _phrases([clean_name, summary])[:4] or [clean_name[:12]]
+    entrypoint_md = '\n'.join([
+        f'# {clean_name}',
+        '',
+        '## 用于',
+        f'- 执行「{clean_name}」标准化任务与文档梳理（关键词：{"、".join(phrases)}）。',
+        '',
+        '## 仅当',
+        f'- 用户明确要求按「{clean_name}」规范处理材料或输出成品时。',
+        '',
+        '## 不要用于',
+        '- 日常闲聊、更改系统权限或读取未授权空间/密钥文件。',
+    ])
+    pos = [str(x).strip() for x in (positive_cases or []) if str(x).strip()] or [f'请按{clean_name}规范处理这份材料']
+    neg = [str(x).strip() for x in (negative_cases or []) if str(x).strip()] or ['今天天气不错，顺便帮我改系统权限']
+    scopes = [str(s).strip() for s in (required_scopes or ['kb:search']) if str(s).strip()] or ['kb:search']
+    slug = re.sub(r'[^a-z0-9]+', '-', clean_name.lower()).strip('-')[:48] or 'custom-skill'
+    return {
+        'slug': slug,
+        'name': clean_name,
+        'category': category,
+        'summary': summary,
+        'entrypoint_md': entrypoint_md,
+        'required_scopes': scopes,
+        'skills_json': [{'id': slug, 'title': clean_name, 'content_md': (sop_text or '').strip()[:20000]}],
+        'evals': {'positive_cases': pos, 'negative_cases': neg},
+    }
+
+
+def static_preflight_check(
+    *,
+    slug: str,
+    version_num: int,
+    entrypoint_md: str,
+    files_map: dict[str, str] | None = None,
+    evals: dict[str, list[str]] | None = None,
+    required_scopes: list[str] | None = None,
+    role_md_template: str = '',
+) -> dict[str, Any]:
+    """Run full Harness static preflight: 3-part, <=30 lines, evals, least-privilege scopes, and .env/secret scan."""
+    res = verify_skill_bundle(
+        slug=slug,
+        version_num=version_num,
+        entrypoint_md=entrypoint_md,
+        files_map=files_map,
+        evals=evals,
+    )
+    errors = list(res['errors'])
+    clean_scopes = list(dict.fromkeys(str(s).strip() for s in (required_scopes or []) if str(s).strip()))
+    blocked_scopes = [s for s in clean_scopes if s in FORBIDDEN_SCOPES or s.startswith('admin.')]
+    high_risk_warnings = [s for s in clean_scopes if s in HIGH_RISK_SCOPES]
+    if blocked_scopes:
+        errors.append(f"违反最小权限原则：禁止申请管理或通配权限（{', '.join(blocked_scopes)}）")
+
+    all_text = '\n'.join([
+        entrypoint_md or '',
+        role_md_template or '',
+        *(str(v or '') for v in (files_map or {}).values()),
+        *(str(x or '') for x in ((evals or {}).get('positive_cases') or [])),
+        *(str(x or '') for x in ((evals or {}).get('negative_cases') or [])),
+    ])
+    secret_findings = scan_skill_secrets(all_text)
+    if secret_findings:
+        errors.append('检测到疑似密钥 / 私钥 / .env 泄露内容，已拦截')
+
+    return {
+        **res,
+        'valid': len(errors) == 0,
+        'errors': errors,
+        'required_scopes': clean_scopes,
+        'blocked_scopes': blocked_scopes,
+        'high_risk_warnings': high_risk_warnings,
+        'secret_findings': secret_findings,
+        'has_blocking_secret': len(secret_findings) > 0,
+    }
 
 
 def _sha256(data: bytes) -> str:

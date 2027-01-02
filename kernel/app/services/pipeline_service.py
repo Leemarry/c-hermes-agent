@@ -3,6 +3,8 @@ import io
 import json
 import re
 import uuid
+import xml.etree.ElementTree as ET
+import zipfile
 import openpyxl
 from docx import Document as DocxDocument
 from PIL import Image
@@ -120,6 +122,42 @@ def extract_text_from_blob(raw_bytes: bytes, filename: str, mime_type: str) -> s
                     if any(vals):
                         lines.append(' | '.join(vals))
             return '\n'.join(lines)[:100000]
+        if lower.endswith('.pptx') or 'presentationml' in mime_type:
+            with zipfile.ZipFile(io.BytesIO(raw_bytes), 'r') as zf:
+                slide_names = sorted(
+                    n for n in zf.namelist() if n.startswith('ppt/slides/slide') and n.endswith('.xml')
+                )
+                slide_texts: list[str] = []
+                for idx, sname in enumerate(slide_names[:50], start=1):
+                    root = ET.fromstring(zf.read(sname))
+                    texts = [
+                        (el.text or '').strip()
+                        for el in root.iter()
+                        if el.tag.endswith('}t') and (el.text or '').strip()
+                    ]
+                    if texts:
+                        slide_texts.append(f'## 第 {idx} 页\n' + '\n'.join(texts))
+                return '\n\n'.join(slide_texts)[:100000]
+        if lower.endswith('.xmind') or 'xmind' in mime_type:
+            with zipfile.ZipFile(io.BytesIO(raw_bytes), 'r') as zf:
+                if 'content.json' in zf.namelist():
+                    sheets = json.loads(zf.read('content.json').decode('utf-8', errors='ignore'))
+                    xmind_lines: list[str] = []
+
+                    def _walk(node: dict, depth: int = 0) -> None:
+                        title = str(node.get('title') or '').strip()
+                        if title:
+                            prefix = '#' * min(4, depth + 1) + ' ' if depth <= 1 else ('  ' * (depth - 1) + '- ')
+                            xmind_lines.append(f'{prefix}{title}')
+                        children = (node.get('children') or {}).get('attached') or []
+                        for child in children[:60]:
+                            if isinstance(child, dict):
+                                _walk(child, depth + 1)
+
+                    for sheet in (sheets if isinstance(sheets, list) else [])[:5]:
+                        if isinstance(sheet, dict) and isinstance(sheet.get('rootTopic'), dict):
+                            _walk(sheet['rootTopic'], 0)
+                    return '\n'.join(xmind_lines)[:100000]
     except Exception:
         return ''
     return ''

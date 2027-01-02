@@ -251,6 +251,14 @@ export const api = {
   getSkillPackage: (t: string, id: string) => get<SkillPackage>(t, `/skill-library/packages/${enc(id)}`),
   distillPreview: (t: string, mountId: string, redact = false) => post<DistillPreviewResult>(t, "/skill-library/distill-preview", { mount_id: mountId, redact }),
   saveSkillPackage: (t: string, payload: Record<string, unknown>) => post<SkillPackage>(t, "/skill-library/packages", payload),
+  scaffoldSkillWorkshop: (t: string, payload: { name: string; sop_text: string; category?: string; required_scopes?: string[]; positive_cases?: string[]; negative_cases?: string[] }) =>
+    post<import("./types").SkillWorkshopScaffoldResult>(t, "/skill-library/workshop/scaffold", payload),
+  preflightSkillWorkshop: (t: string, payload: Record<string, unknown>) =>
+    post<import("./types").SkillWorkshopPreflight>(t, "/skill-library/workshop/preflight", payload),
+  trialSkillPackage: (t: string, id: string, testQueries: string[] = []) =>
+    post<import("./types").SkillTrialResult>(t, `/skill-library/packages/${enc(id)}/trial`, { test_queries: testQueries }),
+  newSkillPackageVersion: (t: string, id: string, payload: Record<string, unknown>) =>
+    post<SkillPackage>(t, `/skill-library/packages/${enc(id)}/new-version`, payload),
   reviewSkillPackage: (t: string, id: string, decision: "approve" | "reject" | "archive", note = "") => post<SkillPackage>(t, `/skill-library/packages/${enc(id)}/review`, { decision, note }),
   cloneSkillPackage: (t: string, id: string, assistantName: string, preferredModelId?: string | null) =>
     post<SkillCloneResult>(t, `/skill-library/packages/${enc(id)}/clone`, { assistant_name: assistantName, preferred_model_id: preferredModelId || null }),
@@ -291,4 +299,16 @@ export const api = {
     t: string,
     payload: { default_limit_mb?: number; revoked_user_ids?: string[]; revoked_group_ids?: string[] },
   ) => put<import("./types").CollabProjectPolicy>(t, "/org/storage/collab-policy", payload),
+  listExternalMcpServers: (t: string) => get<import("./types").ExternalMcpServerItem[]>(t, "/external-mcp/servers"),
+  createExternalMcpServer: (t: string, payload: Record<string, unknown>) =>
+    post<import("./types").ExternalMcpServerItem>(t, "/external-mcp/servers", payload),
+  updateExternalMcpServer: (t: string, id: string, payload: Record<string, unknown>) =>
+    patch<import("./types").ExternalMcpServerItem>(t, `/external-mcp/servers/${enc(id)}`, payload),
+  deleteExternalMcpServer: (t: string, id: string) => del<{ status: string }>(t, `/external-mcp/servers/${enc(id)}`),
+  probeExternalMcpServer: (t: string, id: string) =>
+    post<{ server: import("./types").ExternalMcpServerItem; ok: boolean; tool_count: number; error?: string }>(t, `/external-mcp/servers/${enc(id)}/probe`, {}),
+  listAuthorizedExternalMcpTools: (t: string, params: { mount_id?: string; drawer_id?: string } = {}) =>
+    get<{ tools: import("./types").ExternalMcpToolSummary[]; pruned_count: number; privacy_blocked: boolean }>(t, `/external-mcp/authorized-tools${qs(params)}`),
+  unifiedSearch: (t: string, q: string, params: { types?: string; limit_per_group?: number } = {}) =>
+    get<import("./types").UnifiedSearchResponse>(t, `/search/unified${qs({ q, types: params.types, limit_per_group: params.limit_per_group ? String(params.limit_per_group) : undefined })}`),
 };

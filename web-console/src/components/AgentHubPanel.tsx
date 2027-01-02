@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { AgentsConsole } from "@/components/AgentsConsole";
 import { AgentWorkstationPanel } from "@/components/AgentWorkstationPanel";
+import { ExternalMcpPanel } from "@/components/ExternalMcpPanel";
 import { AgentFeishuModal, type AgentFeishuMode } from "@/components/AgentFeishuModal";
 import { FeishuSetupModal } from "@/components/AgentHubModals";
 import { AgentWizardModal } from "@/components/AgentWizardModal";
@@ -658,6 +659,7 @@ export function AgentHubPanel({
                         <div className="flex items-center gap-1.5"><p className="text-sm font-semibold text-slate-900">独立密钥</p><InfoTip label="给外部助手单独签发一把钥匙，不要共用。">给外部助手单独签发一把钥匙，不要共用。</InfoTip></div>
                         <AgentsConsole token={token} mode="tokens" />
                       </div>
+                      <ExternalMcpPanel token={token} currentUser={currentUser} mountId={selectedAgent.mount_id} compact />
                     </div>
                   </div>
                 </Modal>

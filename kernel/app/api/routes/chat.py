@@ -655,9 +655,6 @@ async def save_chat_artifact_to_drawer(
     db: AsyncSession = Depends(get_db),
 ):
     """Persist an AI chat deliverable into a user-chosen personal or collab drawer with full lineage."""
-    import mimetypes
-    import re as _re
-
     from app.models.asset import AssetNode, AssetVersion, Collection, OriginRecord
     from app.services.permission_service import resolve_collection_access, resolve_drawer_access
     from app.services.pipeline_service import process_asset_ingest
@@ -690,19 +687,9 @@ async def save_chat_artifact_to_drawer(
     elif not access.allows('upload'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='您没有向该空间保存文件的权限')
 
-    safe_name = _re.sub(r'[\\/:*?"<>|\r\n]+', '_', body.filename.strip()).strip(' .')
-    if not safe_name:
-        safe_name = '对话产物.md'
-    ext = safe_name.rsplit('.', 1)[-1].lower() if '.' in safe_name else ''
-    if ext not in ('md', 'txt', 'html', 'svg', 'json', 'csv'):
-        safe_name = f'{safe_name}.md'
-        ext = 'md'
-    content_text = body.content
-    if ext == 'svg':
-        content_text = _re.sub(r'<script\b[^>]*>.*?</script>', '', content_text, flags=_re.I | _re.S)
-        content_text = _re.sub(r'\son[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)', '', content_text, flags=_re.I)
-    raw_bytes = content_text.encode('utf-8')
-    mime_type = (body.mime_type or '').strip() or mimetypes.guess_type(safe_name)[0] or 'text/markdown'
+    from app.services.chat_artifact_export_service import export_chat_artifact
+
+    safe_name, raw_bytes, mime_type = export_chat_artifact(body.filename, body.content, body.mime_type)
 
     await consume_quota(db, quota_pool_id=drawer.quota_pool_id, size_bytes=len(raw_bytes))
     sha256, object_key, _thumb_key = await store_asset_blob(raw_bytes, mime_type)

@@ -1,9 +1,10 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle, CheckCircle2, CopyPlus, FlaskConical, Library, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Upload,
+  AlertTriangle, CheckCircle2, CopyPlus, FlaskConical, Library, Play, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, Upload,
 } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Field, InfoTip, Input, MenuSelect, Modal, Select, Skeleton, Textarea, cn, useToast } from "@/components/ui";
+import { ChatSkillWorkshopModal } from "@/components/chat/ChatSkillWorkshopModal";
 import { can } from "@/components/rbacLogic";
 import { api } from "@/lib/api";
 import type { AgentHubItem, DistillDraft, DistillPreviewResult, SkillCloneResult, SkillFinding, SkillPackage, User } from "@/lib/types";
@@ -39,6 +40,8 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
   const [cloneBusy, setCloneBusy] = useState(false);
   const [cloneResult, setCloneResult] = useState<SkillCloneResult | null>(null);
   const [reviewBusy, setReviewBusy] = useState<string | null>(null);
+  const [workshopOpen, setWorkshopOpen] = useState(false);
+  const [trialBusy, setTrialBusy] = useState<string | null>(null);
   useEffect(() => {
     if (agents) { setMyAgents(agents); return; }
     api.listAgentHub(token).then((rows) => setMyAgents(Array.isArray(rows) ? rows : [])).catch(() => {});
@@ -175,6 +178,28 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
       toast.error((err as Error).message || "操作失败");
     }
   };
+  const trialOwn = async (pkg: SkillPackage) => {
+    if (trialBusy) return;
+    setTrialBusy(pkg.id);
+    try {
+      const res = await api.trialSkillPackage(token, pkg.id);
+      const hit = res.results.filter((r) => r.triggered).length;
+      toast.success(`个人试跑完成（v${res.version_num}）：${hit}/${res.results.length} 条命中触发`);
+    } catch (err) {
+      toast.error((err as Error).message || "个人试跑失败");
+    } finally {
+      setTrialBusy(null);
+    }
+  };
+  const bumpVersion = async (pkg: SkillPackage) => {
+    try {
+      const next = await api.newSkillPackageVersion(token, pkg.id, { submit_for_review: false });
+      toast.success(`已开启【${next.name}】v${next.version_num} 草稿，原版本哈希已留痕`);
+      await load(true);
+    } catch (err) {
+      toast.error((err as Error).message || "发起新版本失败");
+    }
+  };
   const distillCandidates = useMemo(() => myAgents.filter((agent) => agent.mount_id), [myAgents]);
   const openClone = (pkg: SkillPackage) => { setCloneTarget(pkg); setCloneName(`${pkg.name}分身`); setCloneResult(null); };
   const closeClone = () => { setCloneTarget(null); setCloneResult(null); };
@@ -188,9 +213,14 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
         <div className="flex flex-wrap items-center gap-1.5">
           <Button variant="outline" size="xs" icon={<RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} strokeWidth={1.75} />} onClick={() => void load()}>刷新</Button>
           {canSubmit && (
-            <Button size="xs" icon={<FlaskConical className="h-3.5 w-3.5" strokeWidth={1.75} />} disabled={distillCandidates.length === 0} onClick={() => { const first = distillCandidates[0]?.mount_id || ""; if (first) void openDistill(first); else toast.info("请先创建一个自己的助手"); }}>
-              从我的助手蒸馏
-            </Button>
+            <>
+              <Button size="xs" variant="soft" icon={<Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />} onClick={() => setWorkshopOpen(true)}>
+                自建技能
+              </Button>
+              <Button size="xs" icon={<FlaskConical className="h-3.5 w-3.5" strokeWidth={1.75} />} disabled={distillCandidates.length === 0} onClick={() => { const first = distillCandidates[0]?.mount_id || ""; if (first) void openDistill(first); else toast.info("请先创建一个自己的助手"); }}>
+                从我的助手蒸馏
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -244,6 +274,11 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
                   <span className="ui-chip">快捷语 {pkg.quick_prompts_json?.length || 0}</span>
                   <span className="ui-chip">巡检模板 {pkg.patrol_templates_json?.length || 0}</span>
                   <span className="ui-chip">v{pkg.version_num}</span>
+                  {Boolean((pkg.engineering_spec_json as Record<string, unknown> | undefined)?.manifest) && (
+                    <span className="ui-chip">
+                      SHA256 {String(((pkg.engineering_spec_json as Record<string, Record<string, unknown>>)?.manifest?.bundle_sha256) || "").slice(0, 8)}
+                    </span>
+                  )}
                 </div>
                 {stripped.length > 0 && (
                   <p className="flex items-start gap-1 text-[11px] text-emerald-700">
@@ -270,6 +305,12 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
                   )}
                   {canReview && pkg.status === "published" && (
                     <Button size="xs" variant="outline" disabled={reviewBusy === pkg.id} onClick={() => void review(pkg, "archive")}>下架</Button>
+                  )}
+                  {editableOwn && (
+                    <Button size="xs" variant="soft" icon={<Play className="h-3.5 w-3.5" strokeWidth={1.75} />} loading={trialBusy === pkg.id} onClick={() => void trialOwn(pkg)}>个人试跑</Button>
+                  )}
+                  {pkg.author_user_id === currentUser.id && pkg.status === "published" && (
+                    <Button size="xs" variant="outline" onClick={() => void bumpVersion(pkg)}>发新版</Button>
                   )}
                   {editableOwn && (
                     <Button size="xs" variant="danger" icon={<Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />} onClick={() => void removeOwn(pkg)}>删除草稿</Button>
@@ -393,6 +434,13 @@ export function SkillLibraryPanel({ token, currentUser, agents, initialDistillMo
             )}
           </div>
         </Modal>
+      )}
+      {workshopOpen && (
+        <ChatSkillWorkshopModal
+          token={token}
+          onClose={() => setWorkshopOpen(false)}
+          onCreated={() => void load(true)}
+        />
       )}
     </div>
   );
