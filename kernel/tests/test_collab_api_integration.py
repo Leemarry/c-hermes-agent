@@ -68,7 +68,7 @@ async def test_collab_migration_schema_parity_downgrade_upgrade_and_append_only(
     """Verify our 6 tables match Base.metadata 1:1 in real Postgres and downgrade/upgrade is clean."""
     def _verify_tables(connection):
         schema = inspect(connection)
-        assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '20270114_p2_artifacts_mcp'
+        assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '20270115_p3_desktop_devices'
         assert set(COLLAB_TABLES) <= set(schema.get_table_names())
         for name in COLLAB_TABLES:
             table = Base.metadata.tables[name]

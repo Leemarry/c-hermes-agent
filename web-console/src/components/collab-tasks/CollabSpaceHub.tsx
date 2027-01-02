@@ -117,7 +117,18 @@ function ProjectFilesPane({
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                {asset.tags_json?.slice(0, 2).map((tag) => <Badge key={tag} tone="gray">{tag}</Badge>)}
+                {asset.tags_json?.includes("visual-qa:pass") && <Badge tone="green">视觉自检通过</Badge>}
+                {asset.tags_json?.includes("visual-qa:warn") && <Badge tone="amber">视觉自检提示</Badge>}
+                {asset.tags_json?.filter((tag) => !tag.startsWith("visual-qa:")).slice(0, 2).map((tag) => <Badge key={tag} tone="gray">{tag}</Badge>)}
+                {asset.can_download && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => void api.downloadAsset(token, asset.id, asset.title).catch((err) => toast.error((err as Error).message || "下载失败"))}
+                  >
+                    下载
+                  </Button>
+                )}
                 {onOpenInDrive && (
                   <Button size="xs" variant="outline" onClick={() => onOpenInDrive(drawer.id)}>云盘查看</Button>
                 )}

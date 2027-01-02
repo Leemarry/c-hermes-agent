@@ -311,4 +311,19 @@ export const api = {
     get<{ tools: import("./types").ExternalMcpToolSummary[]; pruned_count: number; privacy_blocked: boolean }>(t, `/external-mcp/authorized-tools${qs(params)}`),
   unifiedSearch: (t: string, q: string, params: { types?: string; limit_per_group?: number } = {}) =>
     get<import("./types").UnifiedSearchResponse>(t, `/search/unified${qs({ q, types: params.types, limit_per_group: params.limit_per_group ? String(params.limit_per_group) : undefined })}`),
+  listDesktopDevices: (t: string) =>
+    get<{ devices: import("./types").DesktopWorkerDeviceItem[] }>(t, "/desktop-bridge/devices"),
+  pairDesktopDevice: (
+    t: string,
+    payload: {
+      device_name: string;
+      platform: "windows" | "macos" | "linux";
+      allowed_root_label?: string;
+      workspace_mode?: "single_dir_whitelist";
+      require_confirm_write?: boolean;
+      require_confirm_exec?: boolean;
+    },
+  ) => post<{ device: import("./types").DesktopWorkerDeviceItem; device_token: string; token_notice: string }>(t, "/desktop-bridge/devices/pair", payload),
+  revokeDesktopDevice: (t: string, deviceId: string) =>
+    post<{ device: import("./types").DesktopWorkerDeviceItem }>(t, `/desktop-bridge/devices/${enc(deviceId)}/revoke`, {}),
 };

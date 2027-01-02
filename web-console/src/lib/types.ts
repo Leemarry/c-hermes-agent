@@ -567,3 +567,23 @@ export interface UnifiedSearchResponse {
   };
   counts: { files: number; collab: number; chats: number; todos: number; members: number };
 }
+export interface DesktopWorkerDevicePolicy {
+  workspace_mode: "single_dir_whitelist";
+  require_confirm_write: boolean;
+  require_confirm_exec: boolean;
+  allowed_command_prefixes: string[];
+}
+export interface DesktopWorkerDeviceItem {
+  id: string;
+  user_id: string;
+  device_name: string;
+  device_fingerprint: string;
+  platform: "windows" | "macos" | "linux";
+  app_version: string;
+  allowed_root_label: string;
+  policy: DesktopWorkerDevicePolicy;
+  status: "active" | "revoked";
+  last_seen_at: string | null;
+  revoked_at: string | null;
+  created_at: string | null;
+}

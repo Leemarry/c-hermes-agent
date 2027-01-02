@@ -18,6 +18,7 @@ from app.models.org import (
     User,
     UserGroupMember,
 )
+from app.models.registry import DesktopWorkerDevice
 from app.models.steward import ChannelBinding, ExternalIdentityLink, StewardMount
 from app.models.wiki_and_ai import AgentDelegationGrant, AgentToken, DocumentChunk
 from app.services.audit_service import record_audit
@@ -311,6 +312,24 @@ async def offboard_user(
     )
     for m in mounts:
         m.status = 'disabled'
+
+    desktop_devices = (
+        (
+            await db.execute(
+                select(DesktopWorkerDevice).where(
+                    DesktopWorkerDevice.tenant_id == principal.tenant_id,
+                    DesktopWorkerDevice.user_id == target.id,
+                    DesktopWorkerDevice.status == 'active',
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for dev in desktop_devices:
+        dev.status = 'revoked'
+        dev.revoked_at = now
+        dev.updated_at = now
 
     link_ids = list(
         (

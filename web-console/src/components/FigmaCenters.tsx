@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { ArrowDownToLine, ArrowUpRight, Check, Copy, Database, Download, GitBranch, Plug, Search, Sparkles } from "lucide-react";
 import { AiMark, Badge, Button, Card, CloseButton, Modal, PageHeader, copyToClipboard } from "@/components/ui";
+import { DesktopBridgePanel } from "@/components/DesktopBridgePanel";
 import { ExternalMcpPanel } from "@/components/ExternalMcpPanel";
 import { api, formatBytes } from "@/lib/api";
 import type { Asset, Drawer, SystemCapabilities, User } from "@/lib/types";
@@ -84,7 +85,7 @@ export function GitSyncPanel({ drawers, selectedDrawerId, onSelectDrawer, onOpen
   const [notice, setNotice] = useState("");
   const branch = drawer?.publish_policy === "pre_audit" ? "submissions/my-device" : "main";
   const hubOrigin = typeof window === "undefined" ? "https://公司域名" : window.location.origin;
-  const commands = drawer ? ["python -m pip install -r agent-kit/requirements.txt", `python packages/drawer-git-sync/sync.py --root ./drawer-sync init ${hubOrigin} ${drawer.id} --branch ${branch}`, "python packages/drawer-git-sync/sync.py --root ./drawer-sync sync"].join("\n") : "";
+  const commands = drawer ? ["python -m pip install -r agent-kit/requirements.txt", `python shared-libs/drawer-git-sync/sync.py --root ./drawer-sync init ${hubOrigin} ${drawer.id} --branch ${branch}`, "python shared-libs/drawer-git-sync/sync.py --root ./drawer-sync sync"].join("\n") : "";
   const policyLabel = drawer?.publish_policy === "pre_audit" ? "提交预审 · submissions/my-device" : drawer?.publish_policy === "post_audit" ? "发布后复核 · main" : "直接发布 · main";
   const copyCommands = async () => {
     if (!commands) return;
@@ -130,7 +131,7 @@ export function GitSyncPanel({ drawers, selectedDrawerId, onSelectDrawer, onOpen
             </div>
             <pre className="overflow-x-auto rounded-xl bg-[#111112] p-4 text-xs leading-6 text-[#f5f5f7]">{commands}</pre>
           </> : <p className="text-sm text-[#8e8e93]">当前没有可同步的空间。</p>}
-          <p className="text-xs leading-5 text-[#8e8e93]">预审空间使用 submissions/my-device 分支。发生冲突后查看同步输出，再运行 <code>python packages/drawer-git-sync/sync.py --root ./drawer-sync resolve 文件名 local|remote|merge</code>。merge 需要先把人工合并结果保存回原文件。</p>
+          <p className="text-xs leading-5 text-[#8e8e93]">预审空间使用 submissions/my-device 分支。发生冲突后查看同步输出，再运行 <code>python shared-libs/drawer-git-sync/sync.py --root ./drawer-sync resolve 文件名 local|remote|merge</code>。merge 需要先把人工合并结果保存回原文件。</p>
           <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">同步状态由本机同步工具显示。页面无法读取目录绑定、最后同步时间或运行状态，因此生成命令不代表本机已连接。</p>
         </Card>
       </details>
@@ -154,7 +155,7 @@ export function EcosystemPanel({ token, currentUser, capabilities, onOpenAssista
     window.setTimeout(() => setCopied(false), 1800);
   };
   const guide = guideKey ? integrations.find((item) => item.key === guideKey)! : null;
-  const guideBody = guideKey === "workbuddy" ? `MCP 地址\n${endpoint}\n\n授权范围\nharness:run\nkb:search\n\n环境变量请保存在本机密钥管理器\nDRAWER_HUB_URL=<服务根地址>\nDRAWER_AGENT_TOKEN=<该客户端的独立密钥>\nDRAWER_ID=<授权空间 ID>\n\n本机命令\npython plugins/workbuddy-connector/workbuddy.py`
+  const guideBody = guideKey === "workbuddy" ? `MCP 地址\n${endpoint}\n\n授权范围\nharness:run\nkb:search\n\n环境变量请保存在本机密钥管理器\nDRAWER_HUB_URL=<服务根地址>\nDRAWER_AGENT_TOKEN=<该客户端的独立密钥>\nDRAWER_ID=<授权空间 ID>\n\n本机命令\npython integrations/workbuddy-connector/workbuddy.py`
     : guideKey === "muse" ? `MCP 地址\n${endpoint}\n消息推送地址\n${stream}\n\n为该客户端创建独立密钥，并在授权页勾选需要的空间和能力。`
       : guideKey === "byo-hermes" ? `MCP 地址\n${endpoint}\n\n消息推送地址\n${stream}\n\n个人服务器设置 DRAWER_AGENT_TOKEN、DRAWER_HUB_URL 和 DRAWER_ID。密钥只保存在本机密钥管理器，并在授权页限定到目标空间。外部助手通过 HTTPS 主动出站连接。每个企业和助手使用独立状态目录。`
         : `中转目录只接收你主动导出的 Markdown 或纯文本。\n\n启动监听\npython agent-kit/doubao-sync/inbox.py <专用目录>\n\n上传范围由该密钥的空间白名单和上传权限决定。`;
@@ -175,6 +176,7 @@ export function EcosystemPanel({ token, currentUser, capabilities, onOpenAssista
             </div></Card>
         ))}
       </div>
+      {token && currentUser && <DesktopBridgePanel token={token} />}
       {token && currentUser && <ExternalMcpPanel token={token} currentUser={currentUser} />}
       <details className="rounded-2xl border border-black/[0.06] bg-white px-4 py-3">
         <summary className="cursor-pointer text-sm font-semibold text-[#111112]">开发者接入参数 · MCP 服务地址与消息推送地址</summary>

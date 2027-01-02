@@ -407,6 +407,58 @@ class KernelClient:
             'PATCH', path, token=token, json={'progress_note': progress_note[:500]}, internal=use_internal, headers=headers
         )
 
+    async def _internal_post(self, path: str, *, json: dict[str, Any]) -> dict[str, Any]:
+        headers = {'X-Service-Token': self.internal_token}
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.post(f'{self.base_url}{path}', headers=headers, json=json)
+        except httpx.HTTPError as exc:
+            raise KernelClientError(f'Kernel 服务连接失败：{type(exc).__name__}') from exc
+        if resp.status_code >= 400:
+            detail = ''
+            try:
+                detail = str(resp.json().get('detail') or '')
+            except Exception:
+                detail = resp.text[:200]
+            raise KernelClientError(detail or f'Kernel HTTP {resp.status_code}', status_code=resp.status_code)
+        return resp.json()
+
+    async def verify_desktop_device(self, *, device_token: str) -> dict[str, Any]:
+        return await self._internal_post(
+            '/api/v1/internal/harness/desktop/verify-device',
+            json={'device_token': device_token},
+        )
+
+    async def record_desktop_bridge_audit(
+        self,
+        *,
+        device_id: str,
+        user_id: str,
+        tool_name: str,
+        decision: str,
+        result: str = 'success',
+        target_path: str = '',
+        command_summary: str = '',
+        working_dir_label: str = '',
+        approval_confirmed: bool = False,
+        triggered_by_user_id: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._internal_post(
+            '/api/v1/internal/harness/desktop/audit',
+            json={
+                'device_id': device_id,
+                'user_id': user_id,
+                'tool_name': tool_name,
+                'decision': decision,
+                'result': result,
+                'target_path': target_path[:512],
+                'command_summary': command_summary[:256],
+                'working_dir_label': working_dir_label[:255],
+                'approval_confirmed': bool(approval_confirmed),
+                'triggered_by_user_id': triggered_by_user_id or user_id,
+            },
+        )
+
 
 def http_client_factory(transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
     """Test helper allowing MockTransport injection without network."""

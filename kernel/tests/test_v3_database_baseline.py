@@ -12,7 +12,7 @@ from app.db.base import Base
 def test_single_initial_revision(alembic_config):
     scripts = ScriptDirectory.from_config(alembic_config)
     assert [rev.revision for rev in scripts.walk_revisions()] == [
-        '20270114_p2_artifacts_mcp', '20270113_p1_quota_skill_spec', '20270112_retrieval_hnsw_outline', '20270111_chat_context_compact', '20270110_p4_harness_reg', '20270109_p3_fork_events', '20270108_collab_flow_tpl', '20270107_collab_task_exec', '20270106_collab_step_skill', '20270105_agent_token_kind', '20270104_drop_oauth_sessions', '20270103_collab_task_canvas_pos', '20270102_collab_task_assignees', '20270101_collab_tasks_chat', '20261231_chat_session_archive', '20261231_registered_services', '20261231_user_model_profiles', '20261230_unified_chat', '20261230_perm_reqs', 'v3_initial',
+        '20270115_p3_desktop_devices', '20270114_p2_artifacts_mcp', '20270113_p1_quota_skill_spec', '20270112_retrieval_hnsw_outline', '20270111_chat_context_compact', '20270110_p4_harness_reg', '20270109_p3_fork_events', '20270108_collab_flow_tpl', '20270107_collab_task_exec', '20270106_collab_step_skill', '20270105_agent_token_kind', '20270104_drop_oauth_sessions', '20270103_collab_task_canvas_pos', '20270102_collab_task_assignees', '20270101_collab_tasks_chat', '20261231_chat_session_archive', '20261231_registered_services', '20261231_user_model_profiles', '20261230_unified_chat', '20261230_perm_reqs', 'v3_initial',
     ]
 
 
@@ -45,7 +45,7 @@ async def test_v3_structure_and_append_only(db_session_factory):
         extensions = set(connection.scalars(text('SELECT extname FROM pg_extension')))
         assert {'vector', 'pg_trgm'} <= extensions
         assert connection.scalar(text("SELECT id FROM tenants WHERE slug='default'")) == DEFAULT_TENANT_ID
-        assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '20270114_p2_artifacts_mcp'
+        assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '20270115_p3_desktop_devices'
         assert connection.scalar(text('SELECT count(*) FROM users')) > 0
         for sql in ("UPDATE audit_logs SET result='x'", 'DELETE FROM audit_logs', 'TRUNCATE audit_logs'):
             with pytest.raises(DBAPIError, match='append-only'), connection.begin_nested():
@@ -65,7 +65,7 @@ async def test_v3_downgrade_preserves_baseline(db_session_factory, alembic_confi
         alembic_config.attributes['connection'] = connection
         with pytest.raises(RuntimeError, match='cannot be downgraded'), connection.begin_nested():
             command.downgrade(alembic_config, 'base')
-        assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '20270114_p2_artifacts_mcp'
+        assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '20270115_p3_desktop_devices'
 
     async with db_session_factory() as db:
         await (await db.connection()).run_sync(reject)

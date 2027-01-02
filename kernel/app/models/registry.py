@@ -202,3 +202,47 @@ class ExternalMcpServer(TenantScopedMixin, Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow, server_default=text('now()')
     )
+
+
+class DesktopWorkerDevice(TenantScopedMixin, Base):
+    """Bound desktop Tauri worker device for safe outbound reverse MCP bridge (Doc 32 Phase 3)."""
+
+    __tablename__ = 'desktop_worker_devices'
+    __table_args__ = (
+        CheckConstraint("platform IN ('windows','macos','linux')", name='ck_desktop_worker_platform'),
+        CheckConstraint("status IN ('active','revoked')", name='ck_desktop_worker_status'),
+        Index('ix_desktop_worker_devices_token_hash', 'bridge_token_hash', unique=True),
+        Index('ix_desktop_worker_devices_tenant_user_status', 'tenant_id', 'user_id', 'status'),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True
+    )
+    device_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    device_fingerprint: Mapped[str] = mapped_column(String(128), nullable=False, default='', server_default='')
+    platform: Mapped[str] = mapped_column(String(24), nullable=False, default='windows', server_default='windows')
+    app_version: Mapped[str] = mapped_column(String(32), nullable=False, default='3.0.0', server_default='3.0.0')
+    allowed_root_label: Mapped[str] = mapped_column(String(255), nullable=False, default='', server_default='')
+    policy_json: Mapped[dict] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=lambda: {
+            'workspace_mode': 'single_dir_whitelist',
+            'require_confirm_write': True,
+            'require_confirm_exec': True,
+        },
+        server_default=text(
+            '\'{"workspace_mode":"single_dir_whitelist","require_confirm_write":true,"require_confirm_exec":true}\'::jsonb'
+        ),
+    )
+    bridge_token_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default='active', server_default='active')
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text('now()')
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow, server_default=text('now()')
+    )

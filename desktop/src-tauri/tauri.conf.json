@@ -12,8 +12,8 @@
     "active": true,
     "icon": ["icons/icon.ico"],
     "resources": {
-      "../../packages/drawer-git-sync/sync.py": "drawer-sync/sync.py",
-      "../../packages/drawer-git-sync/desktop_ui.py": "drawer-sync/desktop_ui.py"
+      "../../shared-libs/drawer-git-sync/sync.py": "drawer-sync/sync.py",
+      "../../shared-libs/drawer-git-sync/desktop_ui.py": "drawer-sync/desktop_ui.py"
     }
   }
 }

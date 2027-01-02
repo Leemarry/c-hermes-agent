@@ -677,3 +677,80 @@ async def harness_tool_authorized_mcp(
     )
     await db.commit()
     return res
+
+
+class HarnessDesktopVerifyRequest(BaseModel):
+    device_token: str = Field(min_length=16, max_length=256)
+
+
+class HarnessDesktopAuditRequest(BaseModel):
+    device_id: uuid.UUID
+    user_id: uuid.UUID
+    tool_name: str = Field(min_length=1, max_length=64)
+    decision: str = Field(min_length=1, max_length=32)
+    result: str = Field(default='success', max_length=32)
+    target_path: str = Field(default='', max_length=512)
+    command_summary: str = Field(default='', max_length=256)
+    working_dir_label: str = Field(default='', max_length=255)
+    approval_confirmed: bool = False
+    triggered_by_user_id: uuid.UUID | None = None
+
+
+@router.post('/desktop/verify-device')
+async def harness_verify_desktop_device(
+    body: HarnessDesktopVerifyRequest,
+    _service_ok: None = Depends(require_internal_service),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.api.routes.desktop_bridge import _serialize_device, verify_desktop_device_token
+
+    device, user = await verify_desktop_device_token(db, body.device_token)
+    await db.commit()
+    return {
+        'device': _serialize_device(device),
+        'tenant_id': str(device.tenant_id),
+        'user_id': str(user.id),
+        'username': user.username,
+        'display_name': user.display_name,
+    }
+
+
+@router.post('/desktop/audit')
+async def harness_record_desktop_audit(
+    body: HarnessDesktopAuditRequest,
+    _service_ok: None = Depends(require_internal_service),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.models.registry import DesktopWorkerDevice
+
+    device = await db.scalar(
+        select(DesktopWorkerDevice).where(
+            DesktopWorkerDevice.id == body.device_id,
+            DesktopWorkerDevice.user_id == body.user_id,
+        )
+    )
+    if not device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='未找到对应桌面设备')
+    await record_audit(
+        db,
+        action=f'desktop_bridge.{body.tool_name}',
+        target_type='desktop_worker_device',
+        target_id=device.id,
+        actor_user_id=body.user_id,
+        auth_mode='desktop_bridge',
+        result=body.result,
+        detail_json={
+            'desktop_device_id': str(device.id),
+            'device_name': device.device_name,
+            'tool_name': body.tool_name,
+            'decision': body.decision,
+            'target_path': body.target_path[:256],
+            'command_summary': body.command_summary[:200],
+            'working_dir_label': body.working_dir_label[:200],
+            'approval_confirmed': bool(body.approval_confirmed),
+            'triggered_by_user_id': str(body.triggered_by_user_id or body.user_id),
+        },
+        tenant_id=device.tenant_id,
+    )
+    await db.commit()
+    return {'recorded': True, 'desktop_device_id': str(device.id)}
