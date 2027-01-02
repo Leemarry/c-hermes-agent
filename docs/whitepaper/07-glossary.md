@@ -17,6 +17,11 @@
 | **origin_id** | 文件进入系统时分配的不可变源头标识，跨空间流转不变 |
 | **Web 委托授权** | `AgentDelegationGrant`：用户在 Web 显式勾选确认后 Agent 才能代操作，未勾选 Fail-Closed |
 | **ai_privacy_mode** | 空间隐私模式：`cloud_allowed` / `local_only` / `disabled`，由底座在数据出口把关 |
+| **任务连线图（DAG）** | 协作空间内任务的有向无环依赖图（看板 / 连线图 / 列表共用同一份 Kernel 数据源），上游完成后自动点亮并解锁下游任务 |
+| **计划变更提案** | AI 修改协作任务计划前提交的改前 / 改后 Diff 确认单（`PlanChangeProposal`），支持同意 / 提出修改意见 / 拒绝与过期自动作废 |
+| **执行检查点** | Harness 基于 `LangGraph` + PostgreSQL Checkpointer 保存的 AI 运行断点状态，支持人工审批暂停、跨进程重启与幂等恢复 |
+| **待发送队列** | AI 运行期间用户追加的消息排队区（`run_inbox`），支持排队、撤回与「追加到本次」 |
+| **四分级证据标签** | 报告与进度卡内对结论来源的分级标注：原文 / 工具直读（`verified`）、确定性推导（`derived`）、合理推断（`inferred`）、未知 / 缺证据（`unknown`） |
 
 ## 7.2 产品叫法 ↔ 现有代码对照（避免 AI 读代码时迷路）
 

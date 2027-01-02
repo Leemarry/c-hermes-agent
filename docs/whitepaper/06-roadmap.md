@@ -11,6 +11,7 @@
 | **P2 业务服务独立化** | 按摩门店迁为第一个独立服务（`business-services/massage_store/`，独立进程 / 库 / 页面 / 迁移）；`kernel/app/biz_registry/` 取代 `biz_host` 同进程 loader；删 `@biz/*`、`sync-biz-registry.mjs`、`frontend/src/app/biz/[module]`；`frontend/` 改名 `web-console/`；`packages/`→`shared-libs/`、`plugins/`→`integrations/` | 删除业务服务后底座照常启动且测试全过；契约测试通过；空 `business-services/` 底座全过 |
 | **P3 领域补齐** | 空间级 Fork 派生、外部业务服务事件订阅（Webhook / SSE + 签名）、员工离职交接全流程、部门 / 小组群体入口显式化 | 六机制全部可用；离职后毫秒级无权、个人盘可交接 |
 | **P4 生态开放** | Hermes 适配器（`harness/adapters/hermes/`）、BYO 客户端接入、本地模型 Harness 登记（`local_only` 接入） | BYO 只能拿到被允许级别；`local_only` / `disabled` 红线测试通过 |
+| **协作闭环分批** | 第一批（已落地）：`collab` 单空间目标 / 多负责人任务 / DAG 看板与连线图（坐标落库）/ 计划变更对比确认卡 / `LangGraph` + Checkpointer / 站内轻群聊 / `/进度汇报` 只读汇总 / IDE 式右侧多标签预览工作台；第二批（待建）：拖拽式 AI 流程图编辑器、桌面端「本地电脑」授权模式、悬浮语音胶囊、跨空间 Fork | 第一批全量实库测试、前端 E2E 与测试服验收通过；第二批确认后另行排期 |
 
 ## 6.2 P1 开工前必须先补的设计
 
