@@ -1,4 +1,4 @@
-# 知识抽屉桌面端
+# 知识抽屉桌面端（Tauri 安全出站桥接与本地同步）
 
 在 Windows 上安装 Rust MSVC 工具链、Visual Studio C++ 构建工具、WebView2 和 Python 3.12。工作台由现有 Next.js 服务提供，默认连接本机 Compose Web 端口 3100。企业部署时由管理员将环境变量 `DRAWER_HUB_URL` 配置为可信工作台的 HTTPS 根地址。
 
@@ -10,16 +10,24 @@ Set-Item Env:DRAWER_HUB_URL https://hub.example
 ./target/release/drawer-hub.exe
 ```
 
-桌面工作台只允许访问配置的工作台来源。
+## 1. 安全反超红线（强制生效，不可关闭）
 
-1. 登录后进入左侧「本地同步」，按名称选抽屉，点击「复制同步配置」。配置只包含当前工作台地址、抽屉名称、编号和分支，不携带授权凭证。
-2. 打开桌面窗口顶部的「本地同步」，点击「粘贴配置」。只接受来自当前工作台的配置。核对抽屉名称，选择空的专用文件夹，再确认绑定。只粘贴自己从工作台复制的配置。
-3. 在授权台单独为该抽屉开启读取、下载和上传权限，在本机窗口输入同步凭证，点击「立即同步」。
+1. **单目录白名单（严禁全盘）**：`validate_whitelist_root` 强制拒绝系统根目录 `/`、整块磁盘根（如 `C:\`）、用户主目录与系统目录（`C:\Windows`、`/etc`、`/usr` 等），必须由用户在系统目录选择器显式选定一个专用工作文件夹。
+2. **10 层路径护栏（`guardrails.rs`）**：拦截空路径/控制字符、绝对路径/盘符/UNC/NTFS 数据流 `:`、`..` 路径穿越、`~`/`%VAR%`/`$VAR` 展开、Windows 保留设备名（`CON`/`NUL` 等）、系统目录（`.git`/`node_modules`/`.ssh`/`.aws` 等）、敏感密钥与环境文件（`.env*`/`*.local.md`/`*.pem`/`*.key`/`id_rsa*`/`id_ed25519*`）、符号链接读/写逃逸与文件大小上限。
+3. **写文件与命令执行强制原生弹窗确认（`bridge.rs`）**：默认且强制开启 `require_confirm_write = true` 与 `require_confirm_exec = true`。每次 AI 请求写文件、保存截图标注或执行命令，桌面端必弹原生确认窗显示工作目录、目标文件或命令及「允许 / 拒绝」，绝不默认自动放行；同时拦截管道/重定向/命令串接与破坏性命令。
+4. **仅主动加密出站（零入站端口）**：通过 `wss://<工作台域名>/api/harness/desktop/ws`（本机回环仅允许 `ws://127.0.0.1`）主动连回云端，支持多台电脑同时绑定、断线重连、即时吊销与员工离职原子吊销；所有调用写入 Kernel 双署名只增审计。
 
-可按需同步，也可在窗口打开时每 30 秒检查一次，出现权限变化、待审批、冲突或错误时停止。偏好文件只保存工作台地址、抽屉名称与编号、本地目录和分支。
+## 2. 3 步安装体检向导与本地能力
 
-Tauri 通过原生菜单启动固定的本机同步窗口，并额外为输入框「本地电脑」模式提供受严格限制的单目录只读桥（`pick_local_workspace` / `list_local_workspace_files` / `read_local_workspace_file`）：必须由用户通过系统目录对话框显式选择一个文件夹，默认屏蔽 `.env` / `*.local.md` / `*.pem` / `*.key` / `.git` / `node_modules`，禁止路径穿越与符号链接越界，单文件只读上限 512 KiB，绝不扫描全盘、不暴露凭证或 shell 命令。
+桌面端向受信任工作台来源暴露以下 Tauri 命令：
+- `pick_local_workspace` / `list_local_workspace_files` / `read_local_workspace_file`：单目录只读与文件列举（单文件预览上限 512 KiB）。
+- `get_desktop_bridge_status` / `run_desktop_env_check`：3 步安装环境体检向导（来源 TLS/出站校验 → 本地运行组件校验 → 单目录白名单与强制确认红线校验）。
+- `request_scoped_write_with_confirm` / `request_scoped_command_with_confirm`：受 10 层护栏保护且强制原生弹窗确认的写文件与命令审批。
+- `save_annotated_screenshot_to_workspace`：PNG 头校验（≤5 MiB）+ 10 层路径护栏 + 原生确认后落盘到授权目录。
 
-将 `DRAWER_SYNC_PYTHON` 配置为含 Tk 和 httpx 的可信 Python 3.12+ 绝对路径，并安装 Git。开发仓库直接启动时使用仓库中的同步窗口，打包桌面应用时由 Tauri 携带对应资源。
+## 3. 本地 Git 双向同步
 
-本机 Git 工作副本仍遵循 [同步工具](../packages/drawer-git-sync/README.md) 的规则：每台设备与每个抽屉单独绑定，预审抽屉仅使用 `submissions/` 分支，冲突必须由用户选择保留本地、采用云端或人工合并。撤销云端授权不会回收已经下载到本机的副本。
+1. 登录后进入左侧「本地同步」，按名称选空间，点击「复制同步配置」（不含密码或密钥）。
+2. 打开桌面窗口顶部菜单「本地同步」→「粘贴配置」，核对空间名称并选择空的专用目录绑定。
+3. 配置 `DRAWER_SYNC_PYTHON` 为可信 Python 3.12+ 绝对路径并安装 Git。打包时 Tauri 携带 `shared-libs/drawer-git-sync/{sync.py,desktop_ui.py}`。
+4. 本机 Git 工作副本仍遵循 [同步工具](../shared-libs/drawer-git-sync/README.md) 规则：每台设备与每个空间单独绑定，预审空间仅使用 `submissions/` 分支，吊销云端授权不会回收已下载到本机的副本。

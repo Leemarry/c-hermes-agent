@@ -1,12 +1,11 @@
 # 开发 09 · 交接文档
 
-> 最近更新：2026-12-31 ｜ 项目路径：`E:\Amireux\Music\c-p` ｜ 上位依据：[白皮书目录](../whitepaper/README.md) ｜ 开发规则：[`AGENTS.md`](../../AGENTS.md)、[开发文档目录](./README.md)
+> 最近更新：2027-01-02 ｜ 项目路径：`E:\Amireux\Music\c-p` ｜ 上位依据：[白皮书目录](../whitepaper/README.md) ｜ 开发规则：[`AGENTS.md`](../../AGENTS.md)、[开发文档目录](./README.md)
 
-这份文档只做交接：当前做到哪、下一步是什么、怎么跑、哪里有坑。需求与实现细节看同目录 01–08，大方向看白皮书。
+这份文档只做交接：当前做到哪、下一步是什么、怎么跑、哪里有坑。需求与实现细节看同目录 01–08、11、13，大方向看白皮书。
 
 > [!IMPORTANT]
-> **2027-01-01 最新会话交接与原视频进度总览**：对照原演示视频（`Kango/`）的 15 项能力逐项源码实查进度（已完成 / 部分完成 / 未开始）、工作区未提交现状、测试服基线与下一步优先级，统一见 **[开发 27 · 原视频对标功能进度总览与会话交接单](./27-video-feature-progress-and-handover.md)**。
-> **2027-01-01 全量核销总账**：已完成 A–E 核销、右侧多标签预览工作台、`/进度汇报` 只读汇总分支、`/技能` 真实技能库、`@成员` 严格空间 ACL、`@文件` 自动 `asset_ref`、画布坐标落库、安全修复与三层代码 ≥15% 精简；过期过程文档与 `.tmp`（2.83 GB）已清理；白皮书 02/03/06/07 已起草修订待验收拍板。详见 **[开发 24 · 全量核销总汇总](./24-collab-full-closure-audit-2027-01-01.md)**（契约见 [`../../contracts/collab-contracts-spec.md`](../../contracts/collab-contracts-spec.md)）。
+> **2027-01-02 最新状态**：[开发 32 总计划](./32-master-product-and-engineering-plan.md) **Phase 0 → Phase 3 已全部完成**（含桌面端 Tauri Rust 10 层路径护栏 + 安全出站反向桥 + 多账号全链路 E2E 验收）；已验收架构蓝图见 [开发 31](./31-enterprise-harness-memory-retrieval-and-acl-ux.md)。早期一次性计划、执行日志与旧验收记录已清理，历史看 git。
 
 ## 0. 2026-12-31 第二轮增量（提交 `4d24e67` 之后）
 
@@ -24,7 +23,7 @@
 - **前端**：`globals.css` 重写为品牌中立 Token 与统一动效曲线/时长（press / quick / enter / panel / exit，尊重 `prefers-reduced-motion`）；`ui.tsx` 新增复用件 `Icon` / `InfoTip` / `SessionItem`，Toast 加无 Provider 兜底；`ChatPanel` 会话支持新建 / 重命名 / 归档 / 恢复 / 删除 + rAF 丝滑吐字 + 停止生成；桌面 ≥1280 点击条目「聊一聊」以 `ui-split-pane` 动画展开左排（非抽屉），<1280 全屏滑入；删除所有常驻折叠手柄与「旁聊」概念；窄屏改为顶部仅当前项胶囊 + 底部 5 项胶囊主导航；响应式 Web + PWA（`manifest.ts` / `icon-*.png` / `sw.js`）。
 - **后端**：`WebChatSession.archived_at` + `PATCH /api/v1/chat/sessions/{id}`（`title` / `archived`），`GET /api/v1/chat/sessions?include_archived=true`；迁移 `20261231_chat_session_archive`（head），基线测试修订列表与 head 同步；`test_web_chat.py` 12 + `test_unified_chat_unit.py` 4 = **16 passed**，`test_v3_database_baseline.py` **5 passed**（QA 专用库 `cp_regression_test`）。
 - **代码量**：`web-console/src` 非测试 `.ts/.tsx/.css` 由 **19,033 → 15,772 行（−17.1%）**，低于目标上限 16,178。
-- **验收**：工作台 v5 多断点基准截图见 [`14-ui-layout-handoff/proof/round-workbench-v5/README.md`](./14-ui-layout-handoff/proof/round-workbench-v5/README.md)（旧 v4 散落截图已清理）。
+- **验收**：工作台 v5 多断点基准截图（旧 UI 交接截图证据已于 2027-01-02 清理，历史见 git）。
 
 ## 0.2 2026-12-31 第四轮：隐私出口闸门、飞书 / 个人微信 E2E 收口与 `hermes-agent` 统一命名
 
@@ -36,14 +35,14 @@
 - **命名与状态对齐**：根 `compose.yaml`、`.env.example`、`README.md`、`integrations/hermes-drawer-hub/README.md`、`kernel/tests/test_hermes_plugin.py` 统一将 `hermes-feishu` 同步为 `hermes-agent`（历史 `HERMES_FEISHU_*` 兼容 env 已于 2027-01-01 删除，只保留 `HERMES_AGENT_URL` / `HERMES_RUNTIME_URL` 路由地址与唯一 `INTERNAL_SERVICE_TOKEN`）；`registered_services` DB 回灌与「管理后台 → 业务模块」租户开关、工作台同源 `<iframe>` 免贴 Token 均已落地并部署至测试服。
 - **旧 8 个 Kernel 服务说明**：`ask_ai_service`、`steward_runtime_service`、`assistant_jobs`、`runtime_layers`、`prompt_registry_service`、`ai_client`、`push_throttle_service`、`digest_service` 仍被当前飞书 / 微信运行时、Web 对话、Wiki、通知与 Worker 活跃依赖，**不得在未完成 P1 整迁前直接删除**；本轮仅清除了缓存/临时目录与过期引用。
 
-## 0.3 2026-12-31 第五轮：Hermes 满血能力释放、公网/禁内网安全沙盒与 3 账号实证验收（见 [开发 16](./16-hermes-full-capabilities-and-isolation-plan.md)）
+## 0.3 2026-12-31 第五轮：Hermes 满血能力释放、公网/禁内网安全沙盒与 3 账号实证验收
 
 - **解除手铐 & 删除手写补丁**：删除 `steward_runtime_service.py` 手写 `_hermes_tools()` 副本；底座仅强控企业抽屉 MCP 工具白名单与 `drawer_id` ACL，个人私聊自动透传 Hermes 完整原生工具（`file`、`terminal`、`code_execution`、`web`、`todo`、`session_search`、`vision` 等，群聊保持收口）；解除云端模型使用记忆/技能的 403 死拦（严守 `local_only` / `disabled` 抽屉禁止上云红线）；MCP 422 改为指明缺参/多参的自纠错提示；`schedule_tool` 与 `/internal/push` 同步支持 `weixin_dm`。
 - **三层“通公网、绝禁内网”安全沙盒 + 200 MB 持久个人工作区**：`BwrapSandboxRunner` 保留 `--unshare-net` 与每助手独立 UID，开放持久 `/workspace`（200 MB 配额）并覆写 `--tmpfs /workspace/.hermes` 保护记忆/技能权限；新增 `egress_proxy.py`（仅放行公网 `is_global` IP + 80/443，阻断一切私网/环回/Docker/CGNAT/云元数据与分流 DNS）；`drawer-hermes-v3.service` 叠加内核级 `IPAddressDeny` 私网黑名单。
 - **微信 & 飞书完整文件/图片回传（≤10 MB）**：`turn.py` + `hermes_runtime.py` + `assistant_jobs.py` + MinIO 临时工件与 HMAC 签名路由 `/api/v1/stewards/runtime/artifacts/{id}`；`weixin_service.py` 直接复用官方 `weixin.adapter` 加密上传发送图片/文档/视频，`feishu_service.py` 补齐 `im/v1/files` 通用文件发送。
 - **测试服全量实证通过**：`admin` 助手已切 `deepseek-v4.1-flash-1214` 并实证通过定时任务、`note.txt`、`demo.html`（9.3 KB）跨轮持久读写、公网 HTTPS 抓取 + 同轮防打穿内网，以及 `admin`/`subadmin`/`zhangsan` 3 账号跨沙盒/跨抽屉隔离与隐私红线；清理根目录 `.vite/` 并入 `.gitignore`。
 
-## 0.4 2027-01-01 认证门禁简化落地（阶段 A–F，详见 [开发 26](./26-auth-gate-simplification-discussion.md) §7）
+## 0.4 2027-01-01 认证门禁简化落地（阶段 A–F）
 
 - **A · 鉴权 helper 收口**：`kernel/app/api/deps.py` 新增唯一 `require_internal_service`（`X-Service-Token` + `secrets.compare_digest`）与 `require_super_admin_web`；`internal_harness` / `internal_biz` / `biz_registry` / `agents_hub` / `stewards` 改用统一依赖；`AuthPrincipal.mount_context` 复用同请求已解析挂载，`collab` / `space_chat` 的 `is_service_call` 语义保持。
 - **B · 删除飞书 OAuth 双轨**：飞书身份绑定只剩 6 位配对码 + `GET /links/me` + `DELETE /links/{id}`；删除 `ExternalIdentityAuthSession` 模型、`FEISHU_OAUTH_*` / `IDENTITY_OAUTH_TTL_SECONDS` 配置、`feishu_oauth_enabled`、前端回调页与 OAuth API。新增迁移 **`20270104_drop_identity_oauth_sessions.py`，revision `20270104_drop_oauth_sessions`**（`alembic_version.version_num` 仅 `varchar(32)`），`down_revision = '20270103_collab_task_canvas_pos'`。
@@ -67,26 +66,30 @@
   - `DrawerWorkspace.tsx` 空间成员授权收敛为「只读 / 协作 / 管理」三档卡片 + `已微调` 徽章 + 折叠「高级微调」；
   - `agentHubLogic.ts` + `AgentHubPanel.tsx` AI 助手委托收敛为「只读顾问 / 日常协作 / 管理助理」三档卡片 + `已微调` 徽章 + 折叠「高级微调」，底层原子授权与 `NON_DELEGATABLE_KEYS` 零削弱。
 
+## 0.6 2027-01-02 开发 31 验收与开发 32 推进
+
+- **开发 31 M1–M3 已验收落地**：提交 `aabf5f1`；白皮书获批修订落笔提交 `5f838b9`。
+- **按 [开发 32 总计划](./32-master-product-and-engineering-plan.md) 推进**：Phase 0 安全纠偏（`070952c`）、Phase 1 入口/导航/0 预占配额/待办 4 组/防幻觉（`d2a80f7`）、Phase 2 多形态成品/技能工坊/外部 MCP/全站统一搜索（`424aef5`）与 **Phase 3 桌面端安全出站反向桥/10 层护栏/多账号全链路 E2E** 均已落地；同步细化了 Phase 2 `PreviewWorkbench` 视觉自检徽章接线、`ProjectFilesPane` 直接下载及 `shared-libs`/`integrations` 路径残留。
+- **2027-01-02 文档清理**：删除根目录 `视频剪辑/`、已完成使命的一次性开发文档 / 截图（原 10、14+proof、15、16、24、26、27、28+assets、29、30）以及 `scripts/hermes-isolation/2026-12-30.md`、`agent-kit/muse-setup.md`；当前开发文档只剩 01–09、11、13、25、31、32。
+
 ## 1. 当前阶段
 
 - **P0 文档定稿：已完成**（2026-12-31）。
-- **目录清理 + 三层目录物理迁移 + P2 业务服务独立化：已完成主体**（2026-12-31，按 [开发 10](./10-three-layer-independence-cleanup-plan.md) 执行）：
-  - 顶层目录为 `kernel/`、`harness/`、`web-console/`、`business-services/`、`contracts/`、`shared-libs/`、`integrations/`；旧 `backend/`、`frontend/`、`biz/`、`packages/`、`plugins/`、`services/` 与 ACL 空目录壳已全部清理（曾由 Trae CN 持有 272 个目录句柄，已用 handle64 关闭句柄后删除）。
+- **目录清理 + 三层目录物理迁移 + P2 业务服务独立化：已完成**（2026-12-31，计划文档已清理，历史见 git）：
+  - 顶层目录为 `kernel/`、`harness/`、`web-console/`、`business-services/`、`contracts/`、`shared-libs/`、`integrations/`；旧 `backend/`、`frontend/`、`biz/`、`packages/`、`plugins/`、`services/` 与 ACL 空目录壳已全部清理。
   - Kernel 已删除 `biz_host`，改为 `app/biz_registry/` 只读 `business-services/*/module.yaml`；新增 `registered_services` 表与迁移 `20261231_registered_services`、`/api/v1/biz-registry/services`、内部受权桥 `/api/v1/internal/biz/*` 与 `/api/v1/internal/harness/model-config`。
-  - `harness/` 已落成可独立启动的最小 FastAPI 服务（8200，独立库 `drawer_hub_harness`，Alembic `alembic_version_harness`），提供 `/healthz`、快问 `/api/v1/chat/ask`、会话 CRUD、**`/chat` Web 对话页（`harness/web-chat/index.html`）**；经 httpx 调 Kernel `/auth/me`、`/search`、内部模型配置；无模型时返回检索摘要。
-  - `business-services/massage_store` 已拆为独立 FastAPI（8300）+ 独立库 `drawer_hub_massage` + 独立 Alembic（`alembic_version_biz_massage_store`）+ 本地 `api/kernel_client.py`（HTTP 调 Kernel/Harness），带 `Dockerfile` / `compose.yaml` / 契约单测 / 独立 app 测试；**`web/` 已改为独立 Vite + React 构建的页面（4300），不再引用 `@/lib/api` 或 `@/biz/types`**。
-  - `web-console` 已删除业务壳 `src/app/biz/**`、`src/biz/**`、`scripts/sync-biz-registry.mjs`、`@biz/*` 别名与 `sync:biz`/`predev`/`prebuild`；业务菜单改为读取 `capabilities.biz_modules[].web_entry_url` 新窗口薄跳转；原目录 `npm run build` 已通过。
-  - `business-services/_template/` 脚手架与各顶层目录 `README.md` 已补齐；`scripts/verify-all.ps1` 已按新目录重写为一键回归脚本。
-- **P1 Harness 独立化：部分完成（关键遗留）**：
-  - 已落地新独立 `harness/` 服务、Kernel 内部桥与 Harness 自带 `/chat` 页面；
-  - **旧 Kernel Harness 路由 / 服务仍在**：`api/routes/{chat,stewards,agents_hub,channel_runtime,skill_library}.py` 与 `services/{ask_ai_service,steward_runtime_service,assistant_jobs,runtime_layers,prompt_registry_service,ai_client,push_throttle_service,digest_service}.py` 尚未迁出 / 删除；`worker.py`、`system.py`、`workstation.py`、`mcp.py`、`insight_service.py` 仍引用它们；`web-console` 仍保留旧的 `ChatPanel` 对话 UI（未删）。因此「Kernel 内 grep 上述服务为空」验收仍未达成。
-- **P3 领域补齐 / P4 生态开放：未开始**。
+  - `harness/` 为独立 FastAPI 服务（8200，独立库 `drawer_hub_harness`，Alembic `alembic_version_harness`），提供 `/healthz`、快问、会话 CRUD 与 `/chat` 页面。
+  - `business-services/massage_store` 已拆为独立 FastAPI（8300）+ 独立库 + 独立 Alembic + 独立 Vite 前端（4300）。
+  - `web-console` 已删除业务壳与 `@biz/*` 别名，业务菜单改为 `capabilities.biz_modules[].web_entry_url` 新窗口薄跳转。
+- **第一轮 / 第二轮施工：已完成**（原 28/29/30，文档已清理，历史见 git）：2027-01-01 第一轮（AI 真干活、并发池、自动接力、轻成品、验收、模板、MCP 连接器、外通道回调）与 2027-01-02 第二轮（空间级 Fork、外部业务服务事件订阅、离职交接、部门/小组入口、Harness 运行时收口与 P4 生态）均已提交并纳入 [开发 25 功能锁](./25-feature-locks.md)。
+- **开发 31 M1–M3：已完成**（提交 `aabf5f1`），详细架构见 [开发 31](./31-enterprise-harness-memory-retrieval-and-acl-ux.md)。
+- **开发 32 总计划：Phase 0 → Phase 3 全部完成**——Phase 0（`070952c`）、Phase 1（`d2a80f7`）、Phase 2（`424aef5`）与 Phase 3（桌面端 Tauri `cargo test` 6/6、Kernel `20270115_p3_desktop_devices`、Harness 出站反向桥、Web Console 设备绑定与 3 步向导、WSL `bwrap 0.6.1` 隔离实测与多账号 E2E）均已落地测绿。旧 Kernel 同名过渡模块与路由仍保留（无 `harness/` 时可独立构建降级），Harness 运行时模块已落在 `harness/app/runtime_services/` 并经 HTTP 受权桥委派。
 
 ## 2. 服务清单（2026-12-31）
 
 | 服务 | 目录 | 端口 | 数据库 / 迁移版本表 | 说明 |
 | --- | --- | --- | --- | --- |
-| Kernel API/worker | `kernel/` | 8000 | `drawer_hub` / `alembic_version`（head `20270112_retrieval_hnsw_outline`） | 底座真相源 + 千万级可插拔混合检索 + 5 个只读 MCP 工具 + `validate-refs` |
+| Kernel API/worker | `kernel/` | 8000 | `drawer_hub` / `alembic_version`（head `20270115_p3_desktop_devices`） | 底座真相源 + 千万级混合检索 + 5 只读工具 + 外部 MCP 治理 + 桌面设备绑定与双署名审计 |
 | Harness | `harness/` | 8200 | `drawer_hub_harness` / `alembic_version_harness`（head `0005_harness_compaction_payloads`） | 薄调度壳：协作 DAG + 快车道 + `HermesAgentAdapter` + 200 轮结构化压缩 |
 | Web Console | `web-console/` | 3100（容器 3000） | — | 底座工作台 + 业务菜单薄跳转 |
 | 业务服务 `massage_store` API | `business-services/massage_store/api` | 8300 | `drawer_hub_massage` / `alembic_version_biz_massage_store` | 独立样板；无跨层 import |
@@ -145,7 +148,7 @@ kernel\.venv\Scripts\python.exe -m pytest business-services/massage_store/tests 
   - `desktop/src-tauri/target/` 残留的 531 个空目录壳已彻底删除（2026-12-31：`Remove-Item -Recurse` 报“目录不是空的”后，改用 `[System.IO.Directory]::Delete(path, $true)` 成功删除，无需关闭 Trae CN）。`tools/v3-temp/` 已彻底删除。
   - 系统默认 `TEMP` 对 pytest 不可用（会导致 pytest 在仓库根写随机 `blat` 文件），脚本已统一把 Python 测试的 `TEMP/TMP` 指到 `.tmp/verify/pytest`，并在 Node/Next 构建前恢复系统 TEMP。
   - Windows 编辑器索引器会锁旧构建目录（如 `massage_store/web/dist`），本地验证脚本用 `VITE_OUT_DIR` 输出到独立临时目录避开；正常服务器/容器 `npm run build` 仍默认输出 `dist/`。
-- **P1 未彻底**：见 §1；旧 Kernel Harness 路由/服务仍存在，`web-console` 对话 UI 未迁 `harness/web-chat/`；删除 `harness/` 后 Kernel 仍可导入（独立副本验证 `routes 31 modules ()`）但旧路由自身依赖这些服务，所以不能在不重写旧路由前直接删旧服务。下一步需决定：把旧路由改造成 Harness HTTP 代理并迁移前端 `ChatPanel`，还是保留过渡兼容并单独排期。
+- **P1 过渡说明**：Kernel 仍保留同名旧 Harness 路由 / 服务（`api/routes/{chat,stewards,agents_hub,channel_runtime,skill_library}.py` 与 8 个 `services/*` 模块）作为无 `harness/` 独立构建时的降级路径，且 `web-console` 保留旧 `ChatPanel`；删除前需确认所有调用方已切到 `harness/` HTTP 桥。
 - **业务服务集成测试未移植**：`tests/test_ai_triage.py` 等 5 个旧同进程测试在未设 `RUN_BUSINESS_INTEGRATION=1` 时被 `conftest.py` 忽略；需要真实 Kernel/Harness/独立 test DB 后移植。
 - **运行中注册回灌（已完成）**：`POST /api/v1/biz-registry/services` 写入 `registered_services` 后，`biz_registry/loader.py` 已通过 `refresh_registry_from_db()` 合并磁盘与数据库登记行，并由「管理后台 → 业务模块」按租户开关。
 - **业务服务前端代理仅本地开发配置**：Vite `server.proxy` 把 `/api/v1/biz` 转到 8300、其余 `/api/v1` 转到 8100；生产部署需在前置网关按同路径反代到业务服务与 Kernel。
@@ -154,6 +157,6 @@ kernel\.venv\Scripts\python.exe -m pytest business-services/massage_store/tests 
 
 ## 5. 下一步建议
 
-1. 按 [开发 10](./10-three-layer-independence-cleanup-plan.md) 第 2 步继续 P1：把旧 Kernel Harness 路由/服务迁到 `harness/`（或 Kernel 只留代理转发），让 `web-console` 对话入口切到 `harness/web-chat/` 后再删旧服务与旧 `ChatPanel`。
-2. 移植按摩门店 5 个集成测试到独立服务 + Kernel/Harness HTTP 链路，并跑专用 test 数据库验证。
-3. 让 `registered_services` 数据库行合并进 `biz_registry.loader` 运行时缓存；补业务服务容器化前端（如 `web/Dockerfile`/compose 静态站点）与前置反代配置。
+1. 本地浏览器按多账号实测 Phase 0–3 全部闭环（登录直达对话 → 协作项目 0 预占拆解与多形态成品预览 → 待办 4 组验收 → 技能工坊与外部 MCP → 生态页桌面端多设备绑定与 3 步向导），汇总体验微调清单后再决定是否部署测试服。
+2. 生产 Linux 宿主开启真实 `bwrap` 隔离时使用 `scripts/hermes-service/drawer-hermes-v3` 具名 AppArmor 策略（本机 WSL2 Ubuntu-22.04 已实测 `bubblewrap 0.6.1` `--unshare-all` 退出码 `0`；Windows Docker Desktop 容器默认 seccomp 禁止非特权 userns 属预期宿主机差异）。
+3. 遗留坑：旧 Kernel 同名 Harness 过渡模块、业务服务 5 个旧集成测试未移植、业务服务生产前置反代配置，按需在后续迭代处理。

@@ -1,11 +1,11 @@
 # 32 · 全项目产品纠偏与超强 Agent 分阶段开发总计划（可编辑定稿版）
 
-> **状态**：**已拍板定稿（2027-01-02，Phase 0 已启动执行）**
+> **状态**：**Phase 0 → Phase 3 全部落地完成（2027-01-02）**
 > **适用仓库**：`e:\Amireux\Music\c-p`（分支 `v2-release`）
 > **怎么用这份文档**：6 项核心拍板已于 2027-01-02 全部确认；后续严格按本文件分阶段（Phase 0 → Phase 3）落地，每阶段单独回归 `scripts/verify-all.ps1` 至 `exit 0` 并补最小功能锁。
 > **依据与真源**：
 > - 大方向宪法：[白皮书目录](../whitepaper/README.md)（01–09，未经用户确认绝不修改）
-> - 既有已测绿基线：[开发 25 功能锁](./25-feature-locks.md)、[开发 26 认证简化](./26-auth-gate-simplification-discussion.md)、[开发 27 原视频 15 项](./27-video-feature-progress-and-handover.md)、[开发 28 总目标分轮](./28-ai-agency-progress-and-template-discussion.md)、[开发 31 并发/压缩/检索/权限](./31-enterprise-harness-memory-retrieval-and-acl-ux.md)
+> - 既有已测绿基线：[开发 25 功能锁](./25-feature-locks.md)、[开发 31 架构蓝图](./31-enterprise-harness-memory-retrieval-and-acl-ux.md)；认证简化、原视频对标与第一/二轮施工记录已收进 git 历史
 > - 洁净室对标与设计参考：[架构学习档案总索引](../agent-architecture-study/README.md)（01–03）及核心页面 Figma 设计稿（22 张画板）
 > - 本轮源码实查：`kernel/app/api/routes/collab.py`、`kernel/app/api/routes/drawers.py`、`kernel/app/services/collab_service.py`、`harness/app/collab_graph.py`、`web-console/src/app/page.tsx`、`desktop/src-tauri/src/main.rs`
 
@@ -22,7 +22,7 @@
   2. **`harness/`（薄编排大脑）**：LangGraph + Postgres 断点恢复、200 轮上下文结构化压缩 + 每轮前实时 `validate-refs` 撤权/旧版核验、协作任务 DAG 与计划变更 Diff 审批、多任务并发池与排队/插话。
   3. **开源执行栈（`Hermes Agent`）**：四端拉齐（我的助手通道 + 协作任务执行），带分布式锁与公平并发队列支撑 80–200 人并发。
   4. **`business-services/<行业>/`（独立业务服务）**：独立进程、独立库表与动态注册（`massage_store` 样板已落地），删掉整个业务目录底座仍全量过测。
-- **已落地功能基线**：开发 26（认证简化 A–F）、开发 27（原视频 15 项协作交互）、开发 28–30（第一/二轮主干）、开发 31（M1/M2/M3）全部已实现测绿。
+- **已落地功能基线**：认证简化 A–F、原视频 15 项协作交互、第一/二轮主干、开发 31（M1/M2/M3）全部已实现测绿（对应历史计划文档已清理，细节见 git 历史与 [开发 25 功能锁](./25-feature-locks.md)）。
 
 ### 1.2 全项目 7 大真实短板总表（为什么要做这一轮全盘纠偏）
 
@@ -102,7 +102,7 @@
 
 - **三层物理隔离铁律**：Kernel 禁 static import Harness/Biz、禁出现行业业务词，删掉业务服务与 Harness 后 Kernel 仍全部过测；
 - **洁净室与零品牌词**：代码、界面文案、正式文档与 Git 提交历史中**严禁出现任何第三方品牌词**或复制第三方源码/提示词；
-- **仓库提交卫生**：绝不提交 `Kango/`、`vendor/rea/`、`傻瓜要看懂/`、`视频剪辑/`、`*.local.md`、`.env`；绝不打印密码、私钥或 API Key；
+- **仓库提交卫生**：绝不提交 `Kango/`、`vendor/rea/`、`傻瓜要看懂/`、`*.local.md`、`.env`；绝不打印密码、私钥或 API Key；
 - **桌面端安全反超红线**：后期做桌面端时，绝不照搬外部样本“默认全盘访问 + 默认自动放行 Shell 命令”的高危配置，必须默认**单目录白名单 + 写文件与执行命令强制原生确认弹窗**。
 
 ---
@@ -135,7 +135,7 @@
 | **P2-3** | **外部 MCP 工具安全治理闭环** | `kernel/`（个人/企业外部 MCP 登记、连通性探测、防 SSRF 内网拦截）+ `harness/`（按 `AgentDelegationGrant` 实时裁剪工具列表） | 非管理员禁探内网/环回地址；员工与助手只能看见和调用自己获准的真工具 |
 | **P2-4** | **「搜索」专题升级为全站统一搜索** | `kernel/` 跨资源统一检索接口 + `web-console/` 全局搜索弹窗（`Ctrl+K` / 左侧「搜索」图标），同时搜文件、协作项目、历史对话、待办与成员 | 严格 SQL ACL 与隐私模式过滤，结果一键直达对应页面 |
 
-### Phase 3 · Tauri 桌面端安全反超 + 云端生产级收口（路线 C + 开发 28 W9）
+### Phase 3 · Tauri 桌面端安全反超 + 云端生产级收口（路线 C）
 
 | 编号 | 做什么 | 涉及文件 / 模块 | 验收标准与最小行为锁 |
 | --- | --- | --- | --- |

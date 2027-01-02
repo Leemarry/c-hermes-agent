@@ -2,7 +2,7 @@
 
 本项目是**通用企业知识协同与 AI Agent 底座**：把企业文件柜（空间）、SQL 层实时权限隔离、千万级可插拔混合知识检索、PR/Issue 式审批与协作、不可变 `origin_id` 版本血缘审计、200 轮安全压缩与满血开源 AI 助手能力放在清晰隔离的多层架构中；行业专属能力（如按摩门店、餐饮、银行等）作为**独立业务服务**放在 `business-services/<id>/`，独立库、独立 API、独立页面，严禁携带底座或调度层代码，可整目录替换。
 
-项目大方向、四层职责分工、领域模型与安全红线见 **项目白皮书 [`docs/whitepaper/`](docs/whitepaper/README.md)**（v5.3，未经用户确认不得修改）；详细需求、契约、架构蓝图与交接见 **[`docs/development/`](docs/development/README.md)**（最新工程蓝图见 **[开发 31](docs/development/31-enterprise-harness-memory-retrieval-and-acl-ux.md)**）；开发与 AI 编码代理守则见 **[AGENTS.md](AGENTS.md)**；文档总入口见 [docs/README.md](docs/README.md)。
+项目大方向、四层职责分工、领域模型与安全红线见 **项目白皮书 [`docs/whitepaper/`](docs/whitepaper/README.md)**（v5.3，未经用户确认不得修改）；详细需求、契约、架构蓝图与交接见 **[`docs/development/`](docs/development/README.md)**（当前总计划见 **[开发 32](docs/development/32-master-product-and-engineering-plan.md)**，已验收架构蓝图见 **[开发 31](docs/development/31-enterprise-harness-memory-retrieval-and-acl-ux.md)**）；开发与 AI 编码代理守则见 **[AGENTS.md](AGENTS.md)**；文档总入口见 [docs/README.md](docs/README.md)。
 
 ## 四层清晰分工
 
@@ -20,7 +20,7 @@
 | 路径 | 用途 |
 | --- | --- |
 | [`docs/whitepaper/`](docs/whitepaper/README.md) | **项目白皮书（01–09，未经用户确认不得修改）**：定位、领域模型、三层/四层架构、安全红线、开发总则、路线、术语、理解图、UI 语言 |
-| [`docs/development/`](docs/development/README.md) | **开发文档（01–31）**：目录命名、领域展开、业务服务契约、交接（09）、功能锁台账（25）、最新架构蓝图（31） |
+| [`docs/development/`](docs/development/README.md) | **开发文档**：目录命名、领域展开、业务服务契约、交接（09）、AI 代码地图（11）、UI 设计系统（13）、功能锁台账（25）、已验收架构蓝图（31）、当前总计划（32） |
 | [`kernel/`](kernel/README.md) | 企业底座 Kernel |
 | [`harness/`](harness/README.md) | 独立薄调度壳 Harness |
 | [`web-console/`](web-console/README.md) | 底座 Web 工作台 |
@@ -54,4 +54,4 @@ harness\.venv\Scripts\python.exe -m pytest harness/tests -q -p no:cacheprovider
 kernel\.venv\Scripts\python.exe -m pytest business-services/massage_store/tests -q -p no:cacheprovider
 ```
 
-当前阶段、服务清单、Alembic 迁移头、功能锁台账与踩坑说明以 [交接文档](docs/development/09-handover.md)、[功能锁台账](docs/development/25-feature-locks.md) 与 [开发 31 蓝图](docs/development/31-enterprise-harness-memory-retrieval-and-acl-ux.md) 为准。
+当前阶段、服务清单、Alembic 迁移头、功能锁台账与踩坑说明以 [交接文档](docs/development/09-handover.md)、[功能锁台账](docs/development/25-feature-locks.md) 与 [开发 32 总计划](docs/development/32-master-product-and-engineering-plan.md) 为准。

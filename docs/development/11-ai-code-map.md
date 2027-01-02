@@ -1,6 +1,6 @@
 # 开发 11 · AI 代码地图（先读这一页再改代码）
 
-> 2026-12-31 ｜ 目的：让新接手的人或 AI 在 5 分钟内回答「改哪里、查什么、别碰什么」。
+> 2027-01-02 ｜ 目的：让新接手的人或 AI 在 5 分钟内回答「改哪里、查什么、别碰什么」。
 > 规则：不要跨层 import；不要新增绕开 Kernel 的数据库直连；任何安全红线以白皮书第 04 章为准。
 
 ## 1. 进程与端口（先认边界）
@@ -13,7 +13,8 @@
 | 业务服务 API | `business-services/<id>/api/main.py`（样板：`massage_store`） | 8300 | `drawer_hub_massage` / `alembic_version_biz_massage_store` | 行业业务表与规则；带 `biz_<短名>_` 表前缀；只读 `module.yaml` 注册 |
 | 业务服务 Web | `business-services/<id>/web/` | 4300 | — | 独立 Vite + React |
 | Web 控制台 | `web-console/` | 3100 | — | 底座工作台与薄业务入口 |
-| Hermes 接线 | `integrations/hermes-drawer-hub/` | compose profile | — | 飞书侧接线，可选关闭 |
+| 桌面端 Tauri | `desktop/src-tauri/` | 原生壳 | — | 单目录白名单、10 层路径护栏、加密出站反向桥与写/命令原生弹窗确认 |
+| Hermes 接线 | `integrations/hermes-drawer-hub/` | compose profile | — | 飞书 + 个人微信通道接线与满血执行栈 |
 
 ## 2. 目录 → 职责速查
 
@@ -66,7 +67,9 @@ docs/development/             需求、契约、实现细节、交接、本代�
 | `audit.py` / `notifications.py` / `relays.py` | 双署审计、通知收件箱、推送/事件 relay | Web Console / worker |
 | `models_admin.py` / `insights.py` | 模型提供方配置 / 连通性测试、洞察规则 | Web Console 管理台 |
 | `biz_registry.py` / `internal_biz.py` | 业务服务注册、Kernel→业务服务内部桥 | 业务服务 API |
-| `internal_harness.py` | Harness 专用模型配置（`X-Service-Token` + 用户 Bearer） | Harness `KernelClient.model_config` |
+| `internal_harness.py` | Harness 专用内部桥（`X-Service-Token` + `X-Act-As-User-Id`、检索/验证/桌面设备校验与双署名审计） | Harness `KernelClient` |
+| `desktop_bridge.py` / `external_mcp.py` | 桌面端设备配对/吊销（单目录红线）、外部 MCP 登记/SSRF 拦截/委托裁剪 | Web Console / Harness |
+| `collab.py` / `space_chat.py` | 协作目标/任务 DAG、4 组待办、项目轻群聊与计划提案审批 | Web Console / Harness |
 | `chat.py` / `stewards.py` / `agents_hub.py` / `channel_runtime.py` / `skill_library.py` | **P1 过渡遗留旧 Harness 路由**（尚未迁出，勿继续扩展） | 旧 Web Console / 旧 worker |
 | `system.py` / `workstation.py` / `mcp.py` | 能力发现、工作台、MCP 工具（仍引用旧助手服务） | Web Console / 外部 MCP |
 
@@ -85,7 +88,7 @@ docs/development/             需求、契约、实现细节、交接、本代�
 ### 4.2 业务服务注册与菜单
 
 1. `business-services/<id>/module.yaml` 描述权限、菜单、委托范围、MCP 工具、`web_entry_url`。
-2. Kernel `biz_registry/loader.py` 只读解析 YAML 并校验契约；`biz_registry.py` 提供登记 API（写 `registered_services` 表，尚未回灌 loader）。
+2. Kernel `biz_registry/loader.py` 只读解析 YAML 并校验契约，`refresh_registry_from_db()` 自动合并 `registered_services` 数据库登记行并按租户开关控制可见性。
 3. Web Console 调 `/api/v1/system/capabilities` 取 `biz_modules`，点击菜单新窗口打开 `web_entry_url`。
 4. 业务服务 API 通过 `api/kernel_client.py` 调 Kernel `/api/v1/internal/biz/*` 拿用户与权限上下文；不 import Kernel 代码。
 

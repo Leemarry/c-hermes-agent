@@ -2,7 +2,7 @@
 
 > **状态**：白皮书 3 条原则已落笔至 `docs/whitepaper/{03,04,09}.md`（v5.3）；M1 / M2 / M3 全部代码、迁移、本机 `qwen3.7` 加密配置、最小行为锁与 13 档全量回归（`PASS=13 FAIL=0 SKIP=0`）已于 2027-01-02 完成验收
 > **日期**：2027-01-02（最终修订定案）｜ **上位依据**：[白皮书目录](../whitepaper/README.md)、[AGENTS.md](../../AGENTS.md)
-> **关联文档**：[开发 03 · 权限/治理/AI 委托](./03-permissions-governance-delegation.md)｜[开发 04 · 入库/Wiki/联邦检索](./04-ingest-wiki-retrieval.md)｜[开发 10 · 三层独立化计划](./10-three-layer-independence-cleanup-plan.md)｜[开发 16 · Hermes 满血能力与安全沙盒](./16-hermes-full-capabilities-and-isolation-plan.md)｜[开发 25 · 功能锁台账](./25-feature-locks.md)
+> **关联文档**：[开发 03 · 权限/治理/AI 委托](./03-permissions-governance-delegation.md)｜[开发 04 · 入库/Wiki/联邦检索](./04-ingest-wiki-retrieval.md)｜[开发 25 · 功能锁台账](./25-feature-locks.md)｜[开发 32 · 当前总计划](./32-master-product-and-engineering-plan.md)
 
 ---
 
@@ -193,7 +193,7 @@ Kernel 新增内部只读接口 **`POST /internal/harness/validate-refs`**（鉴
 
 ### 3.2 多用户隔离机制（为什么绝不是“一员工一个常驻容器”）
 
-沿用并加固 [开发 16](./16-hermes-full-capabilities-and-isolation-plan.md) 经红队三账号实证通过的 **「单服务共享 + 按轮瞬时 `bwrap` 隔离沙盒」**：
+沿用并加固此前经红队三账号实证通过的 **「单服务共享 + 按轮瞬时 `bwrap` 隔离沙盒」**：
 - 常驻仅运行轻量的 Worker 守护进程，无人发消息时几乎零内存占用；
 - 每次任务/消息到来，几十毫秒内按 `(tenant_id, assistant_id)` 拉起一次性隔离沙盒：
   - **独立目录物理隔离**：仅挂载当前助手的 `workspace/memories/skills`，其他员工目录在沙盒文件系统里根本不存在；

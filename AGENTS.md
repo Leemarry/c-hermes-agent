@@ -103,13 +103,12 @@
 
 ---
 
-## 6. 当前阶段与待办（2026-12-31 起）
+## 6. 当前阶段与待办（以 [开发 09 交接](docs/development/09-handover.md) 与 [开发 32 总计划](docs/development/32-master-product-and-engineering-plan.md) 为准）
 
-- **P0 文档定稿（已完成）**：白皮书收为 `docs/whitepaper/`（01–07 大方向 + 08 理解图），开发文档收为 `docs/development/`（01–08 细节 + 09 交接），过期文档与无用图片清理；目录页、本文件、理解图一致。
-- **下一阶段 P1 — Harness 独立化（待用户确认后开工）**：独立 Harness 服务，先吸收快问 / 我的助手 / 模型代理 / 定时 / 沙盒；底座只留检索 / 读取 MCP 与隐私出口闸门；Web 对话成为 Harness 客户端。
-- **P2 — 业务服务独立化**：按摩门店第一个样板迁为独立服务（独立进程 / 库 / 页面）；底座改为服务注册 + 薄导航 + 事件。
-- **P3 — 领域补齐**：空间级 Fork（派生空间保 origin）、外部业务服务事件订阅（Webhook / SSE + 签名）、员工离职交接全流程、部门 / 小组群体入口显式化。
-- **P4 — 生态开放**：Hermes 适配器、BYO 客户端、本地模型 Harness 登记（`local_only` 接入）。
+- **P0 文档定稿（已完成）**：白皮书收为 `docs/whitepaper/`（01–09 大方向 + 08 理解图），开发文档收为 `docs/development/`（01–09 细节 + 09 交接），过期文档与无用图片清理；目录页、本文件、理解图一致。
+- **2026-12-31 ~ 2027-01-02 已交付测绿**：目录三层物理迁移与 P2 业务服务独立化（原 10）、认证门禁简化 A–F（原 26）、原视频对标 15 项（原 27）、第一/二轮施工（原 28–30）、开发 31 架构蓝图 M1–M3（提交 `aabf5f1`）；对应一次性计划/日志已清理，历史看 git。
+- **当前按 [开发 32 总计划](docs/development/32-master-product-and-engineering-plan.md) 推进**：Phase 0 安全纠偏（`070952c`）、Phase 1 主闭环/0 预占配额/待办 4 组/防幻觉（`d2a80f7`）、Phase 2 多形态成品/技能工坊/外部 MCP/统一搜索（`424aef5`）与 Phase 3 桌面端安全出站反向桥/10 层护栏/多账号端到端收口已全部落地并通过全档回归。
+- **门禁台账**：[开发 25 功能锁](docs/development/25-feature-locks.md)；**交接**：[开发 09](docs/development/09-handover.md)。
 
 **永久禁做**：不得重新引入 `workspace_mode` / 个人版界面 / 价格规划页 / 三端架构页（员工私有抽屉 `drawer_type="personal"` 保留）；不得把业务词或业务实现写回底座；不得把业务页面重新打包进底座前端；不得在无确认下开启下一阶段或重写现有安全红线与边界测试。
 
@@ -145,8 +144,11 @@
 | [07-business-service-contract.md](docs/development/07-business-service-contract.md) | 业务服务 `module.yaml`、换行业五步、目录边界 |
 | [08-biz-massage-store.md](docs/development/08-biz-massage-store.md) | 按摩门店业务详规（P2 前实现基线） |
 | [09-handover.md](docs/development/09-handover.md) | 交接文档：当前状态、待办、命令、坑 |
-| [10-three-layer-independence-cleanup-plan.md](docs/development/10-three-layer-independence-cleanup-plan.md) | 已确认执行计划：三层独立化与代码清理整理（分阶段） |
+| [11-ai-code-map.md](docs/development/11-ai-code-map.md) | AI 代码地图：目录职责、路由、数据流与改前检查清单 |
+| [13-ui-design-system.md](docs/development/13-ui-design-system.md) | UI 设计系统 v4：Token、组件、动效与验收细节 |
 | [25-feature-locks.md](docs/development/25-feature-locks.md) | 代码正确性门禁与核心「功能 → 最小验证脚本」台账 |
+| [31-enterprise-harness-memory-retrieval-and-acl-ux.md](docs/development/31-enterprise-harness-memory-retrieval-and-acl-ux.md) | 已验收架构蓝图：四端拉齐 Hermes、并发扩容、200 轮压缩、千万级检索与三档权限 |
+| [32-master-product-and-engineering-plan.md](docs/development/32-master-product-and-engineering-plan.md) | 当前总计划：全项目产品纠偏与超强 Agent 分阶段开发（Phase 0 → Phase 3） |
 
 ### 7.3 经验库 `docs/experience/`（为后续技能积累素材）
 
