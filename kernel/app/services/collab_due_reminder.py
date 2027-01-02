@@ -8,13 +8,12 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.platform_limits import default_limit
 from app.models.audit import EventDelivery
 from app.models.collab import CollabGoal, CollabTask
 from app.models.drawer import Drawer
 from app.services.collab_service import ensure_utc, get_task_assignee_map
 from app.services.event_service import publish_event
-
-from app.core.platform_limits import default_limit
 
 DUE_SOON_WINDOW_HOURS = default_limit('due_soon_window_hours')
 

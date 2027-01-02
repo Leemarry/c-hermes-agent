@@ -13,7 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_principal, require_internal_service
-from app.api.routes.collab_shared import collab_audit as _audit, collab_auth as _auth
+from app.api.routes.collab_shared import collab_audit as _audit
+from app.api.routes.collab_shared import collab_auth as _auth
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.collab import (
@@ -25,8 +26,8 @@ from app.models.collab import (
 )
 from app.schemas.collab import ExternalCallbackIn, ExternalCallbackOut
 from app.services.collab_service import decide_proposal, get_or_create_space_chat_room
-from app.services.permission_service import AuthPrincipal, resolve_drawer_access
 from app.services.event_service import get_redis_client
+from app.services.permission_service import AuthPrincipal, resolve_drawer_access
 
 router = APIRouter(tags=['Collaborative Callbacks'])
 
@@ -196,6 +197,7 @@ async def list_my_collab_todos(
 ):
     """Real-time SQL-ACL 4-group Todo Center aggregation across all accessible collab projects."""
     from datetime import datetime, timezone
+
     from sqlalchemy import or_
 
     from app.models.drawer import Drawer

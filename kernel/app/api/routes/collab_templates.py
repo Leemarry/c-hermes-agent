@@ -8,7 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_principal
-from app.api.routes.collab_shared import collab_audit as _audit, collab_auth as _auth
+from app.api.routes.collab_shared import collab_audit as _audit
+from app.api.routes.collab_shared import collab_auth as _auth
 from app.core.platform_limits import default_limit, get_tenant_limit
 from app.db.session import get_db
 from app.models.collab import CollabFlowTemplate, CollabGoal, CollabTask, CollabTaskEdge, utcnow
