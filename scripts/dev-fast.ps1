@@ -260,38 +260,42 @@ try {
     }
 
     # 3) 按影响面跑对应功能测试锁
-    $filteredKernel = @($kernelTests | Where-Object { $_ -ne 'tests/test_biz_boundary.py' -and $_ -ne 'tests/test_feature_catalog_integrity.py' } | Sort-Object)
+    $filteredKernel = [string[]]@($kernelTests | Where-Object { $_ -ne 'tests/test_biz_boundary.py' -and $_ -ne 'tests/test_feature_catalog_integrity.py' } | Sort-Object)
     if ($filteredKernel.Count -gt 0) {
       if (-not $db -or -not (Test-SafeTestDbUrl $db) -or -not $redis) {
         Write-Host "[WARN] 未检测到专用 *_test 库或 Redis，跳过需库的 Kernel 定向测试：$($filteredKernel -join ', ')" -ForegroundColor Yellow
       } else {
+        $kArgs = @('-m', 'pytest') + $filteredKernel + @('-q', '--tb=short', '-p', 'no:cacheprovider')
         Invoke-Step ("Kernel 定向功能锁 (" + $filteredKernel.Count + " 文件)") (Join-Path $Root 'kernel') {
-          & $KernelPython -m pytest @filteredKernel -q --tb=short -p no:cacheprovider
+          & $KernelPython @kArgs
         }
       }
     }
 
     if ($harnessTests.Count -gt 0 -or $touchHarness) {
       $env:PYTHONPATH = Join-Path $Root 'harness'
-      $hArgs = if ($harnessTests.Count -gt 0) { @($harnessTests | Sort-Object) } else { @('tests') }
-      Invoke-Step ("Harness 定向测试 (" + ($hArgs -join ', ') + ")") (Join-Path $Root 'harness') {
-        & $HarnessPython -m pytest @hArgs -q --tb=short -p no:cacheprovider
+      $hTargets = if ($harnessTests.Count -gt 0) { [string[]]@($harnessTests | Sort-Object) } else { [string[]]@('tests') }
+      $hArgs = @('-m', 'pytest') + $hTargets + @('-q', '--tb=short', '-p', 'no:cacheprovider')
+      Invoke-Step ("Harness 定向测试 (" + ($hTargets -join ', ') + ")") (Join-Path $Root 'harness') {
+        & $HarnessPython @hArgs
       }
     }
 
     if ($bizTests.Count -gt 0 -or $touchBiz) {
       $env:PYTHONPATH = Join-Path $Root 'business-services\massage_store'
-      $bArgs = if ($bizTests.Count -gt 0) { @($bizTests | Sort-Object) } else { @('tests') }
+      $bTargets = if ($bizTests.Count -gt 0) { [string[]]@($bizTests | Sort-Object) } else { [string[]]@('tests') }
+      $bArgs = @('-m', 'pytest') + $bTargets + @('-q', '--tb=short', '-p', 'no:cacheprovider')
       Invoke-Step '业务服务定向测试' (Join-Path $Root 'business-services\massage_store') {
-        & $KernelPython -m pytest @bArgs -q --tb=short -p no:cacheprovider
+        & $KernelPython @bArgs
       }
     }
 
     $env:TEMP = $OriginalTemp; $env:TMP = $OriginalTmp
     if ($webTests.Count -gt 0) {
-      $wArgs = @($webTests | Sort-Object)
-      Invoke-Step ("web-console 定向单测 (" + $wArgs.Count + " 文件)") (Join-Path $Root 'web-console') {
-        node --test @wArgs
+      $wTargets = [string[]]@($webTests | Sort-Object)
+      $wArgs = @('--test') + $wTargets
+      Invoke-Step ("web-console 定向单测 (" + $wTargets.Count + " 文件)") (Join-Path $Root 'web-console') {
+        & node @wArgs
       }
     }
 

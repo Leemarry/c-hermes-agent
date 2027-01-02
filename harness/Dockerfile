@@ -13,6 +13,7 @@ COPY harness/alembic.ini ./
 COPY harness/alembic ./alembic
 COPY harness/web-chat ./web-chat
 COPY config ./config
+COPY shared-libs/cp_shared ./cp_shared
 
 EXPOSE 8200
 CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8200 --no-access-log"]

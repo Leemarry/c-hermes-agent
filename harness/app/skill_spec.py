@@ -1,51 +1,57 @@
-"""Harness-side Skill Engineering 4-Piece verifier (manifest SHA-256 + ENTRYPOINT + 3-part + evals).
+"""Harness-side Skill Engineering 4-Piece verifier (delegates core logic to shared-libs/cp_shared).
 
-Zero cross-layer imports from Kernel; mirrors the contract so Harness runtime and CI can
-verify skill bundles independently before mounting or routing them.
+Zero cross-layer imports from Kernel; shares stateless pure-stdlib validator with Kernel.
 """
 from __future__ import annotations
 
-import hashlib
-import json
 import re
+import sys
+from pathlib import Path
 from typing import Any
 
-MAX_ENTRYPOINT_LINES = 30
-REQUIRED_SECTIONS: tuple[tuple[str, str], ...] = (
-    ('use_for', '用于'),
-    ('only_when', '仅当'),
-    ('do_not_use_for', '不要用于'),
-)
-FORBIDDEN_SCOPES = frozenset({'admin.models.manage', 'admin.rbac.manage', '*', 'all', 'superuser'})
-HIGH_RISK_SCOPES = frozenset({'collab:write', 'governance:approve_content', 'member:manage_owned', 'mcp:external:call'})
-_SECTION_RE = re.compile(
-    r'^\s*(?:#{1,4}\s*|[-*]\s*)?(?:\*\*)?(用于|仅当|不要用于)(?:\*\*)?\s*[：:]?(.*)$'
-)
-_TOKEN_SPLIT_RE = re.compile(r'[\s,，、；;。！？!?/()（）\[\]【】"\'：:·|]+')
-_SECRET_LEAK_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ('secret_key', re.compile(r'sk-[A-Za-z0-9_-]{16,}')),
-    ('secret_key', re.compile(r'AKIA[0-9A-Z]{16}')),
-    ('secret_key', re.compile(r'ghp_[A-Za-z0-9]{20,}')),
-    ('secret_key', re.compile(r'Bearer\s+[A-Za-z0-9._-]{16,}')),
-    ('secret_key', re.compile(r'-----BEGIN\s+[A-Z ]*PRIVATE KEY-----')),
-    ('url_with_creds', re.compile(r'https?://[^:/\s]+:[^@/\s]+@[^\s]+')),
-    ('env_leak', re.compile(r'(?i)\b(?:[A-Z0-9_]*(?:API_KEY|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|DB_PASSWORD|PASSWORD|DATABASE_URL|AUTH_TOKEN))\s*=\s*[^\s#\'"]{4,}')),
-    ('env_leak', re.compile(r'(?i)(?:cat|source|load|read|open|include|printenv|dump)\s+[^\n]*\.env(?:\.[a-z0-9_-]+)?\b|\b\.env(?:\.local|\.prod|\.production)\b')),
-)
+
+def _ensure_shared_libs_path() -> None:
+    here = Path(__file__).resolve()
+    for base in (*here.parents, Path('/app')):
+        cand = base / 'shared-libs'
+        if (cand / 'cp_shared').is_dir():
+            s = str(cand)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+            return
+        if (base / 'cp_shared').is_dir():
+            s = str(base)
+            if s not in sys.path:
+                sys.path.insert(0, s)
+            return
 
 
-def scan_skill_secrets(text: str) -> list[dict[str, Any]]:
-    """Scan skill draft text for secret keys, credentialed URLs, private keys, or .env leaks."""
-    findings: list[dict[str, Any]] = []
-    if not text:
-        return findings
-    for kind, pat in _SECRET_LEAK_RES:
-        for m in pat.finditer(text):
-            line = text.count('\n', 0, m.start()) + 1
-            raw = m.group(0).strip()
-            masked = (raw[:4] + '***' + raw[-2:]) if len(raw) > 8 else (raw[:2] + '***')
-            findings.append({'type': kind, 'line': line, 'excerpt': masked})
-    return findings
+_ensure_shared_libs_path()
+
+from cp_shared.skill_spec import (  # noqa: E402
+    FORBIDDEN_SKILL_SCOPES as FORBIDDEN_SCOPES,
+    HIGH_RISK_SKILL_SCOPES as HIGH_RISK_SCOPES,
+    MAX_ENTRYPOINT_LINES,
+    REQUIRED_SECTIONS,
+    build_skill_manifest,
+    evaluate_skill_routing_evals,
+    extract_phrases as _phrases,
+    parse_entrypoint_sections as parse_entrypoint,
+    scan_skill_secrets,
+    validate_least_privilege_scopes,
+)
+
+__all__ = [
+    'FORBIDDEN_SCOPES',
+    'HIGH_RISK_SCOPES',
+    'MAX_ENTRYPOINT_LINES',
+    'REQUIRED_SECTIONS',
+    'parse_entrypoint',
+    'scaffold_skill_draft',
+    'scan_skill_secrets',
+    'static_preflight_check',
+    'verify_skill_bundle',
+]
 
 
 def scaffold_skill_draft(
@@ -90,88 +96,6 @@ def scaffold_skill_draft(
     }
 
 
-def static_preflight_check(
-    *,
-    slug: str,
-    version_num: int,
-    entrypoint_md: str,
-    files_map: dict[str, str] | None = None,
-    evals: dict[str, list[str]] | None = None,
-    required_scopes: list[str] | None = None,
-    role_md_template: str = '',
-) -> dict[str, Any]:
-    """Run full Harness static preflight: 3-part, <=30 lines, evals, least-privilege scopes, and .env/secret scan."""
-    res = verify_skill_bundle(
-        slug=slug,
-        version_num=version_num,
-        entrypoint_md=entrypoint_md,
-        files_map=files_map,
-        evals=evals,
-    )
-    errors = list(res['errors'])
-    clean_scopes = list(dict.fromkeys(str(s).strip() for s in (required_scopes or []) if str(s).strip()))
-    blocked_scopes = [s for s in clean_scopes if s in FORBIDDEN_SCOPES or s.startswith('admin.')]
-    high_risk_warnings = [s for s in clean_scopes if s in HIGH_RISK_SCOPES]
-    if blocked_scopes:
-        errors.append(f"违反最小权限原则：禁止申请管理或通配权限（{', '.join(blocked_scopes)}）")
-
-    all_text = '\n'.join([
-        entrypoint_md or '',
-        role_md_template or '',
-        *(str(v or '') for v in (files_map or {}).values()),
-        *(str(x or '') for x in ((evals or {}).get('positive_cases') or [])),
-        *(str(x or '') for x in ((evals or {}).get('negative_cases') or [])),
-    ])
-    secret_findings = scan_skill_secrets(all_text)
-    if secret_findings:
-        errors.append('检测到疑似密钥 / 私钥 / .env 泄露内容，已拦截')
-
-    return {
-        **res,
-        'valid': len(errors) == 0,
-        'errors': errors,
-        'required_scopes': clean_scopes,
-        'blocked_scopes': blocked_scopes,
-        'high_risk_warnings': high_risk_warnings,
-        'secret_findings': secret_findings,
-        'has_blocking_secret': len(secret_findings) > 0,
-    }
-
-
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def parse_entrypoint(entrypoint_md: str) -> tuple[int, dict[str, list[str]]]:
-    non_empty = [line.strip() for line in (entrypoint_md or '').splitlines() if line.strip()]
-    label_to_key = {label: key for key, label in REQUIRED_SECTIONS}
-    sections: dict[str, list[str]] = {key: [] for key, _ in REQUIRED_SECTIONS}
-    current: str | None = None
-    for line in non_empty:
-        m = _SECTION_RE.match(line)
-        if m:
-            current = label_to_key[m.group(1)]
-            rest = m.group(2).strip().lstrip('-*•· ').strip()
-            if rest:
-                sections[current].append(rest)
-            continue
-        if current is not None:
-            cleaned = line.lstrip('-*•·0123456789. ').strip()
-            if cleaned:
-                sections[current].append(cleaned)
-    return len(non_empty), sections
-
-
-def _phrases(clauses: list[str]) -> list[str]:
-    out: list[str] = []
-    for clause in clauses:
-        for tok in _TOKEN_SPLIT_RE.split(clause):
-            t = tok.strip().lower()
-            if len(t) >= 2 and t not in out:
-                out.append(t)
-    return out
-
-
 def verify_skill_bundle(
     *,
     slug: str,
@@ -192,68 +116,80 @@ def verify_skill_bundle(
         if not sections.get(key):
             errors.append(f'ENTRYPOINT.md 缺少必填分段「{label}」')
 
-    pos_cases = [str(x).strip() for x in (evals or {}).get('positive_cases', []) if str(x).strip()]
-    neg_cases = [str(x).strip() for x in (evals or {}).get('negative_cases', []) if str(x).strip()]
-    pos_tokens = _phrases(sections['use_for'] + sections['only_when'])
-    neg_tokens = _phrases(sections['do_not_use_for'])
-
-    failures: list[dict[str, str]] = []
-    pos_ok = 0
-    for q in pos_cases:
-        ql = q.lower()
-        if any(t in ql for t in pos_tokens) and not any(t in ql for t in neg_tokens):
-            pos_ok += 1
-        else:
-            failures.append({'kind': 'positive', 'query': q})
-    neg_ok = 0
-    for q in neg_cases:
-        ql = q.lower()
-        if (not any(t in ql for t in pos_tokens)) or any(t in ql for t in neg_tokens):
-            neg_ok += 1
-        else:
-            failures.append({'kind': 'negative', 'query': q})
-    if not pos_cases or not neg_cases:
+    eval_report = evaluate_skill_routing_evals(sections, evals)
+    if eval_report['positive_total'] == 0 or eval_report['negative_total'] == 0:
         errors.append('evals 必须同时包含正例和反例')
-    elif failures:
-        errors.append(f'路由考卷未全通过：{pos_ok + neg_ok}/{len(pos_cases) + len(neg_cases)}')
+    elif not eval_report['all_passed']:
+        errors.append(f"路由考卷未全通过：{eval_report['passed']}/{eval_report['total']}")
 
-    manifest_files: list[dict[str, Any]] = []
-    ep_bytes = (entrypoint_md or '').encode('utf-8')
-    manifest_files.append({'path': 'ENTRYPOINT.md', 'sha256': _sha256(ep_bytes), 'bytes': len(ep_bytes)})
-    evals_bytes = json.dumps(
-        {'positive_cases': pos_cases, 'negative_cases': neg_cases}, ensure_ascii=False, sort_keys=True
-    ).encode('utf-8')
-    manifest_files.append({'path': 'evals.json', 'sha256': _sha256(evals_bytes), 'bytes': len(evals_bytes)})
-    for rel_path, content in sorted((files_map or {}).items()):
-        b = (content or '').encode('utf-8')
-        manifest_files.append({'path': rel_path, 'sha256': _sha256(b), 'bytes': len(b)})
-    manifest_files.sort(key=lambda item: item['path'])
-    bundle_sha = _sha256(
-        json.dumps(
-            {'slug': slug, 'version_num': int(version_num), 'files': manifest_files},
-            ensure_ascii=False,
-            sort_keys=True,
-        ).encode('utf-8')
+    manifest = build_skill_manifest(
+        slug=slug,
+        version_num=version_num,
+        entrypoint_md=entrypoint_md,
+        evals=evals,
+        extra_files=files_map,
     )
-    if expected_bundle_sha256 and expected_bundle_sha256 != bundle_sha:
+    if expected_bundle_sha256 and expected_bundle_sha256 != manifest['bundle_sha256']:
         errors.append('manifest.json SHA-256 哈希校验不匹配，拒绝加载被篡改技能包')
 
     return {
         'valid': len(errors) == 0,
         'errors': errors,
-        'manifest': {
-            'schema_version': '1.0',
-            'slug': slug,
-            'version_num': int(version_num),
-            'files': manifest_files,
-            'bundle_sha256': bundle_sha,
-        },
+        'manifest': manifest,
         'entrypoint_lines': line_count,
         'eval_report': {
-            'passed': pos_ok + neg_ok,
-            'total': len(pos_cases) + len(neg_cases),
-            'positive_passed': pos_ok,
-            'negative_passed': neg_ok,
-            'failures': failures,
+            'passed': eval_report['passed'],
+            'total': eval_report['total'],
+            'positive_passed': eval_report['positive_passed'],
+            'negative_passed': eval_report['negative_passed'],
+            'failures': [{'kind': f['kind'], 'query': f['query']} for f in eval_report['failures']],
         },
+    }
+
+
+def static_preflight_check(
+    *,
+    slug: str,
+    version_num: int,
+    entrypoint_md: str,
+    files_map: dict[str, str] | None = None,
+    evals: dict[str, list[str]] | None = None,
+    required_scopes: list[str] | None = None,
+    role_md_template: str = '',
+) -> dict[str, Any]:
+    """Run full Harness static preflight: 3-part, <=30 lines, evals, least-privilege scopes, and .env/secret scan."""
+    res = verify_skill_bundle(
+        slug=slug,
+        version_num=version_num,
+        entrypoint_md=entrypoint_md,
+        files_map=files_map,
+        evals=evals,
+    )
+    errors = list(res['errors'])
+    scope_report = validate_least_privilege_scopes(required_scopes)
+    if not scope_report['passed']:
+        errors.append(
+            f"违反最小权限原则：禁止申请管理或通配权限（{', '.join(scope_report['blocked_scopes'])}）"
+        )
+
+    all_text = '\n'.join([
+        entrypoint_md or '',
+        role_md_template or '',
+        *(str(v or '') for v in (files_map or {}).values()),
+        *(str(x or '') for x in ((evals or {}).get('positive_cases') or [])),
+        *(str(x or '') for x in ((evals or {}).get('negative_cases') or [])),
+    ])
+    secret_findings = scan_skill_secrets(all_text)
+    if secret_findings:
+        errors.append('检测到疑似密钥 / 私钥 / .env 泄露内容，已拦截')
+
+    return {
+        **res,
+        'valid': len(errors) == 0,
+        'errors': errors,
+        'required_scopes': scope_report['scopes'],
+        'blocked_scopes': scope_report['blocked_scopes'],
+        'high_risk_warnings': scope_report['high_risk_warnings'],
+        'secret_findings': secret_findings,
+        'has_blocking_secret': len(secret_findings) > 0,
     }

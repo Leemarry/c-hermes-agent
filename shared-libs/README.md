@@ -4,6 +4,7 @@
 
 ## 内容
 
+- `cp_shared/`：无状态纯标准库共享校验模块（如 `skill_spec.py` 技能 4 件套与防密钥脱敏单一真源），被 Kernel 与 Harness 共同引用。
 - `drawer-git-sync/`：本地文件与抽屉的同步客户端，含 `desktop_ui.py`、`sync.py` 与单测。
 
 ## 验证
