@@ -292,6 +292,7 @@ export interface AgentHubDelegationGrant {
 }
 export interface AgentHubItem {
   id: string; mount_id: string; name: string; mount_scope: MountScope; runtime_type: RuntimeType; status: string;
+  is_default_collab?: boolean;
   owner_user_id: string | null; persona_id: string; persona: AgentPersona | null; skills: string[];
   service_agent_token_id: string; agent_token_id: string; runtime_token_ready?: boolean;
   model_provider_id: string | null; model_override_json: Record<string, unknown>; has_api_key: boolean;
@@ -462,3 +463,45 @@ export interface WorkstationDutyLog {
   drawer_id: string | null; drawer_name: string | null; detail: Record<string, unknown>;
 }
 export interface BizMenuItemCap { key: string; label: string; icon: string; permission: string; }
+export interface CollabTodoTaskItem {
+  id: string; drawer_id: string; drawer_name: string; goal_id: string; goal_title: string; title: string;
+  step_code?: string | null; status: string; priority: string; executor_kind: string; output_format: string;
+  due_at?: string | null; is_overdue: boolean; deliverable_note: string; deliverable_asset_id?: string | null;
+  progress_note: string; updated_at: string; kind?: string;
+}
+export interface CollabTodoApprovalItem {
+  kind: "plan_proposal" | "action_gate"; id: string; drawer_id: string; drawer_name: string;
+  goal_id: string; goal_title: string; title: string; changes_count?: number; expires_at?: string;
+  gate_id?: string; created_at: string;
+}
+export interface CollabMyTodosResponse {
+  assigned_to_me: CollabTodoTaskItem[];
+  ai_drafts_waiting_me: CollabTodoTaskItem[];
+  pending_collab_approvals: CollabTodoApprovalItem[];
+  completed_recent: CollabTodoTaskItem[];
+  counts: {
+    assigned_to_me: number;
+    ai_drafts_waiting_me: number;
+    pending_collab_approvals: number;
+    completed_recent: number;
+    total_actionable: number;
+  };
+}
+export interface CollabProjectQuotaRow {
+  drawer_id: string; name: string; owner_user_id: string; owner_name: string;
+  pool_type: string; used_bytes: number; quota_limit_bytes: number; available_bytes: number;
+}
+export interface CollabProjectPolicy {
+  default_limit_mb: number;
+  revoked_user_ids: string[];
+  revoked_group_ids: string[];
+  org_public_quota: {
+    pool_id: string; pool_type: string; quota_limit_bytes: number;
+    allocated_to_children_bytes: number; used_bytes: number; available_bytes: number;
+  };
+  projects: CollabProjectQuotaRow[];
+}
+export interface SaveChatArtifactResult {
+  asset_id: string; origin_id: string; drawer_id: string; drawer_name: string;
+  title: string; size_bytes: number; publish_status: string;
+}

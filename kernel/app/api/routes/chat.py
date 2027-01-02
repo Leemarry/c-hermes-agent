@@ -59,6 +59,16 @@ class ChatCompactRequest(BaseModel):
     focus: str = Field(default='', max_length=300)
 
 
+class ChatArtifactSaveRequest(BaseModel):
+    drawer_id: uuid.UUID
+    filename: str = Field(..., min_length=1, max_length=180)
+    content: str = Field(..., min_length=1, max_length=2_000_000)
+    mime_type: str = Field(default='text/markdown', max_length=120)
+    collection_id: uuid.UUID | None = None
+    session_id: uuid.UUID | None = None
+    message_id: uuid.UUID | None = None
+
+
 def _stored_drawer_ids(session: WebChatSession) -> list[str]:
     if not isinstance(session.drawer_ids_json, list):
         return []
@@ -636,3 +646,137 @@ async def delete_chat_session(session_id: uuid.UUID, principal: AuthPrincipal = 
     if session is not None:
         await db.delete(session)
         await db.commit()
+
+
+@router.post('/artifacts/save-to-drawer', status_code=status.HTTP_201_CREATED)
+async def save_chat_artifact_to_drawer(
+    body: ChatArtifactSaveRequest,
+    principal: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    """Persist an AI chat deliverable into a user-chosen personal or collab drawer with full lineage."""
+    import mimetypes
+    import re as _re
+
+    from app.models.asset import AssetNode, AssetVersion, Collection, OriginRecord
+    from app.services.permission_service import resolve_collection_access, resolve_drawer_access
+    from app.services.pipeline_service import process_asset_ingest
+    from app.services.quota_service import consume_quota
+    from app.services.storage_service import store_asset_blob
+
+    drawer = await db.scalar(
+        select(Drawer).where(
+            Drawer.tenant_id == principal.tenant_id,
+            Drawer.id == body.drawer_id,
+            Drawer.status == 'active',
+        )
+    )
+    if drawer is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='目标空间不存在')
+    access = await resolve_drawer_access(db, principal.user, drawer)
+    if body.collection_id is not None:
+        col = await db.scalar(
+            select(Collection).where(
+                Collection.tenant_id == principal.tenant_id,
+                Collection.id == body.collection_id,
+                Collection.drawer_id == drawer.id,
+            )
+        )
+        if col is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='目标子分类不存在')
+        col_acc = await resolve_collection_access(db, principal.user, drawer, body.collection_id)
+        if not col_acc.allows('upload'):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='您没有向该子分类保存文件的权限')
+    elif not access.allows('upload'):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='您没有向该空间保存文件的权限')
+
+    safe_name = _re.sub(r'[\\/:*?"<>|\r\n]+', '_', body.filename.strip()).strip(' .')
+    if not safe_name:
+        safe_name = '对话产物.md'
+    ext = safe_name.rsplit('.', 1)[-1].lower() if '.' in safe_name else ''
+    if ext not in ('md', 'txt', 'html', 'svg', 'json', 'csv'):
+        safe_name = f'{safe_name}.md'
+        ext = 'md'
+    content_text = body.content
+    if ext == 'svg':
+        content_text = _re.sub(r'<script\b[^>]*>.*?</script>', '', content_text, flags=_re.I | _re.S)
+        content_text = _re.sub(r'\son[a-z]+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)', '', content_text, flags=_re.I)
+    raw_bytes = content_text.encode('utf-8')
+    mime_type = (body.mime_type or '').strip() or mimetypes.guess_type(safe_name)[0] or 'text/markdown'
+
+    await consume_quota(db, quota_pool_id=drawer.quota_pool_id, size_bytes=len(raw_bytes))
+    sha256, object_key, _thumb_key = await store_asset_blob(raw_bytes, mime_type)
+    origin = OriginRecord(
+        tenant_id=principal.tenant_id,
+        origin_uploader_id=principal.user.id,
+        origin_drawer_id=drawer.id,
+        origin_filename=safe_name,
+        origin_sha256=sha256,
+        origin_channel='web_chat',
+        origin_agent_id=None,
+    )
+    db.add(origin)
+    await db.flush()
+    pub_status = 'pending_stage1' if drawer.publish_policy == 'pre_audit' else 'published'
+    meta_json = {
+        'source': 'web_chat_artifact',
+        **({'chat_session_id': str(body.session_id)} if body.session_id else {}),
+        **({'chat_message_id': str(body.message_id)} if body.message_id else {}),
+    }
+    node = AssetNode(
+        tenant_id=principal.tenant_id,
+        drawer_id=drawer.id,
+        collection_id=body.collection_id,
+        origin_id=origin.id,
+        parent_asset_id=None,
+        derivation_type='original',
+        title=safe_name,
+        mime_type=mime_type,
+        current_version_num=1,
+        tags_json=['对话产物'],
+        extracted_metadata_json=meta_json,
+        publish_status=pub_status,
+        created_by=principal.user.id,
+    )
+    db.add(node)
+    await db.flush()
+    ver = AssetVersion(
+        tenant_id=principal.tenant_id,
+        asset_id=node.id,
+        version_num=1,
+        blob_sha256=sha256,
+        minio_object_key=object_key,
+        size_bytes=len(raw_bytes),
+        editor_user_id=principal.user.id,
+        commit_message='从对话工作台保存产物',
+        diff_summary='初始版本',
+    )
+    db.add(ver)
+    await db.flush()
+    node.current_version_id = ver.id
+    try:
+        await process_asset_ingest(db, drawer=drawer, node=node, version=ver, raw_bytes=raw_bytes)
+    except Exception:
+        pass
+    await record_audit(
+        db,
+        action='chat.artifact_save',
+        target_type='asset',
+        tenant_id=principal.tenant_id,
+        actor_user_id=principal.user.id,
+        target_id=node.id,
+        drawer_id=drawer.id,
+        origin_id=origin.id,
+        detail_json={'filename': safe_name, 'size_bytes': len(raw_bytes), 'publish_status': pub_status},
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return {
+        'asset_id': str(node.id),
+        'origin_id': str(origin.id),
+        'drawer_id': str(drawer.id),
+        'drawer_name': drawer.name,
+        'title': node.title,
+        'size_bytes': len(raw_bytes),
+        'publish_status': pub_status,
+    }

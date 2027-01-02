@@ -132,11 +132,12 @@ def test_alembic_head_and_ddl_match_models():
     cfg.set_main_option('script_location', str(KERNEL_ROOT / 'alembic'))
     scripts = ScriptDirectory.from_config(cfg)
     heads = scripts.get_heads()
-    assert heads == ['20270112_retrieval_hnsw_outline']
+    assert heads == ['20270113_p1_quota_skill_spec']
     assert len(heads[0]) <= 32
 
     revs = [r.revision for r in scripts.walk_revisions()]
-    assert revs[:13] == [
+    assert revs[:14] == [
+        '20270113_p1_quota_skill_spec',
         '20270112_retrieval_hnsw_outline',
         '20270111_chat_context_compact',
         '20270110_p4_harness_reg',

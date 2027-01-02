@@ -85,6 +85,9 @@ class StewardMount(TenantScopedMixin, Base):
     allowed_scopes_json: Mapped[list[str]] = mapped_column(JSONB, server_default='[]')
     allowed_extension_slots_json: Mapped[list[str]] = mapped_column(JSONB, server_default='[]')
     status: Mapped[str] = mapped_column(String(16), server_default='disabled')
+    is_default_collab: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default='false'
+    )
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

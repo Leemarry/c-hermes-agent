@@ -1,10 +1,11 @@
 "use client";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, BookOpen, ChevronDown, FileText, FolderOpen, Link2, Loader2, MessagesSquare, Mic, Plus, Square, SquarePen } from "lucide-react";
+import { ArrowUp, BookOpen, ChevronDown, FileText, FolderOpen, Link2, Loader2, MessagesSquare, Mic, Plus, Save, Sparkles, Square, SquarePen, Users } from "lucide-react";
 import { AiMark, Button, Card, EmptyState, MenuSelect, SessionItem, Skeleton, cn, useToast } from "@/components/ui";
 import { ChatAssistantModelModal } from "@/components/ChatAssistantModelModal";
 import { ChatHistoryPanel } from "@/components/chat/ChatHistoryPanel";
+import { SaveChatArtifactModal } from "@/components/chat/SaveChatArtifactModal";
 import { api } from "@/lib/api";
 import type { ChatAssistant, ChatCitation, ChatContextUsage, ChatMessage, ChatSession, Drawer } from "@/lib/types";
 interface ChatPanelProps {
@@ -121,6 +122,7 @@ export function ChatPanel({
   const [sessionMenuPos, setSessionMenuPos] = useState<{ left: number; top: number } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [saveTarget, setSaveTarget] = useState<{ content: string; title: string; messageId?: string } | null>(null);
   const sessionBtnRef = useRef<HTMLButtonElement | null>(null), sessionPopRef = useRef<HTMLDivElement | null>(null);
   const historyBtnRef = useRef<HTMLButtonElement | null>(null);
   const messageListRef = useRef<HTMLDivElement | null>(null), composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -607,6 +609,26 @@ export function ChatPanel({
               <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
                 {QUICK_QUESTIONS.map((q) => <button key={q} type="button" disabled={busy || !token} onClick={() => void handleSend(q)} className="inline-flex h-[34px] items-center rounded-full border border-black/[0.09] bg-white px-3.5 text-[13px] text-[#3a3a3c] shadow-[0_1px_2px_rgba(17,17,18,0.03)] transition hover:bg-black/[0.03] disabled:opacity-50">{q}</button>)}
               </div>
+              <div className="mt-7 grid w-full max-w-[740px] grid-cols-1 gap-3 text-left sm:grid-cols-3" aria-label="零门槛起步卡">
+                <button type="button" disabled={busy || !token} onClick={() => { setDraft("请帮我从公司知识库汇总："); composerRef.current?.focus(); }}
+                  className="group rounded-2xl border border-black/[0.07] bg-[#fafafa] p-4 transition hover:border-[#0071e3]/30 hover:bg-white hover:shadow-[var(--shadow-card)] disabled:opacity-50">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0071e3]/10 text-[#0071e3]"><BookOpen className="h-4 w-4" strokeWidth={1.75} /></span>
+                  <p className="mt-3 text-[13.5px] font-semibold text-[#111112]">问公司知识库</p>
+                  <p className="mt-1 text-xs leading-5 text-[#6e6e73]">直接查制度、案例与项目记录，每条结论都带权限内出处。</p>
+                </button>
+                <button type="button" disabled={busy || !token} onClick={() => { setDraft("请帮我把以下材料整理成结构化汇报提纲（含核心结论、数据要点与风险建议）：\n"); composerRef.current?.focus(); }}
+                  className="group rounded-2xl border border-black/[0.07] bg-[#fafafa] p-4 transition hover:border-[#0071e3]/30 hover:bg-white hover:shadow-[var(--shadow-card)] disabled:opacity-50">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-700"><Sparkles className="h-4 w-4" strokeWidth={1.75} /></span>
+                  <p className="mt-3 text-[13.5px] font-semibold text-[#111112]">丢份材料出报告</p>
+                  <p className="mt-1 text-xs leading-5 text-[#6e6e73]">粘贴草稿或要点快速出稿，满意后一键保存到个人盘或项目。</p>
+                </button>
+                <button type="button" disabled={!onCreateDrawer} onClick={() => onCreateDrawer?.()}
+                  className="group rounded-2xl border border-black/[0.07] bg-[#fafafa] p-4 transition hover:border-[#0071e3]/30 hover:bg-white hover:shadow-[var(--shadow-card)] disabled:opacity-50">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/10 text-amber-700"><Users className="h-4 w-4" strokeWidth={1.75} /></span>
+                  <p className="mt-3 text-[13.5px] font-semibold text-[#111112]">发起协作项目</p>
+                  <p className="mt-1 text-xs leading-5 text-[#6e6e73]">0 预占建项目、拉跨部门同事立目标，让 AI 与团队接力交付。</p>
+                </button>
+              </div>
             </div>
           ) : (
             <div className="mx-auto flex min-h-[300px] w-full max-w-2xl flex-col items-center justify-center py-4 text-center">
@@ -631,6 +653,18 @@ export function ChatPanel({
                   <p className="whitespace-pre-wrap break-words">{renderAnswerContent(m.content, m.citations)}</p>
                   {statusAndActions(m)}
                   {renderCitations(m.citations)}
+                  {token && m.content.trim().length >= 40 && m.status !== "no_hits" && m.status !== "denied_consent" && (
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSaveTarget({ content: m.content, title: activeSession?.title || "对话产物", messageId: m.id })}
+                        className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#3a3a3c] transition hover:border-[#0071e3]/35 hover:bg-[#0071e3]/5 hover:text-[#0062c4]"
+                      >
+                        <Save className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+                        保存到…
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
@@ -739,6 +773,18 @@ export function ChatPanel({
       </form>
       {modelModalOpen && selectedAssistant.manageable && token && (
         <ChatAssistantModelModal token={token} assistant={selectedAssistant} onClose={() => setModelModalOpen(false)} onSaved={() => void loadAssistants()} onOpenModelsAdmin={onOpenModelsAdmin} />
+      )}
+      {saveTarget && token && (
+        <SaveChatArtifactModal
+          token={token}
+          content={saveTarget.content}
+          defaultTitle={saveTarget.title}
+          sessionId={activeSessionId}
+          messageId={saveTarget.messageId}
+          accessibleDrawers={accessibleDrawers}
+          onClose={() => setSaveTarget(null)}
+          onSaved={(drawerId) => onOpenDrawer?.(drawerId)}
+        />
       )}
     </div>
   );

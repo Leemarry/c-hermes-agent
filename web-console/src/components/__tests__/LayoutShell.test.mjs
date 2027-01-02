@@ -68,18 +68,30 @@ test("分屏偏好：localStorage 只在 useEffect 挂载后读取，无 SSR 首
   assert.doesNotMatch(rail, /window\.localStorage/);
 });
 
-test("一级 Rail：灵感与动态用标准图标且入口全部保留", () => {
+test("一级 Rail：移除灵感与动态、默认直达对话并显示两字中文标签", () => {
   const page = sourceOf("app", "page.tsx");
-  assert.match(page, /key: "ideas",[\s\S]*?icon: Lightbulb/);
-  assert.match(page, /key: "feed",[\s\S]*?icon: Activity/);
-  assert.match(page, /\{ key: "ideas", label: "灵感", icon: Lightbulb \}/);
-  assert.match(page, /\{ key: "feed", label: "动态", icon: Activity \}/);
-  assert.match(page, /\{ key: "home", label: "首页", icon: House/);
+  assert.match(page, /useState<NavSection>\("chat"\)/, "登录后默认应落到对话页");
+  assert.doesNotMatch(page, /IdeasPanel|FeedPanel|dh_local_posts|key: "ideas"|key: "feed"/);
+  for (const obsolete of [
+    "IdeasPanel.tsx",
+    "FeedPanel.tsx",
+    "WorkspaceFeedCard.tsx",
+    "WorkspacePublishBox.tsx",
+    "workspaceFeed.ts",
+    "useWorkspaceFeedExtras.ts",
+  ]) {
+    assert.equal(fs.existsSync(path.join(srcRoot, "components", "shell", obsolete)), false, `${obsolete} 应已彻底删除`);
+  }
+  const rail = sourceOf("components", "shell", "IconRail.tsx");
+  assert.match(rail, /shortLabel\?: string/);
+  assert.match(rail, /lg:w-\[72px\]/);
+  for (const shortLabel of ['shortLabel: "对话"', 'shortLabel: "协作"', 'shortLabel: "搜索"', 'shortLabel: "文件"', 'shortLabel: "待办"', 'shortLabel: "助手"']) {
+    assert.ok(page.includes(shortLabel), `page.tsx 缺少主导航两字标签：${shortLabel}`);
+  }
   assert.match(page, /\{ key: "me", label: "我的", icon: UserRound/);
   assert.doesNotMatch(page, /\{ key: "me", label: "我的", icon: Settings/);
-  // 旧功能入口与动作原样保留；管理后台改为独立 AdminShell
-  for (const label of ["划空间建", "建项目库", "系统文件", "待办审批", "跨部门接力", "可申请加入的空间"]) {
-    assert.ok(page.includes(label), `page.tsx 缺少旧入口文案：${label}`);
+  for (const label of ["新建项目", "建项目库", "系统文件", "待办审批", "跨部门接力", "可申请加入的空间"]) {
+    assert.ok(page.includes(label), `page.tsx 缺少核心入口文案：${label}`);
   }
   const adminShell = sourceOf("components", "shell", "AdminShell.tsx");
   assert.ok(adminShell.includes("返回工作台"));
@@ -93,7 +105,7 @@ test("一级 Rail：灵感与动态用标准图标且入口全部保留", () => 
   assert.match(adminShell, /groups\.map\(\(group\) => \(/);
 });
 
-test("双排联动：FeedPanel / IdeasPanel 复用 SplitWorkspaceShell，左排为 AI 助手 embedded 聊天", () => {
+test("双排联动：SplitWorkspaceShell 与 SplitChatPane 保持嵌入式问答契约", () => {
   const shell = sourceOf("components", "shell", "SplitWorkspaceShell.tsx");
   assert.match(shell, /ui-split-pane/);
   assert.match(shell, /w-\[clamp\(380px,38%,460px\)\]/);
@@ -103,15 +115,6 @@ test("双排联动：FeedPanel / IdeasPanel 复用 SplitWorkspaceShell，左排�
   assert.match(shell, /role="dialog"/);
   assert.match(shell, /dialogLabel = "引用对话"/);
   assert.match(shell, /aria-label=\{dialogLabel\}/);
-  for (const rel of ["FeedPanel.tsx", "IdeasPanel.tsx"]) {
-    const panel = sourceOf("components", "shell", rel);
-    assert.match(panel, /<SplitWorkspaceShell/);
-    assert.match(panel, /<SplitChatPane/);
-    assert.match(panel, /<WorkspacePublishBox/);
-    assert.match(panel, /setContext\(\{ id: entry\.id, title: entry\.title/);
-    assert.match(panel, /onChat=\{startChat\}/);
-    assert.match(panel, /if \(!split\) setSplit\(true\)/);
-  }
   const pane = sourceOf("components", "shell", "SplitChatPane.tsx");
   assert.match(pane, /<ChatPanel/);
   assert.match(pane, /variant="embedded"/);
@@ -122,86 +125,6 @@ test("双排联动：FeedPanel / IdeasPanel 复用 SplitWorkspaceShell，左排�
   assert.match(chat, /const contextSessionTitle = context \? `关于「\$\{context\.title\}」`\.slice\(0, 48\) : null;/);
   assert.match(chat, /session\.title === contextSessionTitle/);
   assert.doesNotMatch(chat, /群聊|附件|指令库|助手档案/);
-});
-
-test("点子 / 动态数据接入：现有真实数据源 + 本地草稿发布不伪造后端成功", () => {
-  const extras = sourceOf("components", "shell", "useWorkspaceFeedExtras.ts");
-  assert.match(extras, /api\.listInsightRuns\(token, \{ limit: 12 \}\)/);
-  assert.match(extras, /api\.listGovernanceHistory\(token, 16\)/);
-  const publish = sourceOf("components", "shell", "WorkspacePublishBox.tsx");
-  assert.match(publish, /createLocalPost\(/);
-  assert.match(publish, /本地草稿/);
-  assert.match(publish, /localStorage/);
-  const page = sourceOf("app", "page.tsx");
-  assert.match(page, /<Pane active=\{section === "ideas"\} mounted=\{alive\("ideas"\)\}>/);
-  assert.match(page, /<Pane active=\{section === "feed"\} mounted=\{alive\("feed"\)\}>/);
-  assert.match(page, /notifItems=\{notifSummary\.items\}/);
-});
-
-test("workspaceFeed 纯逻辑：通知 / 洞察 / Wiki 候选 / 本地草稿归类排序", () => {
-  const feed = require("../shell/workspaceFeed.ts");
-  const drawerNames = feed.drawerNameMap([{ id: "d1", name: "公司公共库" }]);
-  const notifications = feed.notificationToEntries(
-    [
-      {
-        id: "n1",
-        event_id: "e1",
-        event_type: "drawer.file_published",
-        is_read: false,
-        created_at: "2026-12-31T10:00:00Z",
-        payload_json: { summary: "新文件已发布", drawer_id: "d1", urgency: "high" },
-      },
-      {
-        id: "n2",
-        event_id: "e2",
-        event_type: "access.request_created",
-        is_read: true,
-        created_at: "2026-12-31T09:00:00Z",
-        payload_json: { drawer_id: "unknown" },
-      },
-    ],
-    drawerNames,
-  );
-  assert.equal(notifications[0].sourceLabel, "空间动态");
-  assert.equal(notifications[0].drawerName, "公司公共库");
-  assert.equal(notifications[0].severity, "high");
-  assert.equal(notifications[1].drawerName, null);
-  assert.notEqual(notifications[1].sourceLabel, "空间动态");
-
-  const insights = feed.insightToEntries([
-    { id: "r1", finding_summary: "合同金额与附件不一致", status: "alerted", severity: "high", created_at: "2026-12-31T11:00:00Z", drawer_id: "d1" },
-    { id: "r2", finding_summary: "", status: "silent", severity: "none", created_at: "2026-12-31T08:00:00Z", drawer_id: null },
-    { id: "r3", finding_summary: "模型超时", status: "error", severity: "info", created_at: "2026-12-31T07:00:00Z", drawer_id: null },
-  ]);
-  assert.equal(insights.length, 1);
-  assert.equal(insights[0].id, "insight:r1");
-  assert.match(insights[0].title, /高优先级/);
-
-  const governance = [
-    { id: "g1", occurred_at: "2026-12-31T12:00:00Z", actor_name: "总监管", target_type: "wiki_revision", target_title: "报销制度", drawer_name: "制度库", status_label: "已通过", note: "" },
-    { id: "g2", occurred_at: "2026-12-31T11:30:00Z", actor_name: "总监管", target_type: "asset", target_title: "报价单", drawer_name: "项目库", status_label: "已通过", note: "" },
-  ];
-  const allGov = feed.governanceToEntries(governance);
-  assert.equal(allGov.length, 2);
-  const wikiOnly = feed.governanceToEntries(governance, { wikiOnly: true });
-  assert.equal(wikiOnly.length, 1);
-  assert.equal(wikiOnly[0].sourceLabel, "Wiki 候选");
-
-  const posts = [
-    { id: "p1", scope: "idea", title: "做知识订阅", body: "每周推送", author: "张三", createdAt: "2026-12-31T13:00:00Z" },
-    { id: "p2", scope: "feed", title: "发布动态", body: "进展同步", author: "李四", createdAt: "2026-12-31T14:00:00Z" },
-  ];
-  assert.equal(feed.localPostsToEntries(posts, "idea").length, 1);
-  assert.match(feed.localPostsToEntries(posts, "idea")[0].sourceLabel, /本地草稿 · 暂未发布/);
-
-  const sorted = feed.sortFeedEntries([
-    ...notifications,
-    ...insights,
-    ...wikiOnly,
-    ...feed.localPostsToEntries(posts, "idea"),
-  ]);
-  assert.equal(sorted[0].id, "draft:p1");
-  assert.equal(sorted[sorted.length - 1].id, "notification:n2");
 });
 
 test("Phase 3/4：移除静态右侧详情面板，设置弹窗保持最小可用", () => {

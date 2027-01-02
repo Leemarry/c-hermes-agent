@@ -33,6 +33,7 @@ class SkillPackage(TenantScopedMixin, Base):
     patrol_templates_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default='[]')
     recommended_model_slot: Mapped[str] = mapped_column(String(32), nullable=False, default='text_llm', server_default='text_llm')
     redaction_report_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default='{}')
+    engineering_spec_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default='{}')
     status: Mapped[str] = mapped_column(String(24), nullable=False, default='draft', server_default='draft')
     reviewer_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
     review_note: Mapped[str] = mapped_column(Text, nullable=False, default='', server_default='')

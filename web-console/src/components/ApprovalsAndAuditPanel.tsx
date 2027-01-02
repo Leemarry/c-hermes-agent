@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import { BookOpen, Check, ClipboardList, FileCheck, Forward, History, Inbox, Library, RefreshCw, Send, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
+import { BookOpen, Check, CheckCircle2, ClipboardList, Clock, ExternalLink, FileCheck, Forward, History, Inbox, Library, RefreshCw, Send, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
 import { Badge, Button, Card, EmptyState, Field, InfoTip, Input, Select, Skeleton, Tabs, Textarea, cn, useBusy, useToast, type IconType } from "@/components/ui";
 import { auditCsv, auditSource, type AuditSource } from "@/components/auditLogic";
 import { PermissionRequestModal } from "@/components/AgentHubModals";
@@ -8,16 +8,17 @@ import { can } from "@/components/rbacLogic";
 import { api } from "@/lib/api";
 import { accessRoleLabel, governanceModeLabel, statusLabel } from "@/lib/displayLabels";
 import type {
-  AccessRequest, AssetRelayInfo, AuditEntry, Department, Drawer, GovernanceHistoryItem,
+  AccessRequest, AssetRelayInfo, AuditEntry, CollabMyTodosResponse, Department, Drawer, GovernanceHistoryItem,
   PendingGovernanceData, PermissionRequestItem, SkillPackage, User,
 } from "@/lib/types";
 interface ApprovalsProps {
   token: string; mode?: "all" | "relay"; eventTick?: number; accessibleDrawers?: Drawer[];
   currentUser?: User; users?: User[]; onRefreshAll: () => Promise<void>;
   onOpenPromptsAdmin?: () => void; onOpenAuditAdmin?: () => void; onOpenAssistants?: () => void;
+  onOpenCollabDrawer?: (drawerId: string, tab?: "tasks" | "chat" | "files") => void;
 }
 interface OrgAuditProps { token: string; currentUser?: User; users?: User[]; departments?: Department[]; onRefreshAll?: () => Promise<void>; }
-type ApprovalView = "pending" | "history";
+type ApprovalView = "assigned" | "ai_drafts" | "pending" | "history";
 const STATUS_TONE: Record<string, string> = {
   pending: "amber", pending_stage1: "amber", pending_stage2: "orange", approved: "green", published: "green",
   committed: "green", rejected: "red", retracted: "gray", success: "green", denied: "red",
@@ -66,10 +67,14 @@ const LoadingRows = ({ count = 2, h = "h-14" }: { count?: number; h?: string }) 
 );
 const Chip = ({ children }: { children: React.ReactNode }) => <span className="rounded-md bg-[#f3f4f5] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#3a3a3c]">{children}</span>;
 export function ApprovalsPanel({
-  token, mode = "all", eventTick = 0, accessibleDrawers = [], currentUser, onRefreshAll, onOpenPromptsAdmin, onOpenAuditAdmin, onOpenAssistants,
+  token, mode = "all", eventTick = 0, accessibleDrawers = [], currentUser, onRefreshAll, onOpenPromptsAdmin, onOpenAuditAdmin, onOpenAssistants, onOpenCollabDrawer,
 }: ApprovalsProps) {
   const toast = useToast(), { busy, run } = useBusy("审批操作失败");
-  const [view, setView] = useState<ApprovalView>("pending");
+  const [view, setView] = useState<ApprovalView>("assigned");
+  const [collabTodos, setCollabTodos] = useState<CollabMyTodosResponse>({
+    assigned_to_me: [], ai_drafts_waiting_me: [], pending_collab_approvals: [], completed_recent: [],
+    counts: { assigned_to_me: 0, ai_drafts_waiting_me: 0, pending_collab_approvals: 0, completed_recent: 0, total_actionable: 0 },
+  });
   const [requests, setRequests] = useState<AccessRequest[]>([]), [permRequests, setPermRequests] = useState<PermissionRequestItem[]>([]);
   const [permReqOpen, setPermReqOpen] = useState(false);
   const [govData, setGovData] = useState<PendingGovernanceData>({ pending_assets: [], pending_wiki_revisions: [] });
@@ -109,8 +114,14 @@ export function ApprovalsPanel({
     if (mode !== "all") { setLoading(false); void loadExtras(); return; }
     if (!silent) setLoading(true);
     try {
-      const [reqs, gov, preqs] = await Promise.all([api.listPendingRequests(token), api.listPendingGovernance(token), api.listPermissionRequests(token).catch(() => [] as PermissionRequestItem[])]);
+      const [reqs, gov, preqs, myTodos] = await Promise.all([
+        api.listPendingRequests(token),
+        api.listPendingGovernance(token),
+        api.listPermissionRequests(token).catch(() => [] as PermissionRequestItem[]),
+        api.getMyCollabTodos(token).catch(() => null),
+      ]);
       setRequests(reqs); setGovData(gov); setPermRequests(preqs);
+      if (myTodos) setCollabTodos(myTodos);
     } catch (err) { toast.error((err as Error).message || "加载待审批事项失败"); } finally { setLoading(false); }
     void loadExtras();
   };
@@ -153,7 +164,7 @@ export function ApprovalsPanel({
   });
   const governanceTotal = govData.pending_assets.length + govData.pending_wiki_revisions.length;
   const activeRelays = relayInbox.filter((r) => r.status === "sent" || r.status === "changes_requested").length;
-  const pendingTotal = requests.length + governanceTotal + pendingSkills.length + activeRelays;
+  const pendingTotal = requests.length + governanceTotal + pendingSkills.length + activeRelays + collabTodos.pending_collab_approvals.length;
   const isGlobalApprover = currentUser?.global_role === "super_admin" || currentUser?.global_role === "sub_admin";
   const hasOtherApplicants = requests.some((r) => r.applicant_user_id !== currentUser?.id);
   const showFeishuApprovalTip = Boolean(currentUser && (isGlobalApprover || hasOtherApplicants));
@@ -169,14 +180,94 @@ export function ApprovalsPanel({
     <div className="ui-fade-in space-y-3">
       {mode === "all" && (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Tabs<ApprovalView> label="审批视图" value={view} onChange={setView} items={[{ key: "pending", label: `待处理审批 (${pendingTotal})` }, { key: "history", label: "已处理记录" }]} />
-          {view === "history" && <Button variant="outline" size="sm" loading={historyLoading} onClick={() => void loadHistory()}>刷新记录</Button>}
+          <Tabs<ApprovalView>
+            label="待办四组视图"
+            value={view}
+            onChange={setView}
+            items={[
+              { key: "assigned", label: `派给我的 (${collabTodos.assigned_to_me.length})` },
+              { key: "ai_drafts", label: `AI 已起草·等我确认 (${collabTodos.ai_drafts_waiting_me.length})` },
+              { key: "pending", label: `等我审批 (${pendingTotal})` },
+              { key: "history", label: `已完成 (${collabTodos.completed_recent.length + history.length})` },
+            ]}
+          />
+          <Button variant="outline" size="sm" loading={loading || historyLoading} onClick={() => { void load(); if (view === "history") void loadHistory(); }}>刷新待办</Button>
         </div>
       )}
-      {view === "pending" ? (
+      {mode === "all" && view === "assigned" ? (
+        <Card className="overflow-hidden">
+          <Section icon={Clock} title={`派给我的任务 (${collabTodos.assigned_to_me.length})`} desc="实时按 SQL 权限聚合所有协作项目中指派给你且待推进的任务，逾期项优先排前。">
+            {loading ? <LoadingRows /> : collabTodos.assigned_to_me.length === 0 ? <Empty icon={CheckCircle2}>当前没有派给你的待办任务</Empty> : collabTodos.assigned_to_me.map((item) => (
+              <Row key={item.id}>
+                <div className="min-w-0 flex-1">
+                  <TitleLine>
+                    {item.step_code && <Chip>{item.step_code}</Chip>}
+                    <span className="truncate">{item.title}</span>
+                    <Badge tone="blue">{item.drawer_name}</Badge>
+                    {item.is_overdue && <Badge tone="red">已逾期</Badge>}
+                    <StatusBadge status={item.status} />
+                  </TitleLine>
+                  <Meta>目标：{item.goal_title || "协作目标"}{item.due_at ? ` · 截止 ${new Date(item.due_at).toLocaleString()}` : ""}{item.progress_note ? ` · 最新进展：${item.progress_note}` : ""}</Meta>
+                </div>
+                {onOpenCollabDrawer && (
+                  <Button size="sm" variant="primary-soft" icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={() => onOpenCollabDrawer(item.drawer_id, "tasks")}>
+                    去处理
+                  </Button>
+                )}
+              </Row>
+            ))}
+          </Section>
+        </Card>
+      ) : mode === "all" && view === "ai_drafts" ? (
+        <Card className="overflow-hidden">
+          <Section icon={Sparkles} title={`AI 已起草 · 等我确认 (${collabTodos.ai_drafts_waiting_me.length})`} desc="AI 只能提交草稿，必须由真人看过点头才算验收通过（严禁 AI 自审）。">
+            {loading ? <LoadingRows /> : collabTodos.ai_drafts_waiting_me.length === 0 ? <Empty icon={Inbox}>暂无等待你确认的 AI 草稿</Empty> : collabTodos.ai_drafts_waiting_me.map((item) => (
+              <Row key={item.id}>
+                <div className="min-w-0 flex-1">
+                  <TitleLine>
+                    {item.step_code && <Chip>{item.step_code}</Chip>}
+                    <span className="truncate">{item.title}</span>
+                    <Badge tone="blue">{item.drawer_name}</Badge>
+                    <Badge tone="amber">待真人确认</Badge>
+                  </TitleLine>
+                  <Meta>目标：{item.goal_title || "协作目标"}{item.deliverable_note ? ` · 交付说明：${item.deliverable_note.slice(0, 140)}` : ""}</Meta>
+                </div>
+                {onOpenCollabDrawer && (
+                  <Button size="sm" variant="primary" icon={<Check className="h-3.5 w-3.5" />} onClick={() => onOpenCollabDrawer(item.drawer_id, "tasks")}>
+                    去查看并确认
+                  </Button>
+                )}
+              </Row>
+            ))}
+          </Section>
+        </Card>
+      ) : (view === "pending" || mode === "relay") ? (
         <Card className="divide-y divide-black/[0.05] overflow-hidden">
           {mode === "all" && (
             <>
+              <Section icon={Sparkles} title={`协作计划变更与高危动作待确认 (${collabTodos.pending_collab_approvals.length})`} desc="集中汇总所有协作空间里待确认的计划变更 Diff 提案与高危外部动作门闸。">
+                {loading ? <LoadingRows /> : collabTodos.pending_collab_approvals.length === 0 ? <Empty icon={Inbox}>暂无待审批的协作计划变更或高危动作</Empty> : collabTodos.pending_collab_approvals.map((item) => (
+                  <Row key={`${item.kind}-${item.id}`}>
+                    <div className="min-w-0 flex-1">
+                      <TitleLine>
+                        <Badge tone={item.kind === "action_gate" ? "red" : "amber"}>{item.kind === "action_gate" ? "高危动作" : "计划变更 Diff"}</Badge>
+                        <span className="truncate">{item.title}</span>
+                        <Badge tone="blue">{item.drawer_name}</Badge>
+                      </TitleLine>
+                      <Meta>
+                        {item.goal_title ? `目标：${item.goal_title} · ` : ""}
+                        {item.changes_count ? `涉及 ${item.changes_count} 项任务变更 · ` : ""}
+                        发起于 {new Date(item.created_at).toLocaleString()}
+                      </Meta>
+                    </div>
+                    {onOpenCollabDrawer && (
+                      <Button size="sm" variant="primary-soft" icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={() => onOpenCollabDrawer(item.drawer_id, item.kind === "action_gate" ? "chat" : "tasks")}>
+                        去审批
+                      </Button>
+                    )}
+                  </Row>
+                ))}
+              </Section>
               <Section icon={ClipboardList} title={`空间访问申请审批 (${requests.length})`}>
                 {showFeishuApprovalTip && (
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#fafafa] px-3.5 py-2.5">
@@ -337,7 +428,27 @@ export function ApprovalsPanel({
           </Section>
         </Card>
       ) : mode === "all" ? (
-        <Card className="overflow-hidden">
+        <Card className="divide-y divide-black/[0.05] overflow-hidden">
+          {collabTodos.completed_recent.length > 0 && (
+            <Section icon={CheckCircle2} title={`近期已完成协作任务 (${collabTodos.completed_recent.length})`}>
+              {collabTodos.completed_recent.map((item) => (
+                <Row key={item.id}>
+                  <div className="min-w-0 flex-1">
+                    <TitleLine>
+                      {item.step_code && <Chip>{item.step_code}</Chip>}
+                      <span className="truncate">{item.title}</span>
+                      <Badge tone="green">已完成</Badge>
+                      <Badge tone="gray">{item.drawer_name}</Badge>
+                    </TitleLine>
+                    <Meta>目标：{item.goal_title || "协作目标"} · 更新于 {new Date(item.updated_at).toLocaleString()}</Meta>
+                  </div>
+                  {onOpenCollabDrawer && (
+                    <Button size="xs" variant="outline" onClick={() => onOpenCollabDrawer(item.drawer_id, "tasks")}>查看</Button>
+                  )}
+                </Row>
+              ))}
+            </Section>
+          )}
           <Section icon={History} title={`审批已处理记录 (${history.length})`} desc="按时间倒序展示通过、驳回、撤回及总监管跳过初审记录；完整记录仍保留在「管理后台 → 审计与血缘」。"
             action={onOpenAuditAdmin && <Button variant="outline" size="xs" onClick={onOpenAuditAdmin}>前往审计与血缘</Button>}>
             <div className="max-h-[520px] overflow-auto">

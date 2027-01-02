@@ -12,7 +12,7 @@ from app.api.deps import (
 from app.api.routes.auth import build_user_out
 from app.core.security import hash_password
 from app.db.session import get_db
-from app.models.drawer import CollectionGrant, DrawerGrant, QuotaPool
+from app.models.drawer import CollectionGrant, Drawer, DrawerGrant, QuotaPool
 from app.models.org import (
     AuditPenetrationTicket,
     Department,
@@ -37,11 +37,13 @@ from app.schemas import (
 )
 from app.services.admin_rbac_service import (
     NON_DELEGATABLE_KEYS,
+    get_collab_project_policy,
     get_permission_catalog,
     get_permission_labels,
     get_rbac_config,
     grant_user_permission,
     resolve_user_permissions,
+    update_collab_project_policy,
     update_group_template,
     update_role_template,
 )
@@ -764,3 +766,80 @@ async def decide_permission_request(
     return _serialize_perm_request(
         req, {req.applicant_user_id: applicant_name, principal.user.id: principal.user.display_name}
     )
+
+
+class CollabProjectPolicyUpdatePayload(BaseModel):
+    default_limit_mb: int | None = Field(default=None, ge=16, le=1048576)
+    revoked_user_ids: list[uuid.UUID] | None = None
+    revoked_group_ids: list[uuid.UUID] | None = None
+
+
+async def _build_collab_policy_out(db: AsyncSession, tenant_id: uuid.UUID, owner_user_id: uuid.UUID) -> dict:
+    from app.services.quota_service import ensure_org_public_pool
+
+    policy = await get_collab_project_policy(db, tenant_id)
+    org_pool = await ensure_org_public_pool(db, owner_user_id=owner_user_id)
+    collab_rows = (
+        await db.execute(
+            select(Drawer, QuotaPool, User.display_name)
+            .join(QuotaPool, QuotaPool.id == Drawer.quota_pool_id)
+            .join(User, User.id == Drawer.owner_user_id)
+            .where(
+                Drawer.tenant_id == tenant_id,
+                Drawer.drawer_type == 'collab',
+                Drawer.status == 'active',
+            )
+            .order_by(QuotaPool.used_bytes.desc(), Drawer.created_at.desc())
+        )
+    ).all()
+    return {
+        **policy,
+        'org_public_quota': {
+            'pool_id': str(org_pool.id),
+            'pool_type': org_pool.pool_type,
+            'quota_limit_bytes': org_pool.quota_limit_bytes,
+            'allocated_to_children_bytes': org_pool.allocated_to_children_bytes,
+            'used_bytes': org_pool.used_bytes,
+            'available_bytes': available_pool_bytes(org_pool),
+        },
+        'projects': [
+            {
+                'drawer_id': str(d.id),
+                'name': d.name,
+                'owner_user_id': str(d.owner_user_id),
+                'owner_name': owner_name,
+                'pool_type': p.pool_type,
+                'used_bytes': p.used_bytes,
+                'quota_limit_bytes': p.quota_limit_bytes,
+                'available_bytes': available_pool_bytes(p),
+            }
+            for d, p, owner_name in collab_rows
+        ],
+    }
+
+
+@router.get('/storage/collab-policy')
+async def get_org_collab_storage_policy(
+    principal: AuthPrincipal = Depends(require_permission('admin.org.manage')),
+    _: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    return await _build_collab_policy_out(db, principal.tenant_id, principal.user.id)
+
+
+@router.put('/storage/collab-policy')
+async def put_org_collab_storage_policy(
+    body: CollabProjectPolicyUpdatePayload,
+    principal: AuthPrincipal = Depends(require_permission('admin.org.manage')),
+    _: AuthPrincipal = Depends(require_web_session),
+    db: AsyncSession = Depends(get_db),
+):
+    await update_collab_project_policy(
+        db,
+        principal.tenant_id,
+        default_limit_mb=body.default_limit_mb,
+        revoked_user_ids=[str(u) for u in body.revoked_user_ids] if body.revoked_user_ids is not None else None,
+        revoked_group_ids=[str(g) for g in body.revoked_group_ids] if body.revoked_group_ids is not None else None,
+        actor=principal,
+    )
+    return await _build_collab_policy_out(db, principal.tenant_id, principal.user.id)

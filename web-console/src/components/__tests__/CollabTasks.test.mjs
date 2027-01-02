@@ -1542,11 +1542,11 @@ test("工作台壳层第二轮：极简单行页头、内嵌目标条、条件�
   assert.doesNotMatch(workspaceSource, /0 条待确认变更/);
 
   const hubSource = read(collabDir, "CollabSpaceHub.tsx");
-  for (const token of ["collab-hub-bar", "collab-hub-tabs", "空间文件", "DrawerWorkspace", "embedded"]) {
-    assert.ok(hubSource.includes(token), `CollabSpaceHub 缺少新版细页头/内嵌文件区：${token}`);
+  for (const token of ["collab-hub-bar", "collab-hub-tabs", "项目文件", "ProjectFilesPane", "去云盘打开完整目录", "embedded"]) {
+    assert.ok(hubSource.includes(token), `CollabSpaceHub 缺少新版细页头/项目文件区：${token}`);
   }
-  assert.doesNotMatch(hubSource, /collab-hub-head|onOpenFiles/, "旧的大标题条与跳页入口已删除");
-  assert.match(hubSource, /type CollabHubTab = "tasks" \| "chat" \| "files"/, "协作办公页签应为 协作任务 / 轻群聊 / 空间文件 三个原地视图");
+  assert.doesNotMatch(hubSource, /collab-hub-head|onOpenFiles|DrawerWorkspace/, "旧的大标题条、跳页入口与重复嵌入 DrawerWorkspace 已移除");
+  assert.match(hubSource, /type CollabHubTab = "tasks" \| "chat" \| "files"/, "协作办公页签应为 协作任务 / 轻群聊 / 项目文件 三个原地视图");
   const mainPageSource = read(srcRoot, "app", "page.tsx");
   assert.doesNotMatch(mainPageSource, /当前空间视图/, "左栏不再重复一套空间视图菜单");
   const shellSource = read(collabDir, "SpaceStandaloneShell.tsx");

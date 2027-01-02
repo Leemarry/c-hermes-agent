@@ -7,6 +7,8 @@ export type RailSseStatus = "idle" | "connected" | "reconnecting";
 export type RailItem = {
   key: string;
   label: string;
+  /** 左栏图标下方显示的 2 字短标签（缺省取 label 前两字） */
+  shortLabel?: string;
   icon: IconType;
   active: boolean;
   onClick: () => void;
@@ -146,7 +148,7 @@ export function IconRail({
     onBlur: () => setTip(null),
   });
   return (
-    <aside ref={rootRef} className={cn( "app-sidebar app-rail relative z-30 flex shrink-0 flex-col border-b border-black/[0.06] bg-white text-[#1d1d1f] lg:h-screen lg:w-[64px] lg:border-b-0 lg:border-r", className, )} >
+    <aside ref={rootRef} className={cn( "app-sidebar app-rail relative z-30 flex shrink-0 flex-col border-b border-black/[0.06] bg-white text-[#1d1d1f] lg:h-screen lg:w-[72px] lg:border-b-0 lg:border-r", className, )} >
       <div className="app-rail-top flex shrink-0 items-center justify-center px-1.5 py-2 lg:pt-3">
         <button
           type="button"
@@ -169,7 +171,9 @@ export function IconRail({
         </button>
       </div>
       <nav ref={navRef} aria-label="主导航" className="app-sidebar-nav flex min-h-0 flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto px-1.5 py-1" >
-        {items.map((item) => (
+        {items.map((item) => {
+          const shortText = item.shortLabel || item.label.slice(0, 2);
+          return (
           <button
             key={item.key}
             type="button"
@@ -179,24 +183,26 @@ export function IconRail({
             aria-current={item.active ? "page" : undefined}
             {...tipHandlers(item.label)}
             className={cn(
-              "app-nav-btn ui-press relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors",
+              "app-nav-btn ui-press relative flex h-11 w-11 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors lg:h-[52px] lg:w-[58px]",
               item.className,
               item.active
-                ? "bg-black/[0.06] text-[#1d1d1f]"
+                ? "bg-black/[0.06] font-semibold text-[#1d1d1f]"
                 : "text-[#6e6e73] hover:bg-black/[0.04] hover:text-[#1d1d1f]",
             )}
           >
-            <item.icon className="h-5 w-5 shrink-0" strokeWidth={1.75} />
+            <item.icon className="h-[19px] w-[19px] shrink-0" strokeWidth={1.75} />
+            <span className="max-w-[52px] truncate text-[10.5px] leading-tight">{shortText}</span>
             {item.dot && (
-              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[#0071e3]" aria-hidden="true" />
+              <span className="absolute right-2.5 top-1.5 h-2 w-2 rounded-full bg-[#0071e3]" aria-hidden="true" />
             )}
             {!!item.badge && item.badge > 0 && (
-              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white tabular-nums">
+              <span className="absolute right-1 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white tabular-nums">
                 {item.badge}
               </span>
             )}
           </button>
-        ))}
+          );
+        })}
       </nav>
       <div className="app-rail-bottom flex shrink-0 items-center justify-center gap-1 px-1.5 py-2 lg:flex-col lg:gap-1.5 lg:pb-3">
         <span className="mb-0.5 hidden h-px w-6 bg-black/[0.08] lg:block" aria-hidden="true" />

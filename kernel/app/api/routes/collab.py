@@ -2567,3 +2567,232 @@ async def handle_external_collab_callback(
     return ExternalCallbackOut(
         kind=kind, target_id=target_id, action=action, applied=applied, detail=detail
     )
+
+
+global_router = APIRouter(prefix='/collab', tags=['Collaborative Todos'])
+
+
+@global_router.get('/my-todos')
+async def list_my_collab_todos(
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    """Real-time SQL-ACL 4-group Todo Center aggregation across all accessible collab projects."""
+    from datetime import datetime, timezone
+    from sqlalchemy import or_
+
+    from app.models.drawer import Drawer
+    from app.services.search_service import compute_user_acl_filters
+
+    acl_map = await compute_user_acl_filters(
+        db, principal.user, agent=bool(principal.agent_token)
+    )
+    collab_acl = {
+        did: acc
+        for did, acc in acl_map.items()
+        if acc.drawer.drawer_type == 'collab' and acc.drawer.status == 'active'
+    }
+    if not collab_acl:
+        return {
+            'assigned_to_me': [],
+            'ai_drafts_waiting_me': [],
+            'pending_collab_approvals': [],
+            'completed_recent': [],
+            'counts': {
+                'assigned_to_me': 0,
+                'ai_drafts_waiting_me': 0,
+                'pending_collab_approvals': 0,
+                'completed_recent': 0,
+                'total_actionable': 0,
+            },
+        }
+    drawer_ids = list(collab_acl.keys())
+    drawer_map: dict[uuid.UUID, Drawer] = {did: acc.drawer for did, acc in collab_acl.items()}
+    access_map = {
+        did: await resolve_drawer_access(db, principal.user, d)
+        for did, d in drawer_map.items()
+    }
+    uid = principal.user.id
+    now = datetime.now(timezone.utc)
+
+    goals = (
+        await db.scalars(
+            select(CollabGoal).where(
+                CollabGoal.tenant_id == principal.tenant_id,
+                CollabGoal.drawer_id.in_(drawer_ids),
+            )
+        )
+    ).all()
+    goal_map = {g.id: g for g in goals}
+
+    assigned_task_ids = set(
+        (
+            await db.scalars(
+                select(CollabTaskAssignee.task_id).where(
+                    CollabTaskAssignee.tenant_id == principal.tenant_id,
+                    CollabTaskAssignee.drawer_id.in_(drawer_ids),
+                    CollabTaskAssignee.user_id == uid,
+                )
+            )
+        ).all()
+    )
+
+    all_tasks = (
+        await db.scalars(
+            select(CollabTask).where(
+                CollabTask.tenant_id == principal.tenant_id,
+                CollabTask.drawer_id.in_(drawer_ids),
+                or_(
+                    CollabTask.assignee_user_id == uid,
+                    CollabTask.id.in_(assigned_task_ids) if assigned_task_ids else False,
+                    CollabTask.status == 'waiting_approval',
+                    CollabTask.status == 'done',
+                ),
+            )
+        )
+    ).all()
+
+    priority_rank = {'urgent': 0, 'high': 1, 'medium': 2, 'low': 3}
+
+    def _task_item(t: CollabTask) -> dict:
+        g = goal_map.get(t.goal_id)
+        d = drawer_map[t.drawer_id]
+        overdue = bool(t.due_at and t.due_at < now and t.status != 'done')
+        return {
+            'id': str(t.id),
+            'drawer_id': str(t.drawer_id),
+            'drawer_name': d.name,
+            'goal_id': str(t.goal_id),
+            'goal_title': g.title if g else '',
+            'title': t.title,
+            'step_code': t.step_code,
+            'status': t.status,
+            'priority': t.priority,
+            'executor_kind': t.executor_kind,
+            'output_format': t.output_format,
+            'due_at': t.due_at,
+            'is_overdue': overdue,
+            'deliverable_note': t.deliverable_note,
+            'deliverable_asset_id': str(t.deliverable_asset_id) if t.deliverable_asset_id else None,
+            'progress_note': t.progress_note,
+            'updated_at': t.updated_at,
+        }
+
+    assigned_to_me: list[dict] = []
+    ai_drafts_waiting_me: list[dict] = []
+    completed_recent: list[dict] = []
+
+    for t in all_tasks:
+        is_mine = t.assignee_user_id == uid or t.id in assigned_task_ids
+        g = goal_map.get(t.goal_id)
+        d = drawer_map[t.drawer_id]
+        acc = access_map[t.drawer_id]
+        can_review = (
+            is_mine
+            or (g is not None and g.owner_user_id == uid)
+            or d.owner_user_id == uid
+            or acc.allows('edit_any')
+        )
+        if t.status in ('todo', 'in_progress', 'blocked') and is_mine:
+            assigned_to_me.append(_task_item(t))
+        elif t.status == 'waiting_approval' and can_review:
+            ai_drafts_waiting_me.append(_task_item(t))
+        elif t.status == 'done' and (is_mine or (g is not None and g.owner_user_id == uid)):
+            completed_recent.append({'kind': 'task', **_task_item(t)})
+
+    assigned_to_me.sort(
+        key=lambda x: (
+            0 if x['is_overdue'] else 1,
+            x['due_at'] or datetime.max.replace(tzinfo=timezone.utc),
+            priority_rank.get(x['priority'], 9),
+        )
+    )
+    ai_drafts_waiting_me.sort(key=lambda x: x['updated_at'], reverse=True)
+
+    # Pending PlanChangeProposals & high-risk action gates
+    proposals = (
+        await db.scalars(
+            select(PlanChangeProposal)
+            .where(
+                PlanChangeProposal.tenant_id == principal.tenant_id,
+                PlanChangeProposal.drawer_id.in_(drawer_ids),
+                PlanChangeProposal.status == 'pending',
+                PlanChangeProposal.expires_at > now,
+            )
+            .order_by(PlanChangeProposal.created_at.desc())
+            .limit(40)
+        )
+    ).all()
+    pending_collab_approvals: list[dict] = []
+    for p in proposals:
+        acc = access_map[p.drawer_id]
+        d = drawer_map[p.drawer_id]
+        g = goal_map.get(p.goal_id)
+        if acc.allows('edit_own') or d.owner_user_id == uid or (g is not None and g.owner_user_id == uid):
+            pending_collab_approvals.append(
+                {
+                    'kind': 'plan_proposal',
+                    'id': str(p.id),
+                    'drawer_id': str(p.drawer_id),
+                    'drawer_name': d.name,
+                    'goal_id': str(p.goal_id),
+                    'goal_title': g.title if g else '',
+                    'title': p.summary or '计划变更提案待审批',
+                    'changes_count': len(p.changes_json or []),
+                    'expires_at': p.expires_at,
+                    'created_at': p.created_at,
+                }
+            )
+
+    gate_msgs = (
+        await db.scalars(
+            select(SpaceChatMessage)
+            .where(
+                SpaceChatMessage.tenant_id == principal.tenant_id,
+                SpaceChatMessage.drawer_id.in_(drawer_ids),
+                SpaceChatMessage.msg_type == 'action_gate_card',
+            )
+            .order_by(SpaceChatMessage.created_at.desc())
+            .limit(30)
+        )
+    ).all()
+    for gm in gate_msgs:
+        payload = gm.payload_json if isinstance(gm.payload_json, dict) else {}
+        if str(payload.get('status') or 'pending') != 'pending':
+            continue
+        acc = access_map[gm.drawer_id]
+        d = drawer_map[gm.drawer_id]
+        if acc.allows('edit_own') or d.owner_user_id == uid:
+            pending_collab_approvals.append(
+                {
+                    'kind': 'action_gate',
+                    'id': str(gm.id),
+                    'drawer_id': str(gm.drawer_id),
+                    'drawer_name': d.name,
+                    'goal_id': str(payload.get('goal_id') or ''),
+                    'goal_title': str(payload.get('goal_title') or ''),
+                    'title': gm.content_text or str(payload.get('action_summary') or '高危外部动作待确认'),
+                    'gate_id': str(payload.get('gate_id') or gm.id),
+                    'created_at': gm.created_at,
+                }
+            )
+
+    completed_recent.sort(key=lambda x: x['updated_at'], reverse=True)
+    completed_recent = completed_recent[:25]
+
+    counts = {
+        'assigned_to_me': len(assigned_to_me),
+        'ai_drafts_waiting_me': len(ai_drafts_waiting_me),
+        'pending_collab_approvals': len(pending_collab_approvals),
+        'completed_recent': len(completed_recent),
+        'total_actionable': (
+            len(assigned_to_me) + len(ai_drafts_waiting_me) + len(pending_collab_approvals)
+        ),
+    }
+    return {
+        'assigned_to_me': assigned_to_me,
+        'ai_drafts_waiting_me': ai_drafts_waiting_me,
+        'pending_collab_approvals': pending_collab_approvals,
+        'completed_recent': completed_recent,
+        'counts': counts,
+    }

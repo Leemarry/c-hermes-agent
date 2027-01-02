@@ -283,7 +283,10 @@ export function AgentHubPanel({
                 className={cn("flex shrink-0 items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-left transition", active ? "border-[#0071e3]/40 bg-[#0071e3]/[0.07]" : "border-black/[0.06] bg-white hover:border-black/[0.14]")}>
                 <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white", active ? "bg-[#0071e3]" : "bg-slate-900")}>{(agent.name || preset.label).slice(0, 1)}</span>
                 <span className="min-w-0">
-                  <span className="block max-w-[132px] truncate text-xs font-semibold text-slate-900">{agent.name}</span>
+                  <span className="flex items-center gap-1">
+                    <span className="block max-w-[120px] truncate text-xs font-semibold text-slate-900">{agent.name}</span>
+                    {agent.is_default_collab && <Badge tone="blue">默认项目</Badge>}
+                  </span>
                   <span className="mt-0.5 block truncate text-[11px] text-slate-500">{preset.label} · <span className={connected ? "text-emerald-600" : "text-slate-500"}>{connected ? "已接入通道" : "未接入通道"}</span></span>
                 </span>
               </button>
@@ -307,6 +310,15 @@ export function AgentHubPanel({
                 {tabs.map((t) => <button key={t.id} type="button" role="tab" aria-selected={activeTab === t.id} onClick={() => setActiveTab(t.id)} className={cn("ui-tab", activeTab === t.id && "ui-tab-active")}>{t.label}</button>)}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
+                {selectedAgent.owner_user_id === currentUser.id && selectedAgent.mount_scope !== "org_group" && (
+                  selectedAgent.is_default_collab ? (
+                    <Badge tone="blue">默认项目执行助手</Badge>
+                  ) : (
+                    <Button size="xs" variant="soft" onClick={() => void api.setDefaultCollabAssistant(token, selectedAgent.id).then(() => { toast.success(`已将「${selectedAgent.name}」设为默认项目执行助手`); return loadHub(selectedAgent.id); }).catch((err) => toast.error((err as Error).message || "设置默认助手失败"))}>
+                      设为默认项目助手
+                    </Button>
+                  )
+                )}
                 <Button size="xs" variant="outline" icon={<Link2 {...ICON_SM} />} onClick={() => setActiveTab("external")}>连接外部工具</Button>
                 <Button size="xs" variant="outline" icon={<MoreHorizontal {...ICON_SM} />} onClick={() => setActiveTab("advanced")}>更多</Button>
               </div>

@@ -421,7 +421,7 @@ async def _serialize_mounts(db: AsyncSession, principal: AuthPrincipal, mounts: 
         tok = token_map.get(m.service_agent_token_id)
         results.append({
             'id': m.id, 'mount_id': m.id, 'name': m.name, 'mount_scope': m.mount_scope, 'runtime_type': m.runtime_type,
-            'status': m.status, 'owner_user_id': m.owner_user_id, 'persona_id': m.persona_id,
+            'status': m.status, 'is_default_collab': bool(getattr(m, 'is_default_collab', False)), 'owner_user_id': m.owner_user_id, 'persona_id': m.persona_id,
             'persona': _serialize_persona(persona) if persona else None,
             'skills': list(persona.bound_skill_ids_json or []) if persona else [],
             'service_agent_token_id': m.service_agent_token_id, 'agent_token_id': m.service_agent_token_id,
@@ -468,8 +468,148 @@ def _normalize_grant_constraint(grant: WizardGrant) -> dict:
 @router.get('')
 async def list_agent_hub(db: DB, principal: Web) -> list[dict]:
     assigned = select(AgentAssignment.mount_id).where(AgentAssignment.tenant_id == principal.tenant_id, AgentAssignment.user_id == principal.user.id)
-    mounts = (await db.scalars(select(StewardMount).where(StewardMount.tenant_id == principal.tenant_id, StewardMount.deleted_at.is_(None), or_(StewardMount.owner_user_id == principal.user.id, StewardMount.id.in_(assigned))).order_by(StewardMount.name, StewardMount.id))).all()
+    mounts = (await db.scalars(select(StewardMount).where(StewardMount.tenant_id == principal.tenant_id, StewardMount.deleted_at.is_(None), or_(StewardMount.owner_user_id == principal.user.id, StewardMount.id.in_(assigned))).order_by(StewardMount.is_default_collab.desc(), StewardMount.name, StewardMount.id))).all()
     return await _serialize_mounts(db, principal, list(mounts))
+
+
+@router.post('/ensure-default')
+async def ensure_default_personal_assistant(db: DB, principal: Web) -> dict:
+    """Idempotently ensure the logged-in user has 1 default personal assistant (personal drawer OFF by default)."""
+    existing = (
+        await db.scalars(
+            select(StewardMount)
+            .where(
+                StewardMount.tenant_id == principal.tenant_id,
+                StewardMount.owner_user_id == principal.user.id,
+                StewardMount.mount_scope.in_(('user_personal_hosted', 'user_personal_byo')),
+                StewardMount.deleted_at.is_(None),
+            )
+            .order_by(StewardMount.is_default_collab.desc(), StewardMount.id)
+        )
+    ).all()
+    if existing:
+        chosen = next((m for m in existing if m.is_default_collab), existing[0])
+        if not chosen.is_default_collab:
+            chosen.is_default_collab = True
+            await db.commit()
+        return {'created': False, 'mount': (await _serialize_mounts(db, principal, [chosen]))[0]}
+    persona = AgentPersona(
+        tenant_id=principal.tenant_id,
+        owner_scope='user_personal',
+        owner_user_id=principal.user.id,
+        name='我的默认助手',
+        avatar='sparkles',
+        role_preset='default',
+        system_prompt='',
+        bound_skill_ids_json=[],
+        preferred_model_id=None,
+        default_drawer_ids_json=[],
+        allowed_extension_slots_json=[],
+        status='active',
+    )
+    db.add(persona)
+    await db.flush()
+    raw_token, token_hash = generate_agent_token()
+    token = AgentToken(
+        tenant_id=principal.tenant_id,
+        user_id=principal.user.id,
+        name='我的默认助手 专用令牌',
+        agent_type='custom',
+        token_kind='mount_runtime',
+        token_hash=token_hash,
+        token_secret_encrypted=encrypt_secret(raw_token),
+        is_active=True,
+    )
+    db.add(token)
+    await db.flush()
+    default_scopes = ['kb:search', 'file:read', 'collab:read', 'collab:write']
+    mount = StewardMount(
+        tenant_id=principal.tenant_id,
+        name='我的默认助手',
+        mount_scope='user_personal_hosted',
+        runtime_type='self_runtime',
+        persona_id=persona.id,
+        service_agent_token_id=token.id,
+        owner_user_id=principal.user.id,
+        model_provider_id=None,
+        model_override_json={},
+        entry_modes_json=['dm'],
+        allowed_scopes_json=default_scopes,
+        allowed_extension_slots_json=[],
+        status='active',
+        is_default_collab=True,
+    )
+    db.add(mount)
+    await db.flush()
+    db.add(
+        AgentAssignment(
+            tenant_id=principal.tenant_id,
+            mount_id=mount.id,
+            user_id=principal.user.id,
+            role='owner',
+            assigned_by=principal.user.id,
+        )
+    )
+    db.add_all(
+        [
+            AgentDelegationGrant(
+                tenant_id=principal.tenant_id,
+                agent_token_id=token.id,
+                user_id=principal.user.id,
+                scope_key=scope_key,
+                constraint_json={},
+                require_passphrase=False,
+                confirmed_in_web_at=_now(),
+                is_enabled=True,
+                revoked_at=None,
+            )
+            for scope_key in default_scopes
+        ]
+    )
+    await record_audit(
+        db,
+        action='agent_hub.default_provision',
+        target_type='steward_mount',
+        target_id=mount.id,
+        actor_user_id=principal.user.id,
+        tenant_id=principal.tenant_id,
+        agent_token_id=token.id,
+        detail_json={'name': mount.name, 'personal_drawer_enabled': False, 'is_default_collab': True},
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return {'created': True, 'mount': (await _serialize_mounts(db, principal, [mount]))[0]}
+
+
+@router.post('/{mount_id}/set-default-collab')
+async def set_default_collab_assistant(mount_id: uuid.UUID, db: DB, principal: Web) -> dict:
+    """Designate one owned personal assistant as the user's default project execution assistant."""
+    mount = await _get_mount(db, principal, mount_id, manage=True, lock=True)
+    if mount.owner_user_id != principal.user.id or mount.mount_scope == 'org_group':
+        raise _err(403, '仅可将本人的个人助手设为默认项目执行助手')
+    siblings = (
+        await db.scalars(
+            select(StewardMount).where(
+                StewardMount.tenant_id == principal.tenant_id,
+                StewardMount.owner_user_id == principal.user.id,
+                StewardMount.deleted_at.is_(None),
+            )
+        )
+    ).all()
+    for s in siblings:
+        s.is_default_collab = s.id == mount.id
+    await record_audit(
+        db,
+        action='agent_hub.set_default_collab',
+        target_type='steward_mount',
+        target_id=mount.id,
+        actor_user_id=principal.user.id,
+        tenant_id=principal.tenant_id,
+        detail_json={'mount_id': str(mount.id), 'name': mount.name},
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return (await _serialize_mounts(db, principal, [mount]))[0]
 
 
 async def _load_user_model(db: AsyncSession, principal: AuthPrincipal, profile_id: uuid.UUID) -> UserModelProfile:

@@ -33,6 +33,7 @@ from app.services.collab_service import (
     resolve_task_assignee_ids,
 )
 from app.services.event_service import publish_event
+from app.services.org_lookup_service import list_org_dept_members, lookup_org_members
 from app.services.permission_service import AuthPrincipal, delegation_drawers, require_agent_delegation, resolve_collection_access, resolve_drawer_access
 from app.services.pipeline_service import process_asset_ingest
 from app.services.quota_service import consume_quota
@@ -82,6 +83,8 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {'name': 'collab_get_task', 'description': '读取单条协作任务详情、所属目标、验收标准、依赖与交付物（需 collab:task:read，严守隐私闸门）。', 'inputSchema': {'type': 'object', 'required': ['task_id'], 'properties': {'task_id': {'type': 'string', 'format': 'uuid'}}}},
     {'name': 'collab_submit_deliverable', 'description': '向协作任务提交成品交付物（说明 + 文本/Base64 文件或链接），存回空间保 origin_id 并转待确认（需 collab:task:deliver）。', 'inputSchema': {'type': 'object', 'required': ['task_id', 'note'], 'properties': {'task_id': {'type': 'string', 'format': 'uuid'}, 'note': {'type': 'string', 'minLength': 1, 'maxLength': 4000}, 'filename': {'type': 'string'}, 'text_content': {'type': 'string'}, 'base64_content': {'type': 'string'}, 'mime_type': {'type': 'string'}, 'link': {'type': 'string'}}}},
     {'name': 'collab_report_task_progress', 'description': '向协作任务写入一句当前进展摘要（需 collab:task:deliver）。', 'inputSchema': {'type': 'object', 'required': ['task_id', 'progress_note'], 'properties': {'task_id': {'type': 'string', 'format': 'uuid'}, 'progress_note': {'type': 'string', 'minLength': 1, 'maxLength': 500}}}},
+    {'name': 'org_member_lookup', 'description': '纯只读按姓名/用户名查询同租户在职同事（默认隐藏邮箱手机，重名时返回候选列表并要求向用户澄清，严禁猜测 UUID）。', 'inputSchema': {'type': 'object', 'required': ['query'], 'properties': {'query': {'type': 'string', 'minLength': 1, 'maxLength': 80}, 'department_id': {'type': 'string', 'format': 'uuid'}, 'group_id': {'type': 'string', 'format': 'uuid'}, 'limit': {'type': 'integer', 'default': 10}}}},
+    {'name': 'org_dept_members', 'description': '纯只读列出同租户指定部门或小组的在职成员清单（默认隐藏邮箱手机）。', 'inputSchema': {'type': 'object', 'properties': {'department_id': {'type': 'string', 'format': 'uuid'}, 'department_name': {'type': 'string'}, 'group_id': {'type': 'string', 'format': 'uuid'}, 'group_name': {'type': 'string'}, 'limit': {'type': 'integer', 'default': 50}}}},
 ]
 
 
@@ -322,6 +325,24 @@ async def _dispatch_mcp_tool(name: str, args: dict[str, Any], principal: AuthPri
         grant = await require_agent_delegation(db, principal, scope_key='kb:search', action='mcp.list_catalog', target_type='search', drawer_id=d_id)
         allowed = principal.tool_drawer_ids if principal.mount_id else delegation_drawers(grant)
         return await tool_list_catalog(db, user=principal.user, drawer_id=d_id, allowed_drawer_ids=allowed, query=args.get('query'), limit=int(args.get('limit') or 30), agent=bool(principal.agent_token))
+    if name == 'org_member_lookup':
+        await require_agent_delegation(db, principal, scope_key='kb:search', action='mcp.org_member_lookup', target_type='org')
+        dept_id = uuid.UUID(args['department_id']) if args.get('department_id') else None
+        grp_id = uuid.UUID(args['group_id']) if args.get('group_id') else None
+        return await lookup_org_members(
+            db, tenant_id=principal.tenant_id, query=str(args.get('query') or ''),
+            department_id=dept_id, group_id=grp_id, limit=int(args.get('limit') or 10),
+        )
+    if name == 'org_dept_members':
+        await require_agent_delegation(db, principal, scope_key='kb:search', action='mcp.org_dept_members', target_type='org')
+        dept_id = uuid.UUID(args['department_id']) if args.get('department_id') else None
+        grp_id = uuid.UUID(args['group_id']) if args.get('group_id') else None
+        return await list_org_dept_members(
+            db, tenant_id=principal.tenant_id,
+            department_id=dept_id, department_name=args.get('department_name'),
+            group_id=grp_id, group_name=args.get('group_name'),
+            limit=int(args.get('limit') or 50),
+        )
     if name == 'search_hybrid':
         d_id = uuid.UUID(args['drawer_id']) if args.get('drawer_id') else None
         grant = await require_agent_delegation(db, principal, scope_key='kb:search', action='mcp.search_hybrid', target_type='search', drawer_id=d_id)

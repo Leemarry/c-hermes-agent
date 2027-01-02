@@ -2,23 +2,22 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import delete, or_, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_principal
 from app.core.auth_modes import AuthMode
-from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.asset import Collection
 from app.models.drawer import AccessRequest, CollectionGrant, Drawer, DrawerGrant, QuotaPool
 from app.models.org import AuditPenetrationTicket, Department, SubAdminScope, User, UserGroup
 from app.models.wiki_and_ai import AgentDelegationGrant
 from app.schemas import AccessRequestCreate, AccessRequestDecision, AccessRequestOut, CollectionCreate, CollectionGrantOut, CollectionGrantUpsert, CollectionOut, DrawerCreate, DrawerForkIn, DrawerForkOut, DrawerGrantOut, DrawerGrantUpsert, DrawerOut, DrawerUpdate, QuotaSummary
+from app.services.admin_rbac_service import get_collab_project_policy, resolve_user_permissions
 from app.services.audit_service import record_audit
 from app.services.bootstrap_service import create_default_collections
 from app.services.drawer_fork_service import fork_drawer
 from app.services.event_service import publish_event, resolve_drawer_approver_ids
 from app.services.permission_service import ALL_CAPABILITIES, ROLE_CAPABILITIES, ROLE_RANK, AuthPrincipal, ResolvedCapabilities, _apply_overrides, _subject_filter, confirmed_grants, delegation_drawers, get_user_subject_pairs, require_agent_delegation, resolve_collection_access, resolve_drawer_access
-from app.services.quota_service import available_pool_bytes, carve_collab_sub_pool, reclaim_collab_sub_pool, resize_collab_sub_pool
+from app.services.quota_service import available_pool_bytes, carve_collab_sub_pool, create_collab_project_pool, ensure_org_public_pool, reclaim_collab_sub_pool, resize_collab_sub_pool
 from app.services.search_service import compute_user_acl_filters
 
 router = APIRouter(prefix='/drawers', tags=['Drawers'])
@@ -138,25 +137,48 @@ async def list_drawers(principal: AuthPrincipal = Depends(get_current_principal)
 
 @router.post('', response_model=DrawerOut, status_code=status.HTTP_201_CREATED)
 async def create_drawer(body: DrawerCreate, principal: AuthPrincipal = Depends(get_current_principal), db: AsyncSession = Depends(get_db)):
-    settings, grant = get_settings(), None
+    grant = None
+    quota_billing = 'org_public'
     if body.drawer_type in ('company_public', 'department'):
         if principal.user.global_role != 'super_admin':
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='仅总监管可创建公司或部门级大抽屉')
         if principal.auth_mode != AuthMode.WEB_SESSION.value:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='创建公司级大抽屉需在 Web 端操作')
-        pool = (await db.execute(select(QuotaPool).where(QuotaPool.pool_type == 'org_public', QuotaPool.status == 'active').limit(1))).scalar_one_or_none()
-        if pool is None:
-            try:
-                async with db.begin_nested():
-                    pool = QuotaPool(pool_type='org_public', owner_user_id=principal.user.id, quota_limit_bytes=settings.org_public_quota_bytes)
-                    db.add(pool)
-                    await db.flush()
-            except IntegrityError:
-                pool = (await db.execute(select(QuotaPool).where(QuotaPool.pool_type == 'org_public', QuotaPool.status == 'active').limit(1))).scalar_one()
+        pool = await ensure_org_public_pool(db, owner_user_id=principal.user.id)
     elif body.drawer_type == 'collab':
-        carve_bytes = body.carve_quota_mb * 1024 * 1024
-        grant = await require_agent_delegation(db, principal, scope_key='drawer:create_collab', action='drawer.create_collab', target_type='drawer', carve_bytes=carve_bytes)
-        pool = await carve_collab_sub_pool(db, owner_user_id=principal.user.id, carve_bytes=carve_bytes)
+        perms = set(await resolve_user_permissions(db, principal.user))
+        if principal.user.global_role != 'super_admin' and 'collab.project.create' not in perms:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail='您暂无新建协作项目的权限，请联系管理员开启',
+            )
+        use_personal_carve = (
+            body.quota_source == 'personal_carve'
+            or (
+                body.quota_source is None
+                and 'carve_quota_mb' in body.model_fields_set
+                and (body.carve_quota_mb or 0) > 0
+            )
+        )
+        if use_personal_carve:
+            quota_billing = 'personal_carve'
+            carve_mb = int(body.carve_quota_mb or 1024)
+            if carve_mb < 10:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='个人划拨配额至少为 10 MB')
+            carve_bytes = carve_mb * 1024 * 1024
+            grant = await require_agent_delegation(db, principal, scope_key='drawer:create_collab', action='drawer.create_collab', target_type='drawer', carve_bytes=carve_bytes)
+            pool = await carve_collab_sub_pool(db, owner_user_id=principal.user.id, carve_bytes=carve_bytes)
+        else:
+            grant = await require_agent_delegation(db, principal, scope_key='drawer:create_collab', action='drawer.create_collab', target_type='drawer', carve_bytes=0)
+            policy = await get_collab_project_policy(db, principal.tenant_id)
+            limit_mb = int(policy['default_limit_mb'])
+            if body.project_quota_limit_mb is not None and (
+                principal.user.global_role == 'super_admin' or 'admin.org.manage' in perms
+            ):
+                limit_mb = int(body.project_quota_limit_mb)
+            pool = await create_collab_project_pool(
+                db, owner_user_id=principal.user.id, limit_bytes=limit_mb * 1024 * 1024
+            )
     else:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='仅支持创建 collab / department / company_public 抽屉')
     drawer = Drawer(name=body.name, description=body.description, drawer_type=body.drawer_type, owner_user_id=principal.user.id, quota_pool_id=pool.id, visibility_mode=body.visibility_mode, join_policy=body.join_policy, governance_mode=body.governance_mode, publish_policy=body.publish_policy, ai_privacy_mode=body.ai_privacy_mode, auto_compile_wiki=body.auto_compile_wiki)
@@ -178,7 +200,19 @@ async def create_drawer(body: DrawerCreate, principal: AuthPrincipal = Depends(g
     role = body.initial_member_role if body.initial_member_role in ROLE_CAPABILITIES else 'editor'
     granted_member_ids = [mid for mid in set(body.initial_member_ids) if mid != principal.user.id]
     db.add_all([DrawerGrant(drawer_id=drawer.id, subject_type='user', subject_id=mid, role=role, granted_by=principal.user.id) for mid in granted_member_ids])
-    await _audit_drawer(db, principal, 'drawer.create', 'drawer', drawer.id, drawer.id, grant=grant if body.drawer_type == 'collab' and principal.agent_token else None, detail_json={'drawer_type': body.drawer_type, 'carve_quota_mb': body.carve_quota_mb if body.drawer_type == 'collab' else None, 'initial_members': len(granted_member_ids), 'sub_admins': len(set(body.sub_admin_ids))})
+    granted_group_ids: list[uuid.UUID] = []
+    if body.initial_group_ids:
+        valid_groups = (
+            await db.execute(
+                select(UserGroup.id).where(
+                    UserGroup.tenant_id == principal.tenant_id,
+                    UserGroup.id.in_(list(set(body.initial_group_ids))),
+                )
+            )
+        ).scalars().all()
+        granted_group_ids = list(valid_groups)
+        db.add_all([DrawerGrant(drawer_id=drawer.id, subject_type='group', subject_id=gid, role=role, granted_by=principal.user.id) for gid in granted_group_ids])
+    await _audit_drawer(db, principal, 'drawer.create', 'drawer', drawer.id, drawer.id, grant=grant if body.drawer_type == 'collab' and principal.agent_token else None, detail_json={'drawer_type': body.drawer_type, 'quota_billing': quota_billing, 'carve_quota_mb': body.carve_quota_mb if quota_billing == 'personal_carve' else 0, 'quota_limit_bytes': pool.quota_limit_bytes, 'initial_members': len(granted_member_ids), 'initial_groups': len(granted_group_ids), 'sub_admins': len(set(body.sub_admin_ids))})
     if granted_member_ids:
         await publish_event(db, event_type='drawer.member_granted', summary=f'【{principal.user.display_name}】邀请您加入抽屉【{drawer.name}】（角色：{role}）。', recipient_user_ids=granted_member_ids, drawer_id=drawer.id, context={'role': role}, urgency='high')
     await db.commit()
@@ -197,7 +231,14 @@ async def update_drawer(drawer_id: uuid.UUID, body: DrawerUpdate, principal: Aut
     if drawer.drawer_type == 'personal' and (mutated & {'visibility_mode', 'join_policy', 'governance_mode', 'publish_policy'}):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='个人私有抽屉不可修改可见性、加入方式、审批或发布策略')
     can_manage = access.allows('manage_quota') or drawer.owner_user_id == principal.user.id
-    if not can_manage and not (access.allows('approve_access') and bool(fields_set) and fields_set <= {'review_prompt'}):
+    admin_project_quota_only = False
+    if not can_manage and drawer.drawer_type == 'collab' and fields_set == {'resize_quota_mb'} and body.resize_quota_mb is not None:
+        current_pool = await db.scalar(select(QuotaPool).where(QuotaPool.id == drawer.quota_pool_id))
+        if current_pool is not None and current_pool.pool_type == 'collab_project':
+            user_perms = set(await resolve_user_permissions(db, principal.user))
+            if principal.user.global_role == 'super_admin' or 'admin.org.manage' in user_perms:
+                admin_project_quota_only = True
+    if not can_manage and not admin_project_quota_only and not (access.allows('approve_access') and bool(fields_set) and fields_set <= {'review_prompt'}):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='无权修改该抽屉策略')
     for f in ('name', 'description', 'visibility_mode', 'join_policy', 'governance_mode', 'publish_policy', 'ai_privacy_mode', 'auto_compile_wiki'):
         if (val := getattr(body, f)) is not None:
@@ -210,11 +251,21 @@ async def update_drawer(drawer_id: uuid.UUID, body: DrawerUpdate, principal: Aut
             schema_json.pop('review_prompt', None)
         drawer.wiki_schema_json = schema_json
     if body.resize_quota_mb is not None and drawer.drawer_type == 'collab':
+        current_pool = await db.scalar(select(QuotaPool).where(QuotaPool.id == drawer.quota_pool_id))
+        if current_pool is not None and current_pool.pool_type == 'collab_project':
+            user_perms = set(await resolve_user_permissions(db, principal.user))
+            if principal.user.global_role != 'super_admin' and 'admin.org.manage' not in user_perms:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='企业池协作项目的空间上限仅管理员可调整')
         await resize_collab_sub_pool(db, sub_pool_id=drawer.quota_pool_id, new_limit_bytes=body.resize_quota_mb * 1024 * 1024)
     drawer.acl_version += 1
     await record_audit(db, action='drawer.update', target_type='drawer', actor_user_id=principal.user.id, target_id=drawer.id, drawer_id=drawer.id, detail_json=body.model_dump(exclude_none=True), ip_address=principal.ip_address)
     await db.commit()
     out, _ = await _serialize_drawer(db, drawer, principal.user)
+    if out is None and admin_project_quota_only:
+        owner = await db.scalar(select(User).where(User.id == drawer.owner_user_id))
+        pool = await db.scalar(select(QuotaPool).where(QuotaPool.id == drawer.quota_pool_id))
+        assert pool is not None
+        out = _drawer_out(drawer, owner.display_name if owner else 'Unknown', pool, None, set())
     assert out is not None
     return out
 

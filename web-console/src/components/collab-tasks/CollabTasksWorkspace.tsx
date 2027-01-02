@@ -15,6 +15,7 @@ import {
 import { RunProgressCard } from "@/components/run-progress/RunProgressCard";
 import { useRunEventStream } from "@/components/run-progress/useRunEventStream";
 import { api as kernelApi, getStoredToken } from "@/lib/api";
+import type { User } from "@/lib/types";
 import { assetContentPath, cancelHarnessRun, decideProposalAndResume, listHarnessRuns, resumeActionGate, startHarnessRun, type HarnessRunSummary } from "@/lib/space-chat-api";
 import {
   createCollabTasksApi, type CollabFlowTemplate, type CollabGoal, type CollabTask, type CollabUserOption,
@@ -89,10 +90,10 @@ function HeaderMoreMenu({ actions, label = "更多操作" }: { actions: HeaderMe
 
 /** 协作空间任务工作区：看板 / 连线图 / 列表共用 graph 状态，成员严格按空间 ACL 拉取，画布拖拽坐标落库。 */
 export function CollabTasksWorkspace({
-  drawerId, embedded = false, tokenProp = null, drawerName, onOpenChat, canEdit, active = true,
+  drawerId, embedded = false, tokenProp = null, drawerName, onOpenChat, canEdit, active = true, allCompanyUsers = [],
 }: {
   drawerId: string; embedded?: boolean; tokenProp?: string | null; drawerName?: string;
-  onOpenChat?: () => void; canEdit?: boolean; active?: boolean;
+  onOpenChat?: () => void; canEdit?: boolean; active?: boolean; allCompanyUsers?: User[];
 }) {
   const toast = useToast();
   const [ready, setReady] = useState(Boolean(embedded && tokenProp));
@@ -420,11 +421,41 @@ export function CollabTasksWorkspace({
     } catch (err) { toast.error((err as Error).message || "创建目标失败"); return false; }
   }, [client, toast]);
 
+  const memberIdSet = useMemo(() => new Set(users.map((u) => u.id)), [users]);
+  const pickableUsers = useMemo(() => {
+    if (!allCompanyUsers.length) return users;
+    const seen = new Set(users.map((u) => u.id));
+    const extras: CollabUserOption[] = allCompanyUsers
+      .filter((u) => u.status === "active" && !seen.has(u.id))
+      .map((u) => ({ id: u.id, username: u.username, display_name: u.display_name, role: "editor" }));
+    return [...users, ...extras];
+  }, [allCompanyUsers, users]);
+  const nonMemberIds = useMemo(
+    () => new Set(pickableUsers.filter((u) => !memberIdSet.has(u.id)).map((u) => u.id)),
+    [pickableUsers, memberIdSet],
+  );
+  const ensureAssigneesInDrawer = useCallback(async (ids?: string[] | null) => {
+    if (!token || !ids?.length) return;
+    const toAdd = ids.filter((id) => nonMemberIds.has(id));
+    if (!toAdd.length) return;
+    for (const uid of toAdd) {
+      await kernelApi.upsertDrawerGrant(token, drawerId, { subject_type: "user", subject_id: uid, role: "editor" });
+    }
+    const nextMembers = await client.listMembers().catch(() => null);
+    if (nextMembers) setUsers(nextMembers);
+    toast.info(`已顺带拉入 ${toAdd.length} 位跨部门同事进入本项目`);
+  }, [client, drawerId, nonMemberIds, toast, token]);
+
   const handleCreateTask = useCallback(async (payload: TaskCreatePayload): Promise<boolean> => {
     if (!goalId) return false;
-    try { await client.createTask(goalId, payload); toast.success("任务已创建"); await refreshGraph(); return true; }
-    catch (err) { toast.error((err as Error).message || "创建任务失败"); return false; }
-  }, [client, goalId, refreshGraph, toast]);
+    try {
+      await ensureAssigneesInDrawer(payload.assignee_user_ids);
+      await client.createTask(goalId, payload);
+      toast.success("任务已创建");
+      await refreshGraph();
+      return true;
+    } catch (err) { toast.error((err as Error).message || "创建任务失败"); return false; }
+  }, [client, ensureAssigneesInDrawer, goalId, refreshGraph, toast]);
 
   const handlePersistPosition = useCallback(async (taskId: string, x: number, y: number) => {
     if (goalLocked || !effectiveCanEdit) return;
@@ -1074,7 +1105,7 @@ export function CollabTasksWorkspace({
             />
           )}
           {modal === "goal" && hasEditCapability && <CreateGoalModal onClose={() => setModal("none")} onCreate={handleCreateGoal} />}
-          {modal === "task" && goal && effectiveCanEdit && <CreateTaskModal users={users} skills={skills} onClose={() => setModal("none")} onCreate={handleCreateTask} />}
+          {modal === "task" && goal && effectiveCanEdit && <CreateTaskModal users={pickableUsers} nonMemberIds={nonMemberIds} skills={skills} onClose={() => setModal("none")} onCreate={handleCreateTask} />}
           {modal === "editGoal" && goal && effectiveCanEdit && <EditGoalModal key={goal.id} goal={goal} users={users} onClose={() => setModal("none")} onSave={(p) => applyGoalPatch(p, "目标已更新", "更新目标失败")} />}
           {modal === "breakdown" && goal && effectiveCanEdit && <AiBreakdownModal goalTitle={goal.title} onClose={() => setModal("none")} onStart={handleStartBreakdown} />}
           {modal === "saveTemplate" && goal && hasEditCapability && (

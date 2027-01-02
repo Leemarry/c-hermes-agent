@@ -46,6 +46,7 @@ class PackageWrite(BaseModel):
     patrol_templates_json: list[dict] = Field(default_factory=list)
     recommended_model_slot: str = 'text_llm'
     tags_json: list[str] = Field(default_factory=list)
+    engineering_spec: dict | None = None
     confirm_redacted: bool = False
     submit_for_review: bool = False
 
@@ -106,7 +107,7 @@ async def distill_preview(body: DistillPreviewRequest, principal: AuthPrincipal 
 
 @router.post('/packages', status_code=status.HTTP_201_CREATED)
 async def create_or_submit_package(body: PackageWrite, principal: AuthPrincipal = Depends(require_permission('skill.library.submit')), _: AuthPrincipal = Depends(require_web_session), db: AsyncSession = Depends(get_db)):
-    raw = body.model_dump(exclude={'package_id', 'slug', 'confirm_redacted', 'submit_for_review'})
+    raw = body.model_dump(exclude={'package_id', 'slug', 'engineering_spec', 'confirm_redacted', 'submit_for_review'})
     existing_pkg: SkillPackage | None = None
     if body.package_id is not None:
         existing_pkg = await db.scalar(select(SkillPackage).where(SkillPackage.tenant_id == principal.tenant_id, SkillPackage.id == body.package_id, SkillPackage.author_user_id == principal.user.id).with_for_update())
@@ -132,15 +133,34 @@ async def create_or_submit_package(body: PackageWrite, principal: AuthPrincipal 
         if not body.confirm_redacted:
             raise HTTPException(status_code=400, detail='请先确认已核对脱敏扫描结果（confirm_redacted=true）后再提交审核')
     report, target_status = {'stripped_fields': stripped_fields, 'findings': findings, 'confirmed_by_author': bool(body.confirm_redacted)}, ('pending_review' if body.submit_for_review else 'draft')
+    resolved_slug = existing_pkg.slug if existing_pkg is not None else await _ensure_unique_slug(db, principal.tenant_id, body.slug, cleaned['name'])
+    spec_json: dict = dict(existing_pkg.engineering_spec_json or {}) if existing_pkg is not None else {}
+    if body.engineering_spec is not None:
+        from app.services.skill_spec_service import build_and_validate_skill_spec
+
+        next_ver = (existing_pkg.version_num if existing_pkg is not None else 1)
+        spec_result = build_and_validate_skill_spec(
+            slug=resolved_slug,
+            version_num=next_ver,
+            entrypoint_md=str(body.engineering_spec.get('entrypoint_md') or ''),
+            skills_json=cleaned.get('skills_json'),
+            evals=body.engineering_spec.get('evals') if isinstance(body.engineering_spec.get('evals'), dict) else None,
+        )
+        if body.submit_for_review and not spec_result['valid']:
+            raise HTTPException(
+                status_code=400,
+                detail='技能工程化四件套校验未通过：' + '；'.join(spec_result['errors']),
+            )
+        spec_json = spec_result
     if existing_pkg is not None:
         pkg = existing_pkg
         for k, v in cleaned.items():
             setattr(pkg, k, v)
-        pkg.source_mount_id, pkg.redaction_report_json, pkg.status = source_mount_id, report, target_status
+        pkg.source_mount_id, pkg.redaction_report_json, pkg.engineering_spec_json, pkg.status = source_mount_id, report, spec_json, target_status
         if target_status == 'pending_review':
             pkg.review_note = ''
     else:
-        pkg = SkillPackage(tenant_id=principal.tenant_id, slug=await _ensure_unique_slug(db, principal.tenant_id, body.slug, cleaned['name']), author_user_id=principal.user.id, source_mount_id=source_mount_id, **cleaned, redaction_report_json=report, status=target_status)
+        pkg = SkillPackage(tenant_id=principal.tenant_id, slug=resolved_slug, author_user_id=principal.user.id, source_mount_id=source_mount_id, **cleaned, redaction_report_json=report, engineering_spec_json=spec_json, status=target_status)
         db.add(pkg)
     await db.flush()
     await _audit_pkg(db, principal, 'skill.package_create', 'skill_package', pkg.id, {'name': pkg.name, 'status': pkg.status, 'updated': existing_pkg is not None, 'slug': pkg.slug})

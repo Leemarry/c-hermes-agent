@@ -105,7 +105,9 @@ class DrawerCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=160)
     description: str = ''
     drawer_type: str = 'collab'
-    carve_quota_mb: int = Field(default=1024, ge=10)
+    quota_source: Literal['org_public', 'personal_carve'] | None = None
+    carve_quota_mb: int | None = Field(default=None, ge=0, le=1048576)
+    project_quota_limit_mb: int | None = Field(default=None, ge=16, le=1048576)
     visibility_mode: str = 'hidden'
     join_policy: str = 'invite_only'
     governance_mode: str = 'none'
@@ -115,6 +117,7 @@ class DrawerCreate(BaseModel):
     sub_admin_ids: list[uuid.UUID] = Field(default_factory=list)
     initial_collections: list[str] = Field(default_factory=list)
     initial_member_ids: list[uuid.UUID] = Field(default_factory=list)
+    initial_group_ids: list[uuid.UUID] = Field(default_factory=list)
     initial_member_role: str = 'editor'
 
 

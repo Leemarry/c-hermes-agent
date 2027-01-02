@@ -21,8 +21,8 @@ async def _login(client, username, password="Password123!"):
 async def test_rbac_permissions_and_bugfixes(client, db_session_factory):
     admin_tok, admin_user = await _login(client, 'admin', 'Admin@123456')
     me_admin = (await client.get('/api/v1/auth/me', headers=auth_headers(admin_tok))).json()
-    assert set(me_admin['permissions']) >= {'admin.panel.view', 'admin.models.manage', 'admin.rbac.manage'}
-    assert len(me_admin['permissions']) == 10
+    assert set(me_admin['permissions']) >= {'admin.panel.view', 'admin.models.manage', 'admin.rbac.manage', 'collab.project.create'}
+    assert len(me_admin['permissions']) == 11
 
     await _create_user(client, admin_tok, 'tenantadm', 'tenant_admin')
     await _create_user(client, admin_tok, 'auditusr', 'auditor')
@@ -32,7 +32,7 @@ async def test_rbac_permissions_and_bugfixes(client, db_session_factory):
     s_tok, s_user = await _login(client, 'subusr')
     assert {'admin.panel.view', 'admin.org.manage', 'admin.prompts.manage', 'admin.channels.manage', 'admin.audit.view'} <= set(t_user['permissions'])
     assert 'admin.models.manage' not in t_user['permissions'] and 'admin.rbac.manage' not in t_user['permissions']
-    assert set(a_user['permissions']) == {'admin.panel.view', 'admin.audit.view'}
+    assert set(a_user['permissions']) == {'admin.panel.view', 'admin.audit.view', 'collab.project.create'}
     assert 'admin.panel.view' in s_user['permissions'] and 'admin.prompts.manage' not in s_user['permissions']
 
     # tenant_admin bugfix: prompts/channels/org/audit allowed, model keys & rbac 403
@@ -88,7 +88,7 @@ async def test_rbac_permissions_and_bugfixes(client, db_session_factory):
     assert forbidden_create.status_code == 403
     # super_admin permission never loses all permissions
     super_me = (await client.get('/api/v1/auth/me', headers=auth_headers(admin_tok))).json()
-    assert len(super_me['permissions']) == 10
+    assert len(super_me['permissions']) == 11
 
     # agent token cannot modify RBAC / prompts / org / models
     token_resp = await client.post('/api/v1/agents/tokens', headers=auth_headers(admin_tok), json={'name': 'rbac-agent', 'agent_type': 'hermes', 'expires_days': 30})

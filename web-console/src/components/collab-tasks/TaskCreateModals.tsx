@@ -296,11 +296,13 @@ export function EditGoalModal({
 /** 新建任务：进入当前目标，负责人可多选，优先级 / 状态 / 截止时间均可稍后再改。 */
 export function CreateTaskModal({
   users,
+  nonMemberIds,
   skills = [],
   onClose,
   onCreate,
 }: {
   users: CollabUserOption[];
+  nonMemberIds?: ReadonlySet<string>;
   skills?: SkillOption[];
   onClose: () => void;
   onCreate: (payload: TaskCreatePayload) => Promise<boolean>;
@@ -387,7 +389,14 @@ export function CreateTaskModal({
           </Field>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <AssigneePicker users={users} value={assigneeIds} onChange={setAssigneeIds} disabled={submitting} />
+          <div className="space-y-1.5">
+            <AssigneePicker users={users} value={assigneeIds} onChange={setAssigneeIds} nonMemberIds={nonMemberIds} disabled={submitting} />
+            {nonMemberIds && assigneeIds.some((id) => nonMemberIds.has(id)) && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] leading-4 text-amber-900">
+                所选同事中有非本项目成员（标有「待拉入」），点击创建时将顺带拉入本项目并授予协作者权限。
+              </p>
+            )}
+          </div>
           <Field label="+ Skill（可选挂载已发布技能）">
             <MenuSelect
               label="选择任务挂载技能"

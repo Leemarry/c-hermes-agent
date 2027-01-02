@@ -17,12 +17,14 @@ export function AssigneePicker({
   onChange,
   disabled = false,
   label = "负责人（可多选）",
+  nonMemberIds,
 }: {
   users: CollabUserOption[];
   value: string[];
   onChange: (next: string[]) => void;
   disabled?: boolean;
   label?: string;
+  nonMemberIds?: ReadonlySet<string>;
 }) {
   const selected = new Set(value);
   const toggle = (id: string) => {
@@ -72,6 +74,9 @@ export function AssigneePicker({
                   <UserIcon className="h-3.5 w-3.5 shrink-0 opacity-60" strokeWidth={1.75} aria-hidden="true" />
                 )}
                 {user.display_name}
+                {nonMemberIds?.has(user.id) && (
+                  <span className="rounded bg-amber-100 px-1 py-0.5 text-[11px] font-medium text-amber-800">待拉入</span>
+                )}
               </button>
             );
           })}

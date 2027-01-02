@@ -297,6 +297,7 @@ def serialize_package(pkg: SkillPackage, *, author_name: str | None = None) -> d
         'patrol_templates_json': list(pkg.patrol_templates_json or []),
         'recommended_model_slot': pkg.recommended_model_slot,
         'redaction_report_json': dict(pkg.redaction_report_json or {}),
+        'engineering_spec_json': dict(getattr(pkg, 'engineering_spec_json', None) or {}),
         'status': pkg.status, 'reviewer_user_id': str(pkg.reviewer_user_id) if pkg.reviewer_user_id else None,
         'review_note': pkg.review_note, 'version_num': pkg.version_num, 'clone_count': pkg.clone_count,
         'tags_json': list(pkg.tags_json or []),

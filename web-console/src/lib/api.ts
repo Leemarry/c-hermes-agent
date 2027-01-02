@@ -279,4 +279,16 @@ export const api = {
   uninstallSkill: (t: string, mountId: string, value: string) => post<{ skills: string[] }>(t, `/agents-hub/${enc(mountId)}/workstation/hermes`, { action: "uninstall", value }),
   addWorkstationMemory: (t: string, mountId: string, text: string) => post<{ note: unknown; items: unknown[] }>(t, `/agents-hub/${enc(mountId)}/workstation/memories`, { text }),
   forgetWorkstationMemory: (t: string, mountId: string, noteId: string) => del<{ deleted: boolean; note_id: string; items: unknown[] }>(t, `/agents-hub/${enc(mountId)}/workstation/memories/${enc(noteId)}`),
+  ensureDefaultAssistant: (t: string) => post<{ created: boolean; mount: AgentHubItem }>(t, "/agents/hub/ensure-default", {}),
+  setDefaultCollabAssistant: (t: string, mountId: string) => post<AgentHubItem>(t, `/agents/hub/${enc(mountId)}/set-default-collab`, {}),
+  saveChatArtifactToDrawer: (
+    t: string,
+    payload: { drawer_id: string; filename: string; content: string; mime_type?: string; collection_id?: string | null; session_id?: string | null; message_id?: string | null },
+  ) => post<import("./types").SaveChatArtifactResult>(t, "/chat/artifacts/save-to-drawer", payload),
+  getMyCollabTodos: (t: string) => get<import("./types").CollabMyTodosResponse>(t, "/collab/my-todos"),
+  getCollabProjectPolicy: (t: string) => get<import("./types").CollabProjectPolicy>(t, "/org/storage/collab-policy"),
+  updateCollabProjectPolicy: (
+    t: string,
+    payload: { default_limit_mb?: number; revoked_user_ids?: string[]; revoked_group_ids?: string[] },
+  ) => put<import("./types").CollabProjectPolicy>(t, "/org/storage/collab-policy", payload),
 };

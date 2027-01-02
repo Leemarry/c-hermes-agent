@@ -572,3 +572,71 @@ async def harness_tool_read_asset_slice(
     )
     await db.commit()
     return res
+
+
+class HarnessOrgMemberLookupRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=80)
+    department_id: uuid.UUID | None = None
+    group_id: uuid.UUID | None = None
+    limit: int = Field(default=10, ge=1, le=30)
+
+
+class HarnessOrgDeptMembersRequest(BaseModel):
+    department_id: uuid.UUID | None = None
+    department_name: str | None = Field(default=None, max_length=120)
+    group_id: uuid.UUID | None = None
+    group_name: str | None = Field(default=None, max_length=120)
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+@router.post('/tools/org_member_lookup')
+async def harness_tool_org_member_lookup(
+    body: HarnessOrgMemberLookupRequest,
+    principal: AuthPrincipal = Depends(get_harness_effective_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.org_lookup_service import lookup_org_members
+
+    res = await lookup_org_members(
+        db,
+        tenant_id=principal.tenant_id,
+        query=body.query,
+        department_id=body.department_id,
+        group_id=body.group_id,
+        limit=body.limit,
+    )
+    await record_audit(
+        db, action='harness.tool.org_member_lookup', target_type='org',
+        actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
+        detail_json=_with_triggered_by(principal, {'total': res['total'], 'needs_disambiguation': res['needs_disambiguation']}),
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return res
+
+
+@router.post('/tools/org_dept_members')
+async def harness_tool_org_dept_members(
+    body: HarnessOrgDeptMembersRequest,
+    principal: AuthPrincipal = Depends(get_harness_effective_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.org_lookup_service import list_org_dept_members
+
+    res = await list_org_dept_members(
+        db,
+        tenant_id=principal.tenant_id,
+        department_id=body.department_id,
+        department_name=body.department_name,
+        group_id=body.group_id,
+        group_name=body.group_name,
+        limit=body.limit,
+    )
+    await record_audit(
+        db, action='harness.tool.org_dept_members', target_type='org',
+        actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
+        detail_json=_with_triggered_by(principal, {'total': res['total']}),
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return res
