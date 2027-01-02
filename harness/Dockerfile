@@ -12,6 +12,7 @@ RUN pip install --upgrade pip && pip install .
 COPY harness/alembic.ini ./
 COPY harness/alembic ./alembic
 COPY harness/web-chat ./web-chat
+COPY config ./config
 
 EXPOSE 8200
 CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8200 --no-access-log"]

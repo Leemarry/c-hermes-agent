@@ -8,8 +8,9 @@ import uuid
 from urllib.parse import urlencode
 
 from app.core.config import get_settings
+from app.core.platform_limits import default_limit
 
-DEFAULT_SIGNED_LINK_TTL = 600
+DEFAULT_SIGNED_LINK_TTL = default_limit('signed_link_ttl_seconds')
 VALID_LINK_KINDS = frozenset({'preview', 'thumbnail', 'download'})
 
 

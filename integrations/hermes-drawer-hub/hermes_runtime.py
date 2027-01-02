@@ -14,7 +14,9 @@ from egress_proxy import PublicEgressProxyServer
 from hermes_mcp_proxy import TrustedMcpProxyServer, validate_context
 from runtime_layers import BwrapSandboxRunner, LocalDirStateStore
 
-MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
+from platform_limits import default_limit
+
+MAX_ARTIFACT_BYTES = default_limit('max_runtime_artifact_mb', 10) * 1024 * 1024
 _IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"})
 _MIME_DB = mimetypes.MimeTypes(filenames=())
 ALLOWED_PLATFORMS = frozenset({"feishu_dm", "feishu_group", "weixin_dm", "web_dm", "collab_task"})

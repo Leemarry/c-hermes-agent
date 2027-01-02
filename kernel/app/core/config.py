@@ -1,9 +1,21 @@
 from functools import lru_cache
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.platform_limits import default_limit
+
+_DEV_DEFAULT_SECRETS = (
+    'dev-change-me-in-production-drawer-hub-secret-key',
+    'dev-internal-service-token-change-me',
+    'Admin@123456',
+    'minioadmin123',
+    'drawer_hub_secret',
+)
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file='.env', env_file_encoding='utf-8', extra='ignore')
+    app_env: str = 'development'
     app_name: str = 'Enterprise Drawer & LLM Wiki Hub'
     app_version: str = '0.2.0'
     api_v1_prefix: str = '/api/v1'
@@ -24,8 +36,8 @@ class Settings(BaseSettings):
     assistant_timeout_seconds: int = 900
     public_base_url: str = ''
     enable_channel_runtime: bool = False
-    default_user_quota_bytes: int = 10 * 1024 * 1024 * 1024
-    org_public_quota_bytes: int = 100 * 1024 * 1024 * 1024
+    default_user_quota_bytes: int = Field(default_factory=lambda: default_limit('default_user_quota_gb') * 1024 * 1024 * 1024)
+    org_public_quota_bytes: int = Field(default_factory=lambda: default_limit('org_public_quota_gb') * 1024 * 1024 * 1024)
     bootstrap_admin_username: str = 'admin'
     bootstrap_admin_password: str = 'Admin@123456'
     bootstrap_admin_display_name: str = '总监管'
@@ -44,6 +56,26 @@ class Settings(BaseSettings):
         'http://127.0.0.1:3100',
         'http://localhost:3000',
     ]
+
+    def validate_production_security(self) -> None:
+        """Fail fast when APP_ENV=production boots with default dev secrets or weak passwords."""
+        if (self.app_env or '').strip().lower() not in {'prod', 'production'}:
+            return
+        violations: list[str] = []
+        if self.jwt_secret_key in _DEV_DEFAULT_SECRETS or len(self.jwt_secret_key) < 32:
+            violations.append('JWT_SECRET_KEY')
+        if self.internal_service_token in _DEV_DEFAULT_SECRETS or len(self.internal_service_token) < 32:
+            violations.append('INTERNAL_SERVICE_TOKEN')
+        if self.bootstrap_admin_password in _DEV_DEFAULT_SECRETS or len(self.bootstrap_admin_password) < 10:
+            violations.append('BOOTSTRAP_ADMIN_PASSWORD')
+        if self.minio_secret_key in _DEV_DEFAULT_SECRETS:
+            violations.append('MINIO_SECRET_KEY')
+        if 'drawer_hub_secret' in self.database_url:
+            violations.append('DATABASE_URL')
+        if violations:
+            raise RuntimeError(
+                '生产环境禁止使用开发默认密钥/弱口令启动，请通过环境变量注入强密钥：' + ', '.join(violations)
+            )
 
     @property
     def effective_hermes_url(self) -> str:

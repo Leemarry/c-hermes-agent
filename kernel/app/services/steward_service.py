@@ -91,7 +91,15 @@ async def check_mount_quota(db: AsyncSession, principal: AuthPrincipal) -> None:
     )
     if not tenant or tenant.status != 'active':
         raise denied()
-    limit = (tenant.settings_json or {}).get('max_assistants_per_user', 3)
+    from app.core.platform_limits import default_limit
+    t_settings = tenant.settings_json if isinstance(tenant.settings_json, dict) else {}
+    raw_limits = t_settings.get('limits') if isinstance(t_settings.get('limits'), dict) else {}
+    if 'max_assistants_per_user' in raw_limits:
+        limit = raw_limits['max_assistants_per_user']
+    elif 'max_assistants_per_user' in t_settings:
+        limit = t_settings['max_assistants_per_user']
+    else:
+        limit = default_limit('max_assistants_per_user')
     if type(limit) is not int or limit < 0:
         raise HTTPException(400, '每人助手上限配置无效')
     active = (

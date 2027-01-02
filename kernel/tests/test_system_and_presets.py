@@ -46,6 +46,7 @@ async def test_capabilities_auth_shape_and_switches(client, db_session_factory, 
         'has_default_embedding_model',
         'demo_accounts_enabled',
         'tenant_name',
+        'limits',
     }
 
     async def read(token):
@@ -58,6 +59,7 @@ async def test_capabilities_auth_shape_and_switches(client, db_session_factory, 
 
     data = await read(employee)
     assert data['feishu_bot_qr_enabled'] is False
+    assert isinstance(data['limits'], dict) and data['limits']['max_assistants_per_user'] == 3
     assert not data['assistant_features']
     assert data['biz_modules'] == []
     assert data['channel_runtime_enabled'] is False

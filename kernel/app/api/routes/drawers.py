@@ -162,9 +162,13 @@ async def create_drawer(body: DrawerCreate, principal: AuthPrincipal = Depends(g
         )
         if use_personal_carve:
             quota_billing = 'personal_carve'
+            from app.core.platform_limits import get_tenant_limit
+            from app.models.tenant import Tenant
+            tenant_row = await db.scalar(select(Tenant).where(Tenant.id == principal.tenant_id))
+            min_carve_mb = get_tenant_limit(tenant_row.settings_json if tenant_row is not None else None, 'min_personal_carve_mb')
             carve_mb = int(body.carve_quota_mb or 1024)
-            if carve_mb < 10:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='个人划拨配额至少为 10 MB')
+            if carve_mb < min_carve_mb:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'个人划拨配额至少为 {min_carve_mb} MB')
             carve_bytes = carve_mb * 1024 * 1024
             grant = await require_agent_delegation(db, principal, scope_key='drawer:create_collab', action='drawer.create_collab', target_type='drawer', carve_bytes=carve_bytes)
             pool = await carve_collab_sub_pool(db, owner_user_id=principal.user.id, carve_bytes=carve_bytes)

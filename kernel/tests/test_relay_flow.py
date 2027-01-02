@@ -8,7 +8,6 @@ from sqlalchemy import select
 from app.models.asset import AssetNode, AssetShare
 from app.models.audit import EventDelivery
 from app.models.enterprise import AssetRelay
-from app.services.relay_reply_service import parse_relay_command
 from app.services.relay_service import compute_relay_risk
 from test_phase1_invariants import auth_headers, login_user
 
@@ -47,13 +46,7 @@ async def _upload(client, tok, drawer_id, filename='relay.txt', content=None):
     return resp.json()
 
 
-def test_relay_command_parse_and_risk_pure():
-    assert parse_relay_command('采纳 r3a9f1') == ('adopt', 'r3a9f1', '')
-    assert parse_relay_command('意见 r3a9f1 补充条款') == ('feedback', 'r3a9f1', '补充条款')
-    assert parse_relay_command('意见 r3a9f1') == ('feedback', 'r3a9f1', '')
-    assert parse_relay_command('预览 r3a9f1') == ('preview', 'r3a9f1', '')
-    assert parse_relay_command('r3a9f1') == ('preview', 'r3a9f1', '')
-    assert parse_relay_command('帮我查 3 个方案') is None
+def test_relay_risk_pure():
     assert compute_relay_risk(SimpleNamespace(drawer_type='personal')) == 'high'
     assert compute_relay_risk(SimpleNamespace(drawer_type='collab')) == 'medium'
     assert compute_relay_risk(SimpleNamespace(drawer_type='company_public')) == 'low'

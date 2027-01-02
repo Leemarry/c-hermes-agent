@@ -1,0 +1,236 @@
+{
+  "schema_version": 1,
+  "description": "企业知识与 AI 协作工作台统一非敏感默认数值配置（严禁写入任何密码、API Key 或 Token）。管理员可在管理后台实时修改 tenant_configurable=true 的配置项并落库生效。",
+  "limits": {
+    "max_assistants_per_user": {
+      "label": "每人最多创建助手数",
+      "category": "assistant",
+      "unit": "个",
+      "default": 3,
+      "min": 1,
+      "max": 50,
+      "tenant_configurable": true,
+      "description": "控制单个员工名下可创建的个人助手上限（含默认助手）。"
+    },
+    "assistant_workspace_quota_mb": {
+      "label": "单个助手工作区配额",
+      "category": "assistant",
+      "unit": "MB",
+      "default": 200,
+      "min": 50,
+      "max": 10240,
+      "tenant_configurable": true,
+      "description": "单个助手隔离沙箱与持久化工作目录的最大磁盘占用。"
+    },
+    "max_upload_file_mb": {
+      "label": "单文件网页上传上限",
+      "category": "storage",
+      "unit": "MB",
+      "default": 100,
+      "min": 1,
+      "max": 2048,
+      "tenant_configurable": true,
+      "description": "单次文件上传流式大小校验上限，超限立即拒收以防服务内存溢出（OOM）。"
+    },
+    "max_runtime_artifact_mb": {
+      "label": "AI 产物与图片单文件上限",
+      "category": "storage",
+      "unit": "MB",
+      "default": 10,
+      "min": 1,
+      "max": 100,
+      "tenant_configurable": true,
+      "description": "AI 运行时图片/成品以及飞书、个人微信通道媒体转发的单文件大小上限。"
+    },
+    "default_user_quota_gb": {
+      "label": "新员工默认个人空间配额",
+      "category": "storage",
+      "unit": "GB",
+      "default": 10,
+      "min": 1,
+      "max": 1024,
+      "tenant_configurable": true,
+      "description": "新建员工账号时自动分配的个人主空间配额池大小。"
+    },
+    "org_public_quota_gb": {
+      "label": "企业公共存储池默认上限",
+      "category": "storage",
+      "unit": "GB",
+      "default": 100,
+      "min": 10,
+      "max": 102400,
+      "tenant_configurable": true,
+      "description": "公司公共空间与 0 预占协作项目的共享企业存储池默认配额。"
+    },
+    "collab_project_limit_mb": {
+      "label": "单协作项目默认空间上限",
+      "category": "collab",
+      "unit": "MB",
+      "default": 2048,
+      "min": 10,
+      "max": 1048576,
+      "tenant_configurable": true,
+      "description": "0 预占协作项目按实际文件计入企业池时的单项目保护上限。"
+    },
+    "min_personal_carve_mb": {
+      "label": "私人共享空间最低划拨",
+      "category": "collab",
+      "unit": "MB",
+      "default": 10,
+      "min": 10,
+      "max": 1024,
+      "tenant_configurable": true,
+      "description": "从员工个人配额划拨创建私人共享或派生空间时的最低配额，前后端统一校验。"
+    },
+    "max_templates_per_drawer": {
+      "label": "单空间最多流程模板数",
+      "category": "collab",
+      "unit": "个",
+      "default": 5,
+      "min": 1,
+      "max": 50,
+      "tenant_configurable": true,
+      "description": "每个协作空间允许保存的可复用流程模板上限。"
+    },
+    "max_task_assignees": {
+      "label": "单任务最多负责人数",
+      "category": "collab",
+      "unit": "人",
+      "default": 20,
+      "min": 1,
+      "max": 100,
+      "tenant_configurable": true,
+      "description": "单个协作任务允许同时指派的负责人数量上限。"
+    },
+    "max_relay_recipients": {
+      "label": "跨部门接力单次最多接收人",
+      "category": "collab",
+      "unit": "人",
+      "default": 20,
+      "min": 1,
+      "max": 100,
+      "tenant_configurable": true,
+      "description": "发起一次跨部门文件接力推荐时可勾选的最多接收人数。"
+    },
+    "collab_max_tasks": {
+      "label": "AI 拆解单目标最多子任务数",
+      "category": "collab",
+      "unit": "个",
+      "default": 12,
+      "min": 1,
+      "max": 50,
+      "tenant_configurable": true,
+      "description": "AI 自动拆解协作目标时允许生成的最大子任务数量。"
+    },
+    "collab_max_auto_continue": {
+      "label": "AI 自动续跑最大轮次",
+      "category": "collab",
+      "unit": "轮",
+      "default": 5,
+      "min": 1,
+      "max": 20,
+      "tenant_configurable": true,
+      "description": "防止任务自动串联无限续跑的安全上限。"
+    },
+    "proposal_ttl_hours": {
+      "label": "协作计划变更提案有效期",
+      "category": "collab",
+      "unit": "小时",
+      "default": 24,
+      "min": 1,
+      "max": 168,
+      "tenant_configurable": true,
+      "description": "AI 提出的任务树变更 Diff 提案等待真人确认的统一有效期。"
+    },
+    "due_soon_window_hours": {
+      "label": "任务即将逾期提醒窗口",
+      "category": "collab",
+      "unit": "小时",
+      "default": 24,
+      "min": 1,
+      "max": 168,
+      "tenant_configurable": true,
+      "description": "距离任务截止时间小于该小时数时触发即将逾期提醒。"
+    },
+    "chat_context_window_tokens": {
+      "label": "对话上下文窗口容量",
+      "category": "ai",
+      "unit": "tokens",
+      "default": 64000,
+      "min": 4096,
+      "max": 1000000,
+      "tenant_configurable": true,
+      "description": "触发自动长对话压缩与顶部上下文用量环计算的基准窗口大小。"
+    },
+    "chat_hot_window_messages": {
+      "label": "热上下文保留消息条数",
+      "category": "ai",
+      "unit": "条",
+      "default": 12,
+      "min": 4,
+      "max": 60,
+      "tenant_configurable": true,
+      "description": "触发长会话压缩后原文保留在最近窗口里的消息条数。"
+    },
+    "signed_link_ttl_seconds": {
+      "label": "文件短时签名链接有效期",
+      "category": "security",
+      "unit": "秒",
+      "default": 600,
+      "min": 60,
+      "max": 86400,
+      "tenant_configurable": true,
+      "description": "预览/下载短时签名链接的过期时间，超时自动失效。"
+    },
+    "max_discovered_mcp_tools": {
+      "label": "单外部 MCP 服务最多发现工具数",
+      "category": "ai",
+      "unit": "个",
+      "default": 64,
+      "min": 1,
+      "max": 500,
+      "tenant_configurable": true,
+      "description": "接入外部 MCP 服务器时单次允许发现的工具数量上限。"
+    },
+    "push_dedup_seconds": {
+      "label": "通道消息去重窗口",
+      "category": "channel",
+      "unit": "秒",
+      "default": 300,
+      "min": 10,
+      "max": 3600,
+      "tenant_configurable": true,
+      "description": "同一事件短时间内向外部聊天通道推送的去重防刷屏间隔。"
+    },
+    "upstream_llm_timeout_seconds": {
+      "label": "上游大模型单次调用超时",
+      "category": "ops",
+      "unit": "秒",
+      "default": 180,
+      "min": 15,
+      "max": 900,
+      "tenant_configurable": false,
+      "description": "调用上游大模型接口的 HTTP 超时秒数（可通过环境变量 LLM_TIMEOUT_SECONDS 覆盖）。"
+    },
+    "max_concurrent_task_runs": {
+      "label": "AI 并行执行任务并发数",
+      "category": "ops",
+      "unit": "个",
+      "default": 3,
+      "min": 1,
+      "max": 32,
+      "tenant_configurable": false,
+      "description": "Harness 同时并行跑的协作任务数量上限（可通过环境变量 HARNESS_MAX_CONCURRENT_TASK_RUNS 覆盖）。"
+    },
+    "max_concurrent_hermes_turns": {
+      "label": "Hermes 通道并发对话槽位数",
+      "category": "ops",
+      "unit": "路",
+      "default": 8,
+      "min": 1,
+      "max": 200,
+      "tenant_configurable": false,
+      "description": "单个 Hermes 节点同时执行的会话并发数（可通过环境变量 MAX_CONCURRENT_HERMES_TURNS 覆盖）。"
+    }
+  }
+}

@@ -25,7 +25,30 @@ from app.services.pipeline_service import enqueue_ingest_job
 from app.services.quota_service import consume_quota, release_quota
 from app.services.search_service import collection_acl_clause, compute_user_acl_filters
 from app.services.signed_link_service import make_signed_asset_path, verify_signed_asset_token
+from app.core.platform_limits import get_tenant_limit
+from app.models.tenant import Tenant
 from app.services.storage_service import read_object_bytes, store_asset_blob
+
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+async def _read_upload_with_limit(db: AsyncSession, tenant_id: uuid.UUID, file: UploadFile) -> bytes:
+    """Stream upload in 1 MiB chunks and reject with HTTP 413 once tenant max_upload_file_mb is exceeded."""
+    tenant = await db.scalar(select(Tenant).where(Tenant.id == tenant_id))
+    max_mb = get_tenant_limit(tenant.settings_json if tenant is not None else None, 'max_upload_file_mb')
+    max_bytes = max_mb * 1024 * 1024
+    buf = bytearray()
+    while True:
+        chunk = await file.read(_UPLOAD_CHUNK_BYTES)
+        if not chunk:
+            break
+        if len(buf) + len(chunk) > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f'单文件超过系统上传上限（{max_mb} MB），请联系管理员在「配额与同步 → 全局系统参数」调大上限',
+            )
+        buf.extend(chunk)
+    return bytes(buf)
 
 router = APIRouter(tags=['Assets'])
 logger = logging.getLogger(__name__)
@@ -195,7 +218,7 @@ async def upload_asset(drawer_id: uuid.UUID, file: UploadFile = File(...), colle
     ag_grant = await require_agent_delegation(db, principal, scope_key=_write_scope(drawer), action='asset.upload', target_type='drawer', drawer_id=drawer_id)
     if collection_id and (await db.execute(select(Collection).where(Collection.id == collection_id, Collection.drawer_id == drawer_id))).scalar_one_or_none() is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='目标子分类不存在')
-    raw_bytes = await file.read()
+    raw_bytes = await _read_upload_with_limit(db, principal.tenant_id, file)
     size_bytes, filename = len(raw_bytes), file.filename or 'untitled.bin'
     mime_type = file.content_type or mimetypes.guess_type(filename)[0] or 'application/octet-stream'
     try:
@@ -230,7 +253,8 @@ async def upload_new_version(asset_id: uuid.UUID, file: UploadFile = File(...), 
     node, drawer, acc = await version_target(db, principal, asset_id)
     if (base_version_num is not None and base_version_num != node.current_version_num) or (expected_drawer_id is not None and expected_drawer_id != drawer.id):
         raise HTTPException(409, '文件已移动或有新版本，请重新同步。')
-    version = await append_version(db, principal, node, drawer, acc, await file.read(), file.content_type or node.mime_type, commit_message)
+    raw_ver_bytes = await _read_upload_with_limit(db, principal.tenant_id, file)
+    version = await append_version(db, principal, node, drawer, acc, raw_ver_bytes, file.content_type or node.mime_type, commit_message)
     return await _serialize_asset(db, node, version, acc.allows('download'), viewer_user_id=None if principal.agent_token else principal.user.id)
 
 

@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth_modes import AuthMode
 from app.core.config import get_settings
+from app.core.platform_limits import default_limit
 from app.core.security import service_token_matches
 from app.models.asset import AssetNode
 from app.models.audit import EventDelivery
@@ -196,7 +197,7 @@ async def trigger_harness_task_run(
         )
     data = resp.json()
     return data if isinstance(data, dict) else {}
-DEFAULT_PROPOSAL_TTL = timedelta(hours=24)
+DEFAULT_PROPOSAL_TTL = timedelta(hours=default_limit('proposal_ttl_hours'))
 
 
 @dataclass

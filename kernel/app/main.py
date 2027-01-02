@@ -48,6 +48,7 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    settings.validate_production_security()
     if os.getenv('SKIP_STARTUP_BOOTSTRAP') != '1':
         await ensure_bucket()
         async with AsyncSessionLocal() as db:

@@ -14,7 +14,9 @@ from app.models.drawer import Drawer
 from app.services.collab_service import ensure_utc, get_task_assignee_map
 from app.services.event_service import publish_event
 
-DUE_SOON_WINDOW_HOURS = 24
+from app.core.platform_limits import default_limit
+
+DUE_SOON_WINDOW_HOURS = default_limit('due_soon_window_hours')
 
 
 def due_reminder_dedupe_key(task_id: uuid.UUID, *, day_iso: str, kind: str) -> str:

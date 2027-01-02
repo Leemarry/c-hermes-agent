@@ -16,7 +16,9 @@ import json
 import uuid
 from typing import Any
 
-DEFAULT_MAX_CONTEXT_TOKENS = 64000
+from app.platform_limits import default_limit
+
+DEFAULT_MAX_CONTEXT_TOKENS = default_limit('chat_context_window_tokens', 64000)
 BUDGET_RATIOS = {
     'system': 0.10,
     'memory': 0.05,
@@ -25,7 +27,7 @@ BUDGET_RATIOS = {
     'output_reserve': 0.25,
 }
 AUTO_COMPACT_RATIO = 0.75
-HOT_WINDOW_KEEP_MESSAGES = 12
+HOT_WINDOW_KEEP_MESSAGES = default_limit('chat_hot_window_messages', 12)
 
 
 def estimate_tokens(text: str) -> int:

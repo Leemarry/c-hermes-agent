@@ -13,6 +13,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.platform_limits import default_limit, get_tenant_limit
 from app.models.org import User, UserGroup, UserGroupMember
 from app.models.tenant import Tenant
 from app.services.audit_service import record_audit
@@ -247,7 +248,7 @@ async def update_group_template(db: AsyncSession, tenant_id: uuid.UUID, group_id
     return await get_rbac_config(db, tenant_id)
 
 
-DEFAULT_COLLAB_PROJECT_LIMIT_MB = 2048
+DEFAULT_COLLAB_PROJECT_LIMIT_MB = default_limit('collab_project_limit_mb')
 
 
 async def get_collab_project_policy(db: AsyncSession, tenant_id: uuid.UUID) -> dict[str, Any]:
@@ -255,12 +256,7 @@ async def get_collab_project_policy(db: AsyncSession, tenant_id: uuid.UUID) -> d
     tenant = await db.scalar(select(Tenant).where(Tenant.id == tenant_id))
     if tenant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='租户不存在')
-    settings = tenant.settings_json if isinstance(tenant.settings_json, dict) else {}
-    raw_pol = settings.get('collab_project_policy') if isinstance(settings.get('collab_project_policy'), dict) else {}
-    try:
-        default_limit_mb = max(16, min(1048576, int(raw_pol.get('default_limit_mb', DEFAULT_COLLAB_PROJECT_LIMIT_MB))))
-    except (TypeError, ValueError):
-        default_limit_mb = DEFAULT_COLLAB_PROJECT_LIMIT_MB
+    default_limit_mb = get_tenant_limit(tenant.settings_json, 'collab_project_limit_mb')
     templates = _templates_from_tenant(tenant)
     revoked_user_ids = sorted(
         uid for uid, keys in templates.get('revoked_users', {}).items() if 'collab.project.create' in keys
@@ -292,9 +288,12 @@ async def update_collab_project_policy(
     settings = dict(tenant.settings_json or {})
     pol = dict(settings.get('collab_project_policy') or {})
     if default_limit_mb is not None:
-        if default_limit_mb < 16 or default_limit_mb > 1048576:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='默认单项目空间上限需在 16 MB 至 1 TB 之间')
+        if default_limit_mb < 10 or default_limit_mb > 1048576:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='默认单项目空间上限需在 10 MB 至 1 TB 之间')
         pol['default_limit_mb'] = int(default_limit_mb)
+        limits_map = dict(settings.get('limits') or {}) if isinstance(settings.get('limits'), dict) else {}
+        limits_map['collab_project_limit_mb'] = int(default_limit_mb)
+        settings['limits'] = limits_map
     settings['collab_project_policy'] = pol
     tenant.settings_json = settings
 

@@ -781,7 +781,7 @@ export default function HomePage() {
                 <div className="grid grid-cols-2 gap-3">
                   <Picker<"org_public" | "personal_carve"> label="存储计费方式" value={collabQuotaSource} onChange={setCollabQuotaSource} disabled={creatingCollab} options={[["org_public", "企业存储池（0 预占，推荐）"], ["personal_carve", "从个人空间划拨私人共享盘"]] as const} />
                   {collabQuotaSource === "personal_carve" && (
-                    <Field label="个人划拨配额 (MB)"><Input type="number" min={10} value={carveMb} onChange={(e) => setCarveMb(e.target.value)} disabled={creatingCollab} required /></Field>
+                    <Field label={`个人划拨配额 (MB，最低 ${systemCaps?.limits?.min_personal_carve_mb ?? 10} MB)`}><Input type="number" min={systemCaps?.limits?.min_personal_carve_mb ?? 10} value={carveMb} onChange={(e) => setCarveMb(e.target.value)} disabled={creatingCollab} required /></Field>
                   )}
                 </div>
               </div>

@@ -2,6 +2,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, Database, GitBranch, HardDrive, ShieldCheck, Sliders } from "lucide-react";
 import { Badge, Button, Card, InfoTip, PageHeader, Progress } from "@/components/ui";
+import { PlatformLimitsCard } from "@/components/PlatformLimitsCard";
 import { api, formatBytes } from "@/lib/api";
 import type { CollabProjectPolicy, Drawer, User, UserGroup } from "@/lib/types";
 function CardHead({ title, hint, children }: { title: string; hint: string; children?: ReactNode }) {
@@ -164,6 +165,7 @@ export function AdminStorage({ token, user, drawers, users = [], groups = [], on
             )}
           </Card>
         )}
+        {canManageOrg && <PlatformLimitsCard token={token} onChanged={onRefresh} />}
       </div>
     </div>
   );

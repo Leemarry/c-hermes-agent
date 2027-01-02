@@ -49,6 +49,7 @@ WORKDIR /opt/bridge
 COPY --from=dependencies /feishu ./feishu
 COPY --from=dependencies /weixin ./weixin
 COPY kernel/app/services/runtime_layers.py ./
+COPY config ./config
 COPY integrations/hermes-drawer-hub/*.py ./
 USER bot
 CMD ["python", "-m", "uvicorn", "feishu_service:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]

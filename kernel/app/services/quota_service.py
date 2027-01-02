@@ -4,9 +4,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
+from app.core.platform_limits import default_limit
 from app.models.drawer import QuotaPool
 
-DEFAULT_COLLAB_PROJECT_LIMIT_MB = 2048
+DEFAULT_COLLAB_PROJECT_LIMIT_MB = default_limit('collab_project_limit_mb')
 DEFAULT_COLLAB_PROJECT_LIMIT_BYTES = DEFAULT_COLLAB_PROJECT_LIMIT_MB * 1024 * 1024
 
 

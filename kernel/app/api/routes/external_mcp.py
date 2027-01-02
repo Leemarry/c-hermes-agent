@@ -13,6 +13,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_principal, require_web_session, resolve_act_as_principal
+from app.core.platform_limits import default_limit
 from app.core.net_guard import validate_host_resolution
 from app.core.security import decrypt_secret, encrypt_secret, mask_secret
 from app.db.session import get_db
@@ -28,7 +29,7 @@ router = APIRouter(prefix='/external-mcp', tags=['External MCP Governance'])
 
 ALLOWED_TRANSPORTS = ('streamable_http', 'sse')
 ALLOWED_AUTH_TYPES = ('none', 'bearer', 'api_key_header')
-MAX_DISCOVERED_TOOLS = 64
+MAX_DISCOVERED_TOOLS = default_limit('max_discovered_mcp_tools')
 
 
 class ExternalMcpServerCreate(BaseModel):

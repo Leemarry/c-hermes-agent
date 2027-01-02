@@ -34,7 +34,9 @@ logger = logging.getLogger(__name__)
 _DEFAULT_HUB_URL = 'http://localhost:8100'
 _QR_TTL_SECONDS = 300
 _POLL_INTERVAL_SECONDS = 2
-_MAX_MEDIA_BYTES = 10 * 1024 * 1024
+from platform_limits import default_limit
+
+_MAX_MEDIA_BYTES = default_limit('max_runtime_artifact_mb', 10) * 1024 * 1024
 _IMAGE_EXTS = frozenset({'.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'})
 _VIDEO_EXTS = frozenset({'.mp4', '.mov', '.webm'})
 

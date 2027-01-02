@@ -22,6 +22,7 @@ from app.models.drawer import Drawer
 from app.models.org import User
 from app.models.steward import ChannelBinding, ChannelDeliveryLog, ExternalIdentityLink, StewardMount
 from app.schemas.steward import StewardResolveContextIn
+from app.core.platform_limits import default_limit
 from app.services.audit_service import record_audit
 from app.services.permission_service import resolve_asset_access, resolve_drawer_access
 from app.services.steward_service import authority
@@ -30,7 +31,7 @@ logger = logging.getLogger(__name__)
 SHANGHAI = timezone(timedelta(hours=8))
 OVERFLOW_POLICIES = frozenset({'coalesce_digest', 'drop_silent', 'allow_all'})
 HHMM_RE = re.compile(r'^([01]\d|2[0-3]):([0-5]\d)$')
-DEFAULT_DEDUP_SECONDS = 300
+DEFAULT_DEDUP_SECONDS = default_limit('push_dedup_seconds')
 FLUSH_BUFFER_LUA = """
 if redis.call('exists', KEYS[2]) == 1 then return {} end
 local items = redis.call('lrange', KEYS[1], 0, -1)

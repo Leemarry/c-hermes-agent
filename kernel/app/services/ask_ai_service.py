@@ -19,7 +19,9 @@ from app.services.steward_runtime_service import (
     _extract_content, _post_upstream, resolve_runtime_model, resolve_tenant_model,
 )
 
-DEFAULT_CONTEXT_WINDOW_TOKENS = 64000
+from app.core.platform_limits import default_limit
+
+DEFAULT_CONTEXT_WINDOW_TOKENS = default_limit('chat_context_window_tokens')
 RECENT_HISTORY_MAX_TURNS = 8
 AUTO_COMPACT_RATIO = 0.75
 AUTO_COMPACT_UNCOMPACTED_MSGS = 18

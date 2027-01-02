@@ -9,7 +9,7 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 test("资产预览/下载只使用短时签名地址，不再拼接长期 JWT 查询串", () => {
   const apiTs = read("src/lib/api.ts");
   const workspace = read("src/components/DrawerWorkspace.tsx");
-  const search = read("src/components/SearchPanel.tsx");
+  const search = read("src/components/UnifiedSearchModal.tsx");
   assert.match(apiTs, /assetPreviewUrl/);
   assert.match(apiTs, /assetDownloadUrl/);
   assert.doesNotMatch(apiTs, /assetContentUrl\s*:/);

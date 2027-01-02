@@ -306,17 +306,33 @@ class KernelClient:
         drawer_id: str | None = None,
         act_as_user_id: str | None = None,
     ) -> dict[str, Any]:
-        """Fetch grant-pruned external MCP tools for the effective user/mount."""
+        """Fetch grant-pruned external MCP tools for the effective user/mount with Harness-side defense-in-depth pruning."""
+        from app.mcp_governance import prune_external_tools_by_delegation
+
         body: dict[str, Any] = {}
         if mount_id:
             body['mount_id'] = mount_id
         if drawer_id:
             body['drawer_id'] = drawer_id
         headers, _ = self._act_as_headers(act_as_user_id, internal=True)
-        return await self._request(
+        resp = await self._request(
             'POST', '/api/v1/internal/harness/tools/authorized-mcp',
             token=token, json=body, internal=True, headers=headers,
         )
+        if isinstance(resp, dict) and isinstance(resp.get('tools'), list):
+            pruned = prune_external_tools_by_delegation(
+                resp['tools'],
+                granted_scopes=resp.get('granted_scopes') if isinstance(resp.get('granted_scopes'), list) else ['mcp:external:call'],
+                allowed_server_ids=resp.get('allowed_server_ids') if isinstance(resp.get('allowed_server_ids'), list) else None,
+                privacy_mode=str(resp.get('privacy_mode') or 'cloud_allowed'),
+            )
+            resp = {
+                **resp,
+                'tools': pruned['tools'],
+                'pruned_count': int(resp.get('pruned_count') or 0) + int(pruned['pruned_count']),
+                'privacy_blocked': bool(resp.get('privacy_blocked') or pruned['privacy_blocked']),
+            }
+        return resp
 
     async def execute_action_gate(self, token: str, drawer_id: str, *, gate_id: str, action_type: str,
                                   title: str, summary: str, target_label: str, message: str = '',

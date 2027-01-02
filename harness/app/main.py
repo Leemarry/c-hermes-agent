@@ -42,6 +42,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        settings.validate_production_security()
         if getattr(app.state, 'store', None) is None:
             app.state.store = SqlChatStore()
         if getattr(app.state, 'kernel', None) is None:

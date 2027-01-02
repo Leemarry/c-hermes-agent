@@ -5,10 +5,10 @@ import type {
   ChannelBindingWrite, ChannelDeliveryLog, ChannelRuntimeStatus, ChatAssistant, ChatMessage, ChatSession, RecentChatSession,
   Collection, CollectionGrant, DelegatablePermission, DeliveryQuery, Department, DistillPreviewResult,
   Drawer, DrawerGrant, DrawerUpdate, EventDeliveryItem, ExternalIdentityLink, FeishuCommand,
-  FeishuResult, GovernanceHistoryItem, InsightRule, InsightRun,
+  FeatureCatalogResponse, FeishuResult, GovernanceHistoryItem, InsightRule, InsightRun,
   InsightRunList, LineageInfo, ModelPreset, NotificationEndpoint, NotificationPreferences,
   NotificationSubscriptionCreate, NotificationSubscriptionItem, NotificationSummary, PendingGovernanceData,
-  PermissionRequestItem, PromoteCheckResult, PromptTemplateItem, RbacConfig, SearchHit, SkillCloneResult,
+  PermissionRequestItem, PlatformLimitsResponse, PromoteCheckResult, PromptTemplateItem, RbacConfig, SearchHit, SkillCloneResult,
   SkillPackage, StewardExport, StewardMount, StewardMountWrite, SystemCapabilities, User, UserGroup,
   UserModelProfile, UserModelProfileTest, UserModelProfileWrite, WikiPageDetail, WikiPageSummary,
   WorkstationData, WorkstationSkill,
@@ -72,6 +72,16 @@ export interface IngestResult {
 }
 export const api = {
   systemCapabilities: (t: string) => get<SystemCapabilities>(t, "/system/capabilities"),
+  getPlatformLimits: (t: string) => get<PlatformLimitsResponse>(t, "/system/platform-limits"),
+  updatePlatformLimits: (t: string, updates: Record<string, number | null>) =>
+    put<PlatformLimitsResponse>(t, "/system/platform-limits", { updates }),
+  searchFeatureCatalog: (t: string, q?: string, category?: string) => {
+    const p = new URLSearchParams();
+    if (q) p.set("q", q);
+    if (category) p.set("category", category);
+    const qs = p.toString();
+    return get<FeatureCatalogResponse>(t, `/system/feature-catalog${qs ? `?${qs}` : ""}`);
+  },
   listAdminBizModules: (t: string) => get<BizModulesAdminResponse>(t, "/biz-registry/admin/services"),
   updateAdminBizModules: (t: string, enabledBiz: string[]) => put<BizModulesAdminResponse>(t, "/biz-registry/admin/enabled", { enabled_biz: enabledBiz }),
   listExternalEventSubscriptions: (t: string) => get<{ subscriptions: import("./types").ExternalEventSubscriptionItem[] }>(t, "/biz-registry/event-subscriptions"),

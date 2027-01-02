@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, Cable, ChevronRight, Cpu, Database, Plug, RefreshCw, ShieldCheck, Users } from "lucide-react";
 import { Button, InfoTip } from "@/components/ui";
+import { FeatureCatalogCard } from "@/components/FeatureCatalogCard";
 import { api } from "@/lib/api";
 import type { AdminTabKey } from "@/components/rbacLogic";
 
@@ -128,6 +129,8 @@ export function AdminOverview({ token, onNavigate, onOpenEcosystem }: {
           </div>
         </section>
       </div>
+
+      <FeatureCatalogCard token={token} onOpenLimits={() => onNavigate("storage")} />
     </div>
   );
 }

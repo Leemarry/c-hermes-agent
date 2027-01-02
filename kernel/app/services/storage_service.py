@@ -5,6 +5,7 @@ import anyio
 from minio import Minio
 from PIL import Image
 from app.core.config import get_settings
+from app.core.platform_limits import default_limit
 
 
 @lru_cache
@@ -92,13 +93,17 @@ async def store_asset_blob(data: bytes, mime_type: str) -> tuple[str, str, str |
     return (sha256, object_key, thumb_key)
 
 
-MAX_RUNTIME_ARTIFACT_BYTES = 10 * 1024 * 1024
+MAX_RUNTIME_ARTIFACT_BYTES = default_limit('max_runtime_artifact_mb') * 1024 * 1024
 
 
-async def store_runtime_artifact(tenant_id, artifact_id, data: bytes, mime_type: str) -> str:
-    """Store a temporary sandbox-generated artifact in MinIO (strict 10 MiB cap)."""
-    if not data or len(data) > MAX_RUNTIME_ARTIFACT_BYTES:
-        raise ValueError('附件大小不合法或超过 10 MB 限制')
+async def store_runtime_artifact(
+    tenant_id, artifact_id, data: bytes, mime_type: str, *, max_bytes: int | None = None
+) -> str:
+    """Store a temporary sandbox-generated artifact in MinIO (configurable MB cap)."""
+    cap = max_bytes if max_bytes is not None else MAX_RUNTIME_ARTIFACT_BYTES
+    if not data or len(data) > cap:
+        cap_mb = max(1, cap // (1024 * 1024))
+        raise ValueError(f'附件大小不合法或超过 {cap_mb} MB 限制')
     settings = get_settings()
     object_key = f'runtime-artifacts/{tenant_id}/{artifact_id}'
     await anyio.to_thread.run_sync(

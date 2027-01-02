@@ -1,0 +1,414 @@
+{
+  "schema_version": 1,
+  "description": "企业知识与 AI 协作工作台全站功能总台账（由 kernel/tests/test_feature_catalog_integrity.py 在每次回归自动核验真实路由、前端挂载与测试锁，防止功能在迭代中被误删或静默掉线）。",
+  "features": [
+    {
+      "id": "F01",
+      "category": "认证与权限",
+      "name": "企业账号登录与会话管理",
+      "summary": "纯企业账号密码登录（生产零演示密码），仅本地记住用户名不存密码，登录默认直达对话并自动初始化个人默认助手。",
+      "layer": "kernel+web",
+      "ui_entry": "登录页 → 对话",
+      "status": "live",
+      "keywords": ["登录", "账号", "密码", "jwt", "token", "记住账号", "注销"],
+      "related_limits": [],
+      "anchors": {
+        "backend_routes": ["/api/v1/auth/login", "/api/v1/auth/me"],
+        "frontend_files": ["web-console/src/app/page.tsx"],
+        "test_locks": ["kernel/tests/test_phase1_invariants.py", "web-console/src/components/__tests__/Phase1ProductClosure.test.mjs"]
+      }
+    },
+    {
+      "id": "F02",
+      "category": "认证与权限",
+      "name": "组织成员、部门与小组 RBAC 管理",
+      "summary": "管理员工、部门与自定义小组，配置功能权限模板与个人主配额池；支持员工离职一键封号、撤权、移交空间与不可变审计。",
+      "layer": "kernel+web",
+      "ui_entry": "管理后台 → 组织与成员 / 角色与菜单权限",
+      "status": "live",
+      "keywords": ["员工", "部门", "小组", "rbac", "权限", "离职", "角色", "菜单"],
+      "related_limits": ["default_user_quota_gb"],
+      "anchors": {
+        "backend_routes": ["/api/v1/org/users", "/api/v1/org/departments", "/api/v1/org/groups", "/api/v1/org/rbac"],
+        "frontend_files": ["web-console/src/components/TenantOrgPanel.tsx", "web-console/src/components/RbacPermissionsCard.tsx"],
+        "test_locks": ["kernel/tests/test_admin_rbac.py", "web-console/src/components/__tests__/RbacMenu.test.mjs"]
+      }
+    },
+    {
+      "id": "F03",
+      "category": "云盘与知识库",
+      "name": "三类空间与 SQL 层 Fail-Closed 权限隔离",
+      "summary": "支持员工个人盘、0 预占协作空间、部门/公司公共空间及子目录 ACL 覆盖；任何列表、下载、搜索与 AI 检索均在 SQL 层实时强制隔离。",
+      "layer": "kernel+web",
+      "ui_entry": "左侧「文件」",
+      "status": "live",
+      "keywords": ["空间", "抽屉", "云盘", "目录", "子分类", "权限", "acl", "隔离", "配额"],
+      "related_limits": ["default_user_quota_gb", "org_public_quota_gb", "collab_project_limit_mb", "min_personal_carve_mb"],
+      "anchors": {
+        "backend_routes": ["/api/v1/drawers"],
+        "frontend_files": ["web-console/src/components/DrawerOverview.tsx", "web-console/src/components/DrawerWorkspace.tsx"],
+        "test_locks": ["kernel/tests/test_phase1_invariants.py", "kernel/tests/test_v3_collection_grants.py"]
+      }
+    },
+    {
+      "id": "F04",
+      "category": "云盘与知识库",
+      "name": "文件上传（流式防 OOM）、版本 Diff、回滚与不可变血缘",
+      "summary": "按租户可配单文件上限流式上传，覆盖自动产生新版本与文本 Diff，支持任意历史版本回滚、跨空间移动及不可变 origin_id 血缘追踪。",
+      "layer": "kernel+web",
+      "ui_entry": "文件 → 空间工作区",
+      "status": "live",
+      "keywords": ["上传", "版本", "diff", "回滚", "血缘", "origin", "文件", "oom", "单文件上限", "短时链接"],
+      "related_limits": ["max_upload_file_mb", "signed_link_ttl_seconds"],
+      "anchors": {
+        "backend_routes": ["/api/v1/drawers/{drawer_id}/assets", "/api/v1/assets/{asset_id}/versions/{version_num}/rollback"],
+        "frontend_files": ["web-console/src/components/DrawerWorkspace.tsx"],
+        "test_locks": ["kernel/tests/test_v3_asset_move.py", "kernel/tests/test_feature_catalog_integrity.py"]
+      }
+    },
+    {
+      "id": "F05",
+      "category": "云盘与知识库",
+      "name": "空间 Fork 派生（保最源头血缘与隐私不降级）",
+      "summary": "把有权限的公共/部门空间派生为独立协作副本，完整继承最源头 origin_id，严禁放宽源空间 AI 隐私等级。",
+      "layer": "kernel+web",
+      "ui_entry": "文件 → 空间工作区 → 派生空间",
+      "status": "live",
+      "keywords": ["fork", "派生", "复制空间", "血缘", "隐私"],
+      "related_limits": ["min_personal_carve_mb"],
+      "anchors": {
+        "backend_routes": ["/api/v1/drawers/{drawer_id}/fork"],
+        "frontend_files": ["web-console/src/components/DrawerWorkspace.tsx"],
+        "test_locks": ["kernel/tests/test_w11_p3_governance.py"]
+      }
+    },
+    {
+      "id": "F06",
+      "category": "云盘与知识库",
+      "name": "LLM Wiki 专题页、候选修订审核与反向链接",
+      "summary": "按空间沉淀结构化 Wiki，支持 AI 候选修订 Diff 审批合入主干、版本历史回滚及页面间双向链接跳转。",
+      "layer": "kernel+web",
+      "ui_entry": "文件 → 空间工作区 → Wiki 标签",
+      "status": "live",
+      "keywords": ["wiki", "知识页", "候选修订", "反链", "审阅"],
+      "related_limits": [],
+      "anchors": {
+        "backend_routes": ["/api/v1/drawers/{drawer_id}/wiki"],
+        "frontend_files": ["web-console/src/components/DrawerWorkspace.tsx"],
+        "test_locks": ["kernel/tests/test_v3_wiki_review.py"]
+      }
+    },
+    {
+      "id": "F07",
+      "category": "云盘与知识库",
+      "name": "跨部门文件接力推荐（采纳/反馈/转发/撤回）",
+      "summary": "将文件推荐给其他部门或同事，支持限时分享、采纳、修改意见、保留血缘转发与一键撤回失效。",
+      "layer": "kernel+web",
+      "ui_entry": "待办 → 跨部门接力",
+      "status": "live",
+      "keywords": ["接力", "跨部门", "推荐", "分享", "转发", "撤回"],
+      "related_limits": ["max_relay_recipients", "signed_link_ttl_seconds"],
+      "anchors": {
+        "backend_routes": ["/api/v1/relays/inbox", "/api/v1/relays/sent"],
+        "frontend_files": ["web-console/src/components/ApprovalsAndAuditPanel.tsx"],
+        "test_locks": ["kernel/tests/test_relay_flow.py"]
+      }
+    },
+    {
+      "id": "F08",
+      "category": "云盘与知识库",
+      "name": "全站统一搜索（Ctrl+K 弹窗 + 混合检索与重排）",
+      "summary": "一键搜索文件、正文切片、Wiki 与聊天历史；支持 pgvector 向量 + BM25 混合检索、Qwen3.7 Rerank 重排及上传零等待即时命中。",
+      "layer": "kernel+web",
+      "ui_entry": "左侧「搜索」或快捷键 Ctrl+K",
+      "status": "live",
+      "keywords": ["搜索", "检索", "向量", "embedding", "rerank", "ctrl+k", "rag", "统一搜索"],
+      "related_limits": [],
+      "anchors": {
+        "backend_routes": ["/api/v1/search/unified", "/api/v1/search"],
+        "frontend_files": ["web-console/src/components/UnifiedSearchModal.tsx"],
+        "test_locks": ["kernel/tests/test_m1_m2_retrieval_and_validate_refs.py", "kernel/tests/test_p2_phase2_features.py"]
+      }
+    },
+    {
+      "id": "F09",
+      "category": "AI 对话与记忆",
+      "name": "统一对话（快问 / 我的助手）+ 200 轮长上下文压缩",
+      "summary": "登录后直达对话，支持切换快问与个人助手、按空间限定资料范围、来源引用跳转、顶部上下文用量环、/compact 手动与自动摘要压缩。",
+      "layer": "kernel+harness+web",
+      "ui_entry": "左侧「对话」",
+      "status": "live",
+      "keywords": ["对话", "快问", "聊天", "聊天记录", "压缩", "compact", "上下文", "记忆", "引用"],
+      "related_limits": ["chat_context_window_tokens", "chat_hot_window_messages"],
+      "anchors": {
+        "backend_routes": ["/api/v1/chat/sessions", "/api/v1/chat/sessions/{session_id}/messages", "/api/v1/chat/sessions/{session_id}/compact"],
+        "frontend_files": ["web-console/src/components/ChatPanel.tsx"],
+        "test_locks": ["kernel/tests/test_web_chat.py", "harness/tests/test_m1_m2_compaction_and_hermes_adapter.py"]
+      }
+    },
+    {
+      "id": "F10",
+      "category": "AI 对话与记忆",
+      "name": "对话成品一键导出并保存到云盘（含 docx/xlsx/pdf/pptx/html）",
+      "summary": "把对话生成的报告、表格或方案直接点击「保存到…」归档到个人盘、协作项目或部门空间，保留血缘与版本。",
+      "layer": "kernel+web",
+      "ui_entry": "对话回复卡片 → 保存到…",
+      "status": "live",
+      "keywords": ["导出", "保存", "docx", "xlsx", "pdf", "pptx", "归档", "成品"],
+      "related_limits": ["max_runtime_artifact_mb"],
+      "anchors": {
+        "backend_routes": ["/api/v1/chat/artifacts/save-to-drawer"],
+        "frontend_files": ["web-console/src/components/chat/SaveChatArtifactModal.tsx"],
+        "test_locks": ["kernel/tests/test_p2_phase2_features.py", "web-console/src/components/__tests__/Phase1ProductClosure.test.mjs"]
+      }
+    },
+    {
+      "id": "F11",
+      "category": "协作项目与多 AI",
+      "name": "0 预占协作项目与目标/任务三视图（列表/看板/依赖连线图）",
+      "summary": "新建协作项目占 0 字节，按实际文件计入企业池并受单项目软上限保护；支持多目标、多负责人任务树与 DAG 依赖关系图。",
+      "layer": "kernel+web",
+      "ui_entry": "左侧「协作」",
+      "status": "live",
+      "keywords": ["协作", "项目", "目标", "任务", "看板", "连线图", "dag", "0预占", "负责人"],
+      "related_limits": ["collab_project_limit_mb", "max_task_assignees", "collab_max_tasks"],
+      "anchors": {
+        "backend_routes": ["/api/v1/drawers/{drawer_id}/collab/goals", "/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}/graph"],
+        "frontend_files": ["web-console/src/components/collab-tasks/CollabSpaceHub.tsx", "web-console/src/components/collab-tasks/CollabTasksWorkspace.tsx"],
+        "test_locks": ["kernel/tests/test_collab_api_integration.py", "web-console/src/components/__tests__/CollabTasks.test.mjs"]
+      }
+    },
+    {
+      "id": "F12",
+      "category": "协作项目与多 AI",
+      "name": "按负责人最小权限 AI 执行、自动接力与 10 种专业成品生成",
+      "summary": "AI 严格以任务真负责人身份与最小权限执行，支持一键并行跑就绪任务、LangGraph 断点续跑、生成 10 种办公/视觉成品并带视觉自检，严禁 AI 自审。",
+      "layer": "kernel+harness+web",
+      "ui_entry": "协作 → 任务卡片「让 AI 执行」/「一键跑就绪任务」",
+      "status": "live",
+      "keywords": ["ai执行", "并行", "接力", "最小权限", "成品", "防自审", "langgraph", "视觉质检", "xmind", "pptx"],
+      "related_limits": ["collab_max_tasks", "collab_max_auto_continue", "max_concurrent_task_runs", "max_runtime_artifact_mb"],
+      "anchors": {
+        "backend_routes": ["/api/v1/drawers/{drawer_id}/collab/tasks/{task_id}/ai-run", "/api/v1/drawers/{drawer_id}/collab/goals/{goal_id}/ai-run-ready"],
+        "frontend_files": ["web-console/src/components/collab-tasks/CollabTasksWorkspace.tsx", "web-console/src/components/collab-tasks/TaskDetailModal.tsx"],
+        "test_locks": ["kernel/tests/test_collab_assignee_identity_isolation.py", "harness/tests/test_p2_artifacts_workshop_mcp.py"]
+      }
+    },
+    {
+      "id": "F13",
+      "category": "协作项目与多 AI",
+      "name": "协作空间轻群聊、超级输入框（语音/截图/排队）与右侧多标签预览",
+      "summary": "空间内轻群聊支持 @助手 拆解目标与汇报、超级输入框（语音胶囊、截图裁剪、运行队列排队/插队、权限档位、Token 消耗）及右侧沙箱安全预览。",
+      "layer": "kernel+harness+web",
+      "ui_entry": "协作 → 群聊标签",
+      "status": "live",
+      "keywords": ["群聊", "语音", "截图", "输入框", "排队", "预览", "iframe", "高危确认", "进度卡"],
+      "related_limits": ["proposal_ttl_hours", "max_upload_file_mb"],
+      "anchors": {
+        "backend_routes": ["/api/v1/drawers/{drawer_id}/chat/messages", "/api/v1/drawers/{drawer_id}/collab/proposals"],
+        "frontend_files": ["web-console/src/components/space-chat/SpaceChatWorkspace.tsx", "web-console/src/components/composer/UnifiedComposer.tsx"],
+        "test_locks": ["web-console/src/components/__tests__/SpaceChatAndProgress.test.mjs", "web-console/src/components/__tests__/VideoParityFeatures.test.mjs"]
+      }
+    },
+    {
+      "id": "F14",
+      "category": "协作项目与多 AI",
+      "name": "可复用协作流程模板",
+      "summary": "将跑顺的协作目标与子任务依赖一键沉淀为空间流程模板，下次直接套用重建整套任务树。",
+      "layer": "kernel+web",
+      "ui_entry": "协作 → 流程模板",
+      "status": "live",
+      "keywords": ["流程模板", "模板", "复刻", "套用"],
+      "related_limits": ["max_templates_per_drawer"],
+      "anchors": {
+        "backend_routes": ["/api/v1/drawers/{drawer_id}/collab/templates"],
+        "frontend_files": ["web-console/src/components/collab-tasks/FlowTemplatePanel.tsx"],
+        "test_locks": ["kernel/tests/test_collab_round1_exec_and_templates.py"]
+      }
+    },
+    {
+      "id": "F15",
+      "category": "待办与治理",
+      "name": "四组聚合待办中心与真人审批把关",
+      "summary": "集中呈现「派给我的」「AI 已起草·等我确认」「等我审批（计划变更/高危动作/空间访问/功能权限/公共入库与Wiki/技能投稿）」「已完成」，与「跨部门接力」清晰分栏。",
+      "layer": "kernel+web",
+      "ui_entry": "左侧「待办」",
+      "status": "live",
+      "keywords": ["待办", "审批", "验收", "草稿", "入库审核", "高危动作", "两级审批"],
+      "related_limits": ["due_soon_window_hours"],
+      "anchors": {
+        "backend_routes": ["/api/v1/collab/my-todos", "/api/v1/governance/pending"],
+        "frontend_files": ["web-console/src/components/ApprovalsAndAuditPanel.tsx"],
+        "test_locks": ["kernel/tests/test_upload_approval_flow.py", "web-console/src/components/__tests__/Phase1ProductClosure.test.mjs"]
+      }
+    },
+    {
+      "id": "F16",
+      "category": "助手、通道与生态",
+      "name": "我的助手（个人多助手、白话三档授权与默认项目助手）",
+      "summary": "按租户限额创建多个个人助手，自由切换模型池或个人覆盖模型，用白话开关勾选授权范围与允许空间，并指定默认协作执行助手。",
+      "layer": "kernel+web",
+      "ui_entry": "左侧「助手」",
+      "status": "live",
+      "keywords": ["助手", "我的助手", "委托", "授权", "创建助手", "默认助手", "模型切换"],
+      "related_limits": ["max_assistants_per_user", "assistant_workspace_quota_mb"],
+      "anchors": {
+        "backend_routes": ["/api/v1/agents/hub", "/api/v1/agents/hub/ensure-default"],
+        "frontend_files": ["web-console/src/components/AgentHubPanel.tsx"],
+        "test_locks": ["kernel/tests/test_agents_hub.py", "web-console/src/components/__tests__/V2Frontend.test.mjs"]
+      }
+    },
+    {
+      "id": "F17",
+      "category": "助手、通道与生态",
+      "name": "飞书机器人与个人微信扫码直连（Hermes 隔离通道）",
+      "summary": "通过开源 Hermes 通道网桥支持飞书机器人与个人微信扫码直连、私聊配对、群白名单播报与交互卡片，私聊与群聊严守个人盘隔离。",
+      "layer": "kernel+hermes+web",
+      "ui_entry": "助手 → 模型与通道 / 管理后台 → 通道配置",
+      "status": "gated",
+      "keywords": ["飞书", "微信", "个人微信", "二维码", "扫码", "通道", "hermes", "群聊"],
+      "related_limits": ["max_runtime_artifact_mb", "push_dedup_seconds", "max_concurrent_hermes_turns"],
+      "anchors": {
+        "backend_routes": ["/api/v1/agents/hub/{mount_id}/channels/{platform}/bind", "/api/v1/stewards/bindings"],
+        "frontend_files": ["web-console/src/components/AgentHubPanel.tsx", "web-console/src/components/StewardCenter.tsx"],
+        "test_locks": ["kernel/tests/test_hermes_plugin.py", "web-console/src/components/__tests__/V2Frontend.test.mjs"]
+      }
+    },
+    {
+      "id": "F18",
+      "category": "助手、通道与生态",
+      "name": "技能工坊（4 件套规范、脱敏体检与企业技能库）",
+      "summary": "支持把成功对话一键沉淀为 4 件套技能包（含防密钥泄露预检与评测用例），投稿审核上架后全员一键克隆（零继承原主人权限）。",
+      "layer": "kernel+harness+web",
+      "ui_entry": "助手 → 技能与配方库",
+      "status": "live",
+      "keywords": ["技能", "skill", "工坊", "配方", "脱敏", "克隆", "投稿"],
+      "related_limits": [],
+      "anchors": {
+        "backend_routes": ["/api/v1/skill-library/packages"],
+        "frontend_files": ["web-console/src/components/SkillLibraryPanel.tsx"],
+        "test_locks": ["kernel/tests/test_skill_library.py", "harness/tests/test_p2_artifacts_workshop_mcp.py"]
+      }
+    },
+    {
+      "id": "F19",
+      "category": "助手、通道与生态",
+      "name": "外部 MCP 服务器接入治理（SSRF 防护 + 委托工具裁剪）",
+      "summary": "登记外部 MCP 工具服务，内置内网/环回 SSRF 阻断、发现工具上限控制，并在 Kernel 与 Harness 双层按委托白名单与隐私等级裁剪工具。",
+      "layer": "kernel+harness+web",
+      "ui_entry": "助手 → 生态连接 / 管理后台",
+      "status": "live",
+      "keywords": ["mcp", "外部工具", "ssrf", "插件", "工具裁剪", "生态"],
+      "related_limits": ["max_discovered_mcp_tools"],
+      "anchors": {
+        "backend_routes": ["/api/v1/external-mcp/servers", "/api/v1/mcp"],
+        "frontend_files": ["web-console/src/components/FigmaCenters.tsx"],
+        "test_locks": ["kernel/tests/test_p2_phase2_features.py", "harness/tests/test_p2_artifacts_workshop_mcp.py"]
+      }
+    },
+    {
+      "id": "F20",
+      "category": "助手、通道与生态",
+      "name": "桌面端安全出站反向桥与 10 层本机路径护栏",
+      "summary": "Tauri/Rust 桌面端主动出站连接 Harness（零入站端口），支持设备配对、离职毫秒级吊销、白名单目录 10 层越权/密钥拦截与本机写前强弹窗确认。",
+      "layer": "kernel+harness+desktop+web",
+      "ui_entry": "助手 → 生态连接 → 桌面端反向桥",
+      "status": "live",
+      "keywords": ["桌面端", "tauri", "rust", "本地电脑", "反向桥", "设备配对", "护栏"],
+      "related_limits": [],
+      "anchors": {
+        "backend_routes": ["/api/v1/desktop-bridge/devices/pair", "/api/v1/desktop-bridge/devices"],
+        "frontend_files": ["web-console/src/components/DesktopBridgePanel.tsx"],
+        "test_locks": ["kernel/tests/test_p3_desktop_bridge_and_e2e.py", "web-console/src/components/__tests__/Phase3DesktopBridge.test.mjs"]
+      }
+    },
+    {
+      "id": "F21",
+      "category": "管理与安全底座",
+      "name": "OpenAI 兼容多模型池管理（文本/视觉/向量/重排）",
+      "summary": "统一配置文本大模型、视觉模型、Embedding 向量与 Rerank 重排模型，密钥加密存库永不回显、换地址禁复用旧 Key，支持实时连通检测。",
+      "layer": "kernel+web",
+      "ui_entry": "管理后台 → 模型池",
+      "status": "live",
+      "keywords": ["模型", "deepseek", "qwen", "embedding", "rerank", "api key", "连通性"],
+      "related_limits": ["upstream_llm_timeout_seconds"],
+      "anchors": {
+        "backend_routes": ["/api/v1/admin/models"],
+        "frontend_files": ["web-console/src/components/ModelsAdminPanel.tsx"],
+        "test_locks": ["kernel/tests/test_system_and_presets.py"]
+      }
+    },
+    {
+      "id": "F22",
+      "category": "管理与安全底座",
+      "name": "只增双署名审计日志、隐私出口三档闸门与防泄露护栏",
+      "summary": "审计表禁止 UPDATE/DELETE，所有 AI 动作双署名留痕；隐私模式（disabled/local_only/cloud_allowed）由底座数据出口硬把关；422 错误自动脱敏密钥，生产环境拒绝默认弱口令启动。",
+      "layer": "kernel+harness+web",
+      "ui_entry": "管理后台 → 审计与血缘",
+      "status": "live",
+      "keywords": ["审计", "双署名", "隐私", "安全", "脱敏", "弱口令", "红线", "csv"],
+      "related_limits": ["signed_link_ttl_seconds"],
+      "anchors": {
+        "backend_routes": ["/api/v1/audit/logs"],
+        "frontend_files": ["web-console/src/components/ApprovalsAndAuditPanel.tsx"],
+        "test_locks": ["kernel/tests/test_v3_database_baseline.py", "kernel/tests/test_internal_harness_privacy.py", "kernel/tests/test_feature_catalog_integrity.py"]
+      }
+    },
+    {
+      "id": "F23",
+      "category": "管理与安全底座",
+      "name": "独立行业业务服务动态注册表（三层解耦样板）",
+      "summary": "业务模块独立进程、独立库与独立前端，通过 biz_registry 动态注册并由管理员按租户一键开关，底座零业务词与零静态依赖。",
+      "layer": "kernel+business+web",
+      "ui_entry": "管理后台 → 业务模块 / 左侧动态业务入口",
+      "status": "live",
+      "keywords": ["业务模块", "独立服务", "注册表", "插件", "行业", "三层隔离"],
+      "related_limits": ["org_public_quota_gb"],
+      "anchors": {
+        "backend_routes": ["/api/v1/biz-registry/services"],
+        "frontend_files": ["web-console/src/components/AdminBizModulesPanel.tsx"],
+        "test_locks": ["kernel/tests/test_biz_boundary.py", "business-services/massage_store/tests/test_contract_unit.py"]
+      }
+    },
+    {
+      "id": "F24",
+      "category": "管理与安全底座",
+      "name": "定时洞察巡检、通知偏好与全局提示词模板",
+      "summary": "按空间配置定时摘要/巡检规则、员工自定义通知静音时段与投递渠道，以及全局/空间级 AI 审阅提示词模板。",
+      "layer": "kernel+web",
+      "ui_entry": "管理后台 → 定时巡检 / 审批与提示词",
+      "status": "live",
+      "keywords": ["巡检", "定时", "提醒", "通知", "提示词", "prompt", "播报"],
+      "related_limits": ["push_dedup_seconds", "due_soon_window_hours"],
+      "anchors": {
+        "backend_routes": ["/api/v1/insights/rules", "/api/v1/notifications/preferences"],
+        "frontend_files": ["web-console/src/components/InsightRulesPanel.tsx", "web-console/src/components/PromptTemplatesCard.tsx"],
+        "test_locks": ["kernel/tests/test_v3_notifications.py", "kernel/tests/test_insight_service.py"]
+      }
+    },
+    {
+      "id": "F25",
+      "category": "管理与安全底座",
+      "name": "全局非敏感参数实时配置与全站功能快速检索台账",
+      "summary": "统一从 config/platform-defaults.json 管理全部业务配额/上限并支持管理后台实时调整落库；提供全站功能搜索与自动化防丢失门禁校验。",
+      "layer": "kernel+harness+web",
+      "ui_entry": "管理后台 → 总览（功能索引） / 配额与同步（全局系统参数）",
+      "status": "live",
+      "keywords": ["参数", "配置", "配额", "上限", "限额", "功能检索", "功能清单", "防丢失", "目录"],
+      "related_limits": [
+        "max_assistants_per_user",
+        "assistant_workspace_quota_mb",
+        "max_upload_file_mb",
+        "max_runtime_artifact_mb",
+        "default_user_quota_gb",
+        "collab_project_limit_mb",
+        "min_personal_carve_mb"
+      ],
+      "anchors": {
+        "backend_routes": ["/api/v1/system/platform-limits", "/api/v1/system/feature-catalog", "/api/v1/system/capabilities"],
+        "frontend_files": ["web-console/src/components/PlatformLimitsCard.tsx", "web-console/src/components/FeatureCatalogCard.tsx"],
+        "test_locks": ["kernel/tests/test_feature_catalog_integrity.py"]
+      }
+    }
+  ]
+}

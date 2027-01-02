@@ -168,6 +168,9 @@ class TokenMismatch(Exception):
 
 from gateway.platform_registry import PlatformEntry, platform_registry
 from feishu.register import platform_kwargs
+from platform_limits import default_limit
+
+_MAX_FEISHU_MEDIA_BYTES = default_limit('max_runtime_artifact_mb', 10) * 1024 * 1024
 
 platform_registry.register(PlatformEntry(**platform_kwargs()))
 
@@ -310,7 +313,7 @@ async def send_media_items(credentials: dict, chat_id: str, media: list) -> int:
             blobs = []
             for kind, path, title, mime in safe_items:
                 resp = await hub_client.get(_hub_base() + path)
-                if resp.status_code == 200 and resp.content and len(resp.content) <= 10 * 1024 * 1024:
+                if resp.status_code == 200 and resp.content and len(resp.content) <= _MAX_FEISHU_MEDIA_BYTES:
                     blobs.append((kind, resp.content, title, mime))
         if not blobs:
             return 0

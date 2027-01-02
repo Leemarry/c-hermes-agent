@@ -9,7 +9,9 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-_MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
+from platform_limits import default_limit
+
+_MAX_ARTIFACT_BYTES = default_limit('max_runtime_artifact_mb', 10) * 1024 * 1024
 _SKIP_DIRS = frozenset({".hermes", ".cache", ".local", ".npm", ".venv", "__pycache__", "node_modules"})
 _NATIVE_PERSONAL_TOOLSETS = ("file", "terminal", "code_execution", "web", "todo", "session_search", "vision")
 

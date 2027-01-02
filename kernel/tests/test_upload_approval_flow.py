@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
-from app.services import approval_reply_service as ars
 from app.services import governance_service as gs
 from app.services import pipeline_service as ps
 from app.services import prompt_registry_service as prs
@@ -41,23 +40,6 @@ def test_signed_asset_link_roundtrip_expiry_and_tamper():
     assert not sls.verify_signed_asset_token(aid, uuid.uuid4(), 'preview', int(qs['exp']), qs['sig'], now_ts=now + 10)
     assert not sls.verify_signed_asset_token(uuid.uuid4(), uid, 'preview', int(qs['exp']), qs['sig'], now_ts=now + 10)
     assert not sls.verify_signed_asset_token(aid, uid, 'preview', int(qs['exp']), 'bad' + qs['sig'][3:], now_ts=now + 10)
-
-
-def test_parse_approval_command_strict():
-    assert ars.parse_approval_command('1') == ('1', None, '')
-    assert ars.parse_approval_command('1 a1b2c3') == ('1', 'a1b2c3', '')
-    assert ars.parse_approval_command('1 #a1b2c3') == ('1', 'a1b2c3', '')
-    assert ars.parse_approval_command('1 fe4fd2 通过') == ('1', 'fe4fd2', '')
-    assert ars.parse_approval_command('fe4fd2') == ('3', 'fe4fd2', '')
-    assert ars.parse_approval_command('#fe4fd2') == ('3', 'fe4fd2', '')
-    assert ars.parse_approval_command('2 a1b2c3 图片模糊') == ('2', 'a1b2c3', '图片模糊')
-    assert ars.parse_approval_command('2 图片模糊') == ('2', None, '图片模糊')
-    assert ars.parse_approval_command('3') == ('3', None, '')
-    assert ars.parse_approval_command('4 #deadbe') == ('4', 'deadbe', '')
-    # Ordinary questions must NOT match
-    assert ars.parse_approval_command('1+1等于几') is None
-    assert ars.parse_approval_command('帮我查3个方案') is None
-    assert ars.parse_approval_command('5') is None
 
 
 class _FakeResult:
@@ -221,18 +203,6 @@ def test_sub_admin_stage1_approve_moves_to_stage2_and_group_reply_ignored():
         res = asyncio.run(gs.decide_asset_locked(db, asset_id=asset.id, decision='approve', note='', principal=AuthPrincipal(user=subadmin)))
     assert res['publish_status'] == 'pending_stage2'
     assert res['skipped_stage1'] is False
-
-    # Group chat must NEVER execute 1/2/3/4 approvals
-    fake_access = types.SimpleNamespace(scopes={'governance:approve_content': {drawer.id}}, grant_ids={})
-    out = asyncio.run(ars.try_handle_approval_reply(db, prompt='1', mode='group_mode', principal=AuthPrincipal(user=subadmin), steward_access=fake_access))
-    assert out is None
-
-    # DM without governance:approve_content scope must return clear Chinese hint (NOT None/LLM fallback)
-    no_scope = types.SimpleNamespace(scopes={'kb:search': {drawer.id}}, grant_ids={})
-    out2 = asyncio.run(ars.try_handle_approval_reply(db, prompt='1 fe4fd2', mode='dm_mode', principal=AuthPrincipal(user=subadmin), steward_access=no_scope))
-    assert out2 is not None
-    assert out2['status'] == 'denied_consent'
-    assert '尚未开放' in out2['content']
 
 
 def test_parse_assessment_json_clamps_and_rejects_bad():

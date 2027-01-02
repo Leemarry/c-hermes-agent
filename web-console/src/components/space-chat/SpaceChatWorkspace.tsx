@@ -5,6 +5,8 @@ import { PageHeader, Skeleton, btnClass } from "@/components/ui";
 import { RunProgressCard } from "@/components/run-progress/RunProgressCard";
 import { useRunEventStream } from "@/components/run-progress/useRunEventStream";
 import { SpaceChatPanel } from "@/components/space-chat/SpaceChatPanel";
+import { UnifiedComposer } from "@/components/composer/UnifiedComposer";
+import type { ComposerSendPayload } from "@/components/composer/composerLogic";
 import type { ReportOpenPayload } from "@/components/space-chat/SpaceChatMessageItem";
 import { buildHarnessPrompt, detectRunMode } from "@/components/space-chat/spaceChatLogic";
 import { PreviewWorkbench } from "@/components/preview/PreviewWorkbench";
@@ -310,6 +312,35 @@ export function SpaceChatWorkspace({
     return created;
   }, [token, drawerId, activeGoalId]);
 
+  const handleUnifiedSend = useCallback(async (payload: ComposerSendPayload) => {
+    const invokes = Boolean(payload.invokes_assistant || payload.mentions_assistant);
+    const created = await handlePanelSend({
+      content_text: payload.content_text,
+      msg_type: invokes ? "ai_command" : "text",
+      mentions_assistant: invokes,
+      payload_json: {
+        mentions: payload.mentions || [],
+        commands: payload.commands || [],
+        skill_ids: payload.skill_ids || [],
+        permission_tier: payload.permission_tier,
+        runtime_env: payload.runtime_env,
+        model_id: payload.model_id,
+      },
+    });
+    if (created) setRefreshNonce((v) => v + 1);
+  }, [handlePanelSend]);
+
+  const handleAttachScreenshot = useCallback(async (file: File) => {
+    if (!token) return;
+    try {
+      const uploaded = await api.uploadAsset(token, drawerId, file, null, "协作群聊截图");
+      setSpaceAssets((prev) => [{ id: uploaded.id, title: uploaded.title, mimeType: uploaded.mime_type, originId: uploaded.origin_id }, ...prev]);
+      setAssistantNotice(`截图《${uploaded.title}》已上传至本空间，可在消息中 @引用。`);
+    } catch (err) {
+      setAssistantNotice(`截图上传失败：${(err as Error).message || "请重试"}`);
+    }
+  }, [token, drawerId]);
+
   const handleOpenTaskGraph = useCallback(() => {
     if (onOpenTaskGraph) { onOpenTaskGraph(); return; }
     window.location.href = `/spaces/${encodeURIComponent(drawerId)}/tasks`;
@@ -378,6 +409,28 @@ export function SpaceChatWorkspace({
           actionGateBusyId={actionGateBusyId} onActionGateDecide={handleActionGateDecide}
           onTogglePreview={() => setPreviewOpen((open) => !open)} onSend={handlePanelSend} onOpenAsset={handleOpenAsset}
           onOpenReportTab={handleOpenReportTab} onOpenTaskGraph={handleOpenTaskGraph}
+          composerSlot={
+            <UnifiedComposer
+              spaces={[{ id: drawerId, name: drawerName }]}
+              spaceId={drawerId}
+              skills={(effectiveSkills || []).map((s) => ({ id: s.id, name: s.name, description: s.hint }))}
+              models={[{ id: "tenant_default", label: "租户默认模型" }]}
+              modelId="tenant_default"
+              mentionCandidates={spaceAssets.slice(0, 30).map((a) => ({
+                id: a.id, kind: "file", label: a.title, trigger: "@", description: a.mimeType || "空间文件",
+              }))}
+              consumption={stream.state.usage ? {
+                tokens_in: stream.state.usage.tokensIn,
+                tokens_out: stream.state.usage.tokensOut,
+                cost_cents: stream.state.usage.costCents,
+              } : null}
+              running={runActive}
+              runId={activeRunId}
+              token={token || undefined}
+              onAttachScreenshot={handleAttachScreenshot}
+              onSend={handleUnifiedSend}
+            />
+          }
           className={showingPreview ? "min-h-[480px] min-w-0 flex-1 lg:h-full lg:min-w-[360px]" : embedded ? "min-h-[560px] lg:h-[calc(100vh-148px)]" : "min-h-[520px]"}
         />
         {showingPreview && (

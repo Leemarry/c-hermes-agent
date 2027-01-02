@@ -19,8 +19,10 @@ from app.services.search_service import collection_acl_clause, compute_user_acl_
 from app.services.signed_link_service import make_signed_asset_url
 from app.services.storage_service import read_object_bytes
 
+from app.core.platform_limits import default_limit
+
 RELAY_MODES = ('temp_share', 'public_promote', 'dept_handoff')
-MAX_RECIPIENTS = 20
+MAX_RECIPIENTS = default_limit('max_relay_recipients')
 RISK_LABELS = {'low': '低风险', 'medium': '中风险', 'high': '高风险'}
 
 

@@ -25,6 +25,30 @@ class S3MinioStateStore(StateStore, Protocol):
     async def sync_back(self, tenant_id: str, assistant_id: str) -> None: ...
 
 
+def _load_default_workspace_quota_bytes() -> int:
+    try:
+        from app.core.platform_limits import default_limit
+        return default_limit('assistant_workspace_quota_mb') * 1024 * 1024
+    except Exception:
+        pass
+    env_mb = os.environ.get('PLATFORM_LIMIT_ASSISTANT_WORKSPACE_QUOTA_MB', '').strip()
+    if env_mb.isdigit():
+        return max(50, min(10240, int(env_mb))) * 1024 * 1024
+    here = Path(__file__).resolve()
+    for base in (here.parent, *here.parents, Path('/app'), Path('/opt/bridge')):
+        cfg = base / 'config' / 'platform-defaults.json'
+        if cfg.is_file():
+            try:
+                mb = int(json.loads(cfg.read_text(encoding='utf-8'))['limits']['assistant_workspace_quota_mb']['default'])
+                return mb * 1024 * 1024
+            except Exception:
+                break
+    return 200 * 1024 * 1024
+
+
+DEFAULT_WORKSPACE_QUOTA_BYTES = _load_default_workspace_quota_bytes()
+
+
 @dataclass(frozen=True)
 class S3MinioStateStoreImpl:
     """Stateless multi-worker StateStore backed by MinIO/S3 with local cache + symlink & quota guards."""
@@ -33,7 +57,7 @@ class S3MinioStateStoreImpl:
     bucket: str
     object_client: Any
     prefix: str = 'assistants'
-    quota_bytes: int = 200 * 1024 * 1024
+    quota_bytes: int = DEFAULT_WORKSPACE_QUOTA_BYTES
 
     def _local(self) -> LocalDirStateStore:
         return LocalDirStateStore(self.cache_root)
@@ -121,9 +145,6 @@ class GVisorDockerRunner(SandboxRunner, Protocol):
 
 class MicroVMRunner(SandboxRunner, Protocol):
     kernel: Path
-
-
-DEFAULT_WORKSPACE_QUOTA_BYTES = 200 * 1024 * 1024
 
 
 def _dir_size_bytes(root: Path, limit: int) -> int:

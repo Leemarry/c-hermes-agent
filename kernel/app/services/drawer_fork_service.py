@@ -73,7 +73,11 @@ async def fork_drawer(
             detail='安全红线：派生空间不可放宽源空间的 AI 隐私限制（仅总监管可显式调整）',
         )
 
-    carve_bytes = max(16, int(carve_quota_mb)) * 1024 * 1024
+    from app.core.platform_limits import get_tenant_limit
+    from app.models.tenant import Tenant
+    tenant = await db.scalar(select(Tenant).where(Tenant.id == principal.tenant_id))
+    min_carve_mb = get_tenant_limit(tenant.settings_json if tenant is not None else None, 'min_personal_carve_mb')
+    carve_bytes = max(min_carve_mb, int(carve_quota_mb)) * 1024 * 1024
     new_pool = await carve_collab_sub_pool(
         db, owner_user_id=principal.user.id, carve_bytes=carve_bytes
     )

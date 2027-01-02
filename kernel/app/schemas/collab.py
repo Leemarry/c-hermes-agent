@@ -12,8 +12,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.platform_limits import default_limit
+
 MAX_CHAT_PAYLOAD_BYTES = 16 * 1024
-MAX_TASK_ASSIGNEES = 20
+MAX_TASK_ASSIGNEES = default_limit('max_task_assignees')
 KANBAN_ORDER_MIN = -1_000_000
 KANBAN_ORDER_MAX = 1_000_000
 

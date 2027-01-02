@@ -275,10 +275,29 @@ export interface BizModuleAdminItem {
   source: "db" | "disk" | "db+disk" | "test"; menu_count: number; permission_count: number; enabled: boolean;
 }
 export interface BizModulesAdminResponse { tenant_id: string; tenant_name: string; enabled_biz?: string[]; services: BizModuleAdminItem[]; }
+export interface PlatformLimitItem {
+  key: string; label: string; category: string; unit: string;
+  value: number; default: number; min: number; max: number;
+  tenant_configurable: boolean; source: "tenant" | "default"; description: string;
+}
+export interface PlatformLimitsResponse {
+  items: PlatformLimitItem[];
+  limits: Record<string, number>;
+}
+export interface FeatureCatalogItem {
+  id: string; category: string; name: string; summary: string; layer: string;
+  ui_entry: string; status: string; keywords: string[]; related_limits: string[];
+  backend_routes: string[]; test_locks: string[];
+}
+export interface FeatureCatalogResponse {
+  schema_version: number; total: number; matched: number; categories: string[];
+  items: FeatureCatalogItem[];
+}
 export interface SystemCapabilities {
   assistant_features?: Record<string, boolean>; biz_modules?: BizModuleCap[];
   feishu_bot_qr_enabled: boolean; channel_runtime_enabled: boolean; has_default_text_model: boolean;
   has_default_vision_model: boolean; has_default_embedding_model: boolean; demo_accounts_enabled: boolean; tenant_name: string;
+  limits?: Record<string, number>;
 }
 export interface ModelPreset { id: string; name: string; base_url: string; api_protocol: "openai_chat" | "openai_responses"; model_id: string; }
 export type AgentRolePreset = "default" | "pm" | "developer" | "designer" | "analyst" | "research" | "custom";

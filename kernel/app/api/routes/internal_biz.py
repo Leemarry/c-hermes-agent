@@ -152,9 +152,10 @@ async def provision_drawer(
             QuotaPool.status == 'active',
         ).limit(1))
         if pool is None:
+            from app.core.platform_limits import default_limit
             pool = QuotaPool(
                 tenant_id=principal.tenant_id, pool_type='org_public', owner_user_id=principal.user.id,
-                quota_limit_bytes=100 * 1024 ** 3, status='active',
+                quota_limit_bytes=default_limit('org_public_quota_gb') * 1024 ** 3, status='active',
             )
             db.add(pool)
             await db.flush()
