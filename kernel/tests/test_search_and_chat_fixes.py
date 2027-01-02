@@ -379,8 +379,8 @@ async def test_kanban_drag_done_triggers_auto_relay(client, monkeypatch):
 async def test_ask_ai_sends_full_excerpt_past_200_chars_and_skips_redundant_llm_expand(
     client, db_session_factory, monkeypatch
 ):
-    from app.services import ask_ai_service
-    from app.services.steward_runtime_service import RuntimeModelConfig
+    from app.services import web_chat_gateway as ask_ai_service
+    from app.services.model_gateway_service import RuntimeModelConfig
 
     admin_headers = await _login(client, 'admin', 'Admin@123456')
     suffix = uuid.uuid4().hex[:6]

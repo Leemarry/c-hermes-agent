@@ -1,17 +1,27 @@
-"""Runtime model proxy for mounted Agent Tokens (Chat Completions & Responses)."""
+"""Kernel-owned model config resolution, mount authorization validation, and Harness HTTP proxy bridge.
+
+Replaces legacy kernel/app/services/steward_runtime_service.py:
+- Keeps DB model pool resolution, SSRF/private-provider trust checks, and MCP tool schema/ACL validation in Kernel.
+- Delegates live upstream LLM HTTP calls to Harness via /api/harness/internal/llm/raw-proxy when enabled.
+"""
+from __future__ import annotations
+
 import json
 import os
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
+
 import httpx
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.security import decrypt_secret
 from app.models import AiModelProvider, StewardMount
 from app.schemas.steward import MAX_RUNTIME_TOTAL_CHARS, RuntimeChatRequest, RuntimeImagePart, RuntimeTextPart
+from app.services.harness_bridge import delegate_raw_upstream_proxy, should_delegate_to_harness
 from app.services.steward_service import StewardAccess
 
 UPSTREAM_TIMEOUT_SECONDS = 75.0
@@ -76,7 +86,11 @@ def _bounded_num(raw: object, low: float, high: float, *, integer: bool = False)
 
 
 def _merge_parameters(override: dict) -> tuple[float | None, int | None, float | None]:
-    return (_bounded_num(override.get('temperature'), 0, 2), _bounded_num(override.get('max_tokens'), 1, 200000, integer=True), _bounded_num(override.get('top_p'), 0, 1))
+    return (
+        _bounded_num(override.get('temperature'), 0, 2),
+        _bounded_num(override.get('max_tokens'), 1, 200000, integer=True),
+        _bounded_num(override.get('top_p'), 0, 1),
+    )
 
 
 def _decrypt_override_key(override: dict) -> str | None:
@@ -120,7 +134,12 @@ async def resolve_tenant_model(db, tenant_id, provider_id=None, override=None) -
         if provider is None or provider.capability_slot == 'embedding':
             raise RuntimeModelUnavailable()
     else:
-        provider = await db.scalar(select(AiModelProvider).where(AiModelProvider.tenant_id == tenant_id, AiModelProvider.capability_slot == 'text_llm').order_by(AiModelProvider.is_default.desc(), AiModelProvider.updated_at.desc()).limit(1))
+        provider = await db.scalar(
+            select(AiModelProvider)
+            .where(AiModelProvider.tenant_id == tenant_id, AiModelProvider.capability_slot == 'text_llm')
+            .order_by(AiModelProvider.is_default.desc(), AiModelProvider.updated_at.desc())
+            .limit(1)
+        )
     ov_base, ov_model, ov_proto = override.get('base_url'), override.get('model_id'), override.get('api_protocol')
     if provider is not None and provider.capability_slot == 'embedding':
         raise RuntimeModelUnavailable()
@@ -142,12 +161,24 @@ async def resolve_tenant_model(db, tenant_id, provider_id=None, override=None) -
     else:
         effective_key = ''
     temperature, max_tokens, top_p = _merge_parameters(override)
-    source = 'mount_provider' if (provider is not None and provider_id is not None) else ('mount_override' if any(v is not None for v in (ov_base, ov_model, ov_proto, ov_key)) else ('tenant_default' if provider is not None else 'none'))
+    source = (
+        'mount_provider' if (provider is not None and provider_id is not None)
+        else ('mount_override' if any(v is not None for v in (ov_base, ov_model, ov_proto, ov_key))
+              else ('tenant_default' if provider is not None else 'none'))
+    )
     is_local = uses_private_provider(provider, override)
     _pinned_inference(base_url, is_local)
     ov_name, prof_name = override.get('model_name'), override.get('profile_name')
-    display_name = (f'{prof_name} · {model_id}' if prof_name else str(ov_name or model_id)) if source == 'mount_override' else str(ov_name or getattr(provider, 'display_name', None) or model_id)
-    return RuntimeModelConfig(model_id=model_id, base_url=base_url, api_protocol=str(proto), api_key=effective_key, temperature=temperature, max_tokens=max_tokens, top_p=top_p, source=source, is_local_private=is_local, display_name=display_name)
+    display_name = (
+        (f'{prof_name} · {model_id}' if prof_name else str(ov_name or model_id))
+        if source == 'mount_override'
+        else str(ov_name or getattr(provider, 'display_name', None) or model_id)
+    )
+    return RuntimeModelConfig(
+        model_id=model_id, base_url=base_url, api_protocol=str(proto), api_key=effective_key,
+        temperature=temperature, max_tokens=max_tokens, top_p=top_p, source=source,
+        is_local_private=is_local, display_name=display_name,
+    )
 
 
 def _canonical_tool_map() -> dict[str, dict[str, Any]]:
@@ -251,7 +282,11 @@ def _convert_parts(content: list, *, responses: bool) -> list[dict[str, Any]]:
             parts.append({'type': 'input_text' if responses else 'text', 'text': p.text})
         else:
             detail = {'detail': p.image_url.detail} if p.image_url.detail else {}
-            parts.append({'type': 'input_image', 'image_url': p.image_url.url, **detail} if responses else {'type': 'image_url', 'image_url': {'url': p.image_url.url, **detail}})
+            parts.append(
+                {'type': 'input_image', 'image_url': p.image_url.url, **detail}
+                if responses
+                else {'type': 'image_url', 'image_url': {'url': p.image_url.url, **detail}}
+            )
     return parts
 
 
@@ -301,7 +336,11 @@ def _canonical_tools(exposed_names: list[str], protocol: str, body: RuntimeChatR
             desc, params = fn.description or '', (fn.parameters if isinstance(fn.parameters, dict) else {'type': 'object', 'properties': {}})
         else:
             continue
-        tools.append({'type': 'function', 'name': name, 'description': desc, 'parameters': params} if protocol == 'openai_responses' else {'type': 'function', 'function': {'name': name, 'description': desc, 'parameters': params}})
+        tools.append(
+            {'type': 'function', 'name': name, 'description': desc, 'parameters': params}
+            if protocol == 'openai_responses'
+            else {'type': 'function', 'function': {'name': name, 'description': desc, 'parameters': params}}
+        )
     return tools
 
 
@@ -363,10 +402,27 @@ def _parse_responses_reply(data: dict[str, Any], access: StewardAccess, exposed_
 
 async def _post_upstream(model: RuntimeModelConfig, payload: dict[str, Any]) -> dict[str, Any]:
     pinned = _pinned_inference(model.base_url, model.is_local_private)
+    timeout_sec = 95.0 if pinned else UPSTREAM_TIMEOUT_SECONDS
+    if not pinned and should_delegate_to_harness():
+        data, err = await delegate_raw_upstream_proxy(
+            base_url=model.base_url,
+            api_key=model.api_key,
+            api_protocol=model.api_protocol,
+            payload=payload,
+            timeout_seconds=timeout_sec,
+            trust_env=not pinned,
+        )
+        if data is not None:
+            return data
+        if err == 'timeout':
+            raise RuntimeUpstreamTimeout() from None
+        if err == 'upstream':
+            raise RuntimeUpstreamError() from None
+        # Standalone fallback only when Harness container is unreachable (e.g. unit/standalone tests)
     url = f"{model.base_url.rstrip('/')}{'/responses' if model.api_protocol == 'openai_responses' else '/chat/completions'}"
     headers = {'Content-Type': 'application/json', 'Accept': 'application/json', **({'Authorization': f'Bearer {model.api_key}'} if model.api_key else {})}
     try:
-        async with httpx.AsyncClient(timeout=95 if pinned else UPSTREAM_TIMEOUT_SECONDS, trust_env=not pinned, follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=timeout_sec, trust_env=not pinned, follow_redirects=False) as client:
             resp = await client.post(url, headers=headers, json=payload)
     except httpx.TimeoutException:
         raise RuntimeUpstreamTimeout() from None

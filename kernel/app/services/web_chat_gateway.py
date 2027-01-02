@@ -1,4 +1,9 @@
-"""Read-only retrieval & ACL-verified multi-turn Web chat with context compaction."""
+"""Kernel-owned Web chat ACL history filter, retrieval-grounded turn gateway, and context compaction.
+
+Replaces legacy kernel/app/services/ask_ai_service.py:
+- SQL-level ACL verification, citation filtering, and privacy exit gate stay in Kernel.
+- Live upstream LLM calls flow through model_gateway_service -> Harness HTTP proxy.
+"""
 from __future__ import annotations
 
 import re
@@ -8,18 +13,23 @@ from typing import Any
 from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.platform_limits import default_limit
 from app.core.redaction import redact_text
 from app.models.asset import AssetNode
 from app.models.org import User
 from app.models.steward import WebChatMessage, WebChatSession
 from app.models.wiki_and_ai import WikiPage
-from app.services.search_service import collection_acl_clause, compute_user_acl_filters, federated_hybrid_search
-from app.services.steward_runtime_service import (
-    RuntimeModelConfig, RuntimeModelUnavailable, RuntimeUpstreamError, RuntimeUpstreamTimeout,
-    _extract_content, _post_upstream, resolve_runtime_model, resolve_tenant_model,
+from app.services.model_gateway_service import (
+    RuntimeModelConfig,
+    RuntimeModelUnavailable,
+    RuntimeUpstreamError,
+    RuntimeUpstreamTimeout,
+    _extract_content,
+    _post_upstream,
+    resolve_runtime_model,
+    resolve_tenant_model,
 )
-
-from app.core.platform_limits import default_limit
+from app.services.search_service import collection_acl_clause, compute_user_acl_filters, federated_hybrid_search
 
 DEFAULT_CONTEXT_WINDOW_TOKENS = default_limit('chat_context_window_tokens')
 RECENT_HISTORY_MAX_TURNS = 8
@@ -36,7 +46,6 @@ _PRONOUN_FOLLOWUP_RE = re.compile(
 
 
 def estimate_tokens(text: str) -> int:
-    """Fast deterministic hybrid CJK/ASCII token estimate without external tokenizer downloads."""
     if not text:
         return 0
     cjk = sum(1 for ch in text if '\u4e00' <= ch <= '\u9fff')
@@ -84,7 +93,6 @@ def serialize_session_context_usage(session: WebChatSession, *, max_tokens: int 
 
 
 def build_followup_search_query(prompt: str, history_messages: list[dict[str, str]]) -> tuple[str, bool]:
-    """Detect meta-questions about the current chat and rewrite short/pronoun follow-ups for retrieval."""
     cleaned = (prompt or '').strip()
     if not cleaned or not history_messages:
         return cleaned, False
@@ -99,8 +107,7 @@ def build_followup_search_query(prompt: str, history_messages: list[dict[str, st
             and not _META_FOLLOWUP_RE.search(str(m.get('content') or ''))
         ]
         if prior_users:
-            combined = f'{prior_users[0][:100]} {cleaned}'[:180]
-            return combined, False
+            return f'{prior_users[0][:100]} {cleaned}'[:180], False
     return cleaned, False
 
 
@@ -316,7 +323,6 @@ async def answer_once(
         hits, _ = await federated_hybrid_search(
             db, user=user, query=search_query, limit=8, allowed_drawer_ids=set(acl), published_only=True
         )
-        # Auto-expand adjacent slices on top multi-chunk hits so truncated docs never cause false "不知道".
         if hits:
             from app.services.retrieval_tools_service import tool_read_asset_slice
 
@@ -351,7 +357,6 @@ async def answer_once(
 
     refs = result['citations'] = _format_citations(hits)
     model_excerpts = _format_model_excerpts(hits)
-    # Pre-turn ACL & version freshness validation on any asset refs mentioned in session summary/history
     if safe_summary and acl:
         from app.services.retrieval_tools_service import validate_refs_for_user
 
@@ -421,7 +426,6 @@ async def load_uncompacted_visible_messages(
     drawer_ids: list[str],
     exclude_message_id: uuid.UUID | None = None,
 ) -> tuple[list[WebChatMessage], bool]:
-    """Load session messages after compacted_through_message_id and filter via visible_history."""
     stmt = (
         select(WebChatMessage)
         .where(
@@ -465,7 +469,6 @@ async def compact_session_context(
     force: bool = False,
     exclude_message_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    """Compress older ACL-verified turns into session.context_summary while preserving recent turns."""
     safe_rows, acl_intact = await load_uncompacted_visible_messages(
         db, user=user, session=session, drawer_ids=drawer_ids, exclude_message_id=exclude_message_id
     )

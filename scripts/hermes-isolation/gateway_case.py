@@ -7,7 +7,7 @@ from uuid import uuid4
 import uvicorn
 from app.main import app
 from app.models import AiModelProvider, StewardMount, WikiPage
-from app.services import steward_runtime_service
+from app.services import model_gateway_service as steward_runtime_service
 from test_steward_security import call, delegate, setup_mount  # noqa: F401
 
 

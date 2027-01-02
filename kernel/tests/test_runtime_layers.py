@@ -1,6 +1,6 @@
 from pathlib import Path
 import pytest
-from app.services.runtime_layers import BwrapSandboxRunner, LocalDirStateStore
+from cp_shared.runtime_layers import BwrapSandboxRunner, LocalDirStateStore
 
 def test_state_store_isolates_tenant_and_assistant(tmp_path: Path):
     store = LocalDirStateStore(tmp_path)

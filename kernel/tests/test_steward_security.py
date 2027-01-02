@@ -304,7 +304,7 @@ async def test_private_state_requires_local_model_and_current_grant(
 ):
     from unittest.mock import AsyncMock
     from app.models import AiModelProvider
-    from app.services import steward_runtime_service
+    from app.services import model_gateway_service as steward_runtime_service
 
     s = await setup_mount('user_personal_byo', username='zhangsan', consent=False)
     async with db_session_factory() as db:

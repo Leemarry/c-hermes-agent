@@ -8,7 +8,7 @@ from redis.asyncio import Redis
 pytest_plugins = ('test_steward_security',)
 
 from app.core.config import get_settings  # noqa: E402
-from app.services.runtime_layers import RedisStreamsJobQueue  # noqa: E402
+from cp_shared.runtime_layers import RedisStreamsJobQueue  # noqa: E402
 from app.services.digest_service import cron_due  # noqa: E402
 from app.worker import _run_due_assistant_schedules  # noqa: E402
 from test_steward_security import call, delegate  # noqa: E402
@@ -43,7 +43,7 @@ async def test_stream_idempotency_retry_and_ack():
 
 
 async def test_bound_reminder_live_authority(client, setup_mount, db_session_factory, monkeypatch):
-    from app.services import assistant_jobs as jobs
+    from app.services import channel_schedule_bridge as jobs
     from app.models import AssistantSchedule
     from sqlalchemy import select
 
@@ -149,7 +149,7 @@ async def test_group_delivery_checks_group_token_after_buffer(client, setup_moun
 
 
 def test_feature_contract_requires_sandbox_and_complete_mounted_tools():
-    from app.services.assistant_jobs import available_features
+    from app.services.channel_schedule_bridge import available_features
     from app.api.routes.mcp import MCP_TOOLS
     tools = {item['name'] for item in MCP_TOOLS}
     assert available_features({'feishu_schedule': True, 'memory_write': True}, tools) == {}

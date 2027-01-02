@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_web_session, require_super_admin_web
-from app.services.assistant_jobs import plugin_features
+from app.services.channel_schedule_bridge import plugin_features
 from app.api.routes.mcp import get_mcp_tools
 from app.biz_registry.loader import refresh_registry_from_db, visible_biz_modules_for_user
 from app.core.config import get_settings

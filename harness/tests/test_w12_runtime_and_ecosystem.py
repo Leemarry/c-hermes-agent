@@ -176,3 +176,62 @@ async def test_w12_2_byo_endpoint_forces_external_and_hermes_adapter_formats_car
     assert blocked_turn['card']['header']['template'] == 'orange'
     card = build_feishu_reply_card(title='测试', content='已拦截', privacy_blocked=True)
     assert card['header']['template'] == 'orange'
+
+
+async def test_w12_3_internal_raw_proxy_enforces_service_token_and_proxies_both_protocols(monkeypatch):
+    seen_urls: list[str] = []
+
+    class _FakeResp:
+        status_code = 200
+
+        def __init__(self, url: str) -> None:
+            self._url = url
+
+        def json(self) -> dict:
+            if self._url.endswith('/responses'):
+                return {'output': [{'type': 'message', 'content': 'resp-ok'}]}
+            return {'choices': [{'message': {'role': 'assistant', 'content': 'chat-ok'}}]}
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url: str, headers=None, json=None):
+            seen_urls.append(url)
+            return _FakeResp(url)
+
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', _FakeAsyncClient)
+
+    app = create_app(store=MemoryChatStore(), kernel=_FakeKernelForW12())
+    async with real_async_client(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+        denied = await client.post(
+            '/api/harness/internal/llm/raw-proxy',
+            json={'base_url': 'https://mock.llm/v1', 'api_protocol': 'openai_chat', 'payload': {}},
+        )
+        assert denied.status_code == 403
+
+        tok = get_harness_settings().internal_service_token
+        r_chat = await client.post(
+            '/api/harness/internal/llm/raw-proxy',
+            headers={'X-Service-Token': tok},
+            json={'base_url': 'https://mock.llm/v1', 'api_key': 'k', 'api_protocol': 'openai_chat', 'payload': {'model': 'm1'}},
+        )
+        assert r_chat.status_code == 200, r_chat.text
+        assert r_chat.json()['choices'][0]['message']['content'] == 'chat-ok'
+
+        r_resp = await client.post(
+            '/api/harness/internal/llm/raw-proxy',
+            headers={'X-Service-Token': tok},
+            json={'base_url': 'https://mock.llm/v1', 'api_key': 'k', 'api_protocol': 'openai_responses', 'payload': {'model': 'm1'}},
+        )
+        assert r_resp.status_code == 200, r_resp.text
+        assert r_resp.json()['output'][0]['content'] == 'resp-ok'
+
+    assert seen_urls == ['https://mock.llm/v1/chat/completions', 'https://mock.llm/v1/responses']

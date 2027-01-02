@@ -9,7 +9,7 @@ from app.core.security import encrypt_secret
 from app.main import app
 from app.models import AgentToken, StewardMount, WikiPage
 from app.schemas.steward import StewardResolveContextIn
-from app.services import assistant_jobs, steward_runtime_service
+from app.services import channel_schedule_bridge as assistant_jobs, model_gateway_service as steward_runtime_service
 from test_phase1_invariants import auth_headers
 from test_steward_security import call, delegate, setup_mount  # noqa: F401
 

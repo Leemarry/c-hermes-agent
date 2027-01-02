@@ -8,7 +8,7 @@
 | 服务 | 目录 | 本地端口 | 数据库 / 版本表 | 职责 |
 | --- | --- | --- | --- | --- |
 | Kernel API | `kernel/app/main.py` | 8100（容器 8000） | `drawer_hub` / `alembic_version` | 唯一数据与权限真相源：租户、抽屉、ACL、配额、版本、审计、检索、模型配置 |
-| Kernel Worker | `kernel/app/worker.py` | — | 同上 | 定时摘要、推送、助手任务（过渡期仍含旧 Harness 任务） |
+| Kernel Worker | `kernel/app/worker.py` | — | 同上 | 定时摘要、推送、外部事件与助手提醒队列调度（`channel_schedule_bridge.py` + `cp_shared.runtime_layers.RedisStreamsJobQueue`） |
 | Agent Harness | `harness/app/main.py` | 8200 | `drawer_hub_harness` / `alembic_version_harness` | 对话、快问、会话存储；只经 `KernelClient`（HTTP）访问 Kernel |
 | 业务服务 API | `business-services/<id>/api/main.py`（样板：`massage_store`） | 8300 | `drawer_hub_massage` / `alembic_version_biz_massage_store` | 行业业务表与规则；带 `biz_<短名>_` 表前缀；只读 `module.yaml` 注册 |
 | 业务服务 Web | `business-services/<id>/web/` | 4300 | — | 独立 Vite + React |
@@ -22,7 +22,7 @@
 kernel/
   app/main.py                 FastAPI 装配入口（路由注册顺序都在这里）
   app/api/routes/             各 HTTP 领域路由（见下表）
-  app/services/               领域服务（权限、检索、审计、AI 调用、旧助手）
+  app/services/               领域服务（权限、检索、审计、model_gateway_service / web_chat_gateway / channel_schedule_bridge，已按 ≤800 行拆子域，零沙盒/旧 P1 过渡文件）
   app/models/                 SQLAlchemy 表（按领域拆文件）
   app/biz_registry/           module.yaml 只读加载器 + 契约校验（禁止 import 业务代码）
   app/core/                   配置、安全（密钥加解密）、脱敏
@@ -45,8 +45,8 @@ business-services/
     web/                      独立 Vite 前端（main.tsx / ui.tsx / app.css / *Page.tsx）
     tests/                    契约测试 + 独立 app 测试
 contracts/                    跨层 schema：biz-module / events / mcp-tools
-shared-libs/                  无状态工具（如 drawer-git-sync）
-scripts/                      verify-all.ps1、cleanup-legacy-docker.ps1、test-model-connection.ps1
+shared-libs/                  无状态工具（cp_shared/skill_spec.py + cp_shared/runtime_layers.py + drawer-git-sync）
+scripts/                      dev-fast.ps1（0–2 档日常快测与部署）、verify-all.ps1（3 档全量 13 项回归）、cleanup-legacy-docker.ps1
 web-console/src/
   app/page.tsx                工作台壳（登录、导航、各面板切换）
   app/globals.css             设计系统（含 Design System v2 覆盖层）
@@ -69,9 +69,9 @@ docs/development/             需求、契约、实现细节、交接、本代�
 | `biz_registry.py` / `internal_biz.py` | 业务服务注册、Kernel→业务服务内部桥 | 业务服务 API |
 | `internal_harness.py` | Harness 专用内部桥（`X-Service-Token` + `X-Act-As-User-Id`、检索/验证/桌面设备校验与双署名审计） | Harness `KernelClient` |
 | `desktop_bridge.py` / `external_mcp.py` | 桌面端设备配对/吊销（单目录红线）、外部 MCP 登记/SSRF 拦截/委托裁剪 | Web Console / Harness |
-| `collab.py` / `space_chat.py` | 协作目标/任务 DAG、4 组待办、项目轻群聊与计划提案审批 | Web Console / Harness |
-| `chat.py` / `stewards.py` / `agents_hub.py` / `channel_runtime.py` / `skill_library.py` | **P1 过渡遗留旧 Harness 路由**（尚未迁出，勿继续扩展） | 旧 Web Console / 旧 worker |
-| `system.py` / `workstation.py` / `mcp.py` | 能力发现、工作台、MCP 工具（仍引用旧助手服务） | Web Console / 外部 MCP |
+| `collab.py` + `collab_*_routes.py` / `space_chat.py` | 协作目标/任务 DAG、提案、待办、模板、Webhook 与轻群聊（已拆为 ≤600 行子路由） | Web Console / Harness |
+| `chat.py` / `stewards.py` / `agents_hub.py` + `agents_hub_*_routes.py` / `channel_runtime.py` / `skill_library.py` | Web 会话网关、助手挂载/通道/模型池、技能库（模型实时上游推理经 `harness_bridge.py` 委派至 Harness `/api/harness/internal/llm/raw-proxy`） | Web Console / Hermes / Worker |
+| `system.py` / `workstation.py` / `mcp.py` | 能力发现、配置限额、功能台账、工作台与 MCP 工具网关 | Web Console / 外部 MCP |
 
 ## 4. 关键数据流（改前先画一遍）
 

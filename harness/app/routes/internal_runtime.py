@@ -109,6 +109,62 @@ async def internal_llm_embed(body: InternalEmbedRequest):
         ) from exc
 
 
+class InternalUpstreamProxyRequest(BaseModel):
+    base_url: str = Field(min_length=4, max_length=512)
+    api_key: str = ''
+    api_protocol: str = Field(default='openai_chat', max_length=32)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    timeout_seconds: float = Field(default=75.0, ge=1.0, le=300.0)
+    trust_env: bool = True
+
+
+@router.post('/llm/raw-proxy')
+async def internal_llm_raw_proxy(body: InternalUpstreamProxyRequest):
+    """Protocol-preserving OpenAI Chat Completions / Responses proxy owned by Harness."""
+    import httpx
+
+    endpoint = '/responses' if body.api_protocol == 'openai_responses' else '/chat/completions'
+    url = f"{body.base_url.rstrip('/')}{endpoint}"
+    headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+    if body.api_key:
+        headers['Authorization'] = f'Bearer {body.api_key}'
+    try:
+        async with httpx.AsyncClient(
+            timeout=body.timeout_seconds,
+            trust_env=body.trust_env,
+            follow_redirects=False,
+        ) as client:
+            resp = await client.post(url, headers=headers, json=body.payload)
+    except httpx.TimeoutException as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail='Harness 上游模型响应超时',
+        ) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f'Harness 上游模型调用失败：{type(exc).__name__}',
+        ) from exc
+    if not 200 <= resp.status_code < 300:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f'Harness 上游模型返回异常状态码 ({resp.status_code})',
+        )
+    try:
+        data = resp.json()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail='Harness 上游模型返回非 JSON 响应',
+        ) from exc
+    if not isinstance(data, dict):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail='Harness 上游模型返回非法结构',
+        )
+    return data
+
+
 @router.post('/runtime/turn')
 async def internal_runtime_turn(body: InternalRuntimeTurnRequest):
     cfg = RuntimeModelConfig(

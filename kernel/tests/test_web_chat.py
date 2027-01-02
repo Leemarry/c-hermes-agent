@@ -216,7 +216,7 @@ async def test_web_chat_privacy_modes_and_protocols(client, db_session_factory, 
         assert '指南' in payload['messages'][1]['content']
         return {'choices': [{'message': {'role': 'assistant', 'content': 'chat tool ok'}}]}
 
-    monkeypatch.setattr('app.services.ask_ai_service._post_upstream', fake_post_chat)
+    monkeypatch.setattr('app.services.web_chat_gateway._post_upstream', fake_post_chat)
     _, d_dis, _, _, _, _ = await _seed_chat_fixture(db_session_factory, privacy_mode='disabled')
     sid = (
         await client.post(
@@ -653,7 +653,7 @@ async def test_unified_chat_assistants_all_accessible_and_privacy_downgrade(
         called.append((model.base_url, model.model_id, payload))
         return {'choices': [{'message': {'role': 'assistant', 'content': 'mounted ok'}}]}
 
-    monkeypatch.setattr('app.services.ask_ai_service._post_upstream', fake_post_chat)
+    monkeypatch.setattr('app.services.web_chat_gateway._post_upstream', fake_post_chat)
     override = {
         'base_url': 'https://cloud.example.com/v1',
         'model_id': 'cloud-chat',
@@ -794,7 +794,7 @@ async def test_unified_mount_chat_web_session_without_grant_and_real_guards(
         called.append(payload)
         return {'choices': [{'message': {'role': 'assistant', 'content': 'mounted ok'}}]}
 
-    monkeypatch.setattr('app.services.ask_ai_service._post_upstream', fake_post_chat)
+    monkeypatch.setattr('app.services.web_chat_gateway._post_upstream', fake_post_chat)
     headers = auth_headers(admin_tok)
 
     unconfirmed = await _seed_unified_chat_fixture(db_session_factory, confirmed=False)
@@ -970,7 +970,7 @@ async def test_unified_mount_chat_revokes_drawer_and_hides_citations(
     async def fake_post_chat(model, payload):
         return {'choices': [{'message': {'role': 'assistant', 'content': 'mounted ok'}}]}
 
-    monkeypatch.setattr('app.services.ask_ai_service._post_upstream', fake_post_chat)
+    monkeypatch.setattr('app.services.web_chat_gateway._post_upstream', fake_post_chat)
     username = f'uni_scope_{uuid4().hex[:6]}'
     created_user = await client.post(
         '/api/v1/org/users',
@@ -1035,7 +1035,7 @@ async def test_unified_quick_ask_never_borrows_mount_key_and_keeps_no_memory(
         called.append((model.base_url, model.model_id, payload))
         return {'choices': [{'message': {'role': 'assistant', 'content': 'quick ok'}}]}
 
-    monkeypatch.setattr('app.services.ask_ai_service._post_upstream', fake_post_chat)
+    monkeypatch.setattr('app.services.web_chat_gateway._post_upstream', fake_post_chat)
     override = {
         'base_url': 'https://personal-cloud.example.com/v1',
         'model_id': 'personal-key-model',

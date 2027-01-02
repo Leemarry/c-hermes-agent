@@ -15,7 +15,7 @@
 
 在 Ubuntu 24.04.4 上使用已审阅的专用临时目录。不要放入真实配置、密钥或员工资料。以下文件使用 LF 换行，目录树需允许临时服务用户读取，禁止其他用户写入。运行前审阅策略和脚本，尤其不能允许不可信用户篡改交给管理员加载的 AppArmor 文件。
 
-1. 将本目录、`backend/tests/sandbox_probe.py`、`backend/app/services/runtime_layers.py` 和 `plugins/hermes-drawer-hub/` 中的 `hermes_runtime.py`、`hermes_mcp_proxy.py`、`turn.py` 平铺到临时目录。
+1. 将本目录、`kernel/tests/sandbox_probe.py`、`shared-libs/cp_shared/runtime_layers.py` 和 `integrations/hermes-drawer-hub/` 中的 `hermes_runtime.py`、`hermes_mcp_proxy.py`、`turn.py` 平铺到临时目录。
 2. 将仓库锁定的 `vendor/hermes-agent` 放到临时目录的 `hermes/`。保留运行时资源，尤其是 `hermes_cli/local_runtime/catalog.json`。在 `py/` 放置独立 Linux CPython 3.14 及其依赖，入口为 `py/bin/python3`。依赖用 Hermes 的 `uv export --frozen --extra mcp --no-dev --no-emit-project` 导出，并以 `pip install --no-deps --require-hashes` 安装进该解释器。验收版本为 Hermes `050b618b`、CPython 3.14.7、Bubblewrap 0.9.0。
 3. 用非 root 运维账号执行以下命令。需要已有的 systemd 临时服务及 AppArmor 管理权限。保持系统用户命名空间限制开启。
 

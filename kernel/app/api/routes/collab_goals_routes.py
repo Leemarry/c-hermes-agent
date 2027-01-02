@@ -49,6 +49,7 @@ from app.services.permission_service import AuthPrincipal
 from app.api.routes.collab_route_helpers import (
     _audit,
     _auth,
+    _collab_route_fn,
 )
 
 router = APIRouter(tags=['Collab Tasks'])
@@ -210,7 +211,7 @@ async def update_collab_goal(
         x_service_token,
         x_model_source,
     )
-    goal = await get_collab_goal_or_404(
+    goal = await _collab_route_fn('get_collab_goal_or_404', get_collab_goal_or_404)(
         db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal_id
     )
     fields = body.model_fields_set
@@ -274,7 +275,7 @@ async def get_collab_goal_graph(
         x_service_token,
         x_model_source,
     )
-    goal = await get_collab_goal_or_404(
+    goal = await _collab_route_fn('get_collab_goal_or_404', get_collab_goal_or_404)(
         db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal_id
     )
     if await expire_overdue_proposals(
@@ -388,11 +389,11 @@ async def create_collab_task_edge(
         x_service_token,
         x_model_source,
     )
-    goal = await get_collab_goal_or_404(
+    goal = await _collab_route_fn('get_collab_goal_or_404', get_collab_goal_or_404)(
         db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal_id
     )
     await ensure_goal_mutable(goal)
-    edge = await create_edge_validated(
+    edge = await _collab_route_fn('create_edge_validated', create_edge_validated)(
         db,
         tenant_id=principal.tenant_id,
         drawer_id=ctx.drawer.id,
@@ -448,7 +449,7 @@ async def delete_collab_task_edge(
     )
     if edge is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='任务依赖边不存在')
-    goal = await get_collab_goal_or_404(
+    goal = await _collab_route_fn('get_collab_goal_or_404', get_collab_goal_or_404)(
         db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=edge.goal_id
     )
     await ensure_goal_mutable(goal)

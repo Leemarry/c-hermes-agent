@@ -15,10 +15,10 @@ from app.core.tenant import get_current_tenant_id
 from app.db.session import get_db
 from app.models import AgentAssignment, AgentPersona, AgentToken, AiModelProvider, ChannelBinding, Drawer, StewardMount
 from app.schemas.steward import GROUP_PLATFORMS, MAX_RUNTIME_BODY_BYTES, AgentPersonaCreate, AgentPersonaOut, AgentPersonaUpdate, ChannelBindingOut, ChannelBindingWrite, Contract, FeishuCommand, FeishuResult, PersonalPersonaCreate, PersonalPersonaUpdate, RuntimeChatRequest, StewardExport, StewardMountOut, StewardMountWrite, StewardResolveContextIn
-from app.services.assistant_jobs import request_turn
+from app.services.channel_schedule_bridge import request_turn
 from app.services.audit_service import record_audit
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
-from app.services.steward_runtime_service import RuntimeModelUnavailable, RuntimeUpstreamError, RuntimeUpstreamTimeout, call_runtime_model, resolve_runtime_model, validate_runtime_request
+from app.services.model_gateway_service import RuntimeModelUnavailable, RuntimeUpstreamError, RuntimeUpstreamTimeout, call_runtime_model, resolve_runtime_model, validate_runtime_request
 from app.services.steward_service import check_mount_quota, resolve_steward_context, touch_mount
 
 router = APIRouter(prefix='/stewards', tags=['Steward Mounts'])

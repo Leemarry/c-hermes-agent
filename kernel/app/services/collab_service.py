@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from app.services.audit_service import record_audit
 from app.services.collab_auth_service import (
     DEFAULT_PROPOSAL_TTL,
     EXTERNAL_AGENT_TYPES,
     PRIVACY_RANK,
     AuthorizedCollabContext,
+    _default_tenant_text_provider,
     authorize_collab_drawer,
     build_task_out,
     enforce_collab_privacy_gate,
@@ -44,7 +46,7 @@ from app.services.collab_graph_service import (
     release_unblocked_tasks,
     unlock_downstream_tasks,
 )
-from app.services.collab_proposal_apply import decide_proposal
+from app.services.collab_proposal_apply import _apply_proposal_changes, decide_proposal
 from app.services.collab_proposal_validation import (
     build_proposal_card_payload,
     create_proposal_idempotent,
@@ -52,12 +54,20 @@ from app.services.collab_proposal_validation import (
     sync_proposal_card_status,
     validate_proposal_changes,
 )
+from app.services.event_service import publish_event, resolve_related_recipients
+from app.services.permission_service import (
+    require_agent_delegation,
+    resolve_asset_access,
+    resolve_drawer_access,
+)
 
 __all__ = [
     'AuthorizedCollabContext',
     'DEFAULT_PROPOSAL_TTL',
     'EXTERNAL_AGENT_TYPES',
     'PRIVACY_RANK',
+    '_apply_proposal_changes',
+    '_default_tenant_text_provider',
     'authorize_collab_drawer',
     'build_authorized_collab_tools',
     'build_proposal_card_payload',
@@ -79,8 +89,14 @@ __all__ = [
     'list_space_chat_messages',
     'normalize_deliverable_link',
     'parse_user_id_list',
+    'publish_event',
+    'record_audit',
     'release_unblocked_tasks',
+    'require_agent_delegation',
+    'resolve_asset_access',
+    'resolve_drawer_access',
     'resolve_parent_asset_origin',
+    'resolve_related_recipients',
     'resolve_task_assignee_ids',
     'strictest_privacy_mode',
     'sync_proposal_card_status',

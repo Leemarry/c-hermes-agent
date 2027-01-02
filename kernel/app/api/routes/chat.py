@@ -17,7 +17,7 @@ from app.models.steward import AgentAssignment, AgentPersona, StewardMount, WebC
 from app.models.tenant import Tenant
 from app.models.wiki_and_ai import AgentToken, AiModelProvider
 from app.services.admin_rbac_service import resolve_user_permissions
-from app.services.ask_ai_service import (
+from app.services.web_chat_gateway import (
     AUTO_COMPACT_RATIO,
     AUTO_COMPACT_UNCOMPACTED_MSGS,
     RECENT_HISTORY_MAX_TURNS,
@@ -432,7 +432,7 @@ async def send_chat_message(session_id: uuid.UUID, body: ChatMessageCreate, prin
         if mount.mount_scope != 'org_group':
             try:
                 from app.schemas.steward import StewardResolveContextIn
-                from app.services.assistant_jobs import _stage_runtime_artifacts, plugin_features, run_plugin
+                from app.services.channel_schedule_bridge import _stage_runtime_artifacts, plugin_features, run_plugin
 
                 feats = await plugin_features({'steward_resolve_context', 'kb_federated_search'})
                 if feats.get('memory_write') or feats.get('skill_install'):

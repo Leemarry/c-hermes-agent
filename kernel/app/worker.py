@@ -26,8 +26,8 @@ from app.services.push_throttle_service import (
     deliver_group_items,
     flush_due_buffers,
 )
-from app.services import assistant_jobs
-from app.services.runtime_layers import RedisStreamsJobQueue
+from app.services import channel_schedule_bridge
+from app.services.channel_schedule_bridge import RedisStreamsJobQueue
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [worker] %(levelname)s %(message)s')
 logger = logging.getLogger('drawer_worker')
@@ -216,7 +216,7 @@ async def _consumer_loop(queue_key: str, redis_conn: Redis) -> None:
 
 
 async def _run_due_assistant_schedules(db, redis_conn: Redis, now: datetime) -> int:
-    return await assistant_jobs.enqueue_due(db, redis_conn, now)
+    return await channel_schedule_bridge.enqueue_due(db, redis_conn, now)
 
 
 async def _assistant_consumer(redis_conn: Redis) -> None:
@@ -228,11 +228,11 @@ async def _assistant_consumer(redis_conn: Redis) -> None:
     async def handle(job, key):
         with tenant_scope(uuid.UUID(job['tenant_id'])):
             async with AsyncSessionLocal() as db:
-                await assistant_jobs.process_job(db, redis_conn, job, key)
+                await channel_schedule_bridge.process_job(db, redis_conn, job, key)
 
     while True:
         try:
-            await queue.consume(assistant_jobs.STREAM, consumer, handle)
+            await queue.consume(channel_schedule_bridge.STREAM, consumer, handle)
         except Exception as exc:
             logger.error('Assistant job failed (%s), pending retry', type(exc).__name__)
             await asyncio.sleep(1)

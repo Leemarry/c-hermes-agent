@@ -41,6 +41,7 @@ from app.services.permission_service import AuthPrincipal
 from app.api.routes.collab_route_helpers import (
     _audit,
     _auth,
+    _collab_route_fn,
 )
 
 router = APIRouter(tags=['Collab Tasks'])
@@ -119,11 +120,11 @@ async def create_plan_change_proposal(
         x_service_token,
         x_model_source,
     )
-    goal = await get_collab_goal_or_404(
+    goal = await _collab_route_fn('get_collab_goal_or_404', get_collab_goal_or_404)(
         db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=body.goal_id
     )
     await ensure_goal_mutable(goal)
-    proposal, created = await create_proposal_idempotent(
+    proposal, created = await _collab_route_fn('create_proposal_idempotent', create_proposal_idempotent)(
         db,
         ctx=ctx,
         principal=principal,
@@ -165,7 +166,7 @@ async def decide_plan_change_proposal(
         x_service_token,
         x_model_source,
     )
-    proposal = await decide_proposal(
+    proposal = await _collab_route_fn('decide_proposal', decide_proposal)(
         db,
         ctx=ctx,
         principal=principal,

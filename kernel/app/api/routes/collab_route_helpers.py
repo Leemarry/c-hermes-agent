@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sys
 import uuid
+from typing import Any
 
 from fastapi import HTTPException, Request, status
 from sqlalchemy import select
@@ -20,6 +22,11 @@ from app.services.collab_service import (
     sync_task_assignees,
 )
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
+
+
+def _collab_route_fn(name: str, fallback: Any) -> Any:
+    mod = sys.modules.get('app.api.routes.collab')
+    return getattr(mod, name, fallback) if mod is not None else fallback
 
 
 def _extract_bearer_token(request: Request) -> str:
@@ -42,7 +49,7 @@ async def _auth(
     x_model_source: str | None = None,
     require_ai_privacy_check: bool = False,
 ):
-    return await authorize_collab_drawer(
+    return await _collab_route_fn('authorize_collab_drawer', authorize_collab_drawer)(
         db,
         principal,
         drawer_id=drawer_id,
@@ -78,7 +85,7 @@ async def _audit(
         if triggered_by is not None
         else detail
     )
-    await record_audit(
+    await _collab_route_fn('record_audit', record_audit)(
         db,
         action=action,
         target_type=target_type,

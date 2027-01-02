@@ -1,22 +1,29 @@
 import hashlib
 import os
+import sys
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+_SHARED_LIBS = Path(__file__).resolve().parents[2] / 'shared-libs'
+if _SHARED_LIBS.is_dir() and str(_SHARED_LIBS) not in sys.path:
+    sys.path.insert(0, str(_SHARED_LIBS))
 
 os.environ['SKIP_STARTUP_BOOTSTRAP'] = '1'
 os.environ.setdefault('BOOTSTRAP_DEMO_SUBADMIN_PASSWORD', 'SubAdmin@123')
 os.environ.setdefault('BOOTSTRAP_DEMO_USER_PASSWORD', 'User@123456')
-import pytest
-from httpx import ASGITransport, AsyncClient
-from pathlib import Path
-from alembic import command
-from alembic.config import Config
-from sqlalchemy import text
-from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from app.core.config import get_settings
-from app.db.session import get_db
-from app.main import app
-from app.services import storage_service
-from app.services.bootstrap_service import bootstrap_initial_data
+
+from app.core.config import get_settings  # noqa: E402
+from app.db.session import get_db  # noqa: E402
+from app.main import app  # noqa: E402
+from app.services import storage_service  # noqa: E402
+from app.services.bootstrap_service import bootstrap_initial_data  # noqa: E402
 
 
 @pytest.fixture

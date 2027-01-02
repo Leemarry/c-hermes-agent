@@ -12,8 +12,8 @@ import pytest
 from fastapi import HTTPException
 
 from app.schemas.steward import RuntimeChatRequest, StewardContextOut
-from app.services import steward_runtime_service as rt
-from app.services.runtime_layers import BwrapSandboxRunner, LocalDirStateStore
+from app.services import model_gateway_service as rt
+from cp_shared.runtime_layers import BwrapSandboxRunner, LocalDirStateStore
 from app.services.signed_link_service import make_signed_artifact_path, verify_signed_artifact_token
 from app.services.steward_service import StewardAccess
 

@@ -12,7 +12,7 @@ from app.api import deps
 from app.core import security as security_module
 from app.core.config import Settings
 from app.schemas.steward import StewardResolveContextIn
-from app.services import assistant_jobs
+from app.services import channel_schedule_bridge as assistant_jobs
 
 
 def test_settings_effective_hermes_runtime_defaults_and_split():
@@ -81,7 +81,11 @@ def test_hermes_runtime_source_allows_weixin_dm():
     root = Path(__file__).resolve().parents[2]
     runtime_src = (root / 'integrations' / 'hermes-drawer-hub' / 'hermes_runtime.py').read_text(encoding='utf-8')
     turn_src = (root / 'integrations' / 'hermes-drawer-hub' / 'turn.py').read_text(encoding='utf-8')
-    hub_src = (root / 'kernel' / 'app' / 'api' / 'routes' / 'agents_hub.py').read_text(encoding='utf-8')
+    hub_src = (
+        (root / 'kernel' / 'app' / 'api' / 'routes' / 'agents_hub.py').read_text(encoding='utf-8')
+        + '\n'
+        + (root / 'kernel' / 'app' / 'api' / 'routes' / 'agents_hub_channels_routes.py').read_text(encoding='utf-8')
+    )
     assert '"weixin_dm"' in runtime_src
     assert 'job.get("platform", "feishu")' in turn_src
     assert 'def _upsert_dm_pairing(' in hub_src

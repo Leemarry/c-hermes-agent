@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import uuid
 from collections.abc import Iterable
 from datetime import datetime
@@ -134,7 +135,8 @@ async def _active_acl_user_ids(
                 User.tenant_id == drawer.tenant_id, User.id == uid, User.status == 'active'
             )
         )
-        if user is not None and (await resolve_drawer_access(db, user, drawer)).allows('view_meta'):
+        resolver = getattr(sys.modules.get('app.services.collab_service'), 'resolve_drawer_access', resolve_drawer_access)
+        if user is not None and (await resolver(db, user, drawer)).allows('view_meta'):
             resolved.append(user.id)
     return resolved
 

@@ -22,7 +22,7 @@ from app.models.wiki_and_ai import AgentToken, AiModelProvider, DocumentChunk
 from app.services import ai_client
 from app.services.permission_service import AuthPrincipal
 from app.services.pipeline_service import chunk_text_structured
-from app.services.runtime_layers import BwrapSandboxRunner, LocalDirStateStore, S3MinioStateStoreImpl
+from cp_shared.runtime_layers import BwrapSandboxRunner, LocalDirStateStore, S3MinioStateStoreImpl
 from app.services.search_backend import ExternalSearchBackendContract, PgHybridSearchBackend, fuse_rrf
 from app.services.steward_service import resolve_steward_context
 from app.schemas.steward import StewardResolveContextIn

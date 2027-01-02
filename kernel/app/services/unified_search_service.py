@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.collab import CollabGoal, CollabTask, PlanChangeProposal
 from app.models.drawer import Drawer
 from app.models.steward import StewardMount, WebChatMessage, WebChatSession
-from app.services.ask_ai_service import visible_history
+from app.services.web_chat_gateway import visible_history
 from app.services.collab_service import get_task_assignee_map
 from app.services.org_lookup_service import lookup_org_members
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access

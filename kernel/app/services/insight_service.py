@@ -21,7 +21,7 @@ from app.services.digest_service import SHANGHAI, cron_due
 from app.services.event_service import NOTIFY_QUEUE_KEY, get_redis_client, publish_event
 from app.services.permission_service import resolve_asset_access
 from app.services.push_throttle_service import decide_and_enqueue_push
-from app.services.steward_runtime_service import (
+from app.services.model_gateway_service import (
     RuntimeModelConfig, RuntimeModelUnavailable, RuntimeUpstreamError, RuntimeUpstreamTimeout,
     _extract_content, _post_upstream, resolve_runtime_model,
 )

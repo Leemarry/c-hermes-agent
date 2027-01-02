@@ -306,3 +306,67 @@ def test_r6_kernel_boots_independently_without_harness_or_business_modules():
         if name == 'harness' or name.startswith('harness.') or name.startswith('business_services')
     ]
     assert leaked == [], f'R6 violated — cross-layer modules imported: {leaked}'
+
+
+def test_r7_legacy_p1_transition_files_removed_and_sandbox_decoupled():
+    """R7: The 4 legacy P1 transition files are deleted; Kernel owns zero sandbox/state-store classes."""
+    legacy_files = (
+        'ask_ai_service.py',
+        'steward_runtime_service.py',
+        'assistant_jobs.py',
+        'runtime_layers.py',
+    )
+    still_present = [f for f in legacy_files if (APP_ROOT / 'services' / f).exists()]
+    assert still_present == [], f'R7 violated — legacy P1 files still present: {still_present}'
+
+    banned_mod_names = {'ask_ai_service', 'steward_runtime_service', 'assistant_jobs', 'runtime_layers'}
+    banned_sandbox_symbols = {'BwrapSandboxRunner', 'LocalDirStateStore', 'S3MinioStateStoreImpl'}
+    violations: list[str] = []
+    for py_file in sorted(APP_ROOT.rglob('*.py')):
+        source = py_file.read_text(encoding='utf-8')
+        tree = ast.parse(source, filename=str(py_file))
+        rel = py_file.relative_to(KERNEL_ROOT).as_posix()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef) and node.name in banned_sandbox_symbols:
+                violations.append(f'{rel}:{node.lineno} defines sandbox/state class {node.name}')
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ''
+                if mod.startswith('app.services.') and mod.split('.')[-1] in banned_mod_names:
+                    violations.append(f'{rel}:{node.lineno} imports legacy {mod}')
+                if mod == 'app.services':
+                    for alias in node.names:
+                        if alias.name in banned_mod_names:
+                            violations.append(f'{rel}:{node.lineno} imports legacy app.services.{alias.name}')
+                for alias in node.names:
+                    if alias.name in banned_sandbox_symbols:
+                        violations.append(f'{rel}:{node.lineno} imports sandbox/state symbol {alias.name}')
+
+    assert violations == [], f'R7 violated: {violations}'
+    bridge_src = (APP_ROOT / 'services' / 'harness_bridge.py').read_text(encoding='utf-8')
+    assert '/api/harness/internal/llm/raw-proxy' in bridge_src
+
+
+async def test_r7_model_gateway_delegates_raw_proxy_to_harness_when_enabled(monkeypatch):
+    """When KERNEL_DELEGATE_LLM_TO_HARNESS is enabled, model_gateway_service routes raw LLM calls via Harness."""
+    from app.services import model_gateway_service
+
+    captured: dict = {}
+
+    async def fake_delegate(**kwargs):
+        captured.update(kwargs)
+        return {'choices': [{'message': {'role': 'assistant', 'content': 'via-harness'}}]}, None
+
+    monkeypatch.setattr(model_gateway_service, 'should_delegate_to_harness', lambda: True)
+    monkeypatch.setattr(model_gateway_service, 'delegate_raw_upstream_proxy', fake_delegate)
+
+    cfg = model_gateway_service.RuntimeModelConfig(
+        base_url='https://example.invalid/v1',
+        api_key='sk-fake',
+        model_id='demo-model',
+        api_protocol='openai_chat',
+        is_local_private=False,
+    )
+    data = await model_gateway_service._post_upstream(cfg, {'model': 'demo-model', 'messages': []})
+    assert data['choices'][0]['message']['content'] == 'via-harness'
+    assert captured['base_url'] == 'https://example.invalid/v1'
+    assert captured['api_protocol'] == 'openai_chat'

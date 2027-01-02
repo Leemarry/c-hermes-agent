@@ -46,6 +46,7 @@ from app.services.permission_service import AuthPrincipal
 from app.api.routes.collab_route_helpers import (
     _audit,
     _auth,
+    _collab_route_fn,
     _extract_bearer_token,
     _resolve_and_authorize_task_assignee,
 )
@@ -81,7 +82,7 @@ async def create_collab_task(
         x_service_token,
         x_model_source,
     )
-    goal = await get_collab_goal_or_404(
+    goal = await _collab_route_fn('get_collab_goal_or_404', get_collab_goal_or_404)(
         db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=goal_id
     )
     await ensure_goal_mutable(goal)
@@ -192,7 +193,7 @@ async def update_collab_task(
     )
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='协作任务不存在')
-    goal = await get_collab_goal_or_404(
+    goal = await _collab_route_fn('get_collab_goal_or_404', get_collab_goal_or_404)(
         db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=task.goal_id
     )
     await ensure_goal_mutable(goal)
@@ -468,7 +469,7 @@ async def delete_collab_task(
     )
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='协作任务不存在')
-    goal = await get_collab_goal_or_404(
+    goal = await _collab_route_fn('get_collab_goal_or_404', get_collab_goal_or_404)(
         db, tenant_id=principal.tenant_id, drawer_id=ctx.drawer.id, goal_id=task.goal_id
     )
     await ensure_goal_mutable(goal)

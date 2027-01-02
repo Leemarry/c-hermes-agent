@@ -8,7 +8,7 @@ from app.core.redaction import redact_text
 from app.models.org import User
 from app.models.steward import WebChatSession
 from app.services.search_service import compute_user_acl_filters
-from app.services.steward_runtime_service import (
+from app.services.model_gateway_service import (
     RuntimeModelUnavailable, RuntimeUpstreamError, RuntimeUpstreamTimeout,
     _extract_content, _post_upstream, resolve_tenant_model,
 )

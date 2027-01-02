@@ -23,7 +23,15 @@ from app.api.routes.collab_todos_and_webhooks import (
     global_router,
     router as _callbacks_router,
 )
-from app.services.collab_service import trigger_harness_task_run
+from app.services.audit_service import record_audit
+from app.services.collab_service import (
+    authorize_collab_drawer,
+    create_edge_validated,
+    create_proposal_idempotent,
+    decide_proposal,
+    get_collab_goal_or_404,
+    trigger_harness_task_run,
+)
 
 router = APIRouter(prefix='/drawers/{drawer_id}/collab', tags=['Collab Tasks'])
 router.include_router(_goals_router)
@@ -40,5 +48,11 @@ __all__ = [
     '_BUILTIN_FLOW_TEMPLATES',
     '_verify_external_callback_token',
     '_claim_external_callback_once',
+    'authorize_collab_drawer',
+    'create_edge_validated',
+    'create_proposal_idempotent',
+    'decide_proposal',
+    'get_collab_goal_or_404',
+    'record_audit',
     'trigger_harness_task_run',
 ]

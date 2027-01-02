@@ -110,7 +110,7 @@ def test_safe_int_rejects_malformed_template_values():
 
 
 def test_ask_citations_redact_and_deduplicate():
-    from app.services.ask_ai_service import _format_citations
+    from app.services.web_chat_gateway import _format_citations
 
     hit = {
         'hit_type': 'asset',
@@ -340,7 +340,7 @@ async def test_visible_history_keeps_empty_citation_replies_and_fails_closed_on_
     monkeypatch,
 ):
     from types import SimpleNamespace
-    from app.services import ask_ai_service
+    from app.services import web_chat_gateway as ask_ai_service
 
     drawer_id = uuid.uuid4()
     asset_id = uuid.uuid4()

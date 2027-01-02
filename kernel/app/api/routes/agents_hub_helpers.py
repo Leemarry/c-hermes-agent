@@ -1,5 +1,6 @@
 """Schemas, validation, override sanitization, and mount serialization helpers for Agent Hub."""
 import logging
+import sys
 import uuid
 from datetime import datetime, timezone
 from typing import Annotated, Literal
@@ -20,7 +21,7 @@ from app.models import (
 from app.schemas.steward import Contract, EntryModes, Ids, Name, Names, RuntimeType, StewardScope
 from app.services.admin_rbac_service import resolve_user_permissions
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
-from app.services.steward_runtime_service import uses_private_provider
+from app.services.model_gateway_service import uses_private_provider
 
 
 logger = logging.getLogger(__name__)
@@ -186,7 +187,9 @@ async def _ensure_provider_exists(db: AsyncSession, tenant_id: uuid.UUID, provid
 
 
 async def _ensure_ssrf_safe(db: AsyncSession, principal: AuthPrincipal, base_url: str) -> None:
-    perms = await resolve_user_permissions(db, principal.user)
+    hub_mod = sys.modules.get('app.api.routes.agents_hub')
+    perm_fn = getattr(hub_mod, 'resolve_user_permissions', resolve_user_permissions) if hub_mod is not None else resolve_user_permissions
+    perms = await perm_fn(db, principal.user)
     if principal.user.global_role != 'super_admin' and 'admin.models.manage' not in perms:
         parts = urlsplit(base_url)
         port = parts.port or (443 if parts.scheme == 'https' else 80)

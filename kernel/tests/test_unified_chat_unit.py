@@ -4,9 +4,9 @@ import uuid
 
 import pytest
 
-from app.services import ask_ai_service
+from app.services import web_chat_gateway as ask_ai_service
 from app.services.permission_service import delegation_drawers
-from app.services.steward_runtime_service import RuntimeModelConfig, RuntimeModelUnavailable
+from app.services.model_gateway_service import RuntimeModelConfig, RuntimeModelUnavailable
 
 
 def _acl(*modes):

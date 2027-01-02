@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import uuid
 from typing import Any
 
@@ -56,6 +57,11 @@ from app.services.collab_proposal_validation import (
     sync_proposal_card_status,
     validate_proposal_changes,
 )
+
+def _facade(name: str, fallback: Any) -> Any:
+    mod = sys.modules.get('app.services.collab_service')
+    return getattr(mod, name, fallback) if mod is not None else fallback
+
 
 async def _apply_proposal_changes(
     db: AsyncSession, *, drawer: Drawer, proposal: PlanChangeProposal, decider: AuthPrincipal
@@ -282,7 +288,7 @@ async def _apply_proposal_changes(
             await db.delete(task)
             await db.flush()
         elif op == 'add_edge':
-            await create_edge_validated(
+            await _facade('create_edge_validated', create_edge_validated)(
                 db,
                 tenant_id=drawer.tenant_id,
                 drawer_id=drawer.id,
@@ -326,7 +332,7 @@ async def _apply_proposal_changes(
     for completed in completed_tasks:
         if completed.id not in deleted_task_ids:
             unblocked_ids.extend(
-                await unlock_downstream_tasks(
+                await _facade('unlock_downstream_tasks', unlock_downstream_tasks)(
                     db, drawer=drawer, completed_task=completed, actor_user_id=decider.user.id
                 )
             )
@@ -359,7 +365,7 @@ async def decide_proposal(
     counter_note: str = '',
 ) -> PlanChangeProposal:
     if principal.auth_mode != AuthMode.WEB_SESSION.value or principal.agent_token is not None:
-        await record_audit(
+        await _facade('record_audit', record_audit)(
             db,
             action=f'collab.proposal.{action}',
             target_type='plan_change_proposal',
@@ -404,7 +410,7 @@ async def decide_proposal(
     if now > ensure_utc(proposal.expires_at):
         proposal.status = 'expired'
         await sync_proposal_card_status(db, proposal=proposal)
-        await record_audit(
+        await _facade('record_audit', record_audit)(
             db,
             action='collab.proposal.expired',
             target_type='plan_change_proposal',
@@ -431,7 +437,7 @@ async def decide_proposal(
     unblocked_ids: list[uuid.UUID] = []
     if action == 'approve':
         async with db.begin_nested():
-            unblocked_ids = await _apply_proposal_changes(
+            unblocked_ids = await _facade('_apply_proposal_changes', _apply_proposal_changes)(
                 db, drawer=ctx.drawer, proposal=proposal, decider=principal
             )
         proposal.status = 'approved'
@@ -449,7 +455,7 @@ async def decide_proposal(
         now,
     )
     await sync_proposal_card_status(db, proposal=proposal)
-    await record_audit(
+    await _facade('record_audit', record_audit)(
         db,
         action=f'collab.proposal.{action}',
         target_type='plan_change_proposal',
@@ -477,7 +483,7 @@ async def decide_proposal(
             'unblocked_task_ids': [str(t) for t in unblocked_ids],
         },
     )
-    recipients = await resolve_related_recipients(
+    recipients = await _facade('resolve_related_recipients', resolve_related_recipients)(
         db,
         drawer=ctx.drawer,
         actor_user_id=principal.user.id,
@@ -485,7 +491,7 @@ async def decide_proposal(
         exclude_actor=False,
     )
     if recipients:
-        await publish_event(
+        await _facade('publish_event', publish_event)(
             db,
             event_type='collab.proposal.decided',
             summary=f'计划变更提案「{proposal.summary[:80]}」已处理：{proposal.status}',

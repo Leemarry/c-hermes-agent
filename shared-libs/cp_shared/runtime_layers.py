@@ -1,4 +1,7 @@
-"""Per-assistant state, isolated execution and at-least-once job delivery."""
+"""Stateless sandbox runner, state-store, and Redis Streams job-queue primitives.
+
+Shared by Harness, Hermes channel runtime, and Kernel worker with zero cross-layer imports.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -26,11 +29,6 @@ class S3MinioStateStore(StateStore, Protocol):
 
 
 def _load_default_workspace_quota_bytes() -> int:
-    try:
-        from app.core.platform_limits import default_limit
-        return default_limit('assistant_workspace_quota_mb') * 1024 * 1024
-    except Exception:
-        pass
     env_mb = os.environ.get('PLATFORM_LIMIT_ASSISTANT_WORKSPACE_QUOTA_MB', '').strip()
     if env_mb.isdigit():
         return max(50, min(10240, int(env_mb))) * 1024 * 1024
@@ -47,6 +45,52 @@ def _load_default_workspace_quota_bytes() -> int:
 
 
 DEFAULT_WORKSPACE_QUOTA_BYTES = _load_default_workspace_quota_bytes()
+
+
+def _dir_size_bytes(root: Path, limit: int) -> int:
+    """Compute regular-file byte total without following symlinks; stop early once above limit."""
+    total = 0
+    if not root.exists():
+        return 0
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [d for d in dirnames if not (Path(dirpath) / d).is_symlink()]
+        for fname in filenames:
+            fp = Path(dirpath) / fname
+            try:
+                if fp.is_symlink():
+                    continue
+                total += fp.stat(follow_symlinks=False).st_size
+                if total > limit:
+                    return total
+            except OSError:
+                continue
+    return total
+
+
+@dataclass(frozen=True)
+class LocalDirStateStore:
+    data_root: Path
+
+    def root(self, tenant_id: str, assistant_id: str) -> Path:
+        path = self.data_root.resolve()
+        for key in (tenant_id, assistant_id):
+            if not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', key):
+                raise ValueError('租户或助手标识不合法')
+            path /= key
+            if path.is_symlink() or path.resolve() != path:
+                raise ValueError('助手目录不允许使用链接')
+        return path
+
+    def ensure(self, tenant_id: str, assistant_id: str) -> Path:
+        path = self.root(tenant_id, assistant_id)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.mkdir(mode=0o700, exist_ok=True)
+        for name in ('.hermes', '.skillhub', 'uploads'):
+            child = path / name
+            if child.is_symlink() or child.resolve() != child:
+                raise ValueError('助手工作目录不允许使用链接')
+            child.mkdir(mode=0o700, exist_ok=True)
+        return path
 
 
 @dataclass(frozen=True)
@@ -108,32 +152,6 @@ class S3MinioStateStoreImpl:
                 )
 
 
-@dataclass(frozen=True)
-class LocalDirStateStore:
-    data_root: Path
-
-    def root(self, tenant_id: str, assistant_id: str) -> Path:
-        path = self.data_root.resolve()
-        for key in (tenant_id, assistant_id):
-            if not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', key):
-                raise ValueError('租户或助手标识不合法')
-            path /= key
-            if path.is_symlink() or path.resolve() != path:
-                raise ValueError('助手目录不允许使用链接')
-        return path
-
-    def ensure(self, tenant_id: str, assistant_id: str) -> Path:
-        path = self.root(tenant_id, assistant_id)
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path.mkdir(mode=0o700, exist_ok=True)
-        for name in ('.hermes', '.skillhub', 'uploads'):
-            child = path / name
-            if child.is_symlink() or child.resolve() != child:
-                raise ValueError('助手工作目录不允许使用链接')
-            child.mkdir(mode=0o700, exist_ok=True)
-        return path
-
-
 class SandboxRunner(Protocol):
     async def run(self, tenant_id: str, assistant_id: str, argv: list[str], *,
                   stdin: bytes = b'') -> tuple[int, str, str]: ...
@@ -145,26 +163,6 @@ class GVisorDockerRunner(SandboxRunner, Protocol):
 
 class MicroVMRunner(SandboxRunner, Protocol):
     kernel: Path
-
-
-def _dir_size_bytes(root: Path, limit: int) -> int:
-    """Compute regular-file byte total without following symlinks; stop early once above limit."""
-    total = 0
-    if not root.exists():
-        return 0
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = [d for d in dirnames if not (Path(dirpath) / d).is_symlink()]
-        for fname in filenames:
-            fp = Path(dirpath) / fname
-            try:
-                if fp.is_symlink():
-                    continue
-                total += fp.stat(follow_symlinks=False).st_size
-                if total > limit:
-                    return total
-            except OSError:
-                continue
-    return total
 
 
 @dataclass(frozen=True)
@@ -184,7 +182,6 @@ class BwrapSandboxRunner:
     enforce_rlimits: bool = False
 
     def resource_limit_prefix(self) -> list[str]:
-        """Optional Linux per-sandbox resource cap wrapper (cgroups v2 systemd-run or prlimit)."""
         if not self.enforce_rlimits:
             return []
         prlimit_bin = shutil.which('prlimit')
@@ -206,7 +203,6 @@ class BwrapSandboxRunner:
         if self.timeout_seconds <= 0:
             raise ValueError('任务超时应大于零')
         root = self.state_store.ensure(tenant_id, assistant_id)
-        # Each task owns a new user namespace. The host never runs a task as root.
         uid = str(10001 + int(hashlib.sha256(f'{tenant_id}/{assistant_id}'.encode()).hexdigest()[:7], 16))
         cmd = [shutil.which('bwrap') or '/usr/bin/bwrap', '--die-with-parent', '--new-session',
                '--unshare-user', '--uid', uid, '--gid', uid, '--unshare-pid', '--unshare-net',
@@ -304,7 +300,6 @@ class RedisStreamsJobQueue:
     async def enqueue(self, stream: str, payload: dict[str, Any], *, message_id: str) -> str:
         if not stream or not message_id or stream.startswith('internal:'):
             raise ValueError('队列或事件标识不合法')
-        # Persist dedupe marker and XADD atomically, including on producer retries.
         key = stream + ':once:' + hashlib.sha256(message_id.encode()).hexdigest()
         return await self.redis.eval("""
             local prior = redis.call('GET', KEYS[2])

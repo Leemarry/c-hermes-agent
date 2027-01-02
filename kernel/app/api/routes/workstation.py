@@ -19,12 +19,12 @@ from app.models.org import User
 from app.models.steward import AgentAssignment, AgentChannelAccount, AgentPersona, AssistantSchedule, StewardMount
 from app.models.wiki_and_ai import AgentDelegationGrant
 from app.services.admin_rbac_service import resolve_user_permissions
-from app.services.assistant_jobs import plugin_features, plugin_workspace
+from app.services.channel_schedule_bridge import plugin_features, plugin_workspace
 from app.services.audit_service import record_audit
 from app.services.digest_service import cron_due
 from app.services.insight_service import DEFAULT_DAILY_RULE_RUNS, shanghai_day_start_utc
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
-from app.services.steward_runtime_service import RuntimeModelUnavailable, resolve_runtime_model
+from app.services.model_gateway_service import RuntimeModelUnavailable, resolve_runtime_model
 
 router = APIRouter(prefix='/agents-hub', tags=['Agent Workstation'])
 BUILTIN_SKILLS = {'kb.search': '知识库检索', 'wiki.cite': 'Wiki 引用与溯源', 'file.read': '文件解读', 'file.upload': '资料上传整理', 'approval.assist': '审批草稿辅助', 'data.analyze': '数据分析', 'research.synthesis': '行业研究整理', 'code.review': '代码评审', 'design.review': '设计评审', 'kb.vision': '图片与 OCR 识读'}

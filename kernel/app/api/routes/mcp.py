@@ -24,7 +24,7 @@ from app.models.tenant import Tenant
 from app.schemas import AccessRequestCreate, AccessRequestDecision, AssetMoveRequest, CollectionCreate, DrawerCreate, DrawerGrantUpsert
 from app.schemas.steward import DrawerRecentDigestIn, PendingApprovalsIn, StewardResolveContextIn
 from app.services.admin_rbac_service import resolve_user_permissions
-from app.services.assistant_jobs import schedule_tool
+from app.services.channel_schedule_bridge import schedule_tool
 from app.services.audit_service import record_audit
 from app.services.collab_service import (
     enforce_collab_privacy_gate,
@@ -111,7 +111,7 @@ async def _dispatch_biz_mcp_tool(name: str, args: dict[str, Any], principal: Aut
 
 
 async def external_question(db, principal, args):
-    from app.services.ask_ai_service import answer_once
+    from app.services.web_chat_gateway import answer_once
     from app.services.search_service import compute_user_acl_filters
     if not principal.agent_token or principal.mount_id:
         raise HTTPException(403, '仅限个人外部助手授权')

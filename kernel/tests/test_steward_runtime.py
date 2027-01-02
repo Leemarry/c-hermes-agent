@@ -20,7 +20,7 @@ from app.models import (
     Tenant,
 )
 from app.schemas.steward import MAX_RUNTIME_MESSAGES, MAX_RUNTIME_TEXT_CHARS, MAX_RUNTIME_TOOLS
-from app.services import steward_runtime_service as runtime_service
+from app.services import model_gateway_service as runtime_service
 from test_phase1_invariants import auth_headers, login_user
 
 RUNTIME = '/api/v1/stewards/runtime/chat'

@@ -10,7 +10,7 @@ from app.models.audit import AuditLog
 from app.models.drawer import DrawerGrant
 from app.models.steward import WebChatMessage, WebChatSession
 from app.models.wiki_and_ai import AiModelProvider, DocumentChunk
-from app.services import ask_ai_service
+from app.services import web_chat_gateway as ask_ai_service
 
 
 async def _login(client, username: str, password: str) -> dict[str, str]:

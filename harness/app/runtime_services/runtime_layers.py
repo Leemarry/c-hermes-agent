@@ -1,44 +1,50 @@
-"""State store, sandbox runner and job queue abstractions owned by Harness."""
+"""State store, sandbox runner and job queue owned by Harness (delegated to shared-libs/cp_shared)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import sys
 from pathlib import Path
-from typing import Any, Protocol
 
 
-class StateStore(Protocol):
-    def root(self, tenant_id: str, mount_id: str) -> Path: ...
-    def ensure(self, tenant_id: str, mount_id: str) -> Path: ...
+def _ensure_shared_libs_path() -> None:
+    here = Path(__file__).resolve()
+    for base in (*here.parents, Path('/app')):
+        cand = base / 'shared-libs'
+        if (cand / 'cp_shared').is_dir():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            return
+        if (base / 'cp_shared').is_dir():
+            if str(base) not in sys.path:
+                sys.path.insert(0, str(base))
+            return
 
 
-class LocalDirStateStore:
-    def __init__(self, base_dir: Path) -> None:
-        self.base_dir = Path(base_dir).resolve()
+_ensure_shared_libs_path()
 
-    def root(self, tenant_id: str, mount_id: str) -> Path:
-        safe_t = ''.join(c for c in tenant_id if c.isalnum() or c in ('-', '_')) or 'default'
-        safe_m = ''.join(c for c in mount_id if c.isalnum() or c in ('-', '_')) or 'mount'
-        target = (self.base_dir / safe_t / safe_m).resolve()
-        if not str(target).startswith(str(self.base_dir)):
-            raise ValueError('State path escapes base directory')
-        return target
+from cp_shared.runtime_layers import (  # noqa: E402
+    DEFAULT_WORKSPACE_QUOTA_BYTES,
+    BwrapSandboxRunner,
+    GVisorDockerRunner,
+    JobQueue,
+    LocalDirStateStore,
+    MicroVMRunner,
+    RedisStreamsJobQueue,
+    S3MinioStateStore,
+    S3MinioStateStoreImpl,
+    SandboxRunner,
+    StateStore,
+)
 
-    def ensure(self, tenant_id: str, mount_id: str) -> Path:
-        path = self.root(tenant_id, mount_id)
-        path.mkdir(parents=True, exist_ok=True)
-        return path
-
-
-@dataclass(frozen=True)
-class SandboxResult:
-    exit_code: int
-    stdout: str
-    stderr: str
-
-
-class SandboxRunner(Protocol):
-    async def run(self, argv: list[str], *, cwd: Path, timeout_seconds: int = 30) -> SandboxResult: ...
-
-
-class JobQueue(Protocol):
-    async def enqueue(self, stream: str, payload: dict[str, Any]) -> str: ...
+__all__ = [
+    'DEFAULT_WORKSPACE_QUOTA_BYTES',
+    'BwrapSandboxRunner',
+    'GVisorDockerRunner',
+    'JobQueue',
+    'LocalDirStateStore',
+    'MicroVMRunner',
+    'RedisStreamsJobQueue',
+    'S3MinioStateStore',
+    'S3MinioStateStoreImpl',
+    'SandboxRunner',
+    'StateStore',
+]

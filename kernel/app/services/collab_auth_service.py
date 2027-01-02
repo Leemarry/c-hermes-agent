@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import sys
 import uuid
 from collections import deque
 from collections.abc import Iterable
@@ -233,6 +234,11 @@ def verify_optional_service_token(x_service_token: str | None) -> bool:
     return True
 
 
+def _facade(name: str, fallback: Any) -> Any:
+    mod = sys.modules.get('app.services.collab_service')
+    return getattr(mod, name, fallback) if mod is not None else fallback
+
+
 async def _default_tenant_text_provider(
     db: AsyncSession, tenant_id: uuid.UUID
 ) -> AiModelProvider | None:
@@ -264,7 +270,7 @@ async def _deny_privacy(
     detail: dict,
     msg: str,
 ) -> None:
-    await record_audit(
+    await _facade('record_audit', record_audit)(
         db,
         action=action,
         target_type=target_type,
@@ -310,7 +316,7 @@ async def enforce_collab_privacy_gate(
             {'ai_privacy_mode': mode, 'reason': 'privacy_disabled'},
             '当前协作空间已开启「禁止 AI 读取」，禁止向 AI 返回或处理正文。',
         )
-    provider = await _default_tenant_text_provider(db, principal.tenant_id)
+    provider = await _facade('_default_tenant_text_provider', _default_tenant_text_provider)(db, principal.tenant_id)
     ext_source = (model_source or '').strip().lower() == 'external'
     ext_agent = bool(
         principal.agent_token is not None
@@ -368,7 +374,7 @@ async def authorize_collab_drawer(
             status_code=status.HTTP_403_FORBIDDEN,
             detail='协作任务图与站内轻群聊仅支持 collab 协作空间。',
         )
-    access = await resolve_drawer_access(db, principal.user, drawer)
+    access = await _facade('resolve_drawer_access', resolve_drawer_access)(db, principal.user, drawer)
     if not access.allows(required_capability):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail='无权访问或操作此协作空间'
@@ -378,7 +384,7 @@ async def authorize_collab_drawer(
             status_code=status.HTTP_403_FORBIDDEN, detail='审计穿透票据不可供 Agent 使用'
         )
     grant = (
-        await require_agent_delegation(
+        await _facade('require_agent_delegation', require_agent_delegation)(
             db,
             principal,
             scope_key=agent_scope,
@@ -427,7 +433,7 @@ async def resolve_parent_asset_origin(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail='指定的来源文件 parent_asset_id 不在当前协作空间中',
         )
-    if not (await resolve_asset_access(db, principal.user, drawer, asset)).allows('view_meta'):
+    if not (await _facade('resolve_asset_access', resolve_asset_access)(db, principal.user, drawer, asset)).allows('view_meta'):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='无权关联该来源文件')
     return explicit_origin_id or asset.origin_id
 
