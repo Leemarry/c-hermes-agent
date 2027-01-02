@@ -72,13 +72,18 @@
 
 ---
 
-## 4. 仓库结构与三层落位（当前实测与目标目录见 [开发 01](docs/development/01-directory-and-naming.md)，业务服务契约见 [开发 07](docs/development/07-business-service-contract.md)）
+## 4. 仓库结构与三层落位（详规见 [开发 01](docs/development/01-directory-and-naming.md)，业务契约见 [开发 07](docs/development/07-business-service-contract.md)）
 
-当前是**同仓库多服务过渡**（2026-12-31 拍板）：三个可独立部署的服务，各自进程 / 数据库 / 端口，先同仓，接口稳定后再考虑拆仓库。
+当前为**同仓库多服务独立部署**：各层独立进程 / 数据库 / 端口，接口稳定后再按需拆仓。
 
-- **当前（过渡期）**：`backend/` = 底座 Kernel + 仍寄居其中的 Harness 代码（`app/services/ask_ai_service.py`、`steward_runtime_service.py`、`assistant_jobs.py`、`runtime_layers.py`）+ 过渡期 `biz_host/` 同进程插件加载；`frontend/` = 底座工作台 + 过渡期 `biz/[module]/[page]` 业务壳；`biz/massage_store/` = 第一个业务模块（还没独立部署）；`services/harness-agent/` 只有 Protocol 空壳；`plugins/hermes-drawer-hub/` 是 Hermes + 飞书接线。
-- **目标（P1 / P2 之后，详见 [开发 01](docs/development/01-directory-and-naming.md)）**：顶层按 AI 可读角色命名——`kernel/`（原 `backend/`，纯底座 Kernel 服务）、`harness/`（平台自带 Agent Harness 独立服务）、`web-console/`（原 `frontend/`，只留底座工作台）、`business-services/<id>/`（原 `biz/`，一个行业一个独立服务：固定八件套 `module.yaml` / `compose.yaml` / `Dockerfile` / `api/` / `migrations/` / `web/` / `agent/` / `tests/`，目录名 = `module.yaml` 的 `id`，复制 `business-services/_template/` 新建、整目录可删）、`contracts/`（跨层 schema）、`shared-libs/`（原 `packages/`，无状态工具，禁依赖三层）、`integrations/`（原 `plugins/`）；业务入口来自 kernel 的 `biz_registry` 动态注册表（不再有构建期扫描或 `@biz/*` 别名），对话归 `harness/web-chat/`、行业页面归业务服务。物理改名在 P1 / P2 搬迁时做，不在当下大拆。
-- **迁移纪律**：切换以白皮书 [第 06 章 · 迁移路线](docs/whitepaper/06-roadmap.md) 为准，不得在无确认下大拆；三层禁止共享数据库、跨层外键 / Join、import 对方内部模块。
+- **顶层目录（AI 可读角色命名）**：
+  - `kernel/` — 企业底座 Kernel（唯一数据、ACL、隐私出口闸门、配额、版本血缘与审计真相源；禁止模型对话循环与行业词）；
+  - `harness/` — 平台自带独立 Agent Harness 服务（LangGraph 协作执行、多轮对话与上下文压缩、产物工坊、运行时服务）；
+  - `web-console/` — 底座 Web 控制台（Next.js App Router；动态发现业务入口，不含任何行业代码或 `@biz/*` 别名）；
+  - `business-services/<id>/` — 独立行业业务服务（固定八件套 `module.yaml` / `compose.yaml` / `Dockerfile` / `api/` / `migrations/` / `web/` / `agent/` / `tests/`，目录名 = `module.yaml` 的 `id`，整目录可删）；
+  - `config/` — 全局非敏感默认配置（`platform-defaults.json`）与全站功能防丢失台账（`feature-catalog.json`）；**严禁写入任何密码、API Key 或 Token**；
+  - `contracts/`（跨层契约）、`shared-libs/`（无状态共享工具，禁依赖三层）、`integrations/`（Hermes + 飞书/微信等通道网桥）、`desktop/`（Tauri/Rust 安全出站反向桥）。
+- **迁移与边界纪律**：切换以白皮书 [第 06 章 · 迁移路线](docs/whitepaper/06-roadmap.md) 为准，三层禁止共享数据库、跨层外键 / Join、静态 import 对方内部模块。
 
 ---
 
@@ -88,11 +93,18 @@
 - **先设计后编码**：大方向变更先按第 0.1 条拿到用户对白皮书的确认；具体功能设计 / 契约 / 实现细节写进 `docs/development/` 对应章节，再写代码与 Alembic 迁移；每次拍板在对应章节留日期与结论，一个主题只维护那一份 md。
 - **先读后改**：先看要改的代码、调用方、测试与配置；`git status` 确认未提交改动；**严禁 `git reset --hard`** 覆盖现有改动。
 - **AI 可读命名铁律（永久，所有后续 AI 必须遵守）**：新增或重命名的目录、文件、文档一律按「角色 + 内容」命名，让 AI 不看内容也知道是什么——禁止 `backend` / `frontend` / `services` / `common` / `utils` / `misc` / `temp` 这类方位词与泛词；顶层服务目录固定用 `kernel/`、`harness/`、`web-console/`、`business-services/<id>/`；业务服务目录名 = `module.yaml` 的 `id`，内部固定八件套（`module.yaml` / `compose.yaml` / `Dockerfile` / `api/` / `migrations/` / `web/` / `agent/` / `tests/`）；行业词只允许出现在 `business-services/<id>/`；文件名用能力名（`privacy_gate.py`、`biz_registry.py`），测试名 `test_<能力>_<场景>.py`；每个顶层目录必须有 `README.md` 写明是什么 / 属于哪层 / 怎么跑 / 删除影响；白皮书按书分章放 `docs/whitepaper/NN-主题.md`，开发文档按章节放 `docs/development/NN-主题.md`，一个主题只维护对应一份 md。完整细则见 [开发 01](docs/development/01-directory-and-naming.md)，不得以「历史习惯」为由破坏。
-- **配置驱动与模型解耦**：模型提供方走 OpenAI 兼容模型管理台配置（`provider` / `base_url` / `api_key` / 模型 ID / 连通性检测），禁止硬编码单一厂商；模型调用按白皮书第 03 章 3.4 归属，底座进度内不得新增长期模型型 Agent 循环。
-- **测试门禁与功能锁（硬规则）**：权限隔离（子分类覆盖、踢除瞬时失效、总监管隐私锁定）、配额防超卖、AI 委托未勾选拦截、最源头血缘继承、**隐私出口闸门（disabled / local_only / 混合最严）**、**三层边界（底座无 Harness 静态依赖 / 无业务词 / 删 `biz/` 与 `harness/` 后底座全过）**、**业务服务契约测试（REST / MCP / 事件）** 必须有自动化测试。集成测试只连库名以 `_test` 或 `-test` 结尾的专用测试库与独立测试 Redis（`>= 5.0`）。
-  - **功能锁与重构/压缩全档硬门禁**：每个核心功能验收后必须用最小、面向行为的脚本锁住并登记到 [25-feature-locks.md](docs/development/25-feature-locks.md)；后续做代码压缩、精简或重构前后，**必须运行 `scripts/verify-all.ps1` 全档回归（含 Kernel `ruff` / 全量真 PG + Redis、Harness 真 PG 迁移与检查点、业务服务与 `web-console` 构建及 `verify:build`）至 `exit 0`（0 FAIL、0 SKIP）**；遇 `INCOMPLETE`（exit `2`）或 `FAIL`（exit `1`）严禁宣称完成，禁止靠删改断言或放宽 `SKIP` 让结果变绿。
+- **配置驱动、台账防丢失与单文件 800 行红线（硬规则）**：
+  - 模型提供方走 OpenAI 兼容模型管理台配置，禁止硬编码单一厂商；底座内禁止新增或回流模型型 Agent 对话循环；
+  - 业务配额/上限/时长等非敏感数值统一进 [config/platform-defaults.json](config/platform-defaults.json)（支持后台热覆盖，严禁写死代码、严禁放密钥）；
+  - 全站业务功能必须同步登记进 [config/feature-catalog.json](config/feature-catalog.json)（含路由、前端组件、关联限额、测试锁），由 5 秒自动门禁防丢失；
+  - 新增代码文件目标 ≤ 500 行，单文件超 **800 行**按业务子域物理拆分，保持对外契约不变。
+- **四档分级测试与功能锁（改小快测、发版全测）**：权限隔离、配额防超卖、AI 委托拦截、血缘继承、隐私出口闸门、三层边界、业务服务契约与功能台账必须有自动化测试；集成测试只连库名以 `_test` 或 `-test` 结尾的专用测试库与独立测试 Redis（`>= 5.0`）。核心功能测试锁登记在 [25-feature-locks.md](docs/development/25-feature-locks.md) 与 [config/feature-catalog.json](config/feature-catalog.json)。
+  - **0 档（快速打包部署，20–40s）**：样式/文案小改或用户仅需部署看效果 → `scripts/dev-fast.ps1 -DeployOnly`（仅跑改动层静态检查 + 重编改动容器）。
+  - **1 档（单功能精准测，20–60s，日常默认）**：改单个功能 → `scripts/dev-fast.ps1 -Feature Fxx -Deploy` 或 `-Changed -Deploy`（静态检查 + 5 秒边界与功能台账门禁 + 仅跑该功能绑定的测试锁 + 增量重编容器）。
+  - **2 档（公共地基波及面，1–3m）**：改鉴权/权限/表结构/全局配置/`api.ts` → `scripts/dev-fast.ps1 -Changed` 自动升级跑受波及功能锁 + 前端构建。
+  - **3 档（全量 13 项回归，~12m）**：**仅在用户明确要求、合入 `main` / 发版部署前、或大重构 / 删旧代码 / 跨层迁移后**执行 `scripts/verify-all.ps1` 至 `exit 0`（0 FAIL、0 SKIP）；遇 `INCOMPLETE`（exit `2`）或 `FAIL`（exit `1`）严禁宣称完成，禁止靠删改断言或放宽 `SKIP` 让结果变绿。
 - **前端验证**（`web-console/` 下）：`npx tsc --noEmit` → `node --test src/components/__tests__/*.test.mjs` → `npm run build` → `npm run verify:build`；新页面按 App Router 写，不再往 `page.tsx` 堆。
-- **经验沉淀（为后续技能积累）**：每次需求 / 开发 / 返工收尾，把可跨项目复用的做法、踩坑与检查清单按模板追加到 [docs/experience/experience-log.md](docs/experience/experience-log.md)；只写通用经验，不记项目流水账；等用户明确要求时再据此制作技能，不提前创建。
+- **经验沉淀与防膨胀**：每次遇坑/返工/里程碑收尾，按模板追加通用干货到 [docs/experience/experience-log.md](docs/experience/experience-log.md)；单文件超 ~200 行必合并去重压缩，一次性计划文档验收即删。
 - **交卷格式**：
   ```markdown
   - 完成进度：逐项标注 完成 / 部分完成 / BLOCKED
@@ -163,7 +175,7 @@
 
 - **已安装**：`.agents/skills/ponytail*` 与 `.claude/skills/ponytail*`（同一份 SKILL.md，来源 `https://github.com/DietrichGebert/ponytail`，MIT）。含 `ponytail` 及 `ponytail-review` / `ponytail-audit` / `ponytail-debt` / `ponytail-gain` / `ponytail-help` / `ponytail-task-to-pr`。
 - **定位**：懒资深工程师模式——用最少的新代码完整解决问题。按阶梯取第一个可行方案：不需要就不写 → 复用已有组件 → 标准库 / 平台原生能力 → 已装依赖（不为几行代码加依赖）→ 一行能说清 → 才写最小实现。
-- **边界**：懒于方案不懒于质量——不得削减输入校验、错误处理、安全与可访问性；分支 / 循环 / 解析 / 金额 / 安全逻辑要留小测试；回复末尾说明跳过了什么、未检查什么及风险；局限写成 `shortcut: <限制>, <何时升级>`。与本文件第 3 节冲突时以项目红线为准。
+- **边界**：懒于方案不懒于质量——不得削减输入校验、错误处理、安全与可访问性；分支 / 循环 / 解析 / 金额 / 安全逻辑要留小测试；回复末尾说明跳过了什么、未检查什么及风险；局限写成 `shortcut: <限制>, <何时升级>`。**逻辑与抽象遵循 Ponytail 极简，但业务数值配置化（`config/platform-defaults.json`）、功能台账登记（`config/feature-catalog.json`）与单文件 800 行拆分属于防烂硬底线，不视为过度设计**；与本文件第 3 节冲突时以项目红线为准。
 
 ---
 
