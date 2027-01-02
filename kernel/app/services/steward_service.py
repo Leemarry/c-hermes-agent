@@ -28,6 +28,7 @@ from app.models import (
 )
 from app.schemas.steward import (
     GROUP_PLATFORMS,
+    VIRTUAL_PLATFORMS,
     AgentPersonaOut,
     ChannelBindingOut,
     RuntimeContextOut,
@@ -48,6 +49,11 @@ from app.services.search_service import collection_acl_clause, compute_user_acl_
 TOOL_SCOPES = {
     'drawer_list_accessible': ('kb:search',),
     'kb_federated_search': ('kb:search',),
+    'list_catalog': ('kb:search',),
+    'search_hybrid': ('kb:search',),
+    'search_exact': ('kb:search',),
+    'get_asset_outline': ('file:read',),
+    'read_asset_slice': ('file:read',),
     'wiki_read_and_cite': ('file:read',),
     'drawer_recent_digest': ('file:read',),
     'pending_approvals_list': (
@@ -268,45 +274,123 @@ async def resolve_steward_context(
         if row is None:
             raise denied()
         mount_row, persona_row = row[0], row[1]
-    channel = await db.scalar(
-        select(ChannelBinding)
-        .where(
-            ChannelBinding.tenant_id == tenant_id,
-            ChannelBinding.platform == request.platform,
-            ChannelBinding.external_chat_id == request.external_chat_id,
-            ChannelBinding.enabled.is_(True),
-        )
-        .execution_options(populate_existing=True)
-    )
-    if channel is None:
-        raise denied()
-    try:
-        mount = StewardMountOut.model_validate(mount_row)
-        persona = AgentPersonaOut.model_validate(persona_row)
-        binding = ChannelBindingOut.model_validate(channel)
-    except ValidationError as exc:
-        raise denied() from exc
-    user = principal.user
-    primary = binding.primary_broadcaster_mount_id == mount.id
-    responder = mount.id in binding.responder_mount_ids_json
-    if broadcast:
-        if not primary or not binding.realtime_broadcast_enabled:
+    if request.platform in VIRTUAL_PLATFORMS:
+        if broadcast:
             raise denied()
-    elif not responder and (
-        not (
-            primary
-            and (
-                binding.realtime_broadcast_enabled
-                or (binding.owner_mode == 'self_runtime' and (not binding.responder_mount_ids_json))
+        if request.sender_external_id != str(principal.user.id):
+            raise denied()
+        try:
+            mount = StewardMountOut.model_validate(mount_row)
+            persona = AgentPersonaOut.model_validate(persona_row)
+        except ValidationError as exc:
+            raise denied() from exc
+        user = principal.user
+        if request.platform == 'web_dm':
+            if (
+                mount.mount_scope == 'org_group'
+                or 'dm' not in mount.entry_modes_json
+                or persona.owner_scope != 'user_personal'
+                or persona.owner_user_id != user.id
+                or (mount.owner_user_id is not None and mount.owner_user_id != user.id)
+            ):
+                raise denied()
+            acl_map = await compute_user_acl_filters(db, user, agent=True)
+            candidates = set(acl_map.keys())
+            if persona.default_drawer_ids_json:
+                candidates.intersection_update(persona.default_drawer_ids_json)
+            if not candidates:
+                raise denied()
+            mode = 'personal_hosted_mode' if mount.mount_scope == 'user_personal_hosted' else 'dm_mode'
+            binding = ChannelBindingOut(
+                id=mount.id,
+                platform='web_dm',
+                external_chat_id=request.external_chat_id,
+                external_identity_link_id=None,
+                display_name='网页我的助手',
+                bound_drawer_ids_json=sorted(candidates),
+                owner_mode='self_runtime' if mount.runtime_type == 'self_runtime' else 'external_steward',
+                primary_broadcaster_mount_id=mount.id,
+                responder_mount_ids_json=[mount.id],
+                allow_ingest_files=True,
+                enabled=True,
             )
+        else:
+            raw_target = request.external_chat_id.removeprefix('collab:').strip()
+            try:
+                collab_drawer_id = UUID(raw_target)
+            except ValueError as exc:
+                raise denied() from exc
+            collab_drawer = await db.scalar(
+                select(Drawer).where(
+                    Drawer.tenant_id == tenant_id,
+                    Drawer.id == collab_drawer_id,
+                    Drawer.drawer_type == 'collab',
+                    Drawer.status == 'active',
+                    Drawer.ai_privacy_mode != 'disabled',
+                )
+            )
+            if collab_drawer is None:
+                raise denied()
+            acc_collab = await resolve_drawer_access(db, user, collab_drawer)
+            if not acc_collab.has_access or acc_collab.via_audit_ticket or not acc_collab.allows('preview'):
+                raise denied()
+            candidates = {collab_drawer.id}
+            mode = 'personal_hosted_mode' if mount.mount_scope == 'user_personal_hosted' else 'dm_mode'
+            binding = ChannelBindingOut(
+                id=mount.id,
+                platform='collab_task',
+                external_chat_id=request.external_chat_id,
+                external_identity_link_id=None,
+                display_name=f'协作任务:{collab_drawer.name[:80]}',
+                bound_drawer_ids_json=[collab_drawer.id],
+                owner_mode='self_runtime' if mount.runtime_type == 'self_runtime' else 'external_steward',
+                primary_broadcaster_mount_id=mount.id,
+                responder_mount_ids_json=[mount.id],
+                allow_ingest_files=True,
+                enabled=True,
+            )
+        primary, responder = True, True
+        group = False
+    else:
+        channel = await db.scalar(
+            select(ChannelBinding)
+            .where(
+                ChannelBinding.tenant_id == tenant_id,
+                ChannelBinding.platform == request.platform,
+                ChannelBinding.external_chat_id == request.external_chat_id,
+                ChannelBinding.enabled.is_(True),
+            )
+            .execution_options(populate_existing=True)
         )
-    ):
-        raise denied()
-    mode = await _resolve_mode(db, user, binding, mount, persona, request.sender_external_id)
-    group = mode == 'group_mode'
-    candidates = set(binding.bound_drawer_ids_json)
-    if persona.default_drawer_ids_json:
-        candidates.intersection_update(persona.default_drawer_ids_json)
+        if channel is None:
+            raise denied()
+        try:
+            mount = StewardMountOut.model_validate(mount_row)
+            persona = AgentPersonaOut.model_validate(persona_row)
+            binding = ChannelBindingOut.model_validate(channel)
+        except ValidationError as exc:
+            raise denied() from exc
+        user = principal.user
+        primary = binding.primary_broadcaster_mount_id == mount.id
+        responder = mount.id in binding.responder_mount_ids_json
+        if broadcast:
+            if not primary or not binding.realtime_broadcast_enabled:
+                raise denied()
+        elif not responder and (
+            not (
+                primary
+                and (
+                    binding.realtime_broadcast_enabled
+                    or (binding.owner_mode == 'self_runtime' and (not binding.responder_mount_ids_json))
+                )
+            )
+        ):
+            raise denied()
+        mode = await _resolve_mode(db, user, binding, mount, persona, request.sender_external_id)
+        group = mode == 'group_mode'
+        candidates = set(binding.bound_drawer_ids_json)
+        if persona.default_drawer_ids_json:
+            candidates.intersection_update(persona.default_drawer_ids_json)
     grants = await db.scalars(
         confirmed_grants(principal)
         .where(AgentDelegationGrant.scope_key.in_(mount.allowed_scopes_json))
@@ -318,6 +402,16 @@ async def resolve_steward_context(
         ids = delegation_drawers(grant)
         limits[grant.scope_key] = candidates if ids is None else ids & candidates
         grant_ids[grant.scope_key] = grant.id
+    if request.platform in VIRTUAL_PLATFORMS:
+        # Doc 26 §C: authenticated Web / collab turns allow read scopes declared on the mount
+        # without requiring redundant external delegation grants; write/extension scopes still follow grants.
+        for read_scope in ('kb:search', 'file:read'):
+            if read_scope in mount.allowed_scopes_json and read_scope not in limits:
+                limits[read_scope] = set(candidates)
+                grant_ids.setdefault(read_scope, mount.id)
+        if request.platform == 'collab_task' and 'file:upload_personal' in mount.allowed_scopes_json:
+            limits.setdefault('file:upload_personal', set(candidates))
+            grant_ids.setdefault('file:upload_personal', mount.id)
     allowed = set().union(*limits.values())
     stmt = select(Drawer).where(
         Drawer.tenant_id == tenant_id,
@@ -326,7 +420,9 @@ async def resolve_steward_context(
         Drawer.ai_privacy_mode != 'disabled',
     )
     public_types = ('company_public', 'department')
-    if group:
+    if request.platform == 'collab_task':
+        stmt = stmt.where(Drawer.drawer_type == 'collab')
+    elif group:
         stmt = stmt.where(Drawer.drawer_type.in_((*public_types, 'collab')))
     else:
         stmt = stmt.where(

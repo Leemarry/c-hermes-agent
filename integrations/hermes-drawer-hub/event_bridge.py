@@ -16,7 +16,7 @@ or runs cron digest presets.
 from __future__ import annotations; import argparse, collections, json, os, sys, urllib.error, urllib.parse, urllib.request, uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping; from typing import Any
 CONTEXT_FIELDS = ('platform', 'external_chat_id', 'sender_external_id', 'target_mount_id')
-PLATFORMS = ('feishu_group', 'wecom_group', 'feishu_dm', 'weixin_dm', 'email'); RESOLVE_TOOL = 'steward_resolve_context'
+PLATFORMS = ('feishu_group', 'wecom_group', 'feishu_dm', 'weixin_dm', 'email', 'web_dm', 'collab_task'); RESOLVE_TOOL = 'steward_resolve_context'
 DEFAULT_HUB_URL = 'http://localhost:8100'
 EXAMPLE_CONTEXT: dict[str, str] = {'platform': 'feishu_group', 'external_chat_id': 'oc_demo', 'sender_external_id': 'ou_demo', 'target_mount_id': '00000000-0000-4000-8000-000000000001'}
 CallTool = Callable[[str, Mapping[str, Any], Mapping[str, str] | None], Any]

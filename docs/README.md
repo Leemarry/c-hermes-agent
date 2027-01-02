@@ -4,8 +4,8 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| [`whitepaper/`](./whitepaper/README.md) | 项目白皮书：**只写项目大方向**（定位 / 领域模型 / 三层架构 / 红线 / 路线 / 术语 / 理解图），01–08 章；**未经用户明确确认不得修改** |
-| [`development/`](./development/README.md) | 开发文档：**需求功能、契约、实现细节、业务详规、交接**，01–09 章（09 是 [交接文档](./development/09-handover.md)） |
+| [`whitepaper/`](./whitepaper/README.md) | 项目白皮书：**只写项目大方向**（定位 / 领域模型 / 三层与执行栈架构 / 红线 / 路线 / 术语 / 理解图 / UI 设计语言），01–09 章（v5.3）；**未经用户明确确认不得修改** |
+| [`development/`](./development/README.md) | 开发文档：**需求功能、契约、实现细节、业务详规、交接与最新架构蓝图**，01–31 章（09 为 [交接文档](./development/09-handover.md)、25 为 [功能锁台账](./development/25-feature-locks.md)、31 为 [最新架构蓝图](./development/31-enterprise-harness-memory-retrieval-and-acl-ux.md)） |
 | [`experience/`](./experience/README.md) | 经验积累区：为后续制作可复用技能攒素材，按 [经验流水账](./experience/experience-log.md) 模板追加条目 |
 | [`TEST-ACCOUNTS.local.md`](./TEST-ACCOUNTS.local.md) | 本地测试账号（不入库，不随 Git 分发） |
 

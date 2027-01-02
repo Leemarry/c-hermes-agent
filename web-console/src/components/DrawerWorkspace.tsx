@@ -27,6 +27,15 @@ interface Props {
 }
 const TYPE_LABEL: Record<string, string> = { personal: "个人私有", collab: "协同办公空间" };
 const ROLE_LABELS: Record<string, string> = { owner: "空间主", maintainer: "协管员", editor: "协作者", viewer_download: "只读可下载", viewer_preview: "仅在线预览", collection_scoped: "仅限授权目录" };
+const SPACE_ROLE_PRESETS: Array<{ id: "viewer_download" | "editor" | "maintainer"; label: string; desc: string }> = [
+  { id: "viewer_download", label: "只读", desc: "可看目录、在线预览、下载资料" },
+  { id: "editor", label: "协作", desc: "可上传、改版编辑、在空间内使用 AI 查与协作" },
+  { id: "maintainer", label: "管理", desc: "可拉人/踢人、审批加入与内容、管理配额与空间设置" },
+];
+const roleCategoryLabel = (role: string) =>
+  role === "maintainer" ? "管理" : role === "editor" ? "协作" : role === "owner" ? "空间主" : "只读";
+const isCustomizedGrant = (g: DrawerGrant) =>
+  g.role === "viewer_preview" || g.role === "collection_scoped" || Boolean(g.expires_at);
 const PRIVACY: Record<string, [string, string]> = { cloud_allowed: ["AI 隐私：允许云端模型", "sky"], local_only: ["AI 隐私：仅本地模型", "green"], disabled: ["AI 隐私：已停用 AI", "gray"] };
 const COLLECTION_KIND_LABEL: Record<string, string> = { general: "通用", gallery: "图库", customer: "客户资源", worklog: "工作记录" };
 const DERIVATION_LABEL: Record<string, string> = { original: "原始上传", promoted_to_public: "投递到公共空间", shared_copy: "共享副本", moved: "移动", copied: "副本", cloned: "克隆", fork: "空间派生 (Fork)", offboarding_handover: "离职交接" };
@@ -907,7 +916,12 @@ export function DrawerWorkspace({
                 : !grants.length ? <div className="py-6 text-center text-xs text-slate-500">暂无其他成员授权，可在右侧邀请成员加入。</div>
                 : grants.map((g) => (
                   <div key={g.id} className="ui-row flex items-center justify-between gap-2 px-2 py-2.5 text-sm">
-                    <div><span className="font-medium text-slate-800">{g.subject_label}</span><Badge tone="gray" className="ml-2">{ROLE_LABELS[g.role] || "受限角色"}</Badge>{g.expires_at && <span className="ml-2 text-xs text-amber-600">到期: {new Date(g.expires_at).toLocaleDateString()}</span>}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-slate-800">{g.subject_label}</span>
+                      <Badge tone="gray">{roleCategoryLabel(g.role)} · {ROLE_LABELS[g.role] || "受限角色"}</Badge>
+                      {isCustomizedGrant(g) && <Badge tone="amber">已微调</Badge>}
+                      {g.expires_at && <span className="text-xs text-amber-600">到期: {new Date(g.expires_at).toLocaleDateString()}</span>}
+                    </div>
                     {canKick && <Button size="xs" variant="danger-outline" loading={busy === `kick-${g.id}`} icon={ico(UserMinus)} onClick={() => void handleKick(g)}>踢除</Button>}
                   </div>
                 ))}
@@ -928,16 +942,64 @@ export function DrawerWorkspace({
                       <option value="">-- 请选择 --</option>{subjectOptions.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                     </Select>
                   </Field>
-                  <Field label="角色权限">
-                    <Select value={grantRole} disabled={busy === "grant"} onChange={(e) => setGrantRole(e.target.value)}>
-                      <option value="viewer_preview">仅在线预览（防下载）</option><option value="viewer_download">可读可下载</option><option value="editor">协作者（可上传与改版）</option><option value="maintainer">协管员（可邀请/踢人/批申请）</option>
-                    </Select>
+                  <Field label="权限档位（一勾即用）">
+                    <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="空间成员权限三大块">
+                      {SPACE_ROLE_PRESETS.map((preset) => {
+                        const active = grantRole === preset.id || (preset.id === "viewer_download" && (grantRole === "viewer_preview" || grantRole === "collection_scoped"));
+                        const fineTuned = preset.id === "viewer_download" && (grantRole === "viewer_preview" || grantRole === "collection_scoped");
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            disabled={busy === "grant"}
+                            onClick={() => setGrantRole(preset.id)}
+                            className={cn(
+                              "rounded-xl border p-2.5 text-left transition",
+                              active ? "border-[#0071e3]/50 bg-[#0071e3]/[0.07]" : "border-black/[0.08] bg-white hover:border-black/[0.16]",
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-1 text-xs font-semibold text-slate-900">
+                              <span>{preset.label}</span>
+                              {fineTuned && <Badge tone="amber">已微调</Badge>}
+                            </div>
+                            <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{preset.desc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </Field>
-                  <Field label="有效天数（留空表示长期有效）"><Input type="number" min={1} value={grantDays} disabled={busy === "grant"} onChange={(e) => setGrantDays(e.target.value)} placeholder="例如: 30" /></Field>
+                  <details className="rounded-xl border border-black/[0.06] bg-black/[0.015] px-3 py-2">
+                    <summary className="cursor-pointer select-none text-xs font-medium text-slate-600 hover:text-slate-900">
+                      高级微调（仅在线预览防下载 / 指定子目录 / 过期天数 / 子目录单独覆写）
+                    </summary>
+                    <div className="mt-3 space-y-3">
+                      <Field label="精细角色微调">
+                        <Select value={grantRole} disabled={busy === "grant"} onChange={(e) => setGrantRole(e.target.value)}>
+                          <option value="viewer_download">只读 · 可读可下载（默认）</option>
+                          <option value="viewer_preview">只读微调 · 仅在线预览（水印防下载）</option>
+                          <option value="collection_scoped">只读微调 · 仅限指定子目录</option>
+                          <option value="editor">协作 · 可上传与改版</option>
+                          <option value="maintainer">管理 · 协管员（可邀请/踢人/批申请）</option>
+                        </Select>
+                      </Field>
+                      <Field label="授权有效天数（留空表示长期有效）">
+                        <Input type="number" min={1} value={grantDays} disabled={busy === "grant"} onChange={(e) => setGrantDays(e.target.value)} placeholder="例如: 30" />
+                      </Field>
+                    </div>
+                  </details>
                   <Button type="submit" size="md" loading={busy === "grant"} className="w-full">确认授权加入</Button>
                 </form>
               </Card>
-              <CollectionPermissions token={token} collections={collections} selectedCollectionId={selectedColId} currentUser={currentUser} ownerId={drawer.owner_user_id} users={users} departments={departments} groups={groups} capabilities={drawer.capabilities} revision={collectionRulesRevision} />
+              <details className="rounded-2xl border border-black/[0.06] bg-white px-4 py-3">
+                <summary className="cursor-pointer select-none text-xs font-semibold text-slate-700 hover:text-slate-900">
+                  高级微调：子目录（CollectionGrant）单独放行与屏蔽覆写
+                </summary>
+                <div className="mt-3">
+                  <CollectionPermissions token={token} collections={collections} selectedCollectionId={selectedColId} currentUser={currentUser} ownerId={drawer.owner_user_id} users={users} departments={departments} groups={groups} capabilities={drawer.capabilities} revision={collectionRulesRevision} />
+                </div>
+              </details>
             </>
           )}
         </div>

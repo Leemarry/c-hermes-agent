@@ -10,7 +10,7 @@ import { AgentFeishuModal, type AgentFeishuMode } from "@/components/AgentFeishu
 import { FeishuSetupModal } from "@/components/AgentHubModals";
 import { AgentWizardModal } from "@/components/AgentWizardModal";
 import {
-  SCENARIO_CARDS, activeModelDisplay, buildAgentModelUpdate, buildMcpSnippet, buildScenarioGrantUpdates,
+  DELEGATION_PRESET_CARDS, SCENARIO_CARDS, activeModelDisplay, applyDelegationPreset, buildAgentModelUpdate, buildMcpSnippet, buildScenarioGrantUpdates, detectDelegationPreset,
   canManageDelegation, channelOptions, drawerIdsFromGrants, enabledGrantScopes, feishuChannelDisplay,
   findFeishuChannel, findWeixinChannel, isModelFormDirty, modelFormFromAgent, modelSourceLabel, rolePreset,
   scenarioPartial, scenarioScopes, selectedScenariosFromGrants, weixinChannelDisplay, type ModelFormState,
@@ -241,6 +241,12 @@ export function AgentHubPanel({
     catch (err) { toast.error((err as Error).message || errMsg); } finally { setAssignmentBusy(null); }
   };
   const toggleScenario = (id: string, checked: boolean) => { setSelectedScenarios((p) => (checked ? Array.from(new Set([...p, id])) : p.filter((x) => x !== id))); setChangedScenarios((p) => (p.includes(id) ? p : [...p, id])); };
+  const selectDelegationPreset = (presetId: "readonly" | "collab" | "manager") => {
+    const visibleIds = SCENARIO_CARDS.filter((c) => !c.feature || capabilities?.assistant_features?.[c.feature]).map((c) => c.id);
+    const nextIds = applyDelegationPreset(presetId, visibleIds);
+    setSelectedScenarios(nextIds);
+    setChangedScenarios(visibleIds);
+  };
   const toggleDrawerId = (id: string, checked: boolean) => { setDrawerTouched(true); setScenarioDrawerIds((p) => (checked ? Array.from(new Set([...p, id])) : p.filter((x) => x !== id))); };
   const openWizard = () => setWizardOpen(true);
   const handleWizardCreated = useCallback((created: AgentHubItem) => {
@@ -527,61 +533,99 @@ export function AgentHubPanel({
                   </Card>
                 </div>
               )}
-              {activeTab === "permissions" && (
+              {activeTab === "permissions" && (() => {
+                const availableIds = scenarioCards.map((c) => c.id);
+                const presetState = detectDelegationPreset(selectedScenarios, availableIds);
+                return (
                 <Card className="space-y-3 p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-1.5"><h3 className="ui-title whitespace-nowrap">【{selectedAgent.name}】可以做什么</h3><InfoTip label="打开后，它可以在你的权限范围内做这些事；关闭就禁用。保存后立即生效。">打开后，它可以在你的权限范围内做这些事；关闭就禁用。保存后立即生效。</InfoTip></div>
-                    <Badge tone={enabledCount > 0 ? "green" : "gray"}>已启用 {enabledCount} 项</Badge>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <h3 className="ui-title whitespace-nowrap">【{selectedAgent.name}】可以做什么</h3>
+                      <InfoTip label="打开后，它可以在你的权限范围内做这些事；关闭就禁用。保存后立即生效。先选高频三大块一勾即用，也可展开下方「高级微调」。">打开后，它可以在你的权限范围内做这些事；关闭就禁用。保存后立即生效。先选高频三大块一勾即用，也可展开下方「高级微调」。</InfoTip>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {presetState.isCustomized && <Badge tone="amber">已微调</Badge>}
+                      <Badge tone={enabledCount > 0 ? "green" : "gray"}>已启用 {enabledCount} 项</Badge>
+                    </div>
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {scenarioCards.map((card) => (
-                      <div key={card.id} className={cn("ui-row flex items-center justify-between gap-3 rounded-xl border border-black/[0.06] px-3 py-2.5 transition", grantLocked && "opacity-70")}>
-                        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900">
-                          <span className="whitespace-nowrap">{card.title}</span><InfoTip label={`${card.hint}。${card.description}`}>{card.hint}。{card.description}</InfoTip>
-                          {scenarioPartial(card.id, selectedAgent.delegation_grants) && <Badge tone="amber">部分已开启</Badge>}
-                        </div>
-                        <Switch checked={selectedScenarios.includes(card.id)} disabled={grantLocked} label={card.title} onChange={(next) => toggleScenario(card.id, next)} />
-                      </div>
-                    ))}
-                  </div>
-                  <div className="grid gap-4 lg:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900"><span className="whitespace-nowrap">限定可访问的空间</span><InfoTip label="全部关闭表示不额外限定。仍受你本人的实时权限约束；被移出空间后立即失效。">全部关闭表示不额外限定。仍受你本人的实时权限约束；被移出空间后立即失效。</InfoTip></div>
-                      <div className="max-h-36 overflow-auto rounded-2xl border border-black/[0.06] p-1">
-                        {!accessibleDrawers.length ? <p className="px-2 py-1 text-xs text-slate-500">暂无可选空间</p> : accessibleDrawers.map((d) => (
-                          <div key={d.id} className="ui-row flex items-center gap-2 px-2 py-1.5 text-xs text-slate-700">
-                            <span className="min-w-0 flex-1 truncate">{d.name}</span><span className="shrink-0 text-[11px] text-slate-500">{drawerTypeLabel(d.drawer_type)}</span>
-                            <Switch size="sm" checked={scenarioDrawerIds.includes(d.id)} disabled={grantLocked} label={`限定可访问 ${d.name}`} onChange={(next) => toggleDrawerId(d.id, next)} />
+                  <div className="grid gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="AI 助手授权三大块">
+                    {DELEGATION_PRESET_CARDS.map((preset) => {
+                      const active = presetState.presetId === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={grantLocked}
+                          onClick={() => selectDelegationPreset(preset.id)}
+                          className={cn(
+                            "rounded-2xl border p-3.5 text-left transition",
+                            active ? "border-[#0071e3]/50 bg-[#0071e3]/[0.07]" : "border-black/[0.08] bg-white hover:border-black/[0.16]",
+                            grantLocked && "opacity-70",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-sm font-semibold text-slate-900">
+                            <span>{preset.title}</span>
+                            {active && <Badge tone={presetState.isCustomized ? "amber" : "blue"}>{presetState.isCustomized ? "已微调" : "已选"}</Badge>}
                           </div>
-                        ))}
-                      </div>
-                      {discoverableDrawers.length > 0 && (
-                        <div className="rounded-2xl bg-amber-50/70 px-3 py-2">
-                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-900"><span className="whitespace-nowrap">未加入的空间</span><InfoTip label="未加入的空间（申请通过后才会出现在可选列表）">未加入的空间（申请通过后才会出现在可选列表）</InfoTip></div>
-                          <div className="mt-1 space-y-1">{discoverableDrawers.map((d) => <div key={d.id} className="flex items-center justify-between gap-2 text-xs text-amber-900"><span className="truncate">{d.name}</span>{onApplyDrawer && <Button size="xs" variant="outline" onClick={() => onApplyDrawer(d)}>申请加入</Button>}</div>)}</div>
-                        </div>
-                      )}
-                    </div>
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900"><span className="whitespace-nowrap">建协同空间划拨上限</span><InfoTip label={`开启「建协同空间」时需要：允许 AI 从你的个人主配额中最多划出的空间（GB）。当前角色：${roleLabel(currentUser.global_role)} · AI 只能使用你本人拥有的权限。`}>开启「建协同空间」时需要：允许 AI 从你的个人主配额中最多划出的空间（GB）。当前角色：{roleLabel(currentUser.global_role)} · AI 只能使用你本人拥有的权限。</InfoTip></div>
-                      <div className="max-w-xs"><TextField label="最大划拨额度（GB）" type="number" min={0.1} step={0.1} value={maxCarveGb} onChange={(e) => { setCarveTouched(true); setMaxCarveGb(e.target.value); }} disabled={!selectedScenarios.includes("collab") || grantLocked} /></div>
-                    </div>
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-600">{preset.description}</p>
+                          {preset.riskNote && <p className="mt-1.5 text-[11px] text-amber-700">{preset.riskNote}</p>}
+                        </button>
+                      );
+                    })}
                   </div>
                   {!canManage && <p className="flex items-center gap-1.5 text-[11px] text-amber-700"><InfoTip label="仅助手拥有者或管理员可修改授权；如为他人共享助手，请由拥有者本人在 Web 页面确认。">只读 · 由拥有者确认</InfoTip><span>只读 · 由拥有者确认</span></p>}
                   {grantError && <p role="alert" className="rounded-xl bg-red-50 p-2 text-xs text-red-700">{grantError}</p>}
                   <div className="flex flex-wrap items-center gap-2">
                     <Button size="md" icon={<ShieldCheck {...ICON} />} loading={savingGrants} disabled={!canManage} onClick={() => void handleSaveGrants()}>确认授权并生效</Button>
                     <InfoTip label="只提交本次改动的授权项，未改动项保持不变；部分开启不会被自动全选。">只提交本次改动的授权项，未改动项保持不变；部分开启不会被自动全选。</InfoTip>
+                    <Button size="xs" variant="outline" aria-expanded={fineGrainedOpen} icon={fineGrainedOpen ? <ChevronUp {...ICON_SM} /> : <ChevronDown {...ICON_SM} />} onClick={() => setFineGrainedOpen((o) => !o)}>{fineGrainedOpen ? "收起高级微调" : "展开全部细粒度权限（高级微调）"}</Button>
                   </div>
-                  <div className="border-t border-black/[0.05] pt-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5"><span className="text-[11px] text-slate-500">细粒度权限</span><InfoTip label="上面的开关和下面的细粒度权限控制同一份授权，保存后自动同步。">上面的开关和下面的细粒度权限控制同一份授权，保存后自动同步。</InfoTip></div>
-                      <Button size="xs" variant="outline" aria-expanded={fineGrainedOpen} icon={fineGrainedOpen ? <ChevronUp {...ICON_SM} /> : <ChevronDown {...ICON_SM} />} onClick={() => setFineGrainedOpen((o) => !o)}>{fineGrainedOpen ? "收起细粒度权限" : "展开全部细粒度权限"}</Button>
+                  {fineGrainedOpen && (
+                    <div className="space-y-4 border-t border-black/[0.06] pt-3">
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {scenarioCards.map((card) => (
+                          <div key={card.id} className={cn("ui-row flex items-center justify-between gap-3 rounded-xl border border-black/[0.06] px-3 py-2.5 transition", grantLocked && "opacity-70")}>
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900">
+                              <span className="whitespace-nowrap">{card.title}</span><InfoTip label={`${card.hint}。${card.description}`}>{card.hint}。{card.description}</InfoTip>
+                              {scenarioPartial(card.id, selectedAgent.delegation_grants) && <Badge tone="amber">部分已开启</Badge>}
+                            </div>
+                            <Switch checked={selectedScenarios.includes(card.id)} disabled={grantLocked} label={card.title} onChange={(next) => toggleScenario(card.id, next)} />
+                          </div>
+                        ))}
+                      </div>
+                      <div className="grid gap-4 lg:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900"><span className="whitespace-nowrap">限定可访问的空间</span><InfoTip label="全部关闭表示不额外限定。仍受你本人的实时权限约束；被移出空间后立即失效。">全部关闭表示不额外限定。仍受你本人的实时权限约束；被移出空间后立即失效。</InfoTip></div>
+                          <div className="max-h-36 overflow-auto rounded-2xl border border-black/[0.06] p-1">
+                            {!accessibleDrawers.length ? <p className="px-2 py-1 text-xs text-slate-500">暂无可选空间</p> : accessibleDrawers.map((d) => (
+                              <div key={d.id} className="ui-row flex items-center gap-2 px-2 py-1.5 text-xs text-slate-700">
+                                <span className="min-w-0 flex-1 truncate">{d.name}</span><span className="shrink-0 text-[11px] text-slate-500">{drawerTypeLabel(d.drawer_type)}</span>
+                                <Switch size="sm" checked={scenarioDrawerIds.includes(d.id)} disabled={grantLocked} label={`限定可访问 ${d.name}`} onChange={(next) => toggleDrawerId(d.id, next)} />
+                              </div>
+                            ))}
+                          </div>
+                          {discoverableDrawers.length > 0 && (
+                            <div className="rounded-2xl bg-amber-50/70 px-3 py-2">
+                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-900"><span className="whitespace-nowrap">未加入的空间</span><InfoTip label="未加入的空间（申请通过后才会出现在可选列表）">未加入的空间（申请通过后才会出现在可选列表）</InfoTip></div>
+                              <div className="mt-1 space-y-1">{discoverableDrawers.map((d) => <div key={d.id} className="flex items-center justify-between gap-2 text-xs text-amber-900"><span className="truncate">{d.name}</span>{onApplyDrawer && <Button size="xs" variant="outline" onClick={() => onApplyDrawer(d)}>申请加入</Button>}</div>)}</div>
+                            </div>
+                          )}
+                        </div>
+                        <div className="space-y-1.5">
+                          <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900"><span className="whitespace-nowrap">建协同空间划拨上限</span><InfoTip label={`开启「建协同空间」时需要：允许 AI 从你的个人主配额中最多划出的空间（GB）。当前角色：${roleLabel(currentUser.global_role)} · AI 只能使用你本人拥有的权限。`}>开启「建协同空间」时需要：允许 AI 从你的个人主配额中最多划出的空间（GB）。当前角色：{roleLabel(currentUser.global_role)} · AI 只能使用你本人拥有的权限。</InfoTip></div>
+                          <div className="max-w-xs"><TextField label="最大划拨额度（GB）" type="number" min={0.1} step={0.1} value={maxCarveGb} onChange={(e) => { setCarveTouched(true); setMaxCarveGb(e.target.value); }} disabled={!selectedScenarios.includes("collab") || grantLocked} /></div>
+                        </div>
+                      </div>
+                      <div className="border-t border-black/[0.05] pt-3">
+                        <AgentsConsole token={token} mode="scopes_only" lockedTokenId={selectedAgent.service_agent_token_id} lockedTokenLabel={selectedAgent.name} onGrantsSaved={() => void loadHub(selectedAgent.id, true)} />
+                      </div>
                     </div>
-                    {fineGrainedOpen && <div className="mt-3"><AgentsConsole token={token} mode="scopes_only" lockedTokenId={selectedAgent.service_agent_token_id} lockedTokenLabel={selectedAgent.name} onGrantsSaved={() => void loadHub(selectedAgent.id, true)} /></div>}
-                  </div>
+                  )}
                 </Card>
-              )}
+                );
+              })()}
               {activeTab === "workstation" && <AgentWorkstationPanel token={token} mountId={selectedAgent.mount_id} currentUser={currentUser} accessibleDrawers={accessibleDrawers} onBack={() => setActiveTab("overview")} />}
               {activeTab === "external" && (
                 <Modal onClose={() => setActiveTab("overview")} label="连接外部工具" className="max-h-[88dvh] max-w-2xl overflow-hidden p-0">

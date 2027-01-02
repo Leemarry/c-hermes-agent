@@ -314,6 +314,32 @@ async def answer_once(
         hits, _ = await federated_hybrid_search(
             db, user=user, query=search_query, limit=8, allowed_drawer_ids=set(acl), published_only=True
         )
+        # Auto-expand adjacent slices on top multi-chunk hits so truncated docs never cause false "不知道".
+        if hits:
+            from app.services.retrieval_tools_service import tool_read_asset_slice
+
+            expanded_assets: set[str] = set()
+            for h in hits[:2]:
+                aid = h.get('asset_id')
+                if not aid or aid in expanded_assets:
+                    continue
+                expanded_assets.add(str(aid))
+                try:
+                    sliced = await tool_read_asset_slice(
+                        db,
+                        user=user,
+                        asset_id=uuid.UUID(str(aid)),
+                        chunk_start=0,
+                        chunk_end=3,
+                        allowed_drawer_ids=set(acl),
+                        agent=False,
+                    )
+                    if sliced.get('total_chunks', 0) > 1 and sliced.get('slices'):
+                        full_excerpt = '\n'.join(s['content'] for s in sliced['slices'])
+                        if len(full_excerpt) > len(str(h.get('excerpt') or '')):
+                            h['excerpt'] = full_excerpt[:2400]
+                except Exception:
+                    continue
         result['tool_calls'] = [{'tool': 'kb_federated_search', 'hits': len(hits)}]
     else:
         result['tool_calls'] = [{'tool': 'session_context_recall', 'turns': len(safe_history) // 2}]
@@ -323,6 +349,23 @@ async def answer_once(
 
     refs = result['citations'] = _format_citations(hits)
     model_excerpts = _format_model_excerpts(hits)
+    # Pre-turn ACL & version freshness validation on any asset refs mentioned in session summary/history
+    if safe_summary and acl:
+        from app.services.retrieval_tools_service import validate_refs_for_user
+
+        stale_notes: list[str] = []
+        ref_check_items = [
+            {'drawer_id': c['drawer_id'], 'asset_id': c['asset_id'], 'version_num': 1}
+            for c in refs
+            if c.get('drawer_id') and c.get('asset_id')
+        ]
+        if ref_check_items:
+            checked = await validate_refs_for_user(db, user=user, refs=ref_check_items, agent=False)
+            for item in checked:
+                if item.get('status') == 'stale' and item.get('reason'):
+                    stale_notes.append(str(item['reason']))
+        if stale_notes:
+            safe_summary = f"{safe_summary}\n[版本提醒] {'；'.join(stale_notes[:3])}"
     try:
         model = None
         if 'disabled' not in modes:

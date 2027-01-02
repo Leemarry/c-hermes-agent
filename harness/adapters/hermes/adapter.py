@@ -1,13 +1,42 @@
-"""HTTP-only Hermes / Feishu adapter owned by Harness.
+"""HTTP-only Hermes execution engine adapter owned by Harness.
 
-Translates incoming Hermes turn payloads into privacy-gated Harness / Kernel calls and formats
-safe interactive reply cards (never leaking blocked or personal-drawer content).
+Implements the pluggable ``ExecutionEngineAdapter`` protocol:
+- Dispatches full-capability turns (web_dm / collab_task / feishu / weixin) to the
+  external open-source Hermes Agent runtime (``HERMES_AGENT_URL``) over HTTP +
+  ``X-Service-Token`` + ``X-Token-Hash``.
+- Preserves privacy-gated Feishu interactive reply card helpers for backward compatibility.
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Protocol
 
+import httpx
+
+from app.config import get_harness_settings
 from app.llm import answer_question
+
+
+class ExecutionEngineAdapter(Protocol):
+    async def check_capabilities(self) -> dict[str, bool]: ...
+
+    async def execute_turn(
+        self,
+        *,
+        tenant_id: str,
+        context: dict[str, str],
+        token_hash: str,
+        prompt: str,
+        reminder: bool = False,
+    ) -> dict[str, Any]: ...
+
+    async def fetch_artifact(
+        self,
+        *,
+        tenant_id: str,
+        mount_id: str,
+        token_hash: str,
+        rel_path: str,
+    ) -> tuple[bytes, str]: ...
 
 
 def build_feishu_reply_card(
@@ -30,19 +59,147 @@ def build_feishu_reply_card(
     return {
         'config': {'wide_screen_mode': True},
         'header': {
-            'template': 'orange' if privacy_blocked else 'blue',
             'title': {'tag': 'plain_text', 'content': title[:80]},
+            'template': 'orange' if privacy_blocked else 'blue',
         },
         'elements': elements,
     }
 
 
 class HermesAdapter:
-    """Adapter that bridges Hermes runtime turns to Harness's KernelClient over HTTP only."""
+    """Real ExecutionEngineAdapter connecting thin Harness to the open-source Hermes Agent pool."""
 
-    def __init__(self, *, kernel: Any, harness_key: str | None = None) -> None:
+    def __init__(
+        self,
+        kernel: Any = None,
+        *,
+        harness_key: str | None = None,
+        hermes_url: str | None = None,
+        internal_token: str | None = None,
+        timeout: float = 180.0,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        settings = get_harness_settings()
         self.kernel = kernel
-        self.harness_key = harness_key
+        self.harness_key = (harness_key or '').strip() or None
+        self.hermes_url = (hermes_url if hermes_url is not None else settings.hermes_agent_url).strip().rstrip('/')
+        self.internal_token = internal_token if internal_token is not None else settings.internal_service_token
+        self.timeout = timeout
+        self._http_client = http_client
+
+    def _service_headers(self, token_hash: str | None = None) -> dict[str, str]:
+        headers = {'X-Service-Token': self.internal_token}
+        if token_hash:
+            headers['X-Token-Hash'] = token_hash
+        return headers
+
+    async def check_capabilities(self) -> dict[str, bool]:
+        """Probe whether the external open-source Hermes runtime passed its bwrap isolation probe."""
+        if not self.hermes_url or len(self.internal_token) < 32:
+            return {}
+        try:
+            if self._http_client is not None:
+                resp = await self._http_client.get(
+                    f'{self.hermes_url}/internal/capabilities',
+                    headers=self._service_headers(),
+                    timeout=3.0,
+                )
+            else:
+                async with httpx.AsyncClient(timeout=3.0, trust_env=False, follow_redirects=False) as client:
+                    resp = await client.get(
+                        f'{self.hermes_url}/internal/capabilities',
+                        headers=self._service_headers(),
+                    )
+            if resp.status_code != 200:
+                return {}
+            raw = resp.json().get('features')
+            return {str(k): bool(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+        except Exception:
+            return {}
+
+    async def execute_turn(
+        self,
+        *,
+        tenant_id: str,
+        context: dict[str, str],
+        token_hash: str,
+        prompt: str,
+        reminder: bool = False,
+        idempotency_key: str = '',
+    ) -> dict[str, Any]:
+        """Dispatch a real turn to the open-source Hermes Agent sandbox (/internal/turn)."""
+        if not self.hermes_url:
+            raise RuntimeError('未配置 HERMES_AGENT_URL，无法调度满血 Hermes 沙盒')
+        if len(self.internal_token) < 32:
+            raise RuntimeError('未配置有效的 INTERNAL_SERVICE_TOKEN')
+        payload = {
+            'tenant_id': str(tenant_id),
+            'context': dict(context),
+            'prompt': prompt,
+            'key': idempotency_key or 'harness-turn',
+            'reminder': bool(reminder),
+        }
+        if self._http_client is not None:
+            resp = await self._http_client.post(
+                f'{self.hermes_url}/internal/turn',
+                headers=self._service_headers(token_hash),
+                json=payload,
+                timeout=self.timeout,
+            )
+        else:
+            async with httpx.AsyncClient(timeout=self.timeout, trust_env=False, follow_redirects=False) as client:
+                resp = await client.post(
+                    f'{self.hermes_url}/internal/turn',
+                    headers=self._service_headers(token_hash),
+                    json=payload,
+                )
+        if resp.status_code == 403:
+            raise PermissionError('Hermes 沙盒上下文授权校验未通过')
+        if resp.status_code == 503:
+            raise RuntimeError('Hermes 沙盒未通过安全隔离探针，当前不可用')
+        if resp.status_code >= 400:
+            raise RuntimeError(f'Hermes 沙盒执行失败 (HTTP {resp.status_code})')
+        data = resp.json()
+        content = str(data.get('content') or '').strip()
+        if not content:
+            raise RuntimeError('Hermes 沙盒未返回有效回复')
+        artifacts = data.get('artifacts') if isinstance(data.get('artifacts'), list) else []
+        return {
+            'content': content,
+            'artifacts': artifacts[:3],
+            'engine': 'hermes',
+        }
+
+    async def fetch_artifact(
+        self,
+        *,
+        tenant_id: str,
+        mount_id: str,
+        token_hash: str,
+        rel_path: str,
+    ) -> tuple[bytes, str]:
+        """Download a validated workspace artifact (<=10 MiB) produced by a Hermes sandbox turn."""
+        if not self.hermes_url:
+            raise RuntimeError('未配置 HERMES_AGENT_URL')
+        params = {'tenant_id': str(tenant_id), 'mount_id': str(mount_id), 'path': rel_path}
+        if self._http_client is not None:
+            resp = await self._http_client.get(
+                f'{self.hermes_url}/internal/artifact',
+                headers=self._service_headers(token_hash),
+                params=params,
+                timeout=30.0,
+            )
+        else:
+            async with httpx.AsyncClient(timeout=30.0, trust_env=False, follow_redirects=False) as client:
+                resp = await client.get(
+                    f'{self.hermes_url}/internal/artifact',
+                    headers=self._service_headers(token_hash),
+                    params=params,
+                )
+        if resp.status_code != 200 or not resp.content:
+            raise RuntimeError(f'拉取 Hermes 沙盒产物失败 (HTTP {resp.status_code})')
+        mime = resp.headers.get('content-type', 'application/octet-stream').split(';', 1)[0].strip()
+        return resp.content, mime
 
     async def handle_turn(
         self,
@@ -50,14 +207,15 @@ class HermesAdapter:
         user_token: str,
         prompt: str,
         drawer_id: str | None = None,
-        title: str = '智能助手回复',
+        title: str = '企业知识助手',
     ) -> dict[str, Any]:
+        """Privacy-gated read-only card turn helper (kept for Feishu card & W12 compatibility)."""
         cleaned = (prompt or '').strip()
         if not cleaned:
-            card = build_feishu_reply_card(title=title, content='请输入要咨询的问题。')
-            return {'content': '请输入要咨询的问题。', 'citations': [], 'privacy_blocked': False, 'card': card}
+            card = build_feishu_reply_card(title=title, content='请输入具体问题。')
+            return {'content': '请输入具体问题。', 'citations': [], 'privacy_blocked': False, 'card': card}
 
-        search_kwargs: dict[str, Any] = {'drawer_id': drawer_id}
+        search_kwargs: dict[str, Any] = {'drawer_id': drawer_id, 'limit': 6, 'model_source': 'external'}
         if self.harness_key:
             search_kwargs['harness_key'] = self.harness_key
         search_res = await self.kernel.search(user_token, cleaned, **search_kwargs)
@@ -81,3 +239,6 @@ class HermesAdapter:
             'privacy_blocked': False,
             'card': card,
         }
+
+
+HermesAgentAdapter = HermesAdapter

@@ -1,10 +1,16 @@
+"""Tenant-scoped AI model provider resolution, multi-Key round-robin/failover, and privacy-gated calls."""
+from __future__ import annotations
+
 import base64
 import io
+import itertools
 from typing import Any
+
 import httpx
 from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.security import decrypt_secret
 from app.core.tenant import get_current_tenant_id
 from app.models.wiki_and_ai import AiModelProvider
@@ -14,20 +20,48 @@ from app.services.harness_bridge import (
     should_delegate_to_harness,
 )
 
+_RR_COUNTERS: dict[tuple[str, str], itertools.count] = {}
+_FAILOVER_STATUSES = frozenset({429, 500, 502, 503, 504})
 
-async def resolve_model_provider(
+
+def _rotate_equal_priority(
+    rows: list[AiModelProvider], *, tenant_key: str, slot: str
+) -> list[AiModelProvider]:
+    """Round-robin across multiple active providers of equal priority so 200 concurrent users avoid single-Key 429s."""
+    if len(rows) <= 1:
+        return list(rows)
+    defaults = [r for r in rows if r.is_default]
+    others = [r for r in rows if not r.is_default]
+    counter = _RR_COUNTERS.setdefault((tenant_key, slot), itertools.count())
+    tick = next(counter)
+    ordered: list[AiModelProvider] = []
+    if len(defaults) > 1:
+        shift = tick % len(defaults)
+        ordered.extend(defaults[shift:] + defaults[:shift])
+    else:
+        ordered.extend(defaults)
+    if len(others) > 1:
+        shift = tick % len(others)
+        ordered.extend(others[shift:] + others[:shift])
+    else:
+        ordered.extend(others)
+    return ordered
+
+
+async def resolve_model_providers(
     db: AsyncSession, *, capability_slot: str, ai_privacy_mode: str
-) -> AiModelProvider | None:
-    """Pick the active model provider for a slot while strictly enforcing drawer AI privacy rules."""
+) -> list[AiModelProvider]:
+    """Return all eligible providers for a slot in round-robin failover order while strictly enforcing privacy."""
     if ai_privacy_mode == 'disabled':
-        return None
+        return []
+    tenant_id = get_current_tenant_id()
     stmt = select(AiModelProvider).where(
-        AiModelProvider.tenant_id == get_current_tenant_id(),
+        AiModelProvider.tenant_id == tenant_id,
         AiModelProvider.capability_slot == capability_slot,
     )
     if ai_privacy_mode == 'local_only':
         stmt = stmt.where(AiModelProvider.is_local_private.is_(True))
-    rows = (
+    rows = list(
         (
             await db.execute(
                 stmt.order_by(AiModelProvider.is_default.desc(), AiModelProvider.updated_at.desc())
@@ -36,7 +70,17 @@ async def resolve_model_provider(
         .scalars()
         .all()
     )
-    return rows[0] if rows else None
+    return _rotate_equal_priority(rows, tenant_key=str(tenant_id), slot=capability_slot)
+
+
+async def resolve_model_provider(
+    db: AsyncSession, *, capability_slot: str, ai_privacy_mode: str
+) -> AiModelProvider | None:
+    """Pick the primary active model provider for a slot while strictly enforcing drawer AI privacy rules."""
+    providers = await resolve_model_providers(
+        db, capability_slot=capability_slot, ai_privacy_mode=ai_privacy_mode
+    )
+    return providers[0] if providers else None
 
 
 async def resolve_vision_provider(
@@ -78,6 +122,29 @@ def _build_headers(provider: AiModelProvider) -> dict[str, str]:
     return headers
 
 
+def _is_dashscope_native_rerank(base_url: str, api_protocol: str = '') -> bool:
+    low = (base_url or '').lower()
+    return api_protocol == 'dashscope_native' or (
+        'dashscope' in low and 'services/rerank' in low
+    )
+
+
+def _rerank_endpoint(base_url: str, api_protocol: str = '') -> str:
+    base = (base_url or '').strip().rstrip('/')
+    if base.endswith('/text-rerank') or base.endswith('/rerank') or base.endswith('/reranks'):
+        return base
+    if _is_dashscope_native_rerank(base, api_protocol):
+        return f'{base}/services/rerank/text-rerank/text-rerank' if '/api/v1' in base else f'{base}/api/v1/services/rerank/text-rerank/text-rerank'
+    return f'{base}/rerank'
+
+
+def _embedding_endpoint(base_url: str) -> str:
+    base = (base_url or '').strip().rstrip('/')
+    if base.endswith('/embeddings'):
+        return base
+    return f'{base}/embeddings'
+
+
 async def call_text_llm(
     db: AsyncSession,
     *,
@@ -86,45 +153,52 @@ async def call_text_llm(
     user_prompt: str,
     max_tokens: int = 1800,
 ) -> str | None:
-    provider = await resolve_model_provider(
+    providers = await resolve_model_providers(
         db, capability_slot='text_llm', ai_privacy_mode=ai_privacy_mode
     )
-    if provider is None:
+    if not providers:
         return None
     messages = [
         {'role': 'system', 'content': system_prompt},
         {'role': 'user', 'content': user_prompt},
     ]
-    if should_delegate_to_harness():
-        plain_key = decrypt_secret(provider.api_key_encrypted) if provider.api_key_encrypted else ''
-        return await delegate_text_completion(
-            base_url=provider.base_url,
-            api_key=plain_key,
-            model_id=provider.model_id,
-            messages=messages,
-            max_tokens=max_tokens,
-            temperature=0.2,
-            timeout_seconds=45.0,
-        )
-    base = provider.base_url.rstrip('/')
-    try:
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            resp = await client.post(
-                f'{base}/chat/completions',
-                headers=_build_headers(provider),
-                json={
-                    'model': provider.model_id,
-                    'messages': messages,
-                    'max_tokens': max_tokens,
-                    'temperature': 0.2,
-                },
+    for provider in providers:
+        if should_delegate_to_harness():
+            plain_key = decrypt_secret(provider.api_key_encrypted) if provider.api_key_encrypted else ''
+            delegated = await delegate_text_completion(
+                base_url=provider.base_url,
+                api_key=plain_key,
+                model_id=provider.model_id,
+                messages=messages,
+                max_tokens=max_tokens,
+                temperature=0.2,
+                timeout_seconds=45.0,
             )
-            if resp.status_code >= 300:
-                return None
-            data: dict[str, Any] = resp.json()
-            return data['choices'][0]['message']['content']
-    except Exception:
-        return None
+            if delegated is not None:
+                return delegated
+            continue
+        base = provider.base_url.rstrip('/')
+        try:
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                resp = await client.post(
+                    f'{base}/chat/completions',
+                    headers=_build_headers(provider),
+                    json={
+                        'model': provider.model_id,
+                        'messages': messages,
+                        'max_tokens': max_tokens,
+                        'temperature': 0.2,
+                    },
+                )
+                if resp.status_code in _FAILOVER_STATUSES:
+                    continue
+                if resp.status_code >= 300:
+                    return None
+                data: dict[str, Any] = resp.json()
+                return data['choices'][0]['message']['content']
+        except Exception:
+            continue
+    return None
 
 
 def compress_image_for_vision(
@@ -247,31 +321,113 @@ async def call_embedding(
 ) -> list[list[float]] | None:
     if not texts:
         return None
-    provider = await resolve_model_provider(
+    providers = await resolve_model_providers(
         db, capability_slot='embedding', ai_privacy_mode=ai_privacy_mode
     )
-    if provider is None:
+    if not providers:
         return None
-    if should_delegate_to_harness():
-        plain_key = decrypt_secret(provider.api_key_encrypted) if provider.api_key_encrypted else ''
-        return await delegate_embedding(
-            base_url=provider.base_url,
-            api_key=plain_key,
-            model_id=provider.model_id,
-            texts=texts,
-            timeout_seconds=30.0,
-        )
-    base = provider.base_url.rstrip('/')
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(
-                f'{base}/embeddings',
-                headers=_build_headers(provider),
-                json={'model': provider.model_id, 'input': texts},
+    for provider in providers:
+        if should_delegate_to_harness():
+            plain_key = decrypt_secret(provider.api_key_encrypted) if provider.api_key_encrypted else ''
+            delegated = await delegate_embedding(
+                base_url=provider.base_url,
+                api_key=plain_key,
+                model_id=provider.model_id,
+                texts=texts,
+                timeout_seconds=30.0,
             )
-            if resp.status_code >= 300:
-                return None
-            data = resp.json()
-            return [item['embedding'] for item in data.get('data', [])]
-    except Exception:
+            if delegated is not None:
+                return delegated
+            continue
+        url = _embedding_endpoint(provider.base_url)
+        payload: dict[str, Any] = {'model': provider.model_id, 'input': texts}
+        # Qwen / text-embedding-v3/v4 compatible APIs support explicit 1024-dim output for HNSW index alignment
+        raw_cfg = provider.raw_config_json if isinstance(provider.raw_config_json, dict) else {}
+        if raw_cfg.get('dimensions'):
+            payload['dimensions'] = int(raw_cfg['dimensions'])
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(url, headers=_build_headers(provider), json=payload)
+                if resp.status_code in _FAILOVER_STATUSES:
+                    continue
+                if resp.status_code >= 300:
+                    return None
+                data = resp.json()
+                items = data.get('data') or []
+                if items:
+                    return [item['embedding'] for item in items if isinstance(item, dict) and 'embedding' in item]
+                # DashScope native fallback shape: output.embeddings[].embedding
+                out_embs = (data.get('output') or {}).get('embeddings') or []
+                if out_embs:
+                    return [item['embedding'] for item in out_embs if isinstance(item, dict) and 'embedding' in item]
+        except Exception:
+            continue
+    return None
+
+
+async def call_rerank(
+    db: AsyncSession,
+    *,
+    ai_privacy_mode: str,
+    query: str,
+    documents: list[str],
+    top_n: int = 12,
+) -> list[tuple[int, float]] | None:
+    """Privacy-gated Cross-Encoder rerank (supports DashScope native & OpenAI/Jina/TEI /rerank).
+
+    Returns ``[(doc_index, relevance_score), ...]`` sorted descending, or ``None`` when
+    blocked by privacy (disabled / local_only without local_private reranker) or unconfigured.
+    """
+    if not query.strip() or not documents:
         return None
+    providers = await resolve_model_providers(
+        db, capability_slot='rerank', ai_privacy_mode=ai_privacy_mode
+    )
+    if not providers:
+        return None
+    capped_top_n = max(1, min(len(documents), int(top_n or 12)))
+    for provider in providers:
+        url = _rerank_endpoint(provider.base_url, provider.api_protocol)
+        is_dash = _is_dashscope_native_rerank(url, provider.api_protocol)
+        if is_dash:
+            payload: dict[str, Any] = {
+                'model': provider.model_id,
+                'input': {'query': query, 'documents': documents},
+                'parameters': {'top_n': capped_top_n, 'return_documents': False},
+            }
+        else:
+            payload = {
+                'model': provider.model_id,
+                'query': query,
+                'documents': documents,
+                'top_n': capped_top_n,
+            }
+        try:
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                resp = await client.post(url, headers=_build_headers(provider), json=payload)
+                if resp.status_code in _FAILOVER_STATUSES:
+                    continue
+                if resp.status_code >= 300:
+                    return None
+                data = resp.json()
+                raw_results = (
+                    (data.get('output') or {}).get('results')
+                    if isinstance(data.get('output'), dict)
+                    else (data.get('results') or data.get('data'))
+                )
+                if not isinstance(raw_results, list):
+                    continue
+                ranked: list[tuple[int, float]] = []
+                for item in raw_results:
+                    if not isinstance(item, dict):
+                        continue
+                    idx = item.get('index')
+                    score = item.get('relevance_score', item.get('score'))
+                    if isinstance(idx, int) and 0 <= idx < len(documents) and score is not None:
+                        ranked.append((idx, float(score)))
+                if ranked:
+                    ranked.sort(key=lambda pair: pair[1], reverse=True)
+                    return ranked[:capped_top_n]
+        except Exception:
+            continue
+    return None

@@ -125,12 +125,120 @@ def extract_text_from_blob(raw_bytes: bytes, filename: str, mime_type: str) -> s
     return ''
 
 
-def chunk_text(text: str, max_chars: int = 900, overlap: int = 120) -> list[str]:
-    clean = text.strip()
+def extract_document_outline(text: str) -> list[dict]:
+    """Extract lightweight heading skeleton (Markdown #, Chinese numbered sections, Excel sheets)."""
+    outline: list[dict] = []
+    if not text:
+        return outline
+    for idx, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line:
+            continue
+        m_md = re.match(r'^(#{1,4})\s+(.+)$', line)
+        if m_md:
+            outline.append({'heading': m_md.group(2).strip()[:120], 'level': len(m_md.group(1)), 'start_line': idx})
+        elif re.match(r'^(?:[一二三四五六七八九十]+[、.．]|[0-9]{1,2}[.、)]\s*\S|【[^】]{2,40}】)', line) and len(line) <= 80:
+            outline.append({'heading': line[:120], 'level': 2, 'start_line': idx})
+        if len(outline) >= 80:
+            break
+    return outline
+
+
+def chunk_text_structured(text: str, max_chars: int = 900, overlap: int = 120) -> tuple[list[dict], list[dict]]:
+    """Structure-aware chunking preserving headings, fenced code blocks, table rows and line numbers."""
+    clean = (text or '').strip()
     if not clean:
-        return []
-    step = max(1, max_chars - overlap)
-    return [clean] if len(clean) <= max_chars else [clean[i:i + max_chars] for i in range(0, len(clean), step)]
+        return [], []
+    lines = clean.splitlines()
+    outline = extract_document_outline(clean)
+    chunks: list[dict] = []
+    heading_stack: list[tuple[int, str]] = []
+    buf: list[str] = []
+    buf_len = 0
+    buf_start_line = 1
+    in_code_fence = False
+
+    def _current_section() -> str:
+        return ' > '.join(h for _, h in heading_stack[-3:])
+
+    def _flush(end_line: int) -> None:
+        nonlocal buf, buf_len
+        body = '\n'.join(buf).strip()
+        if not body:
+            buf, buf_len = [], 0
+            return
+        chunks.append({
+            'content': body,
+            'section_path': _current_section(),
+            'start_line': buf_start_line,
+            'end_line': max(buf_start_line, end_line),
+        })
+        if overlap > 0 and len(body) > overlap:
+            tail_lines: list[str] = []
+            tail_len = 0
+            for ln in reversed(buf):
+                if tail_len + len(ln) > overlap and tail_lines:
+                    break
+                tail_lines.append(ln)
+                tail_len += len(ln) + 1
+            tail_lines.reverse()
+            buf = tail_lines
+            buf_len = sum(len(x) + 1 for x in buf)
+        else:
+            buf, buf_len = [], 0
+
+    for line_no, raw_line in enumerate(lines, start=1):
+        stripped = raw_line.strip()
+        if stripped.startswith('```'):
+            in_code_fence = not in_code_fence
+        m_md = re.match(r'^(#{1,4})\s+(.+)$', stripped) if not in_code_fence else None
+        if m_md:
+            if buf:
+                _flush(line_no - 1)
+                buf, buf_len = [], 0
+                buf_start_line = line_no
+            lvl = len(m_md.group(1))
+            title = m_md.group(2).strip()[:80]
+            while heading_stack and heading_stack[-1][0] >= lvl:
+                heading_stack.pop()
+            heading_stack.append((lvl, title))
+        if not buf:
+            buf_start_line = line_no
+        # Hard split ultra-long single line (e.g., minified text without newlines)
+        if len(raw_line) > max_chars and not buf:
+            step = max(1, max_chars - overlap)
+            for pos in range(0, len(raw_line), step):
+                chunks.append({
+                    'content': raw_line[pos : pos + max_chars],
+                    'section_path': _current_section(),
+                    'start_line': line_no,
+                    'end_line': line_no,
+                })
+            buf_start_line = line_no + 1
+            continue
+        if buf_len + len(raw_line) + 1 > max_chars and buf and not in_code_fence:
+            _flush(line_no - 1)
+            buf_start_line = max(1, line_no - len(buf))
+        buf.append(raw_line)
+        buf_len += len(raw_line) + 1
+    if buf:
+        _flush(len(lines))
+
+    total = len(chunks)
+    for idx, ch in enumerate(chunks):
+        ch['chunk_index'] = idx
+        ch['has_prev'] = idx > 0
+        ch['has_next'] = idx < total - 1
+    for item in outline:
+        ln = int(item.get('start_line') or 1)
+        matched = next((c['chunk_index'] for c in chunks if c['start_line'] <= ln <= c['end_line']), 0)
+        item['chunk_index'] = matched
+    return chunks, outline
+
+
+def chunk_text(text: str, max_chars: int = 900, overlap: int = 120) -> list[str]:
+    structured, _ = chunk_text_structured(text, max_chars=max_chars, overlap=overlap)
+    return [c['content'] for c in structured]
 
 
 async def enqueue_ingest_job(asset_id: uuid.UUID, version_id: uuid.UUID) -> None:
@@ -290,9 +398,36 @@ async def process_asset_ingest(db: AsyncSession, *, asset_id: uuid.UUID, version
     await db.execute(delete(DocumentChunk).where(DocumentChunk.tenant_id == asset.tenant_id, DocumentChunk.asset_id == asset.id))
     chunks: list[str] = []
     if asset.publish_status == 'published':
-        chunks = chunk_text(extracted_text)
+        structured_chunks, doc_outline = chunk_text_structured(extracted_text)
+        chunks = [c['content'] for c in structured_chunks]
+        meta = dict(asset.extracted_metadata_json or {})
+        meta['outline'] = doc_outline[:80]
+        meta['total_chunks'] = len(structured_chunks)
+        meta['total_lines'] = len(extracted_text.splitlines())
+        asset.extracted_metadata_json = meta
         embeddings = await call_embedding(db, ai_privacy_mode=drawer.ai_privacy_mode, texts=chunks)
-        db.add_all([DocumentChunk(drawer_id=drawer.id, collection_id=asset.collection_id, asset_id=asset.id, asset_version_id=version.id, chunk_index=i, content_text=c, embedding=embeddings[i] if embeddings and i < len(embeddings) else None, metadata_json={'title': asset.title, 'mime_type': asset.mime_type, 'tags': asset.tags_json or []}) for i, c in enumerate(chunks)])
+        db.add_all([
+            DocumentChunk(
+                drawer_id=drawer.id,
+                collection_id=asset.collection_id,
+                asset_id=asset.id,
+                asset_version_id=version.id,
+                chunk_index=i,
+                content_text=sc['content'],
+                embedding=embeddings[i] if embeddings and i < len(embeddings) else None,
+                metadata_json={
+                    'title': asset.title,
+                    'mime_type': asset.mime_type,
+                    'tags': asset.tags_json or [],
+                    'section_path': sc.get('section_path') or '',
+                    'start_line': sc.get('start_line'),
+                    'end_line': sc.get('end_line'),
+                    'has_prev': bool(sc.get('has_prev', False)),
+                    'has_next': bool(sc.get('has_next', False)),
+                },
+            )
+            for i, sc in enumerate(structured_chunks)
+        ])
     dup_peers = (await db.execute(select(AssetNode).where(AssetNode.drawer_id == drawer.id, AssetNode.id != asset.id, AssetNode.is_deleted.is_(False), AssetNode.title == asset.title))).scalars().all()
     wiki_page = wiki_rev = None
     if (drawer.auto_compile_wiki if compile_wiki is None else compile_wiki) and asset.publish_status == 'published':

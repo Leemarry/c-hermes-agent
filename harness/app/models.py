@@ -22,8 +22,32 @@ class HarnessChatSession(Base):
     user_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     tenant_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(160), nullable=False, default='新对话')
+    mode: Mapped[str] = mapped_column(String(24), nullable=False, default='quick', server_default='quick')
+    mount_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    drawer_ids_json: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    state_card_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    compacted_through_message_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    compacted_turns_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    context_tokens_estimate: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=text('now()'))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow, server_default=text('now()'))
+
+
+class HarnessToolPayload(Base):
+    """Offloaded tool outputs older than 2 turns so 200-turn sessions stay compact."""
+
+    __tablename__ = 'harness_tool_payloads'
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(64), ForeignKey('harness_chat_sessions.id', ondelete='CASCADE'), nullable=False, index=True)
+    turn_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    ref_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    tool_name: Mapped[str] = mapped_column(String(64), nullable=False, default='read_asset_slice')
+    asset_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    version_num: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    summary_line: Mapped[str] = mapped_column(Text, nullable=False, default='')
+    payload_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=text('now()'))
 
 
 class HarnessChatMessage(Base):

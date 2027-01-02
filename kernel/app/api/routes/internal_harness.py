@@ -21,9 +21,18 @@ from app.core.security import decrypt_secret
 from app.db.session import get_db
 from app.models.drawer import Drawer
 from app.models.registry import HarnessRegistration
-from app.models.wiki_and_ai import AiModelProvider
+from app.models.steward import AgentAssignment, AgentPersona, StewardMount
+from app.models.wiki_and_ai import AgentToken, AiModelProvider
 from app.services.audit_service import record_audit
 from app.services.permission_service import AuthPrincipal, resolve_drawer_access
+from app.services.retrieval_tools_service import (
+    tool_get_asset_outline,
+    tool_list_catalog,
+    tool_read_asset_slice,
+    tool_search_exact,
+    tool_search_hybrid,
+    validate_refs_for_user,
+)
 from app.services.search_service import federated_hybrid_search, fetch_recent_drawer_chunks
 
 router = APIRouter(
@@ -39,6 +48,52 @@ class HarnessSearchRequest(BaseModel):
     limit: int = Field(default=8, ge=1, le=50)
     model_source: Literal['kernel_default', 'external'] = 'kernel_default'
     fallback_recent: bool = False
+
+
+class HarnessRefItem(BaseModel):
+    drawer_id: str
+    asset_id: str | None = None
+    wiki_page_id: str | None = None
+    version_num: int | None = None
+
+
+class HarnessValidateRefsRequest(BaseModel):
+    refs: list[HarnessRefItem] = Field(default_factory=list, max_length=200)
+    model_source: Literal['kernel_default', 'external'] = 'kernel_default'
+
+
+class HarnessMountContextRequest(BaseModel):
+    mount_id: uuid.UUID | None = None
+    drawer_id: uuid.UUID | None = None
+
+
+class HarnessCatalogToolRequest(BaseModel):
+    drawer_id: uuid.UUID | None = None
+    query: str | None = Field(default=None, max_length=200)
+    limit: int = Field(default=30, ge=1, le=100)
+    model_source: Literal['kernel_default', 'external'] = 'kernel_default'
+
+
+class HarnessExactSearchToolRequest(BaseModel):
+    pattern: str = Field(..., min_length=1, max_length=120)
+    is_regex: bool = False
+    drawer_id: uuid.UUID | None = None
+    limit: int = Field(default=20, ge=1, le=50)
+    model_source: Literal['kernel_default', 'external'] = 'kernel_default'
+
+
+class HarnessOutlineToolRequest(BaseModel):
+    asset_id: uuid.UUID
+    model_source: Literal['kernel_default', 'external'] = 'kernel_default'
+
+
+class HarnessSliceToolRequest(BaseModel):
+    asset_id: uuid.UUID
+    chunk_start: int = Field(default=0, ge=0, le=5000)
+    chunk_end: int = Field(default=2, ge=0, le=5000)
+    line_start: int | None = Field(default=None, ge=1)
+    line_end: int | None = Field(default=None, ge=1)
+    model_source: Literal['kernel_default', 'external'] = 'kernel_default'
 
 
 async def _choose_default_text_provider(db: AsyncSession, tenant_id: uuid.UUID) -> AiModelProvider | None:
@@ -203,3 +258,285 @@ async def harness_privacy_gated_search(
         'privacy_blocked': privacy_blocked,
         'blocked_reason': blocked_reason,
     }
+
+
+async def _resolve_effective_privacy(
+    db: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    model_source: str,
+    harness_key: str | None,
+) -> tuple[str, bool, HarnessRegistration | None]:
+    chosen = await _choose_default_text_provider(db, tenant_id)
+    max_privacy_mode, is_local_private = _effective_max_privacy_mode(chosen, model_source)
+    harness_reg: HarnessRegistration | None = None
+    if isinstance(harness_key, str) and harness_key.strip():
+        key_hash = hashlib.sha256(harness_key.strip().encode('utf-8')).hexdigest()
+        harness_reg = await db.scalar(
+            select(HarnessRegistration).where(
+                HarnessRegistration.tenant_id == tenant_id,
+                HarnessRegistration.api_key_hash == key_hash,
+            )
+        )
+        if harness_reg is None or harness_reg.status != 'active':
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail='Harness 节点凭证无效或已停用',
+            )
+        harness_reg.last_seen_at = datetime.now(timezone.utc)
+        if (
+            harness_reg.harness_type == 'byo'
+            or not harness_reg.is_local_private
+            or harness_reg.max_privacy_mode != 'local_only'
+        ):
+            max_privacy_mode = 'cloud_allowed'
+            is_local_private = False
+    return max_privacy_mode, is_local_private, harness_reg
+
+
+@router.post('/validate-refs')
+async def harness_validate_refs(
+    body: HarnessValidateRefsRequest,
+    harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    """Pre-turn authoritative ACL, privacy-mode and version gate for Harness compacted state cards."""
+    max_privacy_mode, is_local_private, _ = await _resolve_effective_privacy(
+        db,
+        tenant_id=principal.tenant_id,
+        model_source=body.model_source,
+        harness_key=harness_key,
+    )
+    results = await validate_refs_for_user(
+        db,
+        user=principal.user,
+        refs=[item.model_dump() for item in body.refs],
+        agent=True,
+        max_privacy_mode=max_privacy_mode,
+    )
+    revoked_count = sum(1 for r in results if r['status'] == 'revoked')
+    stale_count = sum(1 for r in results if r['status'] == 'stale')
+    await record_audit(
+        db,
+        action='harness.validate_refs',
+        target_type='search',
+        actor_user_id=principal.user.id,
+        auth_mode=principal.auth_mode,
+        agent_token_id=principal.agent_token.id if principal.agent_token else None,
+        detail_json={
+            'checked': len(results),
+            'revoked': revoked_count,
+            'stale': stale_count,
+            'max_privacy_mode': max_privacy_mode,
+        },
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return {
+        'max_privacy_mode': max_privacy_mode,
+        'is_local_private': is_local_private,
+        'results': results,
+        'revoked_count': revoked_count,
+        'stale_count': stale_count,
+    }
+
+
+@router.post('/mount-context')
+async def harness_resolve_mount_context(
+    body: HarnessMountContextRequest,
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    """Resolve active personal hosted StewardMount metadata (token hash only, never raw token) for Hermes dispatch."""
+    stmt = (
+        select(StewardMount, AgentPersona, AgentToken)
+        .join(AgentPersona, AgentPersona.id == StewardMount.persona_id)
+        .join(AgentToken, AgentToken.id == StewardMount.service_agent_token_id)
+        .where(
+            StewardMount.tenant_id == principal.tenant_id,
+            StewardMount.deleted_at.is_(None),
+            StewardMount.status == 'active',
+            AgentPersona.deleted_at.is_(None),
+            AgentPersona.status == 'active',
+            AgentToken.is_active.is_(True),
+        )
+    )
+    if body.mount_id is not None:
+        stmt = stmt.where(StewardMount.id == body.mount_id)
+    else:
+        stmt = stmt.where(
+            StewardMount.owner_user_id == principal.user.id,
+            StewardMount.mount_scope == 'user_personal_hosted',
+        ).order_by(StewardMount.created_at.asc())
+    row = (await db.execute(stmt)).first()
+    if row is None:
+        return {'available': False, 'reason': '未找到可用的个人托管助手挂载'}
+    mount, persona, token_row = row
+    if mount.owner_user_id != principal.user.id:
+        assigned = await db.scalar(
+            select(AgentAssignment.id).where(
+                AgentAssignment.tenant_id == principal.tenant_id,
+                AgentAssignment.mount_id == mount.id,
+                AgentAssignment.user_id == principal.user.id,
+            )
+        )
+        if assigned is None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='无权使用该助手挂载')
+    return {
+        'available': True,
+        'tenant_id': str(principal.tenant_id),
+        'user_id': str(principal.user.id),
+        'mount_id': str(mount.id),
+        'mount_name': mount.name,
+        'mount_scope': mount.mount_scope,
+        'token_hash': token_row.token_hash,
+        'allowed_scopes': list(mount.allowed_scopes_json or []),
+        'persona_name': persona.name,
+    }
+
+
+@router.post('/tools/list_catalog')
+async def harness_tool_list_catalog(
+    body: HarnessCatalogToolRequest,
+    harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    max_privacy_mode, _, _ = await _resolve_effective_privacy(
+        db, tenant_id=principal.tenant_id, model_source=body.model_source, harness_key=harness_key
+    )
+    res = await tool_list_catalog(
+        db,
+        user=principal.user,
+        drawer_id=body.drawer_id,
+        query=body.query,
+        limit=body.limit,
+        agent=True,
+        max_privacy_mode=max_privacy_mode,
+    )
+    await record_audit(
+        db, action='harness.tool.list_catalog', target_type='search',
+        actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
+        drawer_id=body.drawer_id, detail_json={'total': res['total'], 'max_privacy_mode': max_privacy_mode},
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return res
+
+
+@router.post('/tools/search_hybrid')
+async def harness_tool_search_hybrid(
+    body: HarnessSearchRequest,
+    harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    max_privacy_mode, _, _ = await _resolve_effective_privacy(
+        db, tenant_id=principal.tenant_id, model_source=body.model_source, harness_key=harness_key
+    )
+    res = await tool_search_hybrid(
+        db,
+        user=principal.user,
+        query=body.query,
+        drawer_id=body.drawer_id,
+        limit=body.limit,
+        agent=True,
+        max_privacy_mode=max_privacy_mode,
+    )
+    await record_audit(
+        db, action='harness.tool.search_hybrid', target_type='search',
+        actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
+        drawer_id=body.drawer_id, detail_json={'query': body.query, 'total': res['total'], 'max_privacy_mode': max_privacy_mode},
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return res
+
+
+@router.post('/tools/search_exact')
+async def harness_tool_search_exact(
+    body: HarnessExactSearchToolRequest,
+    harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    max_privacy_mode, _, _ = await _resolve_effective_privacy(
+        db, tenant_id=principal.tenant_id, model_source=body.model_source, harness_key=harness_key
+    )
+    res = await tool_search_exact(
+        db,
+        user=principal.user,
+        pattern=body.pattern,
+        is_regex=body.is_regex,
+        drawer_id=body.drawer_id,
+        limit=body.limit,
+        agent=True,
+        max_privacy_mode=max_privacy_mode,
+    )
+    await record_audit(
+        db, action='harness.tool.search_exact', target_type='search',
+        actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
+        drawer_id=body.drawer_id, detail_json={'pattern': body.pattern[:60], 'total': res['total'], 'max_privacy_mode': max_privacy_mode},
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return res
+
+
+@router.post('/tools/get_asset_outline')
+async def harness_tool_get_asset_outline(
+    body: HarnessOutlineToolRequest,
+    harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    max_privacy_mode, _, _ = await _resolve_effective_privacy(
+        db, tenant_id=principal.tenant_id, model_source=body.model_source, harness_key=harness_key
+    )
+    res = await tool_get_asset_outline(
+        db,
+        user=principal.user,
+        asset_id=body.asset_id,
+        agent=True,
+        max_privacy_mode=max_privacy_mode,
+    )
+    await record_audit(
+        db, action='harness.tool.get_asset_outline', target_type='asset',
+        target_id=body.asset_id, actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
+        detail_json={'total_chunks': res['total_chunks'], 'max_privacy_mode': max_privacy_mode},
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return res
+
+
+@router.post('/tools/read_asset_slice')
+async def harness_tool_read_asset_slice(
+    body: HarnessSliceToolRequest,
+    harness_key: str | None = Header(default=None, alias='X-Harness-Key'),
+    principal: AuthPrincipal = Depends(get_current_principal),
+    db: AsyncSession = Depends(get_db),
+):
+    max_privacy_mode, _, _ = await _resolve_effective_privacy(
+        db, tenant_id=principal.tenant_id, model_source=body.model_source, harness_key=harness_key
+    )
+    res = await tool_read_asset_slice(
+        db,
+        user=principal.user,
+        asset_id=body.asset_id,
+        chunk_start=body.chunk_start,
+        chunk_end=body.chunk_end,
+        line_start=body.line_start,
+        line_end=body.line_end,
+        agent=True,
+        max_privacy_mode=max_privacy_mode,
+    )
+    await record_audit(
+        db, action='harness.tool.read_asset_slice', target_type='asset',
+        target_id=body.asset_id, actor_user_id=principal.user.id, auth_mode=principal.auth_mode,
+        detail_json={'slices': len(res['slices']), 'max_privacy_mode': max_privacy_mode},
+        ip_address=principal.ip_address,
+    )
+    await db.commit()
+    return res

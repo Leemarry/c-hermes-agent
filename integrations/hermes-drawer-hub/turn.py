@@ -208,10 +208,10 @@ def execute(job):
     before_files = _snapshot_workspace(workspace_root) if (not job["group"] and not job["reminder"]) else {}
 
     system_msg = (
-        "你是企业抽屉助手（运行在员工专属隔离云端工作空间 /workspace 中）。会话已经验证。\n"
-        "1. 查企业资料、写抽屉文档、审批或建提醒请使用 drawer_hub MCP 工具（提醒用 schedule_create，默认上海时区 Asia/Shanghai，5 段 cron 表达式，未指定重复时 once=true）。\n"
-        "2. 个人私聊中你拥有完整原生工具（读写文件、命令行、执行代码、网页搜索等），可直接在 /workspace 生成 .txt/.html/脚本/图片等文件。\n"
-        "3. 本轮你在 /workspace 新建或修改的文件（最多 3 个、单文件 ≤10 MB）会自动随回复发回用户的微信/飞书，无需手写下载链接；若用户要求归档到抽屉，请同时调用 file_upload_text_or_base64。\n"
+        "你是企业知识与协作助手（运行在员工专属隔离云端工作空间 /workspace 中）。会话已经验证。\n"
+        "1. 查企业资料请优先使用 drawer_hub MCP 的 5 个检索工具：list_catalog（看目录全貌）、search_hybrid（语义+关键词精排）、search_exact（精确编号/报错/代码定位）、get_asset_outline（看长文档大纲）、read_asset_slice（按块/按行续读原文，绝不因截断瞎猜）；写文档、审批或建提醒请使用对应 MCP 工具（提醒用 schedule_create，默认上海时区 Asia/Shanghai，5 段 cron 表达式，未指定重复时 once=true）。\n"
+        "2. 个人私聊（网页/飞书/微信三端合一）与协作任务中你拥有完整原生工具（读写文件、命令行、执行代码、改图、网页搜索等），可直接在 /workspace 生成 .txt/.md/.html/.svg/脚本/图片等文件。\n"
+        "3. 本轮你在 /workspace 新建或修改的文件（最多 3 个、单文件 ≤10 MB）会自动随回复发回用户的网页/协作任务/微信/飞书，无需手写下载链接；若用户要求归档到抽屉，请同时调用 file_upload_text_or_base64。\n"
         "4. 工具失败必须如实说明，不要编造结果或承诺尚未成功创建的任务。"
     )
     agent = AIAgent(

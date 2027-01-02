@@ -53,6 +53,20 @@
 - **F · 聚合上下文 + 枚举 + 前端收口**：Kernel 新增 `POST /api/v1/internal/biz/context`（`require_internal_service` + `get_current_principal`），`massage_store` 每次请求只在首次鉴权时调一次 `/context` 并在请求内复用，删除恒假字段 `auth_mode`；同阶段删除 `/internal/biz/authorize` 与 `/internal/biz/accessible-drawers`（`/auth/me` 保留给 Web 前端和 Harness）；新增 `kernel/app/core/auth_modes.py::AuthMode` 统一核心 `auth_mode`；`web-console/src/lib/api.ts` 成为 `dh_jwt` 唯一读写入口（`getStoredToken` / `setStoredToken` / `clearStoredToken`），`business-services/massage_store/web/main.tsx` 改读 `massage_store_token`，不做 Cookie 化。
 - **迁移与验证**：本轮新增两条 Kernel 迁移，Kernel 测试基线修订列表/head 已随启动迁移验证至 `20270105_agent_token_kind`；最小行为锁见 [开发 25](./25-feature-locks.md)。`scripts/verify-all.ps1` 最终全档 `PASS=13 FAIL=0 SKIP=0 exit 0`（Kernel `279 passed`、Harness 含真 PG `48 passed`、业务服务 `9 passed`、web-console `244 passed`）。Hermes 桥 `test_feishu_service.py` + `test_weixin_service.py` 需在 Linux 环境（官方镜像等价 Python 3.14 + 官方 `feishu`/`weixin` 插件 + `vendor/hermes-agent`）运行，20 条全部通过。QA 测试实例 `cplead1218-db-1:15433` 已补建 `_test` 专用库 `drawer_hub_harness_test` 供全档验证使用。
 
+## 0.5 2027-01-02 开发 31 全量落地（M1 / M2 / M3 架构纠偏、200 人并发、千万级检索与权限精简）
+
+- **M1 · 四端拉齐开源 Hermes + 200 轮结构化压缩与 ACL 核验**：
+  - 开放 `web_dm` 与 `collab_task` 通道（`kernel/app/schemas/steward.py`、`steward_service.py`、`integrations/hermes-drawer-hub/{event_bridge,hermes_runtime,turn}.py`），`collab_task` 严格仅限 `collab` 空间并物理隔离个人盘；
+  - `harness/adapters/hermes/adapter.py` 升级为真实 `ExecutionEngineAdapter`（`HermesAgentAdapter`），经 `/internal/capabilities`、`/internal/turn`、`/internal/artifact` 调度满血开源 Hermes，`collab_graph.py::step_task_execute` 与 `kernel/app/api/routes/chat.py` 均优先接入满血沙盒并在离线时诚实降级；
+  - Kernel 新增 `POST /api/v1/internal/harness/validate-refs` 与 `mount-context`；Harness 新增迁移 `0005_harness_compaction_payloads`、`app/compaction.py`（5 槽位状态卡 + 工具载荷外置 + 200 轮冷归档回溯 `history-search` + 预检剥离撤权条目与标旧 `stale`）。
+- **M2 · 80–200 人并发扩容基座 + 千万级可插拔混合检索 + `qwen3.7` API + 5 工具**：
+  - `hermes_runtime.py` 增加 `FairAssistantQueue` 公平并发槽位与 `DistributedAssistantLock`（Redis 分布式锁）；`runtime_layers.py` 增加 `BwrapSandboxRunner` 资源上限包装与具体 `S3MinioStateStoreImpl`；`ai_client.py` 升级为多 Key/多端点轮询与 429/5xx 故障切换；
+  - Kernel 新增迁移 `20270112_retrieval_hnsw_outline`（`(tenant_id, drawer_id)` 复合索引 + 1024 维 `pgvector` 部分表达式 HNSW 索引，兼容低维单测向量）；`pipeline_service.py` 升级结构感知切块与文档骨架大纲；新增 `search_backend.py`（`SearchBackend` 协议 + `PgHybridSearchBackend` RRF + Rerank + 外置集群 ACL 前置过滤契约）；模型台新增 `rerank`（语义精排）槽位并实测接入本机 `qwen3.7-text-embedding`（1024d）与 `qwen3.7-text-rerank`（仅服务 `cloud_allowed`，`local_only`/`disabled` 硬阻断）；
+  - `retrieval_tools_service.py` 提供 5 个受隐私闸门保护的只读检索工具（`list_catalog` / `search_hybrid` / `search_exact` / `get_asset_outline` / `read_asset_slice`），同时暴露至 `/api/v1/internal/harness/tools/*`（赋能快问有界多步检索）与 `/api/v1/mcp`（自动注入 Hermes 沙盒）。
+- **M3 · 权限「三大块一勾即用 + 折叠高级微调」**：
+  - `DrawerWorkspace.tsx` 空间成员授权收敛为「只读 / 协作 / 管理」三档卡片 + `已微调` 徽章 + 折叠「高级微调」；
+  - `agentHubLogic.ts` + `AgentHubPanel.tsx` AI 助手委托收敛为「只读顾问 / 日常协作 / 管理助理」三档卡片 + `已微调` 徽章 + 折叠「高级微调」，底层原子授权与 `NON_DELEGATABLE_KEYS` 零削弱。
+
 ## 1. 当前阶段
 
 - **P0 文档定稿：已完成**（2026-12-31）。
@@ -72,8 +86,8 @@
 
 | 服务 | 目录 | 端口 | 数据库 / 迁移版本表 | 说明 |
 | --- | --- | --- | --- | --- |
-| Kernel API/worker | `kernel/` | 8000 | `drawer_hub` / `alembic_version`（head `20270105_agent_token_kind`） | 底座真相源；旧 Harness 过渡兼容仍在 |
-| Harness | `harness/` | 8200 | `drawer_hub_harness` / `alembic_version_harness` | 快问 + 会话 + `/chat` 页面；经 HTTP 调 Kernel |
+| Kernel API/worker | `kernel/` | 8000 | `drawer_hub` / `alembic_version`（head `20270112_retrieval_hnsw_outline`） | 底座真相源 + 千万级可插拔混合检索 + 5 个只读 MCP 工具 + `validate-refs` |
+| Harness | `harness/` | 8200 | `drawer_hub_harness` / `alembic_version_harness`（head `0005_harness_compaction_payloads`） | 薄调度壳：协作 DAG + 快车道 + `HermesAgentAdapter` + 200 轮结构化压缩 |
 | Web Console | `web-console/` | 3100（容器 3000） | — | 底座工作台 + 业务菜单薄跳转 |
 | 业务服务 `massage_store` API | `business-services/massage_store/api` | 8300 | `drawer_hub_massage` / `alembic_version_biz_massage_store` | 独立样板；无跨层 import |
 | 业务服务 `massage_store` 前端 | `business-services/massage_store/web` | 4300 | — | 独立 Vite + React，`npm run build` 输出 `dist/` |

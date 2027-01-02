@@ -143,7 +143,7 @@ export interface AgentTokenInfo {
 }
 export interface AiModelProvider {
   id: string; provider_key: string; display_name: string; base_url: string; api_key_masked: string;
-  api_protocol: string; model_id: string; model_name: string; capability_slot: "text_llm" | "vision_vlm" | "embedding";
+  api_protocol: string; model_id: string; model_name: string; capability_slot: "text_llm" | "vision_vlm" | "embedding" | "rerank";
   supports_vision: boolean; is_local_private: boolean; is_default: boolean; last_test_status: string;
   last_test_message: string; last_tested_at: string | null; raw_config_json: Record<string, unknown>;
 }

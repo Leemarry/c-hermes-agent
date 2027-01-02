@@ -6,9 +6,9 @@ import { api } from "@/lib/api";
 import { presetFields, providerKey } from "./modelPresetLogic";
 import type { AiModelProvider, ModelPreset } from "@/lib/types";
 interface Props { token: string; }
-const SLOT_LABELS: Record<string, string> = { text_llm: "文本与知识整理", vision_vlm: "图片识别", embedding: "语义检索" };
+const SLOT_LABELS: Record<string, string> = { text_llm: "文本与知识整理", vision_vlm: "图片识别", embedding: "语义检索", rerank: "语义精排" };
 const DEFAULT_JSON = JSON.stringify({ provider: "", base_url: "", api_key: "", api_protocol: "openai_chat", model: { id: "", name: "" }, capability_slot: "text_llm", supports_vision: false, is_local_private: false, is_default: false }, null, 2);
-type Slot = "text_llm" | "vision_vlm" | "embedding";
+type Slot = "text_llm" | "vision_vlm" | "embedding" | "rerank";
 type ModelFields = { provider: string; baseUrl: string; apiKey: string; apiProtocol: string; modelId: string; modelName: string; slot: Slot; supportsVision: boolean; isLocalPrivate: boolean };
 const EMPTY_FIELDS: ModelFields = { provider: "", baseUrl: "", apiKey: "", apiProtocol: "openai_chat", modelId: "", modelName: "", slot: "text_llm", supportsVision: false, isLocalPrivate: false };
 function readJsonObject(text: string): Record<string, unknown> {
@@ -32,7 +32,7 @@ function ProviderRow({ p, busy, onTest, onDefault }: { p: AiModelProvider; busy:
           <span className="text-sm font-semibold text-[#111112]">{p.model_name}</span>
           <code className="rounded-md bg-black/[0.04] px-1.5 py-0.5 text-[11px] text-[#666668]">{p.provider_key}</code>
           <Badge tone="indigo">{SLOT_LABELS[p.capability_slot] || p.capability_slot}</Badge>
-          {p.supports_vision && p.capability_slot !== "embedding" && <Badge tone="purple">支持看图/OCR</Badge>}
+          {p.supports_vision && p.capability_slot !== "embedding" && p.capability_slot !== "rerank" && <Badge tone="purple">支持看图/OCR</Badge>}
           {p.is_default && <Badge tone="green"><Star className="h-3 w-3" strokeWidth={1.75} /> 当前默认</Badge>}
           {p.is_local_private && <span className="ui-chip">内网合规</span>}
         </div>
@@ -77,7 +77,7 @@ export function ModelsAdminPanel({ token }: Props) {
     setProbeResult(null);
   }
   function changeSlot(next: Slot) {
-    update({ slot: next, supportsVision: next === "embedding" ? false : supportsVision });
+    update({ slot: next, supportsVision: next === "embedding" || next === "rerank" ? false : supportsVision });
   }
   const loadProviders = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -257,7 +257,7 @@ export function ModelsAdminPanel({ token }: Props) {
                   </Field>
                 </div>
                 <div className="flex flex-wrap gap-x-5 gap-y-2">
-                  <CheckRow label="支持多模态看图 / OCR（未单配视觉模型时自动兼任图库识图）" checked={supportsVision} disabled={formBusy || slot === "embedding"} onChange={(v) => update({ supportsVision: v })} />
+                  <CheckRow label="支持多模态看图 / OCR（未单配视觉模型时自动兼任图库识图）" checked={supportsVision} disabled={formBusy || slot === "embedding" || slot === "rerank"} onChange={(v) => update({ supportsVision: v })} />
                   <CheckRow label="标记为内网/本地私有合规模型（可用于设置为 `local_only` 的保密空间）" checked={isLocalPrivate} disabled={formBusy} onChange={(v) => update({ isLocalPrivate: v })} />
                 </div>
               </div>

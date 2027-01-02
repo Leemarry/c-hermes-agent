@@ -80,6 +80,123 @@ class KernelClient:
     async def model_config(self, token: str) -> dict[str, Any]:
         return await self._request('GET', '/api/v1/internal/harness/model-config', token=token, internal=True)
 
+    async def validate_refs(
+        self,
+        token: str,
+        refs: list[dict[str, Any]],
+        *,
+        model_source: str = 'kernel_default',
+        harness_key: str | None = None,
+    ) -> dict[str, Any]:
+        extra_headers = {'X-Harness-Key': harness_key} if harness_key else None
+        return await self._request(
+            'POST',
+            '/api/v1/internal/harness/validate-refs',
+            token=token,
+            json={'refs': list(refs or []), 'model_source': model_source},
+            internal=True,
+            headers=extra_headers,
+        )
+
+    async def mount_context(
+        self,
+        token: str,
+        *,
+        mount_id: str | None = None,
+        drawer_id: str | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if mount_id:
+            body['mount_id'] = mount_id
+        if drawer_id:
+            body['drawer_id'] = drawer_id
+        return await self._request(
+            'POST', '/api/v1/internal/harness/mount-context', token=token, json=body, internal=True
+        )
+
+    async def tool_list_catalog(
+        self,
+        token: str,
+        *,
+        drawer_id: str | None = None,
+        query: str | None = None,
+        limit: int = 30,
+        model_source: str = 'kernel_default',
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {'limit': limit, 'model_source': model_source}
+        if drawer_id:
+            body['drawer_id'] = drawer_id
+        if query:
+            body['query'] = query
+        return await self._request('POST', '/api/v1/internal/harness/tools/list_catalog', token=token, json=body, internal=True)
+
+    async def tool_search_hybrid(
+        self,
+        token: str,
+        query: str,
+        *,
+        drawer_id: str | None = None,
+        limit: int = 12,
+        model_source: str = 'kernel_default',
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {'query': query, 'limit': limit, 'model_source': model_source}
+        if drawer_id:
+            body['drawer_id'] = drawer_id
+        return await self._request('POST', '/api/v1/internal/harness/tools/search_hybrid', token=token, json=body, internal=True)
+
+    async def tool_search_exact(
+        self,
+        token: str,
+        pattern: str,
+        *,
+        is_regex: bool = False,
+        drawer_id: str | None = None,
+        limit: int = 20,
+        model_source: str = 'kernel_default',
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {'pattern': pattern, 'is_regex': is_regex, 'limit': limit, 'model_source': model_source}
+        if drawer_id:
+            body['drawer_id'] = drawer_id
+        return await self._request('POST', '/api/v1/internal/harness/tools/search_exact', token=token, json=body, internal=True)
+
+    async def tool_get_asset_outline(
+        self,
+        token: str,
+        asset_id: str,
+        *,
+        model_source: str = 'kernel_default',
+    ) -> dict[str, Any]:
+        return await self._request(
+            'POST',
+            '/api/v1/internal/harness/tools/get_asset_outline',
+            token=token,
+            json={'asset_id': asset_id, 'model_source': model_source},
+            internal=True,
+        )
+
+    async def tool_read_asset_slice(
+        self,
+        token: str,
+        asset_id: str,
+        *,
+        chunk_start: int = 0,
+        chunk_end: int = 2,
+        line_start: int | None = None,
+        line_end: int | None = None,
+        model_source: str = 'kernel_default',
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            'asset_id': asset_id,
+            'chunk_start': chunk_start,
+            'chunk_end': chunk_end,
+            'model_source': model_source,
+        }
+        if line_start is not None:
+            body['line_start'] = line_start
+        if line_end is not None:
+            body['line_end'] = line_end
+        return await self._request('POST', '/api/v1/internal/harness/tools/read_asset_slice', token=token, json=body, internal=True)
+
     # --- Collaboration endpoints (frozen contract: 01-contracts-spec.md) ---
 
     async def get_collab_goal_graph(self, token: str, drawer_id: str, goal_id: str) -> dict[str, Any]:

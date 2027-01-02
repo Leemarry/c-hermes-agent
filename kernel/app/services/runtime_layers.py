@@ -21,7 +21,67 @@ class StateStore(Protocol):
 
 
 class S3MinioStateStore(StateStore, Protocol):
+    async def sync_down(self, tenant_id: str, assistant_id: str) -> Path: ...
     async def sync_back(self, tenant_id: str, assistant_id: str) -> None: ...
+
+
+@dataclass(frozen=True)
+class S3MinioStateStoreImpl:
+    """Stateless multi-worker StateStore backed by MinIO/S3 with local cache + symlink & quota guards."""
+
+    cache_root: Path
+    bucket: str
+    object_client: Any
+    prefix: str = 'assistants'
+    quota_bytes: int = 200 * 1024 * 1024
+
+    def _local(self) -> LocalDirStateStore:
+        return LocalDirStateStore(self.cache_root)
+
+    def root(self, tenant_id: str, assistant_id: str) -> Path:
+        return self._local().root(tenant_id, assistant_id)
+
+    def ensure(self, tenant_id: str, assistant_id: str) -> Path:
+        return self._local().ensure(tenant_id, assistant_id)
+
+    def _object_prefix(self, tenant_id: str, assistant_id: str) -> str:
+        self.root(tenant_id, assistant_id)
+        return f'{self.prefix.strip("/")}/{tenant_id}/{assistant_id}/'
+
+    async def sync_down(self, tenant_id: str, assistant_id: str) -> Path:
+        base = self.ensure(tenant_id, assistant_id)
+        obj_prefix = self._object_prefix(tenant_id, assistant_id)
+        keys = await asyncio.to_thread(self.object_client.list_keys, self.bucket, obj_prefix)
+        for key in keys:
+            rel = str(key)[len(obj_prefix):].lstrip('/')
+            if not rel or '..' in rel.split('/'):
+                continue
+            target = (base / rel).resolve()
+            if not str(target).startswith(str(base.resolve())):
+                continue
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            data = await asyncio.to_thread(self.object_client.get_bytes, self.bucket, key)
+            target.write_bytes(data)
+        return base
+
+    async def sync_back(self, tenant_id: str, assistant_id: str) -> None:
+        base = self.ensure(tenant_id, assistant_id)
+        if _dir_size_bytes(base, self.quota_bytes) > self.quota_bytes:
+            raise ValueError('助手状态目录超过配额上限，拒绝同步回对象存储')
+        obj_prefix = self._object_prefix(tenant_id, assistant_id)
+        for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+            dirnames[:] = [d for d in dirnames if not (Path(dirpath) / d).is_symlink()]
+            for fname in filenames:
+                fp = Path(dirpath) / fname
+                if fp.is_symlink() or not fp.is_file():
+                    continue
+                rel = fp.relative_to(base).as_posix()
+                await asyncio.to_thread(
+                    self.object_client.put_bytes,
+                    self.bucket,
+                    f'{obj_prefix}{rel}',
+                    fp.read_bytes(),
+                )
 
 
 @dataclass(frozen=True)
@@ -97,6 +157,27 @@ class BwrapSandboxRunner:
     python_home: Path | None = None
     persistent: tuple[str, ...] | None = None
     workspace_quota_bytes: int = DEFAULT_WORKSPACE_QUOTA_BYTES
+    cpu_seconds_limit: int = 300
+    memory_limit_mb: int = 1536
+    pids_limit: int = 128
+    enforce_rlimits: bool = False
+
+    def resource_limit_prefix(self) -> list[str]:
+        """Optional Linux per-sandbox resource cap wrapper (cgroups v2 systemd-run or prlimit)."""
+        if not self.enforce_rlimits:
+            return []
+        prlimit_bin = shutil.which('prlimit')
+        if prlimit_bin:
+            mem_bytes = max(128, int(self.memory_limit_mb)) * 1024 * 1024
+            cpu_sec = max(10, int(self.cpu_seconds_limit))
+            return [
+                prlimit_bin,
+                f'--cpu={cpu_sec}',
+                f'--as={mem_bytes}',
+                f'--nproc={max(16, int(self.pids_limit))}',
+                '--',
+            ]
+        return []
 
     def command(self, tenant_id: str, assistant_id: str, argv: list[str]) -> list[str]:
         if not argv or not all(isinstance(a, str) and a and '\x00' not in a for a in argv):
@@ -154,7 +235,7 @@ class BwrapSandboxRunner:
                     raise ValueError('私有状态不允许链接')
                 folder.mkdir(mode=0o700, exist_ok=True)
                 cmd.extend(['--bind', str(folder), '/workspace/.hermes/' + name])
-        return [*cmd, '--chdir', '/workspace', '--', *argv]
+        return [*self.resource_limit_prefix(), *cmd, '--chdir', '/workspace', '--', *argv]
 
     async def run(self, tenant_id: str, assistant_id: str, argv: list[str], *,
                   stdin: bytes = b'') -> tuple[int, str, str]:

@@ -115,6 +115,9 @@ services:
       LLM_MODEL_ID: ${LLM_MODEL_ID:-}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-180}
       HARNESS_MAX_CONCURRENT_TASK_RUNS: ${HARNESS_MAX_CONCURRENT_TASK_RUNS:-3}
+      HERMES_AGENT_URL: ${HERMES_AGENT_URL:-http://hermes-agent:8080}
+      REDIS_URL: redis://redis:6379/1
+      MAX_CONCURRENT_HERMES_TURNS: ${MAX_CONCURRENT_HERMES_TURNS:-8}
     ports:
       - "${HARNESS_BIND:-127.0.0.1}:${HARNESS_PORT:-8200}:8200"
     healthcheck:
@@ -216,6 +219,8 @@ services:
       DRAWER_HUB_URL: http://api:8000
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-service-token-change-me}
       ASSISTANT_TIMEOUT_SECONDS: ${ASSISTANT_TIMEOUT_SECONDS:-900}
+      REDIS_URL: redis://redis:6379/2
+      HERMES_MAX_CONCURRENT_TURNS: ${HERMES_MAX_CONCURRENT_TURNS:-8}
     volumes:
       - hermesdata:/data
 

@@ -9,6 +9,12 @@ class AskRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=2000)
     session_id: str | None = None
     drawer_id: str | None = None
+    mode: Literal['quick', 'assistant'] = 'quick'
+    mount_id: str | None = None
+
+
+class CompactRequest(BaseModel):
+    focus: str = Field(default='', max_length=300)
 
 
 class AskResponse(BaseModel):
@@ -20,6 +26,10 @@ class AskResponse(BaseModel):
     model_used: str = 'search-only'
     model_error: str | None = None
     message: dict | None = None
+    engine: str = 'fast_lane'
+    compacted: bool = False
+    context_usage: dict | None = None
+    artifacts: list[dict] = Field(default_factory=list)
 
 
 class ActionGateSpec(BaseModel):

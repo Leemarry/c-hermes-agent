@@ -15,7 +15,7 @@ from app.db.session import get_db
 from app.models.drawer import Drawer
 from app.models.steward import AgentAssignment, AgentPersona, StewardMount, WebChatMessage, WebChatSession
 from app.models.tenant import Tenant
-from app.models.wiki_and_ai import AiModelProvider
+from app.models.wiki_and_ai import AgentToken, AiModelProvider
 from app.services.admin_rbac_service import resolve_user_permissions
 from app.services.ask_ai_service import (
     AUTO_COMPACT_RATIO,
@@ -418,16 +418,76 @@ async def send_chat_message(session_id: uuid.UUID, body: ChatMessageCreate, prin
     detail: dict = {'drawer_ids': drawer_ids, 'history_messages': len(window_history), 'auto_compacted': auto_compacted}
     if session.mount_id is not None:
         assert mount is not None and persona is not None
-        turn = await answer_once(
-            db,
-            user=principal.user,
-            acl=acl or {},
-            prompt=prompt_text,
-            mount=mount,
-            system_prompt=(persona.system_prompt or '').strip() or None,
-            history_messages=window_history,
-            context_summary=active_summary,
-        )
+        hermes_turn = None
+        if mount.mount_scope != 'org_group':
+            try:
+                from app.schemas.steward import StewardResolveContextIn
+                from app.services.assistant_jobs import _stage_runtime_artifacts, plugin_features, run_plugin
+
+                feats = await plugin_features({'steward_resolve_context', 'kb_federated_search'})
+                if feats.get('memory_write') or feats.get('skill_install'):
+                    tok_row = await db.scalar(
+                        select(AgentToken).where(
+                            AgentToken.tenant_id == principal.tenant_id,
+                            AgentToken.id == mount.service_agent_token_id,
+                            AgentToken.is_active.is_(True),
+                        )
+                    )
+                    if tok_row is not None:
+                        web_ctx = StewardResolveContextIn(
+                            platform='web_dm',
+                            external_chat_id=f'web:{session.id}',
+                            sender_external_id=str(principal.user.id),
+                            target_mount_id=mount.id,
+                        )
+                        prompt_payload = (
+                            f'【会话压缩状态】\n{active_summary}\n\n【当前消息】\n{prompt_text}'
+                            if active_summary
+                            else prompt_text
+                        )
+                        res = await run_plugin(
+                            tenant_id=principal.tenant_id,
+                            context=web_ctx,
+                            token_hash=tok_row.token_hash,
+                            prompt=prompt_payload[:3800],
+                            key=f'web-dm:{session.id}:{user_msg.id}',
+                            reminder=False,
+                        )
+                        staged = await _stage_runtime_artifacts(
+                            principal.tenant_id,
+                            principal.user.id,
+                            mount.id,
+                            tok_row.token_hash,
+                            res.get('artifacts') or [],
+                        )
+                        content_out = res['content']
+                        if staged:
+                            links = '\n'.join(f"- [{m['title']}]({m['signed_path']})" for m in staged)
+                            content_out = f'{content_out}\n\n**工作区产物**\n{links}'
+                        hermes_turn = {
+                            'content': content_out,
+                            'citations': [],
+                            'tool_calls': [{'tool': 'hermes.web_dm', 'artifacts': len(staged)}],
+                            'status': 'ok',
+                            'model_label': 'Hermes 云端工作区',
+                        }
+            except Exception:
+                hermes_turn = None
+        if hermes_turn is not None:
+            turn = hermes_turn
+            detail['execution_engine'] = 'hermes'
+        else:
+            turn = await answer_once(
+                db,
+                user=principal.user,
+                acl=acl or {},
+                prompt=prompt_text,
+                mount=mount,
+                system_prompt=(persona.system_prompt or '').strip() or None,
+                history_messages=window_history,
+                context_summary=active_summary,
+            )
+            detail['execution_engine'] = 'fast_lane_fallback'
         detail['mount_id'] = str(mount.id)
     elif biz_mod_spec is not None:
         mod, spec = biz_mod_spec

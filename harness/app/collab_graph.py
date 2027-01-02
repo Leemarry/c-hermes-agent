@@ -67,7 +67,7 @@ class CollabRunState(TypedDict, total=False):
     room_id: str | None; mode: str; instruction: str
     task_id: str | None; executor_kind: str; output_format: str
     target_task: dict[str, Any]; upstream_notes: list[str]
-    task_output_text: str; task_summary: str; deliverable_asset_id: str
+    task_output_text: str; task_summary: str; deliverable_asset_id: str; hermes_artifact_file: dict[str, Any] | None
     permission_tier: str; hosting_tier: str; skill_ids: list[str]; attempt_number: int
     action_request: dict[str, Any] | None; pending_action: dict[str, Any] | None
     action_gate_decision: dict[str, Any]; action_gate_result: dict[str, Any]
@@ -1110,8 +1110,67 @@ async def step_task_research(state: CollabRunState, runtime: Any) -> dict[str, A
         }
 
 
+async def _try_execute_task_via_hermes(
+    ctx: RunContext,
+    state: CollabRunState,
+    *,
+    prompt_text: str,
+) -> dict[str, Any] | None:
+    """Dispatch collab task execution to full-capability open-source Hermes sandbox when reachable."""
+    hermes_url = (getattr(ctx.settings, 'hermes_agent_url', '') or '').strip()
+    if not hermes_url:
+        return None
+    mount_resolver = getattr(ctx.kernel, 'mount_context', None)
+    if mount_resolver is None:
+        return None
+    try:
+        from adapters.hermes import HermesAgentAdapter
+
+        adapter = HermesAgentAdapter(
+            kernel=ctx.kernel,
+            hermes_url=hermes_url,
+            internal_token=ctx.settings.internal_service_token,
+            timeout=float(ctx.settings.llm_timeout_seconds),
+        )
+        caps = await adapter.check_capabilities()
+        if not caps.get('mcp'):
+            return None
+        mctx = await mount_resolver(ctx.token, drawer_id=state['drawer_id'])
+        if not mctx.get('available'):
+            return None
+        turn = await adapter.execute_turn(
+            tenant_id=str(mctx['tenant_id']),
+            context={
+                'platform': 'collab_task',
+                'external_chat_id': f"collab:{state['drawer_id']}",
+                'sender_external_id': str(mctx['user_id']),
+                'target_mount_id': str(mctx['mount_id']),
+            },
+            token_hash=str(mctx['token_hash']),
+            prompt=prompt_text[:3800],
+            idempotency_key=f"collab-task:{state['run_id']}",
+        )
+        artifact_file: dict[str, Any] | None = None
+        for art in (turn.get('artifacts') or [])[:1]:
+            if isinstance(art, dict) and art.get('rel_path'):
+                raw_bytes, mime = await adapter.fetch_artifact(
+                    tenant_id=str(mctx['tenant_id']),
+                    mount_id=str(mctx['mount_id']),
+                    token_hash=str(mctx['token_hash']),
+                    rel_path=str(art['rel_path']),
+                )
+                artifact_file = {
+                    'filename': str(art.get('name') or 'artifact.bin'),
+                    'content_bytes': raw_bytes,
+                    'mime_type': str(art.get('mime_type') or mime or 'application/octet-stream'),
+                }
+        return {'content': turn['content'], 'artifact_file': artifact_file}
+    except Exception:
+        return None
+
+
 async def step_task_execute(state: CollabRunState, runtime: Any) -> dict[str, Any]:
-    """Generate the task deliverable content using the configured LLM (respects steering + skill + review_note)."""
+    """Generate the task deliverable content (prefers full Hermes sandbox when online, else LLM)."""
     ctx: RunContext = runtime.context
     emitter, settings = ctx.emitter, ctx.settings
     async with emitter.step(STEP_TASK_EXECUTE, 'AI 执行任务并生成成品', evidence_tier='derived') as step:
@@ -1119,9 +1178,6 @@ async def step_task_execute(state: CollabRunState, runtime: Any) -> dict[str, An
         rev_notes, extra_insts, consumed_ids = await _drain_step_steering(
             ctx, state, step_id=STEP_TASK_EXECUTE, step_label='AI 执行任务并生成成品',
         )
-        config = await resolve_kernel_model_config(ctx.kernel, ctx.token)
-        if config is None:
-            raise CollabRunError('未配置可用的文本大模型，请先在模型管理台配置')
         target = dict(state.get('target_task') or {})
         goal = dict(state.get('goal') or {})
         executor_kind = str(state.get('executor_kind') or 'cloud_ai')
@@ -1170,9 +1226,38 @@ async def step_task_execute(state: CollabRunState, runtime: Any) -> dict[str, An
         user_parts.append(f'【空间参考资料】\n{hits_text}')
         if state.get('instruction'):
             user_parts.append(f'【本次附加说明】{state["instruction"]}')
+        joined_prompt = '\n\n'.join(user_parts)
 
+        hermes_exec = await _try_execute_task_via_hermes(ctx, state, prompt_text=joined_prompt)
+        if hermes_exec is not None:
+            clean_text = str(hermes_exec['content']).strip()
+            first_line = next(
+                (re.sub(r'<[^>]+>', '', ln).strip('#>* -') for ln in clean_text.splitlines() if ln.strip()),
+                target.get('title') or clean_text[:120],
+            )
+            summary = (f'[半成品·待人收尾] {first_line}' if executor_kind == 'ai_assist' else first_line)[:220]
+            tokens_in = int(state.get('tokens_in') or 0)
+            tokens_out = int(state.get('tokens_out') or 0)
+            usage_info = _usage_payload(tokens_in, tokens_out, settings)
+            await _emit_tool(
+                emitter, STEP_TASK_EXECUTE, 'AI 执行任务并生成成品', started,
+                'hermes.task_execute', f'已通过满血 Hermes 沙盒完成执行（{len(clean_text)} 字）',
+                execution_engine='hermes', output_format=output_format,
+                has_sandbox_artifact=bool(hermes_exec.get('artifact_file')), usage=usage_info,
+            )
+            step.update({'evidence_tier': 'derived', 'payload': {'model_used': 'hermes-sandbox', 'execution_engine': 'hermes', 'chars': len(clean_text), 'usage': usage_info}})
+            return {
+                'task_output_text': clean_text, 'task_summary': summary, 'model_used': 'hermes-sandbox',
+                'hermes_artifact_file': hermes_exec.get('artifact_file'),
+                'tokens_in': tokens_in, 'tokens_out': tokens_out,
+                'revision_notes': rev_notes, 'extra_instructions': extra_insts, 'consumed_inbox_ids': consumed_ids,
+            }
+
+        config = await resolve_kernel_model_config(ctx.kernel, ctx.token)
+        if config is None:
+            raise CollabRunError('未配置可用的文本大模型，请先在模型管理台配置')
         text, err, usage = await _run_llm_completion(
-            config, system_prompt=sys_prompt, user_prompt='\n\n'.join(user_parts), max_tokens=6000, temperature=0.25,
+            config, system_prompt=sys_prompt, user_prompt=joined_prompt, max_tokens=6000, temperature=0.25,
         )
         if err or not (text or '').strip():
             raise CollabRunError(err or '模型未返回有效任务成品内容')
@@ -1192,9 +1277,9 @@ async def step_task_execute(state: CollabRunState, runtime: Any) -> dict[str, An
         await _emit_tool(
             emitter, STEP_TASK_EXECUTE, 'AI 执行任务并生成成品', started,
             'llm.task_execute', f'已生成 {len(clean_text)} 字交付内容（格式：{output_format}）',
-            model=config.model_id, output_format=output_format, usage=usage_info,
+            model=config.model_id, execution_engine='llm_fallback', output_format=output_format, usage=usage_info,
         )
-        step.update({'evidence_tier': 'derived', 'payload': {'model_used': config.model_id, 'chars': len(clean_text), 'usage': usage_info}})
+        step.update({'evidence_tier': 'derived', 'payload': {'model_used': config.model_id, 'execution_engine': 'llm_fallback', 'chars': len(clean_text), 'usage': usage_info}})
         return {
             'task_output_text': clean_text, 'task_summary': summary, 'model_used': config.model_id,
             'tokens_in': tokens_in, 'tokens_out': tokens_out,
@@ -1245,16 +1330,22 @@ async def step_task_publish(state: CollabRunState, runtime: Any) -> dict[str, An
         goal = dict(state.get('goal') or {})
         output_format = str(state.get('output_format') or 'html')
         executor_kind = str(state.get('executor_kind') or 'cloud_ai')
-        filename, content_bytes, mime_type = build_task_artifact(
-            task_title=str(target.get('title') or '协作任务'),
-            goal_title=str(goal.get('title') or '协作目标'),
-            output_format=output_format,
-            content_text=str(state.get('task_output_text') or ''),
-            summary=str(state.get('task_summary') or ''),
-            acceptance_checks=list(state.get('delivery_checks') or []),
-            evidence=list(state.get('evidence') or []),
-            executor_kind=executor_kind,
-        )
+        hermes_art = state.get('hermes_artifact_file')
+        if isinstance(hermes_art, dict) and hermes_art.get('content_bytes'):
+            filename = str(hermes_art.get('filename') or 'hermes-deliverable.bin')[:160]
+            content_bytes = bytes(hermes_art['content_bytes'])
+            mime_type = str(hermes_art.get('mime_type') or 'application/octet-stream')
+        else:
+            filename, content_bytes, mime_type = build_task_artifact(
+                task_title=str(target.get('title') or '协作任务'),
+                goal_title=str(goal.get('title') or '协作目标'),
+                output_format=output_format,
+                content_text=str(state.get('task_output_text') or ''),
+                summary=str(state.get('task_summary') or ''),
+                acceptance_checks=list(state.get('delivery_checks') or []),
+                evidence=list(state.get('evidence') or []),
+                executor_kind=executor_kind,
+            )
         uploaded = await kernel.upload_asset(
             ctx.token, state['drawer_id'], filename=filename, content=content_bytes, mime_type=mime_type,
             commit_message=f'AI 任务交付物：{target.get("title", "")}'[:200],

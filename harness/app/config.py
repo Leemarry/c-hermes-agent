@@ -26,6 +26,10 @@ class HarnessSettings(BaseSettings):
     llm_timeout_seconds: float = 180.0
     # Concurrency limit for parallel W1 task_execute runs (protects local / small servers).
     max_concurrent_task_runs: int = 3
+    # Full-capability open-source Hermes Agent runtime endpoint (read-only /opt/hermes sandbox pool).
+    hermes_agent_url: str = ''
+    redis_url: str = ''
+    max_concurrent_hermes_turns: int = 8
 
     # Collaboration run orchestration (LangGraph + AsyncPostgresSaver).
     # The checkpointer may only connect to the Harness-owned database above, never Kernel DB.

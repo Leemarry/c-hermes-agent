@@ -41,6 +41,59 @@ export const SCENARIO_CARDS: Array<{
   { id: "edit", title: "编辑个人及协同文件", description: "上传文件、写入新版本和移动文件。编辑还需勾选查资料。", hint: "保留历史版本", scopes: ["file:upload_personal"], feature: "document_write_version" },
   { id: "submit", title: "投递公共文件", description: "向公共文件夹提交文件或新版本，按文件夹规则审批。", hint: "遵循审批设置", scopes: ["file:submit_public"], feature: "document_write_version" },
 ];
+export type DelegationPresetId = "readonly" | "collab" | "manager";
+export const DELEGATION_PRESET_CARDS: Array<{
+  id: DelegationPresetId;
+  title: string;
+  description: string;
+  scenarioIds: Array<(typeof SCENARIO_CARDS)[number]["id"]>;
+  riskNote?: string;
+}> = [
+  {
+    id: "readonly",
+    title: "只读顾问",
+    description: "查资料、读知识库、保留私人记忆；绝不改写文件或发起审批。",
+    scenarioIds: ["lookup", "knowledge", "memory"],
+  },
+  {
+    id: "collab",
+    title: "日常协作",
+    description: "含只读顾问全部能力，额外允许编辑个人/协同文件、定时提醒与管理技能。",
+    scenarioIds: ["lookup", "knowledge", "memory", "edit", "schedule", "skills"],
+  },
+  {
+    id: "manager",
+    title: "管理助理",
+    description: "含日常协作全部能力，额外允许建协同空间、代审批、投递公共文件与提交加入申请。",
+    scenarioIds: ["lookup", "knowledge", "memory", "edit", "schedule", "skills", "collab", "approve", "submit", "request"],
+    riskNote: "含写与审批能力，仍严格受本人实时权限与红线禁下放约束",
+  },
+];
+export function applyDelegationPreset(presetId: DelegationPresetId, availableIds?: string[]): string[] {
+  const preset = DELEGATION_PRESET_CARDS.find((item) => item.id === presetId);
+  if (!preset) return [];
+  const allow = availableIds ? new Set(availableIds) : null;
+  return preset.scenarioIds.filter((id) => !allow || allow.has(id));
+}
+export function detectDelegationPreset(
+  selectedIds: string[],
+  availableIds?: string[],
+): { presetId: DelegationPresetId | "none"; isCustomized: boolean } {
+  const allow = availableIds ? new Set(availableIds) : null;
+  const chosen = Array.from(new Set(selectedIds.filter((id) => !allow || allow.has(id)))).sort();
+  if (chosen.length === 0) return { presetId: "none", isCustomized: false };
+  for (const preset of DELEGATION_PRESET_CARDS) {
+    const target = applyDelegationPreset(preset.id, availableIds).sort();
+    if (target.length === chosen.length && target.every((v, i) => v === chosen[i])) {
+      return { presetId: preset.id, isCustomized: false };
+    }
+  }
+  const hasManagerOnly = chosen.some((id) => ["collab", "approve", "submit", "request"].includes(id));
+  if (hasManagerOnly) return { presetId: "manager", isCustomized: true };
+  const hasCollabOnly = chosen.some((id) => ["edit", "schedule", "skills"].includes(id));
+  if (hasCollabOnly) return { presetId: "collab", isCustomized: true };
+  return { presetId: "readonly", isCustomized: true };
+}
 const STEWARD_SCOPE_SET = new Set([
   "assistant:schedule", "assistant:memory", "assistant:skills", "kb:search", "file:read", "file:upload_personal",
   "file:submit_public", "access:request_join", "access:approve_owned", "governance:approve_access", "governance:approve_content",

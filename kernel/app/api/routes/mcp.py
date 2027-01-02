@@ -36,6 +36,13 @@ from app.services.event_service import publish_event
 from app.services.permission_service import AuthPrincipal, delegation_drawers, require_agent_delegation, resolve_collection_access, resolve_drawer_access
 from app.services.pipeline_service import process_asset_ingest
 from app.services.quota_service import consume_quota
+from app.services.retrieval_tools_service import (
+    tool_get_asset_outline,
+    tool_list_catalog,
+    tool_read_asset_slice,
+    tool_search_exact,
+    tool_search_hybrid,
+)
 from app.services.search_service import federated_hybrid_search
 from app.services.steward_service import StewardAccess, denied, resolve_steward_context, touch_mount
 from app.services.storage_service import read_object_bytes, store_asset_blob
@@ -53,6 +60,11 @@ MCP_TOOLS: list[dict[str, Any]] = [
     {'name': 'file_upload_text_or_base64', 'description': '上传文本笔记、工作记录或 Base64 文件/图片到指定抽屉，未指定分类时自动 AI 归类与打标并构建索引。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string'}, 'collection_id': {'type': 'string'}, 'filename': {'type': 'string'}, 'text_content': {'type': 'string'}, 'base64_content': {'type': 'string'}, 'mime_type': {'type': 'string'}, 'tags': {'type': 'array', 'items': {'type': 'string'}}, 'compile_wiki': {'type': 'boolean'}, 'commit_message': {'type': 'string', 'default': 'Agent 自动归档上传'}}, 'required': ['drawer_id', 'filename']}},
     {'name': 'file_get_download_link', 'description': '校验下载权限后返回文件访问入口与元数据（viewer_preview 禁下载角色将被拦截）。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string'}}, 'required': ['asset_id']}},
     {'name': 'kb_federated_search', 'description': '在当前员工权限边界内联邦检索个人+协同+公共大抽屉的 LLM Wiki、正文切片与图库文件。', 'inputSchema': {'type': 'object', 'properties': {'query': {'type': 'string'}, 'drawer_id': {'type': 'string'}, 'limit': {'type': 'integer', 'default': 15}}, 'required': ['query']}},
+    {'name': 'list_catalog', 'description': '列出当前有权限的空间、子分类与已发布文档目录（含版本号、标签与一句话摘要）。', 'inputSchema': {'type': 'object', 'properties': {'drawer_id': {'type': 'string', 'format': 'uuid'}, 'query': {'type': 'string'}, 'limit': {'type': 'integer', 'default': 30}}}},
+    {'name': 'search_hybrid', 'description': '执行 BM25 + 向量 HNSW + RRF + 精排混合检索（严格前置 SQL ACL 与隐私出口闸门）。', 'inputSchema': {'type': 'object', 'properties': {'query': {'type': 'string'}, 'drawer_id': {'type': 'string', 'format': 'uuid'}, 'limit': {'type': 'integer', 'default': 12}}, 'required': ['query']}},
+    {'name': 'search_exact', 'description': '在权限内文档切片中执行精确子串或有界正则定位（适合合同号、报错码、金额、代码符号）。', 'inputSchema': {'type': 'object', 'properties': {'pattern': {'type': 'string'}, 'is_regex': {'type': 'boolean', 'default': False}, 'drawer_id': {'type': 'string', 'format': 'uuid'}, 'limit': {'type': 'integer', 'default': 20}}, 'required': ['pattern']}},
+    {'name': 'get_asset_outline', 'description': '获取单份已发布文档的章节大纲树、总块数、总行数与当前版本号。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string', 'format': 'uuid'}}, 'required': ['asset_id']}},
+    {'name': 'read_asset_slice', 'description': '按 chunk_start..chunk_end 或 line_start..line_end 读取已发布文档原文切片，彻底避免长文截断。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string', 'format': 'uuid'}, 'chunk_start': {'type': 'integer', 'default': 0}, 'chunk_end': {'type': 'integer', 'default': 2}, 'line_start': {'type': 'integer'}, 'line_end': {'type': 'integer'}}, 'required': ['asset_id']}},
     {'name': 'wiki_read_and_cite', 'description': '读取指定 LLM Wiki 知识页全文及其关联的最源头引用锚点。', 'inputSchema': {'type': 'object', 'properties': {'page_id': {'type': 'string'}}, 'required': ['page_id']}},
     {'name': 'asset_trace_origin', 'description': '根据任意文件 ID 追寻其最源头上传人、原始抽屉、流转路径与版本 Diff。', 'inputSchema': {'type': 'object', 'properties': {'asset_id': {'type': 'string'}}, 'required': ['asset_id']}},
     {'name': 'asset_move', 'description': '在有权限的抽屉之间移动文件并同步 ACL 索引。', 'inputSchema': {'type': 'object', 'additionalProperties': False, 'properties': {'asset_id': {'type': 'string', 'format': 'uuid'}, 'expected_source_drawer_id': {'type': 'string', 'format': 'uuid'}, 'target_drawer_id': {'type': 'string', 'format': 'uuid'}, 'target_collection_id': {'type': 'string', 'format': 'uuid'}}, 'required': ['asset_id', 'expected_source_drawer_id', 'target_drawer_id']}},
@@ -305,6 +317,38 @@ async def _dispatch_mcp_tool(name: str, args: dict[str, Any], principal: AuthPri
         grant = await require_agent_delegation(db, principal, scope_key='kb:search', action='mcp.kb_search', target_type='search', drawer_id=body.drawer_id)
         hits, terms = await federated_hybrid_search(db, user=principal.user, query=body.query, drawer_id=body.drawer_id, limit=body.limit, allowed_drawer_ids=principal.tool_drawer_ids if principal.mount_id else delegation_drawers(grant), published_only=bool(principal.agent_token), agent=bool(principal.agent_token))
         return {'total': len(hits), 'expanded_terms': terms, 'hits': hits}
+    if name == 'list_catalog':
+        d_id = uuid.UUID(args['drawer_id']) if args.get('drawer_id') else None
+        grant = await require_agent_delegation(db, principal, scope_key='kb:search', action='mcp.list_catalog', target_type='search', drawer_id=d_id)
+        allowed = principal.tool_drawer_ids if principal.mount_id else delegation_drawers(grant)
+        return await tool_list_catalog(db, user=principal.user, drawer_id=d_id, allowed_drawer_ids=allowed, query=args.get('query'), limit=int(args.get('limit') or 30), agent=bool(principal.agent_token))
+    if name == 'search_hybrid':
+        d_id = uuid.UUID(args['drawer_id']) if args.get('drawer_id') else None
+        grant = await require_agent_delegation(db, principal, scope_key='kb:search', action='mcp.search_hybrid', target_type='search', drawer_id=d_id)
+        allowed = principal.tool_drawer_ids if principal.mount_id else delegation_drawers(grant)
+        return await tool_search_hybrid(db, user=principal.user, query=str(args['query']), drawer_id=d_id, allowed_drawer_ids=allowed, limit=int(args.get('limit') or 12), agent=bool(principal.agent_token))
+    if name == 'search_exact':
+        d_id = uuid.UUID(args['drawer_id']) if args.get('drawer_id') else None
+        grant = await require_agent_delegation(db, principal, scope_key='kb:search', action='mcp.search_exact', target_type='search', drawer_id=d_id)
+        allowed = principal.tool_drawer_ids if principal.mount_id else delegation_drawers(grant)
+        return await tool_search_exact(db, user=principal.user, pattern=str(args['pattern']), is_regex=bool(args.get('is_regex', False)), drawer_id=d_id, allowed_drawer_ids=allowed, limit=int(args.get('limit') or 20), agent=bool(principal.agent_token))
+    if name == 'get_asset_outline':
+        a_id = uuid.UUID(args['asset_id'])
+        grant = await require_agent_delegation(db, principal, scope_key='file:read', action='mcp.get_asset_outline', target_type='asset', target_id=a_id)
+        allowed = principal.tool_drawer_ids if principal.mount_id else delegation_drawers(grant)
+        return await tool_get_asset_outline(db, user=principal.user, asset_id=a_id, allowed_drawer_ids=allowed, agent=bool(principal.agent_token))
+    if name == 'read_asset_slice':
+        a_id = uuid.UUID(args['asset_id'])
+        grant = await require_agent_delegation(db, principal, scope_key='file:read', action='mcp.read_asset_slice', target_type='asset', target_id=a_id)
+        allowed = principal.tool_drawer_ids if principal.mount_id else delegation_drawers(grant)
+        return await tool_read_asset_slice(
+            db, user=principal.user, asset_id=a_id,
+            chunk_start=int(args.get('chunk_start', 0)),
+            chunk_end=int(args.get('chunk_end', 2)),
+            line_start=int(args['line_start']) if args.get('line_start') is not None else None,
+            line_end=int(args['line_end']) if args.get('line_end') is not None else None,
+            allowed_drawer_ids=allowed, agent=bool(principal.agent_token),
+        )
     if name == 'wiki_read_and_cite':
         return await get_wiki_page_detail(page_id=uuid.UUID(args['page_id']), principal=principal, db=db)
     if name == 'asset_move':

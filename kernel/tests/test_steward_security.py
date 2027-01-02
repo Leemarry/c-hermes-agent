@@ -802,6 +802,11 @@ async def test_tools_list_and_context_do_not_overstate_grants(client, setup_moun
         resolve,
         'drawer_list_accessible',
         'kb_federated_search',
+        'list_catalog',
+        'search_hybrid',
+        'search_exact',
+        'get_asset_outline',
+        'read_asset_slice',
         'wiki_read_and_cite',
         'drawer_recent_digest',
         'doc_read',
@@ -809,6 +814,8 @@ async def test_tools_list_and_context_do_not_overstate_grants(client, setup_moun
     await delegate(client, s, dict(scope_key='kb:search', is_enabled=False))
     assert await names(metadata) == {
         resolve,
+        'get_asset_outline',
+        'read_asset_slice',
         'wiki_read_and_cite',
         'drawer_recent_digest',
         'doc_read',

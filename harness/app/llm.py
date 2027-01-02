@@ -76,8 +76,8 @@ def format_sources(hits: list[dict[str, Any]]) -> str:
     for idx, hit in enumerate(hits, start=1):
         title = hit.get('title') or hit.get('asset_name') or hit.get('name') or f'来源 {idx}'
         snippet = str(hit.get('snippet') or hit.get('content') or hit.get('text') or '')
-        if len(snippet) > 300:
-            snippet = snippet[:300] + '…'
+        if len(snippet) > 1200:
+            snippet = snippet[:1200] + '…'
         lines.append(f'[{idx}] {title}: {snippet}')
     return '\n'.join(lines)
 
@@ -189,7 +189,14 @@ async def _post_llm_with_retry(
     return None, '模型服务连接波动或超时，请稍后重试'
 
 
-async def _request_completion(config: ModelConfig, prompt: str, sources: str) -> tuple[str | None, str | None]:
+async def _request_completion(
+    config: ModelConfig,
+    prompt: str,
+    sources: str,
+    *,
+    state_card_text: str = '',
+    history_messages: list[dict[str, str]] | None = None,
+) -> tuple[str | None, str | None]:
     try:
         url = chat_completions_url(config.base_url)
     except ValueError as exc:
@@ -197,12 +204,19 @@ async def _request_completion(config: ModelConfig, prompt: str, sources: str) ->
     headers = {'Content-Type': 'application/json'}
     if config.api_key:
         headers['Authorization'] = f'Bearer {config.api_key}'
+    sys_content = _SYSTEM_PROMPT
+    if state_card_text.strip():
+        sys_content = f'{sys_content}\n\n【本会话结构化状态卡（已通过实时权限与版本核验）】\n{state_card_text.strip()[:2600]}'
+    messages: list[dict[str, str]] = [{'role': 'system', 'content': sys_content}]
+    for item in (history_messages or [])[-12:]:
+        role = item.get('role')
+        txt = str(item.get('content') or '').strip()
+        if role in ('user', 'assistant') and txt:
+            messages.append({'role': role, 'content': txt[:1200]})
+    messages.append({'role': 'user', 'content': f'问题：{prompt}\n\n来源：\n{sources or "（无命中）"}'})
     body = {
         'model': config.model_id,
-        'messages': [
-            {'role': 'system', 'content': _SYSTEM_PROMPT},
-            {'role': 'user', 'content': f'问题：{prompt}\n\n来源：\n{sources or "（无命中）"}'},
-        ],
+        'messages': messages,
         'max_tokens': 800,
     }
     timeout = get_harness_settings().llm_timeout_seconds
@@ -321,8 +335,70 @@ async def complete_text(
     return text, error
 
 
+async def _bounded_agentic_enrich_hits(
+    *,
+    kernel: Any,
+    token: str,
+    hits: list[dict[str, Any]],
+    model_source: str,
+    max_steps: int = 6,
+) -> list[dict[str, Any]]:
+    """Bounded multi-step Agentic Search enrichment (max_steps<=6): inspect outlines & read full slices.
+
+    Eliminates truncated-document blind spots without exceeding the Fast Lane latency budget.
+    Safely no-ops when the kernel adapter is a minimal test fake without tool_* methods.
+    """
+    outline_fn = getattr(kernel, 'tool_get_asset_outline', None)
+    slice_fn = getattr(kernel, 'tool_read_asset_slice', None)
+    if outline_fn is None or slice_fn is None or not hits:
+        return hits
+
+    steps_used = 0
+    enriched = [dict(h) for h in hits]
+    seen_assets: set[str] = set()
+    for item in enriched[:3]:
+        if steps_used >= max_steps - 1:
+            break
+        aid = str(item.get('asset_id') or '').strip()
+        if not aid or aid in seen_assets:
+            continue
+        seen_assets.add(aid)
+        snippet = str(item.get('snippet') or item.get('excerpt') or '')
+        if len(snippet) < 280:
+            continue
+        try:
+            outline = await outline_fn(token, aid, model_source=model_source)
+            steps_used += 1
+            total_chunks = int(outline.get('total_chunks') or 0)
+            if total_chunks > 1 and steps_used < max_steps:
+                c_idx = int(item.get('chunk_index') or 0)
+                c_start = max(0, c_idx)
+                c_end = min(total_chunks - 1, c_start + 2)
+                sliced = await slice_fn(
+                    token, aid, chunk_start=c_start, chunk_end=c_end, model_source=model_source
+                )
+                steps_used += 1
+                slices = sliced.get('slices') or []
+                if slices:
+                    combined = '\n'.join(str(s.get('content') or '') for s in slices if isinstance(s, dict)).strip()
+                    if combined:
+                        item['snippet'] = combined[:2400]
+                        item['excerpt'] = combined[:2400]
+                        item['version_num'] = sliced.get('version_num') or item.get('version_num') or 1
+        except Exception:
+            continue
+    return enriched
+
+
 async def answer_question(
-    *, kernel: KernelClient, token: str, prompt: str, drawer_id: str | None = None,
+    *,
+    kernel: KernelClient,
+    token: str,
+    prompt: str,
+    drawer_id: str | None = None,
+    state_card_text: str = '',
+    history_messages: list[dict[str, str]] | None = None,
+    max_steps: int = 6,
 ) -> dict[str, Any]:
     settings = get_harness_settings()
     config = await resolve_model_config(kernel, token)
@@ -342,6 +418,9 @@ async def answer_question(
         if h.get('ai_privacy_mode') != 'disabled'
         and (h.get('ai_privacy_mode') != 'local_only' or can_read_local)
     ]
+    hits = await _bounded_agentic_enrich_hits(
+        kernel=kernel, token=token, hits=hits, model_source=model_source, max_steps=max_steps
+    )
     sources = format_sources(hits)
     citations = build_citations(hits)
 
@@ -361,7 +440,13 @@ async def answer_question(
     if config is None:
         model_error = '未配置可用语言模型'
     else:
-        content, model_error = await _request_completion(config, prompt, sources)
+        content, model_error = await _request_completion(
+            config,
+            prompt,
+            sources,
+            state_card_text=state_card_text,
+            history_messages=history_messages,
+        )
 
     model_used = 'search-only'
     if content is None:

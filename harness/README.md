@@ -1,33 +1,33 @@
-# Harness（Agent Harness 服务）
+# Harness（独立薄调度壳服务）
 
-> 属于「② Agent Harness」层：独立 FastAPI 服务（原 `services/harness-agent/` 改名并扩充）。只经 HTTP 调 Kernel，不 import Kernel 源码、不直连 Kernel 数据库；权限与隐私出口闸门由 Kernel 把关。
+> 属于「② 平台薄调度壳」层：独立 FastAPI 服务，只经 HTTP 调 Kernel 与满血开源 `Hermes Agent`，不 import Kernel 源码、不直连 Kernel 数据库；权限与隐私出口闸门由 Kernel 权威把关。完整架构见 [开发 31](../docs/development/31-enterprise-harness-memory-retrieval-and-acl-ux.md)。
 
-## 当前能力（2026-12-31 第二轮整理）
+## 当前能力（2027-01-02 · 开发 31 落地）
 
-- 独立端口 `8200`，健康检查 `GET /healthz`、`GET /api/v1/healthz`。
-- 自带 Web 对话页 `GET /chat`（源码 `web-chat/index.html`）：填写 Token 后即可发起快问、查看会话与引用；模型降级时显示原因。
-- 独立数据库：`HARNESS_DATABASE_URL`（默认 `postgresql+asyncpg://drawer_hub:drawer_hub_secret@db:5432/drawer_hub_harness`），Alembic 版本表 `alembic_version_harness`，表 `harness_chat_sessions` / `harness_chat_messages`。
-- 接口：`GET /api/v1/chat/assistants`（内置只读快问）、`GET/POST/DELETE /api/v1/chat/sessions...`、`POST /api/v1/chat/ask`。
-- 身份：每个请求需 `Authorization: Bearer <token>`，`app/dependencies.py` 先调 Kernel `GET /api/v1/auth/me` 得到用户与租户；会话按 `user_id` 隔离。
-- 问答：`app/llm.py` 先经 Kernel `POST /api/v1/search` 取隐私过滤后的 hits；模型配置优先经 Kernel 内部端点 `/api/v1/internal/harness/model-config`（带 `X-Service-Token`）获取；无可用模型或调用失败时降级为检索摘要 + citations，`model_used` 标 `search-only` 并在 `model_error` 给出原因。
-- 本地联调可设 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL_ID` 作为 Kernel 模型台缺省兜底（仅当 Kernel 未配置默认文本模型时生效，密钥不落库不写日志）。
-- 源码结构：`app/main.py`（create_app 装配）｜`app/routes/chat.py`（HTTP 编排）｜`app/dependencies.py`（身份依赖）｜`app/schemas.py`（请求响应模型）｜`app/llm.py`（模型调用与降级）｜`app/kernel_client.py`（HTTP-only 客户端）｜`app/store.py`（SQL/内存存储）。
-- `engine.py` 保留原 Engine Protocol 空壳定义，供后续适配。
+- **独立端口与健康检查**：端口 `8200`，`GET /healthz`、`GET /api/v1/healthz`（显式回报 PostgreSQL Checkpointer 状态与协作运行开关）。
+- **两车道路由与真实 `ExecutionEngineAdapter`**：
+  - **快车道（`mode=quick`）**：只读、零个人记忆、有界多步主动检索（`max_steps=6`，调用 Kernel 5 个只读检索工具 `list_catalog` / `search_hybrid` / `search_exact` / `get_asset_outline` / `read_asset_slice`）；
+  - **满血执行道（`mode=assistant` 与协作任务 `task_execute`）**：通过 `adapters/hermes/adapter.py::HermesAgentAdapter`（实现 `ExecutionEngineAdapter` 协议）经 `X-Service-Token` + `X-Token-Hash` 调度开源 `Hermes Agent`（`HERMES_AGENT_URL/internal/turn`），支持 `web_dm` 与 `collab_task` 及沙盒工件拉取，离线时诚实降级并标注引擎来源。
+- **200 轮企业级结构化压缩安全壳（`app/compaction.py`）**：
+  - 自适应窗口预算（`10% / 5% / 15% / 45% / 25%`）、`>=75%` 自动增量压缩与 `/compact [focus]` 手动触发；
+  - 5 槽位 JSON 状态卡（保护 `goals_and_redlines`、支持工具大载荷外置 `harness_tool_payloads`）；
+  - 每轮开窗前调 Kernel `POST /api/v1/internal/harness/validate-refs` 实时核验 ACL 与版本（撤权瞬时剥离、升版自动标 `stale`）；
+  - 200+ 轮冷归档回溯 `GET /api/v1/chat/sessions/{id}/history-search`。
+- **团队协作 DAG 编排**：LangGraph + `AsyncPostgresSaver` 检查点（`app/collab_graph.py`、`app/run_manager.py`、`app/routes/runs.py`），支持提案暂停/打回重跑、高危动作门闸、并发池排队与自动接力。
+- **独立数据库与迁移**：`HARNESS_DATABASE_URL`（默认 `drawer_hub_harness`），版本表 `alembic_version_harness`（head `0005_harness_compaction_payloads`），表含 `harness_chat_sessions`、`harness_chat_messages`、`harness_tool_payloads`、`harness_runs`、`harness_run_events`、`run_inbox`。
+- **内置 BYO 网关与 8 个独立运行时模块**：`app/routes/byo.py`（强锁 `model_source=external`）、`app/runtime_services/` 与 `/api/harness/internal/*`。
 
 ## 运行与验证
 
 ```powershell
 cd harness
-alembic upgrade head
-uvicorn app.main:app --host 0.0.0.0 --port 8200
-# 或在仓库根（本机建议禁用 cacheprovider，避免 .pytest_cache 句柄导致收尾挂起）：
-kernel\.venv\Scripts\python.exe -m pytest harness/tests -q -p no:cacheprovider
+.\.venv\Scripts\alembic.exe -c alembic.ini upgrade head
+.\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8200
+
+# 单测与真 PG 回归（Windows 建议加 -p no:cacheprovider）
+.\.venv\Scripts\python.exe -m pytest tests -q -p no:cacheprovider
 ```
-
-## 尚未迁入（见 docs/development/09-handover.md）
-
-旧 Kernel 的我的助手 / 模型循环 / 定时 / 沙盒 / 通道 / skill 库路由与服务仍在过渡兼容；`web-console` 的旧对话入口尚未切到本服务的 `/chat`。删除 `harness/` 不影响 Kernel 导入与边界测试，但会失去新快问服务。
 
 ## 删除影响
 
-删除 `harness/` 只影响独立 Harness 服务与快问，Kernel / 业务服务核心照常（旧 Kernel 过渡路由除外，见交接文档）。
+删除 `harness/` 不影响 Kernel 独立启动与 R1–R6 边界测试，但会停用独立薄调度壳、协作 DAG 运行与 200 轮压缩服务。

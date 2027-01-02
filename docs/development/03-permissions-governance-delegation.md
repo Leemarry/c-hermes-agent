@@ -1,6 +1,7 @@
 # 开发 03 · 权限 / 治理 / AI 委托（展开设计）
 
 > 状态：现行规范（正文为现行规则；文末「v3 实现注记」段为迁移前的现行实现细节，目标态见 [第 03 章](../whitepaper/03-three-layer-architecture.md) 与 [第 04 章](../whitepaper/04-security-and-privacy.md)）｜ 上位依据：[白皮书目录](../whitepaper/README.md) ｜ 最后对齐：2026-12-31
+> 权限交互精简（空间授权与 AI 助手委托「高频三大块一勾即用 + 折叠高级微调」映射规范，不削弱底层原子 ACL）见 [开发 31](./31-enterprise-harness-memory-retrieval-and-acl-ux.md)。
 
 ## 1. 两级权限框架（RBAC + ReBAC）
 

@@ -17,8 +17,9 @@ from pydantic import (
 )
 from app.core.security import decrypt_secret, mask_secret
 
-Platform = Literal['feishu_group', 'wecom_group', 'feishu_dm', 'weixin_dm', 'email']
+Platform = Literal['feishu_group', 'wecom_group', 'feishu_dm', 'weixin_dm', 'email', 'web_dm', 'collab_task']
 GROUP_PLATFORMS = ('feishu_group', 'wecom_group')
+VIRTUAL_PLATFORMS = ('web_dm', 'collab_task')
 RuntimeType = Literal['hermes', 'muse', 'custom', 'self_runtime']
 MountScope = Literal['org_group', 'user_personal_hosted', 'user_personal_byo']
 EntryMode = Literal['dm', 'group']
@@ -38,6 +39,11 @@ BASE_STEWARD_SCOPES: tuple[str, ...] = (
 BASE_STEWARD_TOOLS: tuple[str, ...] = (
     'drawer_list_accessible',
     'kb_federated_search',
+    'list_catalog',
+    'search_hybrid',
+    'search_exact',
+    'get_asset_outline',
+    'read_asset_slice',
     'wiki_read_and_cite',
     'file_upload_text_or_base64',
     'access_request_decide',
@@ -245,7 +251,10 @@ class ChannelBindingWrite(Contract):
 
     @model_validator(mode='after')
     def check_channel(self) -> Self:
-        if (self.platform in GROUP_PLATFORMS) != (self.external_identity_link_id is None):
+        if (
+            self.platform not in VIRTUAL_PLATFORMS
+            and (self.platform in GROUP_PLATFORMS) != (self.external_identity_link_id is None)
+        ):
             raise ValueError('只有私聊或邮箱须绑定外部身份')
         if self.realtime_broadcast_enabled and (not self.primary_broadcaster_mount_id):
             raise ValueError('播报须指定唯一主播报挂载')

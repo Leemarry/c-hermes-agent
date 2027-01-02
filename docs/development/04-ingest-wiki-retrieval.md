@@ -1,6 +1,7 @@
 # 开发 04 · 入库流水线 / LLM Wiki / 联邦检索（展开设计）
 
 > 状态：现行规范（检索、Wiki、隐私三档规则有效；目标态所有模型调用归 Harness，底座只留隐私出口闸门与数据落库）｜ 上位依据：[白皮书目录](../whitepaper/README.md) ｜ 最后对齐：2026-12-31
+> 企业级上千万文档可插拔混合检索（`SearchBackend`、API↔本地双轨向量/精排与 5 工具 Agentic 主动检索规范）见 [开发 31](./31-enterprise-harness-memory-retrieval-and-acl-ux.md)。
 
 ## 1. Git 式上传监听流水线（Ingest Pipeline）
 

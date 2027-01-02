@@ -66,9 +66,25 @@ async def _probe_openai_endpoint(
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             if capability_slot == 'embedding':
+                url = base if base.endswith('/embeddings') else f'{base}/embeddings'
                 resp = await client.post(
-                    f'{base}/embeddings', headers=headers, json={'model': model_id, 'input': 'ping'}
+                    url, headers=headers, json={'model': model_id, 'input': 'ping'}
                 )
+            elif capability_slot == 'rerank':
+                low = base.lower()
+                if api_protocol == 'dashscope_native' or ('dashscope' in low and 'services/rerank' in low):
+                    url = base if base.endswith('/text-rerank') else (
+                        f'{base}/services/rerank/text-rerank/text-rerank' if '/api/v1' in base else f'{base}/api/v1/services/rerank/text-rerank/text-rerank'
+                    )
+                    payload = {
+                        'model': model_id,
+                        'input': {'query': 'ping', 'documents': ['ping document']},
+                        'parameters': {'top_n': 1, 'return_documents': False},
+                    }
+                else:
+                    url = base if (base.endswith('/rerank') or base.endswith('/reranks')) else f'{base}/rerank'
+                    payload = {'model': model_id, 'query': 'ping', 'documents': ['ping document'], 'top_n': 1}
+                resp = await client.post(url, headers=headers, json=payload)
             elif api_protocol == 'openai_responses':
                 resp = await client.post(
                     f'{base}/responses',
@@ -191,10 +207,10 @@ async def create_or_update_model_provider(
     _: AuthPrincipal = Depends(require_web_session),
     db: AsyncSession = Depends(get_db),
 ):
-    if body.capability_slot not in ('text_llm', 'vision_vlm', 'embedding'):
+    if body.capability_slot not in ('text_llm', 'vision_vlm', 'embedding', 'rerank'):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail='capability_slot 仅支持 text_llm / vision_vlm / embedding',
+            detail='capability_slot 仅支持 text_llm / vision_vlm / embedding / rerank',
         )
     provider_key = _normalize_provider_key(body.provider)
     if body.is_default:

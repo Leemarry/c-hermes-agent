@@ -9,7 +9,8 @@ from app.models.asset import AssetNode, AssetShare, AssetVersion, Collection, Or
 from app.models.drawer import CollectionGrant, Drawer, DrawerGrant
 from app.models.org import AuditPenetrationTicket, SubAdminScope, User
 from app.models.wiki_and_ai import DocumentChunk, WikiPage
-from app.services.ai_client import call_embedding, call_text_llm
+from app.services.ai_client import call_embedding, call_rerank, call_text_llm
+from app.services.search_backend import get_search_backend
 from app.services.prompt_registry_service import resolve_prompt
 from app.services.permission_service import (
     ALL_CAPABILITIES,
@@ -495,39 +496,20 @@ async def federated_hybrid_search(
             )
             .exists(),
         )
-        query_vecs = await call_embedding(db, ai_privacy_mode=query_ai_mode, texts=[q_clean])
-        chunk_rows: list[tuple[DocumentChunk, float]] = []
-        if query_vecs and query_vecs[0]:
-            q_vec = query_vecs[0]
-            vec_stmt = (
-                select(
-                    DocumentChunk, (1 - DocumentChunk.embedding.cosine_distance(q_vec)).label('sim')
-                )
-                .where(chunk_clause, DocumentChunk.embedding.is_not(None))
-                .order_by(DocumentChunk.embedding.cosine_distance(q_vec))
-                .limit(limit)
-            )
-            try:
-                for c_row, sim in (await db.execute(vec_stmt)).all():
-                    chunk_rows.append((c_row, float(sim or 0.5)))
-            except Exception:
-                pass
-        chunk_term_conds = [DocumentChunk.content_text.ilike(f'%{t}%') for t in terms]
-        chunk_term_conds.append(func.similarity(DocumentChunk.content_text, q_clean) > 0.12)
-        chunk_hit_score = _sql_term_hit_score(DocumentChunk.content_text, terms)
-        kw_stmt = (
-            select(DocumentChunk)
-            .where(chunk_clause, or_(*chunk_term_conds))
-            .order_by(
-                chunk_hit_score.desc(),
-                func.similarity(DocumentChunk.content_text, q_clean).desc(),
-                DocumentChunk.created_at.desc(),
-            )
-            .limit(max(limit * 4, 40))
+        chunk_rows = await get_search_backend().search_chunks(
+            db,
+            user=user,
+            acl_map=acl_map,
+            chunk_clause=chunk_clause,
+            query=q_clean,
+            terms=terms,
+            query_ai_mode=query_ai_mode,
+            limit=limit,
+            embed_fn=call_embedding,
+            rerank_fn=call_rerank,
+            score_text_fn=_score_text_terms,
+            sql_hit_score_fn=_sql_term_hit_score,
         )
-        for c_row in (await db.execute(kw_stmt)).scalars().all():
-            kw_score = max(0.62, _score_text_terms(c_row.content_text, terms))
-            chunk_rows.append((c_row, kw_score))
         asset_ids = list({c_row.asset_id for c_row, _ in chunk_rows if c_row.asset_id})
         if asset_ids:
             assets_map = {
