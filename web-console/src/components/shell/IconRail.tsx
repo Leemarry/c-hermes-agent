@@ -1,8 +1,8 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bell, Menu } from "lucide-react";
-import { cn, type IconType } from "@/components/ui";
+import { Bell, Settings } from "lucide-react";
+import { AiMark, cn, type IconType } from "@/components/ui";
 export type RailSseStatus = "idle" | "connected" | "reconnecting";
 export type RailItem = {
   key: string;
@@ -43,6 +43,7 @@ type IconRailProps = {
   inboxOpen: boolean;
   onToggleInbox: () => void;
   onCloseInbox?: () => void;
+  onBrandClick?: () => void;
   className?: string;
 };
 export function IconRail({
@@ -56,6 +57,7 @@ export function IconRail({
   inboxOpen,
   onToggleInbox,
   onCloseInbox,
+  onBrandClick,
   className,
 }: IconRailProps) {
   const [openPopover, setOpenPopover] = useState<"avatar" | "menu" | null>(null);
@@ -92,7 +94,7 @@ export function IconRail({
   const avatarPopover =
     mounted && openPopover === "avatar"
       ? createPortal(
-          <div ref={popoverRef} role="dialog" aria-label="账号与配额" className="ui-fade-in fixed left-3 right-3 top-16 z-50 max-w-[320px] rounded-2xl border border-black/[0.06] bg-white p-4 shadow-[var(--shadow-float)] lg:left-[72px] lg:right-auto lg:top-3 lg:w-[292px] lg:max-w-none" >
+          <div ref={popoverRef} role="dialog" aria-label="账号与配额" className="ui-fade-in fixed left-3 right-3 top-16 z-50 max-w-[320px] rounded-2xl border border-black/[0.06] bg-white p-4 shadow-[var(--shadow-float)] lg:bottom-3 lg:left-[76px] lg:right-auto lg:top-auto lg:w-[292px] lg:max-w-none" >
             <div className="mb-3 flex items-center gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1d1d1f] text-sm font-bold text-white"> {user.initial} </span>
               <div className="min-w-0">
@@ -108,7 +110,7 @@ export function IconRail({
   const menuPopover =
     mounted && openPopover === "menu"
       ? createPortal(
-          <div ref={popoverRef} role="menu" aria-label="更多菜单" className="ui-fade-in fixed bottom-16 left-3 z-50 w-[min(280px,calc(100vw-1.5rem))] rounded-2xl border border-black/[0.06] bg-white p-1.5 shadow-[var(--shadow-float)] lg:bottom-3 lg:left-[72px] lg:w-[272px]" >
+          <div ref={popoverRef} role="menu" aria-label="更多菜单" className="ui-fade-in fixed bottom-16 left-3 z-50 w-[min(280px,calc(100vw-1.5rem))] rounded-2xl border border-black/[0.06] bg-white p-1.5 shadow-[var(--shadow-float)] lg:bottom-14 lg:left-[76px] lg:w-[272px]" >
             {sseStatus !== "connected" && (
               <div className="mx-1 mb-1 flex items-center gap-2 rounded-xl bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-800">
                 <span className={cn( "h-1.5 w-1.5 shrink-0 rounded-full", sseStatus === "reconnecting" ? "animate-pulse bg-amber-500" : "bg-slate-300", )} aria-hidden="true" />
@@ -149,28 +151,23 @@ export function IconRail({
   });
   return (
     <aside ref={rootRef} className={cn( "app-sidebar app-rail relative z-30 flex shrink-0 flex-col border-b border-black/[0.06] bg-white text-[#1d1d1f] lg:h-screen lg:w-[72px] lg:border-b-0 lg:border-r", className, )} >
-      <div className="app-rail-top flex shrink-0 items-center justify-center px-1.5 py-2 lg:pt-3">
+      <div className="app-rail-top flex shrink-0 items-center justify-center px-1.5 py-2 lg:pb-1 lg:pt-3.5">
         <button
           type="button"
           onClick={() => {
-            setOpenPopover((prev) => (prev === "avatar" ? null : "avatar"));
+            setOpenPopover(null);
             if (inboxOpen) onCloseInbox?.();
+            onBrandClick?.();
           }}
-          aria-label={`账号：${user.name}（${user.meta}）· ${sseStatusText}`}
-          aria-haspopup="dialog"
-          aria-expanded={openPopover === "avatar"}
-          className="app-rail-avatar ui-press relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1d1d1f] text-xs font-bold text-white"
+          aria-label="企业知识与 AI 协作工作台"
+          title="返回对话"
+          {...tipHandlers("企业知识与 AI 协作工作台")}
+          className="ui-press flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-[#eaf3ff] text-[#0071e3] transition-colors hover:bg-[#dcebff]"
         >
-          {user.initial}
-          {sseStatus === "connected" && (
-            <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-500" aria-hidden="true" />
-          )}
-          {sseStatus === "reconnecting" && (
-            <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 animate-pulse rounded-full border-2 border-white bg-amber-500" aria-hidden="true" />
-          )}
+          <AiMark className="h-[22px] w-[22px]" strokeWidth={1.9} />
         </button>
       </div>
-      <nav ref={navRef} aria-label="主导航" className="app-sidebar-nav flex min-h-0 flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto px-1.5 py-1" >
+      <nav ref={navRef} aria-label="主导航" className="app-sidebar-nav flex min-h-0 flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto px-1.5 py-1 lg:gap-2.5 lg:py-3" >
         {items.map((item) => {
           const shortText = item.shortLabel || item.label.slice(0, 2);
           return (
@@ -183,17 +180,17 @@ export function IconRail({
             aria-current={item.active ? "page" : undefined}
             {...tipHandlers(item.label)}
             className={cn(
-              "app-nav-btn ui-press relative flex h-11 w-11 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors lg:h-[52px] lg:w-[58px]",
+              "app-nav-btn ui-press relative flex h-11 w-11 shrink-0 flex-col items-center justify-center gap-1 rounded-[14px] transition-colors lg:h-[54px] lg:w-[54px]",
               item.className,
               item.active
-                ? "bg-black/[0.06] font-semibold text-[#1d1d1f]"
-                : "text-[#6e6e73] hover:bg-black/[0.04] hover:text-[#1d1d1f]",
+                ? "bg-[#eaf3ff] font-semibold text-[#0071e3]"
+                : "text-[#4e5969] hover:bg-[#f4f6f9] hover:text-[#1d1d1f]",
             )}
           >
-            <item.icon className="h-[19px] w-[19px] shrink-0" strokeWidth={1.75} />
-            <span className="max-w-[52px] truncate text-[10.5px] leading-tight">{shortText}</span>
+            <item.icon className="h-[20px] w-[20px] shrink-0" strokeWidth={1.75} />
+            <span className="max-w-[50px] truncate text-[11px] leading-none">{shortText}</span>
             {item.dot && (
-              <span className="absolute right-2.5 top-1.5 h-2 w-2 rounded-full bg-[#0071e3]" aria-hidden="true" />
+              <span className="absolute right-2.5 top-2 h-2 w-2 rounded-full bg-[#0071e3]" aria-hidden="true" />
             )}
             {!!item.badge && item.badge > 0 && (
               <span className="absolute right-1 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white tabular-nums">
@@ -204,8 +201,8 @@ export function IconRail({
           );
         })}
       </nav>
-      <div className="app-rail-bottom flex shrink-0 items-center justify-center gap-1 px-1.5 py-2 lg:flex-col lg:gap-1.5 lg:pb-3">
-        <span className="mb-0.5 hidden h-px w-6 bg-black/[0.08] lg:block" aria-hidden="true" />
+      <div className="app-rail-bottom flex shrink-0 items-center justify-center gap-1.5 px-1.5 py-2 lg:flex-col lg:gap-2 lg:pb-3.5">
+        <span className="mb-0.5 hidden h-px w-7 bg-black/[0.08] lg:block" aria-hidden="true" />
         <button
           type="button"
           onClick={() => {
@@ -217,16 +214,16 @@ export function IconRail({
           aria-expanded={inboxOpen}
           {...tipHandlers("消息中心")}
           className={cn(
-            "app-nav-btn ui-press relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors",
-            inboxOpen ? "bg-black/[0.06] text-[#1d1d1f]" : "text-[#6e6e73] hover:bg-black/[0.04] hover:text-[#1d1d1f]",
+            "app-nav-btn ui-press relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] transition-colors",
+            inboxOpen ? "bg-[#eaf3ff] text-[#0071e3]" : "text-[#4e5969] hover:bg-[#f4f6f9] hover:text-[#1d1d1f]",
           )}
         >
-          <Bell className="h-5 w-5 shrink-0" strokeWidth={1.75} />
+          <Bell className="h-[19px] w-[19px] shrink-0" strokeWidth={1.75} />
           {sseStatus === "connected" && (
-            <span className="absolute bottom-2 right-1.5 h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+            <span className="absolute bottom-2 right-2 h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
           )}
           {unreadCount > 0 && (
-            <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white tabular-nums">
+            <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white tabular-nums">
               {unreadCount}
             </span>
           )}
@@ -238,20 +235,40 @@ export function IconRail({
             if (inboxOpen) onCloseInbox?.();
           }}
           aria-label="更多菜单"
-          title="更多菜单"
+          title="设置与更多"
           aria-haspopup="menu"
           aria-expanded={openPopover === "menu"}
-          {...tipHandlers("更多菜单")}
+          {...tipHandlers("设置与更多")}
           className={cn(
-            "app-nav-btn ui-press relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors",
+            "app-nav-btn ui-press relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] transition-colors",
             openPopover === "menu"
-              ? "bg-black/[0.06] text-[#1d1d1f]"
-              : "text-[#6e6e73] hover:bg-black/[0.04] hover:text-[#1d1d1f]",
+              ? "bg-[#eaf3ff] text-[#0071e3]"
+              : "text-[#4e5969] hover:bg-[#f4f6f9] hover:text-[#1d1d1f]",
           )}
         >
-          <Menu className="h-5 w-5" strokeWidth={1.75} />
+          <Settings className="h-[19px] w-[19px]" strokeWidth={1.75} />
           {sseStatus === "reconnecting" && (
             <span className="absolute right-1.5 top-1.5 h-2 w-2 animate-pulse rounded-full bg-amber-500" aria-hidden="true" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setOpenPopover((prev) => (prev === "avatar" ? null : "avatar"));
+            if (inboxOpen) onCloseInbox?.();
+          }}
+          aria-label={`账号：${user.name}（${user.meta}）· ${sseStatusText}`}
+          aria-haspopup="dialog"
+          aria-expanded={openPopover === "avatar"}
+          {...tipHandlers(`${user.name} · 账号与配额`)}
+          className="app-rail-avatar ui-press relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1d1d1f] text-xs font-bold text-white"
+        >
+          {user.initial}
+          {sseStatus === "connected" && (
+            <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-500" aria-hidden="true" />
+          )}
+          {sseStatus === "reconnecting" && (
+            <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 animate-pulse rounded-full border-2 border-white bg-amber-500" aria-hidden="true" />
           )}
         </button>
       </div>

@@ -85,6 +85,10 @@ test("一级 Rail：移除灵感与动态、默认直达对话并显示两字中
   const rail = sourceOf("components", "shell", "IconRail.tsx");
   assert.match(rail, /shortLabel\?: string/);
   assert.match(rail, /lg:w-\[72px\]/);
+  assert.match(rail, /onBrandClick\?: \(\) => void/, "顶部应使用圆角方形品牌按钮而非圆形头像");
+  assert.match(rail, /app-rail-bottom[\s\S]*?app-rail-avatar/, "用户头像应位于侧边栏底部");
+  const approvals = sourceOf("components", "ApprovalsAndAuditPanel.tsx");
+  assert.match(approvals, /\{mode === "relay" && \(\s*<>\s*<Section icon=\{Send\} title=\{`跨部门接力收件箱/, "跨部门接力仅应在接力页签渲染，避免在待办审批重复显示");
   for (const shortLabel of ['shortLabel: "对话"', 'shortLabel: "协作"', 'shortLabel: "搜索"', 'shortLabel: "文件"', 'shortLabel: "待办"', 'shortLabel: "助手"']) {
     assert.ok(page.includes(shortLabel), `page.tsx 缺少主导航两字标签：${shortLabel}`);
   }

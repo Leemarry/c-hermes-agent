@@ -1,9 +1,9 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Bell, BellRing, Building2, Check, ClipboardCheck, ExternalLink, Eye, EyeOff, FolderLock,
-  FolderOpen, GitBranch, HardDrive, House, Library, Lock, LogOut, MessageSquare, MessagesSquare,
-  Plug, Plus, RefreshCw, Search, Settings, Shield, Sparkles, User as UserIcon, UserRound, Users,
+  Bell, BellRing, Building2, Check, ClipboardCheck, ExternalLink, Eye, EyeOff, Folder, FolderLock,
+  GitBranch, HardDrive, House, LayoutGrid, Library, Lock, LogOut, MessageSquare, MessagesSquare,
+  Plug, Plus, RefreshCw, Search, Settings, Shield, Sparkles, SquareCheck, User as UserIcon, UserRound, Users,
 } from "lucide-react";
 import { AgentHubPanel } from "@/components/AgentHubPanel";
 import { PermissionRequestModal } from "@/components/AgentHubModals";
@@ -432,12 +432,12 @@ export default function HomePage() {
   };
   const railItems: RailItem[] = [
     { key: "chat", label: navLabel("chat") || "对话", shortLabel: "对话", icon: MessageSquare, active: section === "chat", dot: unread > 0, onClick: () => goPrimary("chat") },
-    { key: "collab", label: "协作办公", shortLabel: "协作", icon: MessagesSquare, active: section === "collab", onClick: () => goPrimary("collab") },
+    { key: "collab", label: "协作办公", shortLabel: "协作", icon: Users, active: section === "collab", onClick: () => goPrimary("collab") },
     { key: "search", label: "搜索", shortLabel: "搜索", icon: Search, active: false, onClick: openSearch },
-    { key: "files", label: "文件", shortLabel: "文件", icon: FolderOpen, active: section === "workbench", onClick: () => goPrimary("files") },
-    { key: "approvals", label: navLabel("approvals") || "待办", shortLabel: "待办", icon: ClipboardCheck, active: section === "approvals", badge: pendingCount, onClick: () => goPrimary("approvals") },
+    { key: "files", label: "文件", shortLabel: "文件", icon: Folder, active: section === "workbench", onClick: () => goPrimary("files") },
+    { key: "approvals", label: navLabel("approvals") || "待办", shortLabel: "待办", icon: SquareCheck, active: section === "approvals", badge: pendingCount, onClick: () => goPrimary("approvals") },
     { key: "assistants", label: navLabel("assistants") || "我的助手", shortLabel: "助手", icon: AiMark, active: isAssistantsGroup, onClick: () => goPrimary("assistants") },
-    ...bizModules.filter((mod) => mod.web_entry_url).map((mod) => ({ key: `biz:${mod.id}`, label: mod.name, shortLabel: mod.name.slice(0, 2), icon: Building2, active: section === "biz" && activeBizModule?.id === mod.id, onClick: () => { setActiveBizModuleId(mod.id); setSection("biz"); setMobileL2Open(false); } })),
+    ...bizModules.filter((mod) => mod.web_entry_url).map((mod) => ({ key: `biz:${mod.id}`, label: mod.name, shortLabel: mod.name.slice(0, 2), icon: LayoutGrid, active: section === "biz" && activeBizModule?.id === mod.id, onClick: () => { setActiveBizModuleId(mod.id); setSection("biz"); setMobileL2Open(false); } })),
   ];
   const railMenu: RailMenuEntry[] = [
     ...(isAdmin && !isNarrowSurface ? [{ kind: "item" as const, key: "admin", label: "管理后台", icon: Shield, onClick: enterAdmin }] : []),
@@ -513,7 +513,7 @@ export default function HomePage() {
   }
   return (
     <WorkspaceShell
-      rail={<IconRail user={{ initial: user.display_name.slice(0, 1), name: user.display_name, meta: `@${user.username} · ${roleLabel(user.global_role)}` }} userPopover={avatarPopover} items={railItems} menu={railMenu} sseStatus={sseStatus} sseStatusText={statusText} unreadCount={unread} inboxOpen={inboxOpen} onToggleInbox={openInbox} onCloseInbox={() => setInboxOpen(false)} />}
+      rail={<IconRail user={{ initial: user.display_name.slice(0, 1), name: user.display_name, meta: `@${user.username} · ${roleLabel(user.global_role)}` }} userPopover={avatarPopover} items={railItems} menu={railMenu} sseStatus={sseStatus} sseStatusText={statusText} unreadCount={unread} inboxOpen={inboxOpen} onToggleInbox={openInbox} onCloseInbox={() => setInboxOpen(false)} onBrandClick={() => goPrimary("chat")} />}
       secondary={l2Active ? (
         <SecondaryNav label={l2Label} mobileOpen={mobileL2Open} onCloseMobile={() => setMobileL2Open(false)} footer={section === "workbench" ? (
           <button type="button" onClick={() => openSettings("account")} title="查看配额与系统文件" className="flex w-full items-center gap-2.5 rounded-2xl bg-[#f5f5f7] px-3 py-2.5 text-left transition hover:bg-black/[0.06]">
@@ -678,9 +678,9 @@ export default function HomePage() {
       <nav className="ui-mobile-nav" aria-label="移动端主导航">
         {([
           { key: "chat", label: "对话", icon: MessageSquare, active: section === "chat", onClick: () => goPrimary("chat") },
-          { key: "collab", label: "协作", icon: MessagesSquare, active: section === "collab", onClick: () => goPrimary("collab") },
-          { key: "approvals", label: "待办", icon: ClipboardCheck, active: section === "approvals", onClick: () => goPrimary("approvals") },
-          { key: "files", label: "文件", icon: FolderOpen, active: section === "workbench", onClick: () => { setSection("workbench"); setWorkbenchTab("overview"); setMobileL2Open(false); } },
+          { key: "collab", label: "协作", icon: Users, active: section === "collab", onClick: () => goPrimary("collab") },
+          { key: "approvals", label: "待办", icon: SquareCheck, active: section === "approvals", onClick: () => goPrimary("approvals") },
+          { key: "files", label: "文件", icon: Folder, active: section === "workbench", onClick: () => { setSection("workbench"); setWorkbenchTab("overview"); setMobileL2Open(false); } },
           { key: "me", label: "我的", icon: UserRound, active: settingsOpen, onClick: () => openSettings("account") },
         ] as const).map((item) => (
           <button key={item.key} type="button" onClick={item.onClick} aria-label={item.label} title={item.label} aria-current={item.active ? "page" : undefined} className="ui-mobile-tab"><item.icon className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" /></button>

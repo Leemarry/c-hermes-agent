@@ -103,8 +103,8 @@ export function ApprovalsPanel({
     setRelayLoading(true);
     try {
       const [inboxRes, sentRes, skillRes] = await Promise.all([
-        api.listRelayInbox(token).catch(() => [] as AssetRelayInfo[]),
-        api.listRelaySent(token).catch(() => [] as AssetRelayInfo[]),
+        mode === "relay" ? api.listRelayInbox(token).catch(() => [] as AssetRelayInfo[]) : Promise.resolve([] as AssetRelayInfo[]),
+        mode === "relay" ? api.listRelaySent(token).catch(() => [] as AssetRelayInfo[]) : Promise.resolve([] as AssetRelayInfo[]),
         mode === "all" && canReviewSkill ? api.listSkillPackages(token, { status: "pending_review" }).catch(() => [] as SkillPackage[]) : Promise.resolve([] as SkillPackage[]),
       ]);
       setRelayInbox(Array.isArray(inboxRes) ? inboxRes : []); setRelaySent(Array.isArray(sentRes) ? sentRes : []); setPendingSkills(Array.isArray(skillRes) ? skillRes : []);
@@ -163,8 +163,7 @@ export function ApprovalsPanel({
     toast.success(decision === "approve" ? "已合入该 Wiki 候选修订" : "已驳回该 Wiki 候选修订"); await load(true); if (view === "history") await loadHistory(); await onRefreshAll();
   });
   const governanceTotal = govData.pending_assets.length + govData.pending_wiki_revisions.length;
-  const activeRelays = relayInbox.filter((r) => r.status === "sent" || r.status === "changes_requested").length;
-  const pendingTotal = requests.length + governanceTotal + pendingSkills.length + activeRelays + collabTodos.pending_collab_approvals.length;
+  const pendingTotal = requests.length + governanceTotal + pendingSkills.length + collabTodos.pending_collab_approvals.length;
   const isGlobalApprover = currentUser?.global_role === "super_admin" || currentUser?.global_role === "sub_admin";
   const hasOtherApplicants = requests.some((r) => r.applicant_user_id !== currentUser?.id);
   const showFeishuApprovalTip = Boolean(currentUser && (isGlobalApprover || hasOtherApplicants));
@@ -379,53 +378,57 @@ export function ApprovalsPanel({
               )}
             </>
           )}
-          <Section icon={Send} title={`跨部门接力收件箱 (${relayInbox.length})`} desc="可在此采纳、提修改意见或转发到本部门空间（完整保留最源头血缘）；飞书私聊回复「采纳/意见/预览 rxxxxx」同样生效。" action={refreshBtn}>
-            {relayInbox.length === 0 ? <Empty icon={Inbox}>暂无接力推荐</Empty> : relayInbox.map((relay) => {
-              const meta = relayBadge(relay.status), actionable = relay.status === "sent" || relay.status === "changes_requested";
-              return (
-                <Row key={relay.id} stack>
-                  <div>
-                    <TitleLine><Chip>#{relay.short_code}</Chip><span>{relay.source_asset_title}</span><Badge tone={meta.tone}>{meta.label}</Badge><Badge tone={relay.risk_level === "high" ? "red" : relay.risk_level === "medium" ? "amber" : "green"}>风险：{relay.risk_level}</Badge></TitleLine>
-                    <Meta>{relay.sender_name} 推荐自【{relay.source_drawer_name}】v{relay.source_version_num} · 方式 {relay.relay_mode} · {new Date(relay.created_at).toLocaleString()}</Meta>
-                    {relay.recommendation_note && <p className="mt-1.5 rounded-xl bg-[#0071e3]/[0.06] px-3 py-1.5 text-xs leading-5 text-[#005bb9]">推荐语：{relay.recommendation_note}</p>}
-                    {relay.feedback_note && <p className="mt-1 text-[11px] leading-5 text-amber-700">我的意见：{relay.feedback_note}</p>}
-                  </div>
-                  {actionable && (
-                    <div className="space-y-2">
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <Input className="ui-input-sm" placeholder="可选备注 / 修改意见" value={relayNote[relay.id] || ""} onChange={(e) => setRelayNote((prev) => ({ ...prev, [relay.id]: e.target.value }))} />
-                        <Select className="ui-input-sm min-w-0" value={relayTarget[relay.id] || ""} onChange={(e) => setRelayTarget((prev) => ({ ...prev, [relay.id]: e.target.value }))}>
-                          <option value="">选择转发目标空间（本部门/个人）</option>
-                          {forwardDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                        </Select>
+          {mode === "relay" && (
+            <>
+              <Section icon={Send} title={`跨部门接力收件箱 (${relayInbox.length})`} desc="可在此采纳、提修改意见或转发到本部门空间（完整保留最源头血缘）；飞书私聊回复「采纳/意见/预览 rxxxxx」同样生效。" action={refreshBtn}>
+                {relayInbox.length === 0 ? <Empty icon={Inbox}>暂无接力推荐</Empty> : relayInbox.map((relay) => {
+                  const meta = relayBadge(relay.status), actionable = relay.status === "sent" || relay.status === "changes_requested";
+                  return (
+                    <Row key={relay.id} stack>
+                      <div>
+                        <TitleLine><Chip>#{relay.short_code}</Chip><span>{relay.source_asset_title}</span><Badge tone={meta.tone}>{meta.label}</Badge><Badge tone={relay.risk_level === "high" ? "red" : relay.risk_level === "medium" ? "amber" : "green"}>风险：{relay.risk_level}</Badge></TitleLine>
+                        <Meta>{relay.sender_name} 推荐自【{relay.source_drawer_name}】v{relay.source_version_num} · 方式 {relay.relay_mode} · {new Date(relay.created_at).toLocaleString()}</Meta>
+                        {relay.recommendation_note && <p className="mt-1.5 rounded-xl bg-[#0071e3]/[0.06] px-3 py-1.5 text-xs leading-5 text-[#005bb9]">推荐语：{relay.recommendation_note}</p>}
+                        {relay.feedback_note && <p className="mt-1 text-[11px] leading-5 text-amber-700">我的意见：{relay.feedback_note}</p>}
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        <Button size="xs" icon={CHECK_ICON} loading={relayBusy === `${relay.id}-adopt`} onClick={() => relayAction(relay, "adopt")}>采纳</Button>
-                        <Button size="xs" variant="outline" icon={<Sparkles className={SM_ICON} strokeWidth={1.75} aria-hidden="true" />} loading={relayBusy === `${relay.id}-feedback`} onClick={() => relayAction(relay, "feedback")}>提交修改意见</Button>
-                        <Button size="xs" variant="outline" icon={<Forward className={SM_ICON} strokeWidth={1.75} aria-hidden="true" />} loading={relayBusy === `${relay.id}-forward`} onClick={() => relayAction(relay, "forward")}>转发到目标空间</Button>
+                      {actionable && (
+                        <div className="space-y-2">
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <Input className="ui-input-sm" placeholder="可选备注 / 修改意见" value={relayNote[relay.id] || ""} onChange={(e) => setRelayNote((prev) => ({ ...prev, [relay.id]: e.target.value }))} />
+                            <Select className="ui-input-sm min-w-0" value={relayTarget[relay.id] || ""} onChange={(e) => setRelayTarget((prev) => ({ ...prev, [relay.id]: e.target.value }))}>
+                              <option value="">选择转发目标空间（本部门/个人）</option>
+                              {forwardDrawers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                            </Select>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <Button size="xs" icon={CHECK_ICON} loading={relayBusy === `${relay.id}-adopt`} onClick={() => relayAction(relay, "adopt")}>采纳</Button>
+                            <Button size="xs" variant="outline" icon={<Sparkles className={SM_ICON} strokeWidth={1.75} aria-hidden="true" />} loading={relayBusy === `${relay.id}-feedback`} onClick={() => relayAction(relay, "feedback")}>提交修改意见</Button>
+                            <Button size="xs" variant="outline" icon={<Forward className={SM_ICON} strokeWidth={1.75} aria-hidden="true" />} loading={relayBusy === `${relay.id}-forward`} onClick={() => relayAction(relay, "forward")}>转发到目标空间</Button>
+                          </div>
+                        </div>
+                      )}
+                      {relay.status === "forwarded" && <p className="text-[11px] leading-5 text-emerald-700">已转发，保留 Origin 血缘。</p>}
+                      {relay.status === "retracted" && <p className="text-[11px] leading-5 text-[#666668]">已撤回，分享失效。</p>}
+                    </Row>
+                  );
+                })}
+              </Section>
+              <Section icon={Forward} title={`我发出的接力 (${relaySent.length})`} action={refreshBtn}>
+                {relaySent.length === 0 ? <Empty icon={Send}>还没有发出过接力推荐</Empty> : relaySent.map((relay) => {
+                  const meta = relayBadge(relay.status);
+                  return (
+                    <Row key={relay.id}>
+                      <div className="min-w-0 flex-1">
+                        <TitleLine><Chip>#{relay.short_code}</Chip><span className="truncate">{relay.source_asset_title}</span><Badge tone={meta.tone}>{meta.label}</Badge></TitleLine>
+                        <Meta>发给 {relay.recipient_name} · {new Date(relay.created_at).toLocaleString()}{relay.feedback_note ? ` · 对方意见：${relay.feedback_note}` : ""}</Meta>
                       </div>
-                    </div>
-                  )}
-                  {relay.status === "forwarded" && <p className="text-[11px] leading-5 text-emerald-700">已转发，保留 Origin 血缘。</p>}
-                  {relay.status === "retracted" && <p className="text-[11px] leading-5 text-[#666668]">已撤回，分享失效。</p>}
-                </Row>
-              );
-            })}
-          </Section>
-          <Section icon={Forward} title={`我发出的接力 (${relaySent.length})`} action={refreshBtn}>
-            {relaySent.length === 0 ? <Empty icon={Send}>还没有发出过接力推荐</Empty> : relaySent.map((relay) => {
-              const meta = relayBadge(relay.status);
-              return (
-                <Row key={relay.id}>
-                  <div className="min-w-0 flex-1">
-                    <TitleLine><Chip>#{relay.short_code}</Chip><span className="truncate">{relay.source_asset_title}</span><Badge tone={meta.tone}>{meta.label}</Badge></TitleLine>
-                    <Meta>发给 {relay.recipient_name} · {new Date(relay.created_at).toLocaleString()}{relay.feedback_note ? ` · 对方意见：${relay.feedback_note}` : ""}</Meta>
-                  </div>
-                  {relay.status !== "retracted" && <Button size="xs" variant="danger-outline" loading={relayBusy === `${relay.id}-retract`} onClick={() => relayAction(relay, "retract")}>撤回</Button>}
-                </Row>
-              );
-            })}
-          </Section>
+                      {relay.status !== "retracted" && <Button size="xs" variant="danger-outline" loading={relayBusy === `${relay.id}-retract`} onClick={() => relayAction(relay, "retract")}>撤回</Button>}
+                    </Row>
+                  );
+                })}
+              </Section>
+            </>
+          )}
         </Card>
       ) : mode === "all" ? (
         <Card className="divide-y divide-black/[0.05] overflow-hidden">

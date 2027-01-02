@@ -313,7 +313,7 @@ export function channelOptions(capabilities: SystemCapabilities | null | undefin
   return [
     { platform: "feishu", label: "飞书机器人", state: feishuAvailable ? "available" : "pending_admin", statusText: feishuAvailable ? "可用" : "待管理员开通" },
     { platform: "wecom", label: "企微", state: "pending_admin", statusText: "待管理员开通" },
-    { platform: "weixin", label: "个人微信", state: "pending_admin", statusText: "待管理员开通" },
+    { platform: "weixin", label: "个人微信", state: feishuAvailable ? "available" : "pending_admin", statusText: feishuAvailable ? "可用" : "待管理员开通" },
     { platform: "email", label: "邮箱", state: "pending_admin", statusText: "待管理员开通" },
     { platform: "qq", label: "QQ", state: "coming_soon", statusText: "敬请期待" },
     { platform: "dingtalk", label: "钉钉", state: "coming_soon", statusText: "敬请期待" },

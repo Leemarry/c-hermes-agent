@@ -36,4 +36,4 @@ npm install
 npm run build
 ```
 
-当前默认运行契约单测 `test_contract_unit.py` 与独立 app 测试 `test_standalone_app.py`（共 8 passed）。旧 5 个同进程集成测试（`test_ai_triage` / `test_isolation` / `test_mcp_delegation` / `test_module_switch` / `test_state_machine`）需要真实 Kernel/Harness 与专用 test 数据库，未设 `RUN_BUSINESS_INTEGRATION=1` 时被 `conftest.py` 忽略，尚未移植（见交接文档）。
+当前运行契约单测 `test_contract_unit.py` 与独立 app 测试 `test_standalone_app.py`（共 10 passed，0 skipped）；拆服前旧同进程集成测试已清理。

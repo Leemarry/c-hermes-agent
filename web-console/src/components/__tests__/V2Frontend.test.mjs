@@ -680,6 +680,7 @@ test("通道灰态与模型来源、MCP 同源片段、授权管理判定", () =
 
   const online = logic.channelOptions({ feishu_bot_qr_enabled: true });
   assert.equal(online.find((option) => option.platform === "feishu").state, "available");
+  assert.equal(online.find((option) => option.platform === "weixin").state, "available");
 
   const unconfigured = logic.feishuChannelDisplay(agentFixture(), null);
   assert.equal(unconfigured.available, false);

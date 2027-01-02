@@ -149,7 +149,7 @@ kernel\.venv\Scripts\python.exe -m pytest business-services/massage_store/tests 
   - 系统默认 `TEMP` 对 pytest 不可用（会导致 pytest 在仓库根写随机 `blat` 文件），脚本已统一把 Python 测试的 `TEMP/TMP` 指到 `.tmp/verify/pytest`，并在 Node/Next 构建前恢复系统 TEMP。
   - Windows 编辑器索引器会锁旧构建目录（如 `massage_store/web/dist`），本地验证脚本用 `VITE_OUT_DIR` 输出到独立临时目录避开；正常服务器/容器 `npm run build` 仍默认输出 `dist/`。
 - **P1 过渡说明**：Kernel 仍保留同名旧 Harness 路由 / 服务（`api/routes/{chat,stewards,agents_hub,channel_runtime,skill_library}.py` 与 8 个 `services/*` 模块）作为无 `harness/` 独立构建时的降级路径，且 `web-console` 保留旧 `ChatPanel`；删除前需确认所有调用方已切到 `harness/` HTTP 桥。
-- **业务服务集成测试未移植**：`tests/test_ai_triage.py` 等 5 个旧同进程测试在未设 `RUN_BUSINESS_INTEGRATION=1` 时被 `conftest.py` 忽略；需要真实 Kernel/Harness/独立 test DB 后移植。
+- **业务服务测试已清理零跳过**：拆服前旧同进程集成测试（5 个文件 + `helpers.py`）已删除，`business-services/massage_store/tests/` 当前 10 个独立契约与 app 测试全部常跑、0 skipped。
 - **运行中注册回灌（已完成）**：`POST /api/v1/biz-registry/services` 写入 `registered_services` 后，`biz_registry/loader.py` 已通过 `refresh_registry_from_db()` 合并磁盘与数据库登记行，并由「管理后台 → 业务模块」按租户开关。
 - **业务服务前端代理仅本地开发配置**：Vite `server.proxy` 把 `/api/v1/biz` 转到 8300、其余 `/api/v1` 转到 8100；生产部署需在前置网关按同路径反代到业务服务与 Kernel。
 - **`kernel/app/services/insight_service.py`** 仍引用 `steward_runtime_service`；P1 收尾时需一起处理。
@@ -159,4 +159,4 @@ kernel\.venv\Scripts\python.exe -m pytest business-services/massage_store/tests 
 
 1. 本地浏览器按多账号实测 Phase 0–3 全部闭环（登录直达对话 → 协作项目 0 预占拆解与多形态成品预览 → 待办 4 组验收 → 技能工坊与外部 MCP → 生态页桌面端多设备绑定与 3 步向导），汇总体验微调清单后再决定是否部署测试服。
 2. 生产 Linux 宿主开启真实 `bwrap` 隔离时使用 `scripts/hermes-service/drawer-hermes-v3` 具名 AppArmor 策略（本机 WSL2 Ubuntu-22.04 已实测 `bubblewrap 0.6.1` `--unshare-all` 退出码 `0`；Windows Docker Desktop 容器默认 seccomp 禁止非特权 userns 属预期宿主机差异）。
-3. 遗留坑：旧 Kernel 同名 Harness 过渡模块、业务服务 5 个旧集成测试未移植、业务服务生产前置反代配置，按需在后续迭代处理。
+3. 遗留坑：旧 Kernel 同名 Harness 过渡模块、业务服务生产前置反代配置，按需在后续迭代处理。
